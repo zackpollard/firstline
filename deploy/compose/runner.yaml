@@ -1,4 +1,5 @@
 # A runner, on each host the responder should reach. It dials out, so it needs no open port.
+# Say what it may do in runner.example.yaml, next to this file.
 # Get FIRSTLINE_RUNNER_TOKEN from the console, under Responder > Runners.
 # DOCKER_GID is the group that owns the socket: stat -c %g /var/run/docker.sock
 name: firstline-runner
@@ -15,7 +16,6 @@ services:
       FIRSTLINE_RUNNER_TOKEN: ${FIRSTLINE_RUNNER_TOKEN:-}
       FIRSTLINE_RUNNER_CONFIG: /etc/firstline/runner.yaml
       FIRSTLINE_RUNNER_HOST_ROOT: /host
-      FIRSTLINE_HEALTH_URL: http://127.0.0.1:8081/healthz
     volumes:
       - data:/data
       - ./runner.example.yaml:/etc/firstline/runner.yaml:ro

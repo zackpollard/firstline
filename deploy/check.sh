@@ -6,7 +6,9 @@ scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT
 cp -r compose "$scratch/"; mkdir "$scratch/compose/secrets"
 touch "$scratch"/compose/secrets/{database_url,secret_key,postgres_password}
 compose() { docker compose --project-directory "$scratch/compose" "$@" config --quiet; }
-export DOCKER_GID=999 FIRSTLINE_RUNNER_URL=https://f.example FIRSTLINE_WATCHDOG_URL=https://f.example FIRSTLINE_WATCHDOG_TOKEN=x FIRSTLINE_PUBLIC_URL=https://f.example
+export DOCKER_GID=999 FIRSTLINE_RUNNER_URL=https://f.example FIRSTLINE_WATCHDOG_CORE=https://f.example FIRSTLINE_WATCH_TOKEN=x FIRSTLINE_WATCHDOG_NTFY=https://ntfy.example/x FIRSTLINE_PUBLIC_URL=https://f.example
+# Docker quietly makes an empty directory of a mounted file that's missing.
+for f in $(grep -ohE '\./[A-Za-z0-9._-]+\.ya?ml' compose/*.yaml); do [ -f "compose/$f" ] || { echo "compose mounts $f, which isn't there" >&2; exit 1; }; done
 compose -f "$scratch/compose/compose.yaml"
 compose -f "$scratch/compose/compose.yaml" -f "$scratch/compose/postgres.yaml"
 compose -f "$scratch/compose/runner.yaml"

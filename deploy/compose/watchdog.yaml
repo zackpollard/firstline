@@ -1,5 +1,5 @@
 # The watchdog belongs on another machine, ideally on another internet connection.
-# It pages you itself when Firstline stops answering.
+# It pages you itself when Firstline stops answering or can't page.
 name: firstline-watchdog
 services:
   watchdog:
@@ -7,13 +7,15 @@ services:
     command: [watchdog]
     restart: unless-stopped
     environment:
-      FIRSTLINE_WATCHDOG_URL: ${FIRSTLINE_WATCHDOG_URL:?the address of your Firstline}
+      FIRSTLINE_WATCHDOG_CORE: ${FIRSTLINE_WATCHDOG_CORE:?the address of your Firstline}
       # The same value as FIRSTLINE_WATCH_TOKEN on the server.
-      FIRSTLINE_WATCHDOG_TOKEN: ${FIRSTLINE_WATCHDOG_TOKEN:?}
-      FIRSTLINE_WATCHDOG_CONFIG: /etc/firstline/watchdog.yaml
-      FIRSTLINE_HEALTH_URL: http://127.0.0.1:8082/healthz
+      FIRSTLINE_WATCH_TOKEN: ${FIRSTLINE_WATCH_TOKEN:?the same value as on the server}
+      FIRSTLINE_WATCHDOG_STATE: /data/watchdog.json
+      # At least one way to reach you. Use an account of its own, not the server's.
+      # Telegram, Pushover, email and webhooks work too: see internal/watchdog/README.md.
+      FIRSTLINE_WATCHDOG_NTFY: ${FIRSTLINE_WATCHDOG_NTFY:?an ntfy topic, such as https://ntfy.sh/your-secret-topic}
+      FIRSTLINE_WATCHDOG_NTFY_TOKEN: ${FIRSTLINE_WATCHDOG_NTFY_TOKEN:-}
     volumes:
       - data:/data
-      - ./watchdog.example.yaml:/etc/firstline/watchdog.yaml:ro
 volumes:
   data:

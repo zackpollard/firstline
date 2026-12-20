@@ -55,6 +55,16 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}
 }
 
+// HealthURL is where the watchdog using this environment answers its health check.
+func HealthURL(lookup func(string) (string, bool)) (string, error) {
+	cfg, err := load(nil, lookup)
+	if err != nil {
+		return "", err
+	}
+	_, port, err := net.SplitHostPort(cfg.Listen)
+	return "http://127.0.0.1:" + port + "/healthz", err
+}
+
 func health() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

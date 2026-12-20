@@ -33,7 +33,7 @@ Usage: firstline <command>
   apply            apply config files now; --dry-run shows what would change
   reset-password   set a new password for an account: reset-password <email>
   claude           run the installed Claude Code; "claude login" signs it in
-  healthcheck      exit 0 when the local server is healthy
+  healthcheck      exit 0 when the server, runner or watchdog here is healthy
   version          print the version
 
 Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
@@ -113,22 +113,24 @@ func logger(level, format string) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, options))
 }
 
-// healthcheck asks the process in this container how it is. It works for the
-// server, and for the watchdog and runner through FIRSTLINE_HEALTH_URL.
-//
-//nolint:gosec // The operator sets the health URL for this local CLI command.
+// healthcheck asks the process in this container how it is. The settings say which
+// one that is.
 func healthcheck(ctx context.Context) error {
-	target := os.Getenv("FIRSTLINE_HEALTH_URL")
-	if target == "" {
-		listen := os.Getenv("FIRSTLINE_LISTEN")
-		if listen == "" {
-			listen = ":8080"
-		}
-		_, port, err := net.SplitHostPort(listen)
-		if err != nil {
-			return err
-		}
-		target = "http://127.0.0.1:" + port + "/readyz"
+	set := func(name string) bool { return os.Getenv(name) != "" }
+	if set("FIRSTLINE_RUNNER_URL") {
+		return runner.Healthcheck(os.LookupEnv)
+	}
+	listen := os.Getenv("FIRSTLINE_LISTEN")
+	if listen == "" {
+		listen = ":8080"
+	}
+	_, port, err := net.SplitHostPort(listen)
+	target := "http://127.0.0.1:" + port + "/readyz"
+	if set("FIRSTLINE_WATCHDOG_CORE") || set("FIRSTLINE_WATCHDOG_CONFIG") {
+		target, err = watchdog.HealthURL(os.LookupEnv)
+	}
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

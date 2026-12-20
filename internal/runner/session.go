@@ -86,6 +86,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		return false, err
 	}
 	c.log.Info("Connected to Firstline", "runner", c.state.ID)
+	c.connected()
 
 	messages := make(chan runnerproto.Message)
 	go func() {
@@ -103,7 +104,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		}
 	}()
 	go func() {
-		runnerproto.KeepAlive(ctx, conn.Ping, nil)
+		runnerproto.KeepAlive(ctx, conn.Ping, func(context.Context) error { c.connected(); return nil })
 		cancel(errors.New("the core stopped answering pings"))
 	}()
 	reload := time.NewTicker(2 * time.Second)

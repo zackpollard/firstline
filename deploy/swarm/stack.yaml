@@ -23,7 +23,8 @@ services:
     deploy:
       replicas: 2
       placement: {max_replicas_per_node: 1}
-      update_config: {order: start-first, failure_action: rollback}
+      # One replica per node, so an update has to stop the old one before the new one fits.
+      update_config: {order: stop-first, delay: 20s, failure_action: rollback}
       restart_policy: {condition: any}
 secrets:
   firstline_database_url: {external: true}

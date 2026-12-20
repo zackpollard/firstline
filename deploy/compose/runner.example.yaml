@@ -1,0 +1,15 @@
+# What Firstline may do on this host. Changes are picked up without a restart.
+# Everything here: https://github.com/zackpollard/firstline/blob/main/docs/runners.md
+tools:
+  # Looking is on by default. Anything that acts has to be listed.
+  enable: [docker_restart]
+
+# Containers it may see, read the logs of and, with docker_restart, restart.
+# * matches anything. List names instead to keep the rest out of sight.
+containers: ["*"]
+
+# Files and folders it may read.
+paths: [/var/log]
+
+# Where http_check and tcp_check may connect.
+network: ["localhost:8080"]
