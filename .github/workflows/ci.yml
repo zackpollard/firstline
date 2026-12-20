@@ -26,6 +26,11 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The slow packages share the first two jobs. Everything else is in the third.
+        packages: [internal/(correlate|responder)$, internal/(paging|tools|e2e)$, rest]
     services:
       postgres:
         image: postgres:18-alpine
@@ -42,8 +47,12 @@ jobs:
         run: |
           go build -ldflags "-X github.com/zackpollard/firstline/internal/version.Version=$GITHUB_SHA" -o "$RUNNER_TEMP/firstline" ./cmd/firstline
           test "$("$RUNNER_TEMP/firstline" version)" = "$GITHUB_SHA"
-      - run: go test -race ./...
+      - run: |
+          slow='internal/(correlate|responder|paging|tools|e2e)$'
+          if [ "$PACKAGES" = rest ]; then list=$(go list ./... | grep -vE "$slow"); else list=$(go list ./... | grep -E "$PACKAGES"); fi
+          go test -race $list
         env:
+          PACKAGES: ${{ matrix.packages }}
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: /dev/shm # hundreds of small databases, on a disk that syncs slowly
