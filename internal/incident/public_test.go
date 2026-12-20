@@ -29,7 +29,7 @@ func TestFirstUpdateFitsTheStatus(t *testing.T) {
 		for status, want := range map[domain.IncidentStatus]string{
 			domain.IncidentIdentified: "We're investigating a problem with Photos.",
 			domain.IncidentMonitoring: "We're monitoring a problem with Photos.",
-			domain.IncidentResolved:   "We've resolved a problem.",
+			domain.IncidentResolved:   "We've resolved a problem with Photos.",
 		} {
 			i, err := f.Open(f.ctx, domain.System, core.OpenIncident{Title: "Photos is down", Automatic: true, Public: new(false),
 				Components: []domain.IncidentComponent{{ComponentID: p.ID, Impact: domain.ImpactOutage}}})

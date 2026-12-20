@@ -1891,12 +1891,22 @@
           "root": {
             "description": "Believed to be the cause",
             "type": "boolean"
+          },
+          "worstImpact": {
+            "description": "The worst it got, kept after it recovers",
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "componentId",
           "checkImpact",
           "manualImpact",
+          "worstImpact",
           "root",
           "addedAt",
           "recoveredAt",

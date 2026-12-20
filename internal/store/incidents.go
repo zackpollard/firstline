@@ -79,14 +79,17 @@ func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
 }
 
 func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident) error {
+	for n := range v.Components {
+		v.Components[n].RememberWorst()
+	}
 	for batch := range slices.Chunk(v.Components, 500) {
 		var args []any
 		for _, c := range batch {
-			args = append(args, v.ID, c.ComponentID, cmp.Or(c.Impact, domain.ImpactNone), c.ManualImpact, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+			args = append(args, v.ID, c.ComponentID, cmp.Or(c.Impact, domain.ImpactNone), c.ManualImpact, c.WorstImpact, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
 		}
-		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
-		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual_impact, root, added_at, recovered_at) VALUES `+rows+`
-			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual_impact = excluded.manual_impact, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
+		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
+		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at) VALUES `+rows+`
+			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual_impact = excluded.manual_impact, worst_impact = excluded.worst_impact, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
 		if err != nil {
 			return err
 		}
@@ -190,9 +193,9 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 	}
 	marks, args := in(ids)
 	rows, err := all(ctx, s, func(r scanner) (v row, err error) {
-		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
+		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.WorstImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
 		return v, err
-	}, `SELECT incident_id, component_id, impact, manual_impact, root, added_at, recovered_at FROM incident_components
+	}, `SELECT incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at FROM incident_components
 		WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
 	if err != nil {
 		return err

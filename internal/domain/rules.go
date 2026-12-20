@@ -57,19 +57,18 @@ func PublicTitle(i Incident, byID map[string]Component) string {
 	if i.PublicTitle != "" {
 		return i.PublicTitle
 	}
-	names := PublicNames(i, byID)
+	names, worst, now := publicImpact(i, byID)
 	if len(names) == 0 {
 		return "Service problem"
 	}
-	worst := ImpactDegraded
-	for _, ic := range i.Components {
-		if c := byID[ic.ComponentID]; c.Public && ic.EffectiveImpact() == ImpactOutage {
-			worst = ImpactOutage
-		}
-	}
 	verb := "is"
-	if len(names) > 1 {
+	switch {
+	case now && len(names) > 1:
 		verb = "are"
+	case !now && len(names) > 1:
+		verb = "were"
+	case !now:
+		verb = "was"
 	}
 	if worst == ImpactOutage {
 		return JoinNames(names) + " " + verb + " unavailable"
@@ -77,15 +76,35 @@ func PublicTitle(i Incident, byID map[string]Component) string {
 	return JoinNames(names) + " " + verb + " having problems"
 }
 
-// PublicNames lists the public components an incident affects, in its own order.
+// PublicNames lists the public components an incident affects, in its own order. Once
+// nothing is affected any more it lists those that were.
 func PublicNames(i Incident, byID map[string]Component) []string {
-	var names []string
-	for _, ic := range i.Components {
-		if c, ok := byID[ic.ComponentID]; ok && c.Public && ic.EffectiveImpact() != ImpactNone {
+	names, _, _ := publicImpact(i, byID)
+	return names
+}
+
+func publicImpact(i Incident, byID map[string]Component) (names []string, worst Impact, now bool) {
+	for _, now := range []bool{true, false} {
+		names, worst := []string(nil), ImpactDegraded
+		for _, ic := range i.Components {
+			impact := ic.WorstImpact
+			if now {
+				impact = ic.EffectiveImpact()
+			}
+			c, ok := byID[ic.ComponentID]
+			if !ok || !c.Public || impact.Status() == StatusOperational {
+				continue
+			}
 			names = append(names, c.Name)
+			if impact == ImpactOutage {
+				worst = ImpactOutage
+			}
+		}
+		if len(names) > 0 {
+			return names, worst, now
 		}
 	}
-	return names
+	return nil, ImpactNone, false
 }
 
 // JoinNames writes a list as people do: "A", "A and B", "A, B and C", "A, B, C and 4 others".

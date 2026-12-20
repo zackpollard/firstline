@@ -182,6 +182,7 @@ CREATE TABLE incident_components (
     component_id  TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
     impact        TEXT NOT NULL DEFAULT 'none',
     manual_impact TEXT CHECK (manual_impact IN ('degraded', 'outage')),
+    worst_impact  TEXT NOT NULL DEFAULT 'none',
     root          BOOLEAN NOT NULL DEFAULT FALSE,
     added_at      BIGINT NOT NULL,
     recovered_at  BIGINT,

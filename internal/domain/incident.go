@@ -110,6 +110,7 @@ type IncidentComponent struct {
 	ComponentID  string     `json:"componentId"`
 	Impact       Impact     `json:"checkImpact" enum:"none,degraded,outage"`
 	ManualImpact *Impact    `json:"manualImpact" enum:"degraded,outage" doc:"Minimum impact set by a person or the responder"`
+	WorstImpact  Impact     `json:"worstImpact" enum:"none,degraded,outage" doc:"The worst it got, kept after it recovers"`
 	Root         bool       `json:"root" doc:"Believed to be the cause"`
 	AddedAt      time.Time  `json:"addedAt"`
 	RecoveredAt  *time.Time `json:"recoveredAt"`
@@ -122,8 +123,16 @@ func (c IncidentComponent) EffectiveImpact() Impact {
 	return cmp.Or(c.Impact, ImpactNone)
 }
 
+// RememberWorst keeps the worst impact so far. Recovery takes the current one away.
+func (c *IncidentComponent) RememberWorst() {
+	if now := c.EffectiveImpact(); now.Status().Worse(c.WorstImpact.Status()) {
+		c.WorstImpact = now
+	}
+	c.WorstImpact = cmp.Or(c.WorstImpact, ImpactNone)
+}
+
 func (c IncidentComponent) MarshalJSON() ([]byte, error) {
-	c.Impact = cmp.Or(c.Impact, ImpactNone)
+	c.Impact, c.WorstImpact = cmp.Or(c.Impact, ImpactNone), cmp.Or(c.WorstImpact, ImpactNone)
 	type fields IncidentComponent
 	return json.Marshal(struct {
 		fields

@@ -238,3 +238,33 @@ func TestManualFloorThroughPartialRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestResolvedIncidentStillSaysWhatItHit(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		p, q := f.component(t, "Photos", true), f.component(t, "Files", true)
+		byID := map[string]domain.Component{p.ID: p, q.ID: q}
+		a, b := f.firing(t, "Web", &p.ID, domain.ImpactOutage), f.firing(t, "Sync", &q.ID, domain.ImpactDegraded)
+		i := f.automatic(t, a, b)
+		title := func(want string) {
+			t.Helper()
+			got, err := db.Incident(f.ctx, i.ID)
+			require(t, err)
+			if title := domain.PublicTitle(got, byID); title != want {
+				t.Fatalf("got %q, want %q", title, want)
+			}
+		}
+		title("Photos and Files are unavailable")
+		f.observe(t, &a, domain.CheckOK)
+		_, err := f.ClearChecks(f.ctx, i.ID, []domain.Check{a})
+		require(t, err)
+		title("Files is having problems")
+		f.observe(t, &b, domain.CheckOK)
+		_, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{b})
+		require(t, err)
+		title("Photos and Files were unavailable")
+		_, err = f.SetStatus(f.ctx, domain.System, i.ID, core.StatusChange{To: domain.IncidentResolved})
+		require(t, err)
+		title("Photos and Files were unavailable")
+	})
+}
