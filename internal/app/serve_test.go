@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,11 +33,16 @@ func eventually(t *testing.T, what string, done func() bool) {
 // next start sends it again.
 func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
 	// open starts the server, opens an incident, and stops it as soon as someone is told.
-	open := func(s *server, tell func(url string)) (incident domain.Incident) {
+	open := func(s *server, tell func(url string)) (incident domain.Incident, told []string) {
 		ctx, stop := context.WithCancel(s.t.Context())
 		defer stop()
-		provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		var mu sync.Mutex
+		provider := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			stop()
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			told = append(told, string(body))
+			mu.Unlock()
 			time.Sleep(300 * time.Millisecond)
 		}))
 		defer provider.Close()
@@ -49,11 +57,13 @@ func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
 		})
 		s.call("POST", "/api/v1/incidents", map[string]any{"title": "disk full", "severity": "critical"}, &incident)
 		must(s.t, <-stopped)
-		return incident
+		mu.Lock()
+		defer mu.Unlock()
+		return incident, told
 	}
 	t.Run("page", func(t *testing.T) {
 		servers(t, func(s *server) {
-			incident := open(s, func(url string) {
+			incident, _ := open(s, func(url string) {
 				config, _ := json.Marshal(map[string]string{"url": url, "secret": strings.Repeat("s", 40)})
 				_, err := s.app.paging.Channels().Create(s.t.Context(), domain.UserActor(s.admin.ID), domain.Channel{UserID: s.admin.ID, Kind: domain.ChannelWebhook, Name: "phone", Enabled: true}, config)
 				must(s.t, err)
@@ -67,13 +77,21 @@ func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
 	})
 	t.Run("subscriber", func(t *testing.T) {
 		servers(t, func(s *server) {
-			open(s, func(url string) {
+			_, told := open(s, func(url string) {
 				s.call("POST", "/api/v1/webhooks", map[string]any{"url": url, "internal": true}, &api.CreatedWebhook{})
 			})
 			unsent, err := s.app.store.DueNotifications(s.t.Context(), s.app.clock.Now().Add(time.Hour), 10)
 			must(s.t, err)
-			if len(unsent) != 0 {
-				s.t.Fatalf("%+v", unsent)
+			// Other news may have been queued meanwhile. It goes out after the next start.
+			for _, n := range unsent {
+				var e domain.Event
+				must(s.t, json.Unmarshal(n.Payload, &e))
+				if slices.ContainsFunc(told, func(body string) bool { return strings.Contains(body, `"type":"`+e.Type+`"`) }) {
+					s.t.Fatalf("%s would be sent again", e.Type)
+				}
+			}
+			if len(told) == 0 {
+				s.t.Fatal("nobody was told")
 			}
 		})
 	})

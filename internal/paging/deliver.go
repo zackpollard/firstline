@@ -101,6 +101,13 @@ func (s *Service) afterBatch(ctx context.Context, pageID string) error {
 		if err != nil || current.ID != p.ID || current.Status != domain.PageActive {
 			return err
 		}
+		reason, err := s.cancellationReason(ctx, i, current)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return s.cancel(ctx, current, reason)
+		}
 		now := s.d.Clock.Now()
 		r, err := s.roster(ctx, now)
 		if err != nil {
@@ -155,8 +162,13 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if err != nil {
 		return err
 	}
-	if !current(p, d) || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+	if !current(p, d) {
 		return nil
+	}
+	// A request may have been answered since the tick queued this batch.
+	// afterBatch rechecks under the incident lock before ending the page.
+	if reason, err := s.cancellationReason(ctx, i, p); err != nil || reason != "" {
+		return err
 	}
 	var ch domain.Channel
 	if d.ChannelID != nil {

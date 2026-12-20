@@ -129,7 +129,9 @@ func outcome(c domain.ToolCall) string {
 		return "approved, about to run"
 	case domain.CallRunning:
 		return "still running, or lost"
-	case domain.CallSucceeded, domain.CallFailed:
+	case domain.CallFailed:
+		return "failed: " + c.Ran.FailureNotice() + " " + short(c.Output, 300)
+	case domain.CallSucceeded:
 		return string(c.Status) + ": " + short(c.Output, 300)
 	default:
 		return string(c.Status)

@@ -441,17 +441,18 @@ func (f *fakeRunners) seen() []runnerCall {
 }
 
 type fakeExternal struct {
-	specs []domain.ToolSpec
-	calls []string
-	out   core.RunnerResult
-	down  error
+	specs   []domain.ToolSpec
+	calls   []string
+	out     core.RunnerResult
+	down    error
+	callErr error
 }
 
 func (f *fakeExternal) Tools(context.Context) ([]domain.ToolSpec, error) { return f.specs, f.down }
 
 func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage) (core.RunnerResult, error) {
 	f.calls = append(f.calls, tool+" "+string(args))
-	return f.out, nil
+	return f.out, f.callErr
 }
 
 type fakeSettings struct {

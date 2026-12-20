@@ -42,8 +42,9 @@ type Deps struct {
 
 type Service struct {
 	Deps
-	problem atomic.Pointer[string]
-	checked map[string]string
+	problem        atomic.Pointer[string]
+	checked        map[string]string
+	problemPending bool
 }
 
 func New(d Deps) *Service {
@@ -89,17 +90,34 @@ func (s *Service) check(ctx context.Context, dir string, data map[string]string,
 	if err == nil {
 		plan, err = s.apply(ctx, dir, data, false)
 	}
+	if ctx.Err() != nil && err != nil {
+		return
+	}
+	previous := s.Problem()
+	problem := ""
 	if err != nil {
-		problem := err.Error()
-		if ctx.Err() == nil && problem != s.Problem() {
+		problem = err.Error()
+		if problem != previous {
 			s.problem.Store(&problem)
 			s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
 		}
-		return
+	} else {
+		s.problem.Store(nil)
 	}
-	s.problem.Store(nil)
 	if len(plan) > 0 {
 		s.Log.Info("Applied configuration files", "changes", plan)
+		// The apply already published settings.changed in its transaction.
+		s.problemPending = false
+		return
+	}
+	if problem == previous && !s.problemPending || s.Publisher == nil {
+		return
+	}
+	// Only admins may read the problem. The event just prompts a refresh.
+	err = s.Publisher.Publish(ctx, core.EventSettingsChanged, "", "", nil)
+	s.problemPending = err != nil
+	if err != nil {
+		s.Log.Warn("Could not announce the configuration problem change", "error", err)
 	}
 }
 
@@ -225,6 +243,10 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		}
 		if err := s.Store.PutSetting(ctx, adoptionKey, a.adopted, false); err != nil {
 			return err
+		}
+		// Clear the problem before waking subscribers to the apply events.
+		if s.Problem() != "" {
+			s.Store.AfterCommit(ctx, func() { s.problem.Store(nil) })
 		}
 		if s.Signals != nil {
 			if err := s.Signals.ApplyRules(ctx); err != nil {

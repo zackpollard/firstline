@@ -59,7 +59,7 @@ func New(d Deps) *Service {
 
 func (s *Service) Name() string { return "paging" }
 func (s *Service) Wakes() []string {
-	return []string{core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentReopened, core.EventPageChanged, core.EventSettingsChanged, core.EventComponentsChanged, core.EventQuestionChanged, core.EventToolCallChanged}
+	return []string{core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentReopened, core.EventPageChanged, core.EventRunChanged, core.EventSettingsChanged, core.EventComponentsChanged, core.EventQuestionChanged, core.EventToolCallChanged}
 }
 
 // Wait returns once every message being sent has its result written down. Call it when

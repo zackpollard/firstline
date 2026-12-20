@@ -42,13 +42,19 @@ func (f *fixture) route(handler http.HandlerFunc) {
 }
 
 func TestPushoverLifecycle(t *testing.T) {
-	for _, mode := range []string{"resolve", "poll", "during send", "exhausted", "cancel"} {
+	for _, mode := range []string{"resolve", "poll", "during send", "exhausted", "cancel", "answered"} {
 		t.Run(mode, func(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
 				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key","device":"phone"}`)
 				f.policy(1, f.u)
-				p := f.request(false)
+				var question domain.Question
+				if mode == "answered" {
+					question = f.askQuestion()
+				} else {
+					f.request(false)
+				}
+				p := f.latest()
 				var sends, polls, cancels atomic.Int32
 				f.route(func(w http.ResponseWriter, r *http.Request) {
 					if r.Host != "api.pushover.net" {
@@ -97,6 +103,8 @@ func TestPushoverLifecycle(t *testing.T) {
 					t.Fatal("lost receipt")
 				}
 				switch mode {
+				case "answered":
+					must(t, f.db.AnswerQuestion(f.ctx, question.ID, "Yes", f.u.ID))
 				case "resolve":
 					f.i.Status = domain.IncidentResolved
 					must(t, f.db.UpdateIncident(f.ctx, &f.i))
@@ -115,7 +123,7 @@ func TestPushoverLifecycle(t *testing.T) {
 				if cancels.Load() != 2 || sends.Load() != 1 || q.Deliveries[0].ProviderRef != "" {
 					t.Fatal("cancellation did not survive a restart", q, cancels.Load())
 				}
-				if mode == "resolve" || mode == "cancel" {
+				if mode == "resolve" || mode == "cancel" || mode == "answered" {
 					if q.Status != domain.PageCancelled || polls.Load() != 0 {
 						t.Fatal(q)
 					}

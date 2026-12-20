@@ -36,16 +36,16 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	}
 	switch call.Status {
 	case domain.CallDenied:
-		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: "This was denied. " + call.DecisionWhy, IsError: true}, nil
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: "This was denied. " + call.DecisionWhy, IsError: true}, nil
 	case domain.CallPendingApproval:
-		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: waitingText(call, held)}, nil
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: waitingText(call, held)}, nil
 	}
 	// From here on the call runs whether or not the caller is still there to hear about
 	// it, so that what it did is always written down.
 	done, res, err := s.run(context.WithoutCancel(ctx), call, p.tool)
 	if err != nil {
 		s.Log.Error("a call's result couldn't be saved, so it will be settled at its deadline", "call", call.ID, "tool", call.Tool, "error", err)
-		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: lostText, IsError: true}, nil
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: lostText, IsError: true}, nil
 	}
 	return outcomeOf(done, res.untrusted), nil
 }

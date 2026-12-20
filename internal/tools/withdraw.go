@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -60,29 +61,14 @@ func (s *Service) withdraw(ctx context.Context, call domain.ToolCall, why refuse
 	if err != nil || !p.Status.Live() && p.Status != domain.PageExhausted {
 		return err
 	}
-	carried := false
-	for _, r := range p.Reasons {
-		switch r.Kind {
-		case domain.ReasonApproval:
-			if r.RefID == call.ID {
-				carried = true
-				continue
-			}
-			other, err := s.Store.ToolCall(ctx, r.RefID)
-			if err != nil || other.Status == domain.CallPendingApproval {
-				return err
-			}
-		case domain.ReasonQuestion:
-			q, err := s.Store.Question(ctx, r.RefID)
-			if err != nil || q.Status == domain.QuestionOpen {
-				return err
-			}
-		default:
-			return nil
-		}
-	}
-	if !carried {
+	if !slices.ContainsFunc(p.Reasons, func(r domain.PageReason) bool {
+		return r.Kind == domain.ReasonApproval && r.RefID == call.ID
+	}) {
 		return nil
+	}
+	settled, err := s.Store.PageRequestsSettled(ctx, p)
+	if err != nil || !settled {
+		return err
 	}
 	return s.Pager.CancelForIncident(ctx, incidentID, reason)
 }

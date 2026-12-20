@@ -102,6 +102,7 @@ func TestRoomOutput(t *testing.T) {
 			ToolCalls []struct {
 				Output    string
 				OutputCut bool
+				Ran       string
 			}
 		}
 		c.request(t, domain.RoleViewer, "GET", "/incidents/"+i.ID+"/room", "", 200, &room)
@@ -113,24 +114,86 @@ func TestRoomOutput(t *testing.T) {
 			if j == 0 {
 				want = "ok"
 			}
-			if v.Output != want || v.OutputCut != (j == 2) {
+			if v.Ran != "yes" || v.Output != want || v.OutputCut != (j == 2) {
 				t.Errorf("call %d: wrong preview or cut flag", j)
 			}
 		}
 		path := "/toolcalls/" + call.ID
 		var got domain.ToolCall
 		c.request(t, domain.RoleViewer, "GET", path, "", 200, &got)
-		if got.Output != whole || got.ID != call.ID || got.Tool != call.Tool {
+		if got.Ran != "yes" || got.Output != whole || got.ID != call.ID || got.Tool != call.Tool {
 			t.Fatal("missing full redacted call")
 		}
 		pending := domain.ToolCall{Actor: domain.AgentActor("run"), Tool: "restart", Class: domain.ClassOperate,
 			Args: json.RawMessage(`{"service":"web"}`), Status: domain.CallPendingApproval, Reason: "Recover web"}
 		must(t, db.InsertToolCall(ctx, &pending))
 		c.request(t, domain.RoleViewer, "GET", "/toolcalls/"+pending.ID, "", 200, &got)
-		if got.Action != pending.ApprovalAction("") || got.Claim != pending.ApprovalClaim() {
+		if got.Ran != "no" || got.Action != pending.ApprovalAction("") || got.Claim != pending.ApprovalClaim() {
 			t.Fatal("missing approval details", got)
+		}
+		var recent []domain.ToolCall
+		c.request(t, domain.RoleViewer, "GET", "/toolcalls", "", 200, &recent)
+		if len(recent) != 4 || recent[0].Ran != "no" || recent[1].Ran != "yes" {
+			t.Fatal(recent)
+		}
+		var waiting Waiting
+		c.request(t, domain.RoleViewer, "GET", "/waiting", "", 200, &waiting)
+		if len(waiting.Approvals) != 1 || waiting.Approvals[0].Ran != "no" {
+			t.Fatal(waiting.Approvals)
 		}
 		c.request(t, "", "GET", path, "", 401, nil)
 		c.request(t, domain.RoleViewer, "GET", "/toolcalls/missing", "", 404, nil)
+	})
+}
+
+func TestWaitingDeliveries(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		c := newConsole(db, clk)
+		u := domain.User{Email: "ada@example.org"}
+		must(t, db.PutUser(ctx, &u))
+		for _, status := range []domain.PageStatus{domain.PageHeld, domain.PageActive, domain.PageExhausted} {
+			i := domain.Incident{Status: domain.IncidentInvestigating}
+			must(t, db.CreateIncident(ctx, &i))
+			p := domain.Page{ID: id.New("pag"), IncidentID: i.ID, Status: domain.PageActive, Round: 2, CreatedAt: clk.Now(), UpdatedAt: clk.Now()}
+			must(t, db.SavePage(ctx, domain.Page{}, p))
+			for _, round := range []int{1, 2} {
+				for step := range 2 {
+					d := domain.PageDelivery{ID: id.New("dlv"), PageID: p.ID, UserID: u.ID, ChannelKind: domain.ChannelEmail, Step: step, Round: round, AckHash: id.New("ack"), CreatedAt: clk.Now()}
+					must(t, db.QueuePageDelivery(ctx, d))
+					if round == p.Round && step == p.Step {
+						claimed, err := db.ClaimPageDelivery(ctx, d, clk.Now())
+						must(t, err)
+						if !claimed {
+							t.Fatal("could not claim delivery")
+						}
+						d.Status, d.SentAt, d.Attempts = domain.DeliverySent, new(clk.Now()), 1
+						must(t, db.RecordPageDelivery(ctx, d))
+					}
+				}
+			}
+			old := p
+			p.Status, p.Step = status, 1
+			must(t, db.SavePage(ctx, old, p))
+		}
+		var got Waiting
+		var o Overview
+		c.request(t, domain.RoleViewer, "GET", "/waiting", "", 200, &got)
+		c.request(t, domain.RoleViewer, "GET", "/overview", "", 200, &o)
+		for _, w := range []Waiting{got, o.Waiting} {
+			if len(w.Pages) != 3 {
+				t.Fatal(w.Pages)
+			}
+			for _, p := range w.Pages {
+				if len(p.Deliveries) != 2 || p.Deliveries[0].Status != domain.DeliverySent || p.Deliveries[0].SentAt == nil || p.Deliveries[1].Status != domain.DeliveryPending {
+					t.Fatal(p)
+				}
+				for step, d := range p.Deliveries {
+					if d.PageID != p.ID || d.Round != p.Round || d.Step != step || d.AckHash != "" {
+						t.Fatal(d)
+					}
+				}
+			}
+		}
 	})
 }

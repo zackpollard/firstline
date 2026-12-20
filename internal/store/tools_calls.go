@@ -22,9 +22,21 @@ func (s *Store) LockToolCalls(ctx context.Context, incidentID string) error {
 // InsertToolCall records a call. It fills in the ID and the time.
 func (s *Store) InsertToolCall(ctx context.Context, c *domain.ToolCall) error {
 	c.ID, c.RequestedAt = id.New("tcl"), s.clock.Now()
-	_, err := s.exec(ctx, `INSERT INTO tool_calls (`+toolCallCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	switch c.Status {
+	case domain.CallSucceeded:
+		c.Ran = domain.RanYes
+	case domain.CallRunning:
+		c.Ran = domain.RanUnknown
+	case domain.CallFailed:
+		if c.Ran == "" {
+			c.Ran = domain.RanUnknown
+		}
+	default:
+		c.Ran = domain.RanNo
+	}
+	_, err := s.exec(ctx, `INSERT INTO tool_calls (`+toolCallCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.IncidentID, c.RunID, string(c.Actor.Kind), c.Actor.ID, c.Tool, string(c.Class), string(c.Args), c.Reason, c.RunnerID, string(c.Decision), c.DecisionWhy, c.RuleID, c.GrantID,
-		string(c.Status), c.Output, c.IsError, ms(c.RequestedAt), msPtr(c.ExpiresAt), msPtr(c.DecidedAt), c.DecidedBy, msPtr(c.StartedAt), msPtr(c.DeadlineAt), msPtr(c.FinishedAt))
+		string(c.Status), c.Ran, c.Output, c.IsError, ms(c.RequestedAt), msPtr(c.ExpiresAt), msPtr(c.DecidedAt), c.DecidedBy, msPtr(c.StartedAt), msPtr(c.DeadlineAt), msPtr(c.FinishedAt))
 	return err
 }
 
@@ -64,14 +76,14 @@ func (s *Store) DropToolCall(ctx context.Context, callID string, status domain.T
 
 // StartToolCall claims an approved call for running.
 func (s *Store) StartToolCall(ctx context.Context, callID string, at, deadline time.Time) error {
-	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = 'running', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'approved'`,
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = 'running', ran = 'unknown', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'approved'`,
 		ms(at), ms(deadline), callID)
 }
 
 // FinishToolCall records the result of a running call.
-func (s *Store) FinishToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, output string, isError bool) error {
-	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
-		string(status), output, isError, ms(s.clock.Now()), callID)
+func (s *Store) FinishToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, ran domain.ToolRan, output string, isError bool) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, ran = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
+		string(status), ran, output, isError, ms(s.clock.Now()), callID)
 }
 
 func (s *Store) moveToolCall(ctx context.Context, query string, args ...any) error {

@@ -45,6 +45,20 @@ func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings
 	return result, time.Time{}
 }
 
+func (s *Service) cancellationReason(ctx context.Context, i domain.Incident, p domain.Page) (string, error) {
+	if !p.Status.Live() && p.Status != domain.PageExhausted {
+		return "", nil
+	}
+	if !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+		return "The incident was resolved.", nil
+	}
+	settled, err := s.d.Store.PageRequestsSettled(ctx, p)
+	if err != nil || !settled {
+		return "", err
+	}
+	return "All requests on this page have been settled.", nil
+}
+
 func (s *Service) openRequest(ctx context.Context, incidentID string, r domain.PageReason) (bool, error) {
 	switch r.Kind {
 	case domain.ReasonQuestion:

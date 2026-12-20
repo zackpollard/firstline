@@ -68,5 +68,5 @@ func plainText(s string) string { return strings.TrimSpace(redact.Secrets(storab
 
 // outcomeOf describes a finished call to whoever made it.
 func outcomeOf(c domain.ToolCall, untrusted bool) core.ToolOutcome {
-	return core.ToolOutcome{CallID: c.ID, Status: c.Status, Output: c.Output, IsError: c.IsError, Untrusted: untrusted}
+	return core.ToolOutcome{CallID: c.ID, Status: c.Status, Ran: c.Ran, Output: c.Output, IsError: c.IsError, Untrusted: untrusted}
 }

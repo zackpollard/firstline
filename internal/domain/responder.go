@@ -172,6 +172,27 @@ const (
 	CallCancelled       ToolCallStatus = "cancelled" // no longer needed
 )
 
+// ToolRan records dispatch evidence, independent of what the tool printed.
+type ToolRan string
+
+const (
+	RanYes     ToolRan = "yes"
+	RanNo      ToolRan = "no"
+	RanUnknown ToolRan = "unknown"
+)
+
+// FailureNotice is Firstline's part of a failed result, outside the tool's output.
+func (r ToolRan) FailureNotice() string {
+	switch r {
+	case RanYes:
+		return "The tool returned an error."
+	case RanNo:
+		return "It didn't run."
+	default:
+		return "It may have run, so check before repeating it."
+	}
+}
+
 // ToolCall is the audit record of one tool call, whoever made it.
 type ToolCall struct {
 	Action      string          `json:"approvalAction,omitempty" doc:"The action to approve, rendered by Firstline"`
@@ -190,6 +211,7 @@ type ToolCall struct {
 	RuleID      string          `json:"ruleId"`
 	GrantID     string          `json:"grantId"`
 	Status      ToolCallStatus  `json:"status" enum:"pending_approval,approved,running,succeeded,failed,denied,rejected,expired,cancelled"`
+	Ran         ToolRan         `json:"ran" enum:"yes,no,unknown" doc:"Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown)."`
 	Output      string          `json:"output"`
 	IsError     bool            `json:"isError"`
 	RequestedAt time.Time       `json:"requestedAt"`
@@ -284,6 +306,12 @@ type RunnerCall struct {
 	CreatedAt  time.Time
 	DeadlineAt time.Time
 	FinishedAt *time.Time
+}
+
+// Withdrawn distinguishes Firstline closing a queued call from the host replying.
+// Both end up done, but only a call sent to the host has a claimant.
+func (c RunnerCall) Withdrawn() bool {
+	return c.Status == RunnerCallDone && c.IsError && c.ClaimedBy == ""
 }
 
 type Runbook struct {

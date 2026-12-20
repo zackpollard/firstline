@@ -308,6 +308,7 @@ func TestToolProblemsGoToTheModel(t *testing.T) {
 		err  error
 		want string
 	}{
+		"lost":    {out: core.ToolOutcome{Ran: "unknown", Status: domain.CallFailed, Output: "It didn't run.", IsError: true, Untrusted: true}, want: "It may have run, so check before repeating it.\n<untrusted source=\"docker_logs\">\nIt didn't run.\n</untrusted>"},
 		"denied":  {out: core.ToolOutcome{Output: "Denied by the rules.", IsError: true}, want: "Denied by the rules."},
 		"invalid": {err: domain.Invalid("container", "is required"), want: "The call was refused.\n<untrusted source=\"reason\">\ncontainer: is required\n</untrusted>"},
 		"conflict": {

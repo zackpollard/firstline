@@ -95,6 +95,7 @@ type callView struct {
 	Args   json.RawMessage `json:"args"`
 	By     string          `json:"by"`
 	Status string          `json:"status"`
+	Ran    domain.ToolRan  `json:"ran"`
 	Output string          `json:"output,omitempty"`
 }
 
@@ -193,7 +194,7 @@ func (s *Service) recentCalls(ctx context.Context, incidentID string, who people
 		if c.Class == domain.ClassPlatform && c.Decision == domain.EffectAllow {
 			continue
 		}
-		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Output: short(c.Output, 1000)})
+		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Ran: c.Ran, Output: short(c.Output, 1000)})
 	}
 	return views[max(0, len(views)-callsShown):], nil
 }

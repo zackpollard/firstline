@@ -72,7 +72,7 @@ type Room struct {
 type Waiting struct {
 	Approvals []domain.ToolCall `json:"approvals"`
 	Questions []domain.Question `json:"questions"`
-	Pages     []domain.Page     `json:"pages" doc:"Held, active or exhausted pages still awaiting an answer on open incidents"`
+	Pages     []domain.Page     `json:"pages" doc:"Held, active or exhausted pages still awaiting an answer on open incidents, with deliveries from the current round"`
 }
 
 type Overview struct {
@@ -198,7 +198,7 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 	if w.Questions, err = a.Store.OpenQuestions(ctx); err != nil {
 		return w, err
 	}
-	w.Pages, err = a.Store.WaitingPages(ctx)
+	w.Pages, err = a.Store.WaitingPagesWithDeliveries(ctx)
 	return w, err
 }
 

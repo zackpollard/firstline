@@ -3959,6 +3959,15 @@
             "description": "Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}.",
             "type": "boolean"
           },
+          "ran": {
+            "description": "Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown).",
+            "enum": [
+              "yes",
+              "no",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "reason": {
             "description": "Why the caller wants it",
             "type": "string"
@@ -4022,6 +4031,7 @@
           "ruleId",
           "grantId",
           "status",
+          "ran",
           "output",
           "isError",
           "requestedAt",
@@ -5261,6 +5271,15 @@
           "output": {
             "type": "string"
           },
+          "ran": {
+            "description": "Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown).",
+            "enum": [
+              "yes",
+              "no",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "reason": {
             "description": "Why the caller wants it",
             "type": "string"
@@ -5324,6 +5343,7 @@
           "ruleId",
           "grantId",
           "status",
+          "ran",
           "output",
           "isError",
           "requestedAt",
@@ -5622,7 +5642,7 @@
             "type": "array"
           },
           "pages": {
-            "description": "Held, active or exhausted pages still awaiting an answer on open incidents",
+            "description": "Held, active or exhausted pages still awaiting an answer on open incidents, with deliveries from the current round",
             "items": {
               "$ref": "#/components/schemas/Page"
             },

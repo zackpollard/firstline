@@ -81,7 +81,7 @@ func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) (mayHaveSent boo
 }
 
 func result(r domain.RunnerCall) core.RunnerResult {
-	return core.RunnerResult{Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
+	return core.RunnerResult{NotSent: r.Withdrawn(), Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
 }
 
 // giveUp stops waiting for a call. One that's still queued is withdrawn first, or it

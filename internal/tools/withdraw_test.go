@@ -68,7 +68,7 @@ func TestTickWithdrawsChangedApprovalAndOnlyItsPage(t *testing.T) {
 					}
 					return
 				}
-				if e.row(out.CallID).Status != domain.CallCancelled || len(e.messages()) != 1 || !strings.Contains(e.messages()[0].Body, "withdrawn because") || e.messages()[0].RefID != out.CallID {
+				if c := e.row(out.CallID); c.Status != domain.CallCancelled || c.Ran != domain.RanNo || len(e.messages()) != 1 || !strings.Contains(e.messages()[0].Body, "withdrawn because") || e.messages()[0].RefID != out.CallID {
 					t.Fatal(e.row(out.CallID), e.messages())
 				}
 				why := map[string]string{"server": "changed since", "deleted": "isn't connected", "script": "class changed"}

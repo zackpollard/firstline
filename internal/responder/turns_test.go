@@ -1056,3 +1056,12 @@ func TestNoAutomaticFollowupWhileAPersonLeads(t *testing.T) {
 		}
 	})
 }
+
+func TestRestartOutcomeUsesRan(t *testing.T) {
+	for ran, want := range map[domain.ToolRan]string{"yes": "The tool returned an error.", "no": "It didn't run.", "unknown": "It may have run"} {
+		got := outcome(domain.ToolCall{Status: domain.CallFailed, Ran: ran, Output: "It didn't run."})
+		if !strings.HasPrefix(got, "failed: "+want) {
+			t.Errorf("%s: %s", ran, got)
+		}
+	}
+}

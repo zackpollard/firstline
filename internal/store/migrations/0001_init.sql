@@ -564,6 +564,7 @@ CREATE TABLE tool_calls (
     rule_id      TEXT NOT NULL DEFAULT '',
     grant_id     TEXT NOT NULL DEFAULT '',
     status       TEXT NOT NULL,
+    ran          TEXT NOT NULL DEFAULT 'no' CHECK (ran IN ('yes','no','unknown')),
     output       TEXT NOT NULL DEFAULT '',
     is_error     BOOLEAN NOT NULL DEFAULT FALSE,
     requested_at BIGINT NOT NULL,

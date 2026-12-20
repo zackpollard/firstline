@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -21,21 +22,32 @@ func qualifiesForRun(inc domain.Incident, cfg domain.ResponderSettings) bool {
 	return cfg.Enabled && inc.Automatic && inc.Status.Open() && inc.Severity.AtLeast(cfg.MinSeverity)
 }
 
-func (s *Store) ResponderCovers(ctx context.Context, inc domain.Incident, cfg domain.ResponderSettings, ready bool) (bool, error) {
+// ResponderCoverage returns when paging should check again if a run is
+// still waiting for its first turn. Retrying a turn retains started_at.
+func (s *Store) ResponderCoverage(ctx context.Context, inc domain.Incident, cfg domain.ResponderSettings, ready bool) (bool, time.Time, error) {
 	live, err := s.LiveRun(ctx, inc.ID)
 	if err == nil {
-		// The orchestrator closes a previous opening's run before it looks
-		// for candidates in the same tick.
-		return !live.CreatedAt.Before(inc.ActiveSince) || ready && qualifiesForRun(inc, cfg), nil
+		if live.CreatedAt.Before(inc.ActiveSince) {
+			// The orchestrator closes a previous opening's run before it looks for candidates.
+			return ready && qualifiesForRun(inc, cfg), time.Time{}, nil
+		}
+		if live.Status == domain.RunQueued && live.StartedAt == nil {
+			until := live.CreatedAt.Add(5 * time.Minute)
+			if !s.clock.Now().Before(until) {
+				return false, time.Time{}, nil
+			}
+			return true, until, nil
+		}
+		return true, time.Time{}, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) {
-		return false, err
+		return false, time.Time{}, err
 	}
 	if !ready {
-		return false, nil
+		return false, time.Time{}, nil
 	}
 	_, eligible, err := s.AutomaticRunCandidate(ctx, inc.ID, cfg)
-	return eligible, err
+	return eligible, time.Time{}, err
 }
 
 // RunWaitingForReply includes scheduled follow-ups for this run only.

@@ -31,7 +31,7 @@ func read[T any](e *env, caller core.ToolCaller, tool, args string) T {
 func (e *env) done(tool, args, says string) {
 	e.t.Helper()
 	out := e.call(e.agent(), tool, args, domain.CallSucceeded)
-	if out.Untrusted || out.IsError || !strings.Contains(out.Output, says) {
+	if out.Ran != domain.RanYes || out.Untrusted || out.IsError || !strings.Contains(out.Output, says) {
 		e.t.Errorf("%s: %+v, want %q", tool, out, says)
 	}
 }
@@ -40,7 +40,7 @@ func (e *env) done(tool, args, says string) {
 func (e *env) fails(tool, args, why string, untrusted bool) {
 	e.t.Helper()
 	out := e.call(e.agent(), tool, args, domain.CallFailed)
-	if !out.IsError || out.Untrusted != untrusted || !strings.Contains(out.Output, why) {
+	if out.Ran != domain.RanYes || !out.IsError || out.Untrusted != untrusted || !strings.Contains(out.Output, why) {
 		e.t.Errorf("%s: %+v, want %q", tool, out, why)
 	}
 }
@@ -64,7 +64,7 @@ func TestGetIncident(t *testing.T) {
 			t.Fatalf("%v", c)
 		}
 		actions := v["recentActions"].([]any)
-		if len(actions) != 2 || actions[0].(object)["id"] != out.CallID || actions[0].(object)["output"] != "ok" || actions[1].(object)["id"] != ask.CallID || actions[1].(object)["status"] != "pending_approval" || actions[1].(object)["runner"] != "web-1" {
+		if len(actions) != 2 || actions[0].(object)["ran"] != "yes" || actions[1].(object)["ran"] != "no" || actions[0].(object)["id"] != out.CallID || actions[0].(object)["output"] != "ok" || actions[1].(object)["id"] != ask.CallID || actions[1].(object)["status"] != "pending_approval" || actions[1].(object)["runner"] != "web-1" {
 			t.Fatalf("%v", actions)
 		}
 		if q := v["questions"].([]any)[0].(object); q["question"] != "Delete the old logs?" || q["status"] != "open" {

@@ -35,7 +35,9 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			}
 			covered := false
 			if cfg.Paging.OnOpenSeverity == "auto" && i.Status.Open() && i.Severity == domain.SeverityMajor {
-				covered, err = s.d.Store.ResponderCovers(ctx, i, cfg.Responder, ready)
+				var until time.Time
+				covered, until, err = s.d.Store.ResponderCoverage(ctx, i, cfg.Responder, ready)
+				next = earlier(next, until)
 				if err != nil {
 					return err
 				}
@@ -62,9 +64,12 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	if len(pages) > 0 {
 		p = pages[0]
 	}
-	waiting := p.Status.Live() || p.Status == domain.PageExhausted
-	if waiting && (!i.Status.Open() || p.CreatedAt.Before(i.ActiveSince)) {
-		if err = s.cancel(ctx, p, "The incident was resolved."); err != nil {
+	reason, err := s.cancellationReason(ctx, i, p)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if reason != "" {
+		if err = s.cancel(ctx, p, reason); err != nil {
 			return time.Time{}, err
 		}
 		p.Status = domain.PageCancelled

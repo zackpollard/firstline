@@ -37,7 +37,7 @@ func TestApprovalExpiresOnlyOnceSomeoneCouldSeeIt(t *testing.T) {
 		}
 		e.clk.Advance(time.Minute)
 		e.tick()
-		if c := e.row(out.CallID); c.Status != domain.CallExpired || c.FinishedAt == nil || c.DecidedBy != "" {
+		if c := e.row(out.CallID); c.Status != domain.CallExpired || c.Ran != "no" || c.FinishedAt == nil || c.DecidedBy != "" {
 			t.Fatalf("%+v", c)
 		}
 		if msgs := e.messages(); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "Nobody decided on docker_stop on web-1") {
@@ -62,7 +62,7 @@ func TestPendingApprovalsAreCancelled(t *testing.T) {
 				e.page(domain.PageHeld)
 				end(e)
 				e.tick()
-				if c := e.row(out.CallID); c.Status != domain.CallCancelled || c.FinishedAt == nil {
+				if c := e.row(out.CallID); c.Status != domain.CallCancelled || c.Ran != "no" || c.FinishedAt == nil {
 					t.Fatalf("%+v", c)
 				}
 				e.wantTimeline(out.CallID, "Approval for docker_stop on web-1 cancelled")
@@ -161,7 +161,7 @@ func TestACrashMidRunIsNeverRepeated(t *testing.T) {
 			must(t, err)
 		}
 		c := e.row(out.CallID)
-		if c.Status != domain.CallFailed || c.Output != lostText || len(e.runners.seen()) != 1 {
+		if c.Status != domain.CallFailed || c.Ran != "unknown" || c.Output != lostText || len(e.runners.seen()) != 1 {
 			t.Fatalf("%+v after %d calls", c, len(e.runners.seen()))
 		}
 		msgs := e.messages()
@@ -189,7 +189,7 @@ func TestALostCallIsSettledFromTheRunnersAnswer(t *testing.T) {
 				call := &domain.ToolCall{IncidentID: &e.incident.ID, RunID: &e.run.ID, Actor: domain.AgentActor(e.run.ID), Tool: "docker_restart", Class: domain.ClassOperate,
 					Args: []byte(`{"container":"photos"}`), RunnerID: &e.web1.ID, Decision: domain.EffectAllow, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &deadline}
 				must(t, e.s.InsertToolCall(bg, call))
-				e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, is_error, created_at, deadline_at) VALUES (?, ?, 'docker_restart', '{}', ?, 'password=hunter2', ?, 0, 0)`,
+				e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, claimed_by, output, is_error, created_at, deadline_at) VALUES (?, ?, 'docker_restart', '{}', ?, 'rep_1', 'password=hunter2', ?, 0, 0)`,
 					call.ID, e.web1.ID, tc.status, tc.isError)
 				e.tick()
 				if c := e.row(call.ID); c.Status != domain.CallRunning {
@@ -198,7 +198,7 @@ func TestALostCallIsSettledFromTheRunnersAnswer(t *testing.T) {
 				e.clk.Set(deadline)
 				e.tick()
 				c := e.row(call.ID)
-				if c.Status != tc.want || c.Output != tc.output || c.IsError != (tc.want == domain.CallFailed) {
+				if c.Status != tc.want || (c.Ran == domain.RanYes) != (tc.status == "done") || c.Output != tc.output || c.IsError != (tc.want == domain.CallFailed) {
 					t.Fatalf("%+v", c)
 				}
 				if len(e.runners.seen()) != 0 || len(e.messages()) != 0 {
@@ -232,8 +232,10 @@ func TestAnAnswerIsKeptWhenLeadershipEnds(t *testing.T) {
 		}
 		out := e.ask()
 		e.decide(out.CallID, core.ApprovalDecision{Approve: true})
-		_, err := e.Tick(leading)
-		must(t, err)
+		// The round itself may be cut short as well.
+		if _, err := e.Tick(leading); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
 		if c := e.settled(out.CallID, domain.CallFailed); c.Output != "no such container" {
 			t.Fatalf("%+v", c)
 		}
@@ -396,7 +398,7 @@ func TestAFailedCallCannotBeSentLater(t *testing.T) {
 			return core.RunnerResult{}, errors.New("the connection to the database was lost")
 		}
 		out := e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
-		if !strings.Contains(out.Output, "It didn't run") || strings.Contains(out.Output, "may have run") {
+		if out.Ran != "no" || !strings.Contains(out.Output, "It didn't run") || strings.Contains(out.Output, "may have run") {
 			t.Errorf("nothing was sent, and yet: %s", out.Output)
 		}
 		unsent(out.CallID)

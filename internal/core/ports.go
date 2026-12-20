@@ -155,6 +155,7 @@ type ToolCaller struct {
 type ToolOutcome struct {
 	CallID string
 	Status domain.ToolCallStatus
+	Ran    domain.ToolRan
 	// Output is safe to give to a model: capped, redacted, and not yet wrapped as untrusted.
 	Output  string
 	IsError bool
@@ -212,7 +213,7 @@ type Policy interface {
 
 // RunnerResult is what came back from a host.
 type RunnerResult struct {
-	NotSent   bool // on error, the call definitely never left Firstline
+	NotSent   bool // the call definitely never left Firstline, including a withdrawn queue entry
 	Output    string
 	IsError   bool
 	Truncated bool

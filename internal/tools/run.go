@@ -58,16 +58,15 @@ type result struct {
 	status    domain.ToolCallStatus
 	output    string
 	untrusted bool
-	// unanswered means no answer came back, so this is only Firstline's side of it.
-	unanswered bool
+	ran       domain.ToolRan
 }
 
 func succeeded(output string, untrusted bool) result {
-	return result{status: domain.CallSucceeded, output: output, untrusted: untrusted}
+	return result{status: domain.CallSucceeded, ran: domain.RanYes, output: output, untrusted: untrusted}
 }
 
 func failed(output string, untrusted bool) result {
-	return result{status: domain.CallFailed, output: output, untrusted: untrusted}
+	return result{status: domain.CallFailed, ran: domain.RanYes, output: output, untrusted: untrusted}
 }
 
 // answered is a result that came back from a runner or a server.
@@ -80,7 +79,7 @@ func answered(output string, isError bool) result {
 
 func lost() result {
 	res := failed(lostText, false)
-	res.unanswered = true
+	res.ran = domain.RanUnknown
 	return res
 }
 
@@ -96,7 +95,7 @@ func (s *Service) run(ctx context.Context, call domain.ToolCall, t tool) (domain
 		return s.runPlatform(detached, call, t.platform)
 	}
 	res := s.reach(ctx, limit, call, t)
-	if res.unanswered && ctx.Err() != nil {
+	if res.ran == domain.RanUnknown && ctx.Err() != nil {
 		return call, res, ctx.Err()
 	}
 	return s.finish(ctx, call, res)
@@ -122,12 +121,17 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		defer cancel()
 		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, limit)
 	}
-	if err != nil {
-		if out.NotSent {
-			return failed("It didn't run. "+err.Error(), true)
+	if out.NotSent {
+		res = failed(out.Output, true)
+		res.ran = domain.RanNo
+		if err != nil {
+			res.output = res.ran.FailureNotice() + " " + err.Error()
 		}
-		res = failed("The call didn't complete: "+err.Error()+"\nIt may have run, so check before repeating it.", true)
-		res.unanswered = true
+		return res
+	}
+	if err != nil {
+		res = failed("The call didn't complete: "+err.Error()+"\n"+domain.RanUnknown.FailureNotice(), true)
+		res.ran = domain.RanUnknown
 		return res
 	}
 	return answered(out.Output, out.IsError)
@@ -209,7 +213,7 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 	})
 	if errors.Is(err, domain.ErrConflict) {
 		done, err = s.Store.ToolCall(ctx, call.ID)
-		return done, result{status: done.Status, output: done.Output, untrusted: true}, err
+		return done, result{status: done.Status, ran: done.Ran, output: done.Output, untrusted: true}, err
 	}
 	return done, res, err
 }
@@ -220,7 +224,7 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *result) (domain.ToolCall, error) {
 	// The runner's row always comes first, so that every transaction that ends a call takes
 	// its rows in the same order.
-	if res.unanswered {
+	if res.ran == domain.RanUnknown {
 		// If it was never sent, it must not be from now on: somebody may repeat it.
 		if err := s.Store.WithdrawRunnerCall(ctx, call.ID, unsentText); err != nil {
 			return call, err
@@ -230,16 +234,25 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	if err != nil {
 		return call, err
 	}
-	if res.unanswered && left {
+	if left && res.ran == domain.RanUnknown {
 		*res = answered(output, outputIsError)
+		if outputIsError {
+			row, err := s.Store.RunnerDispatch(ctx, call.ID)
+			if err != nil {
+				return call, err
+			}
+			if row.Withdrawn() {
+				res.ran = domain.RanNo
+			}
+		}
 	}
 	res.output = cleanOutput(res.output)
 	isError := res.status != domain.CallSucceeded
-	if err := s.Store.FinishToolCall(ctx, call.ID, res.status, res.output, isError); err != nil {
+	if err := s.Store.FinishToolCall(ctx, call.ID, res.status, res.ran, res.output, isError); err != nil {
 		return call, err
 	}
 	now := s.Clock.Now()
-	call.Status, call.Output, call.IsError, call.FinishedAt = res.status, res.output, isError, &now
+	call.Status, call.Ran, call.Output, call.IsError, call.FinishedAt = res.status, res.ran, res.output, isError, &now
 	if err := s.Store.DropToolCallRunnerOutput(ctx, call.ID); err != nil {
 		return call, err
 	}
@@ -296,6 +309,9 @@ func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner s
 		notice += " but not run."
 	default:
 		notice += " but failed."
+		if res.untrusted {
+			notice += " " + call.Ran.FailureNotice()
+		}
 	}
 	data := argumentsOf(call)
 	if res.untrusted {

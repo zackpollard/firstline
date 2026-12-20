@@ -280,6 +280,9 @@ func (c *conversation) call(ctx context.Context, call sdk.BetaToolUseBlock) (jso
 	text := out.Output
 	if out.Untrusted {
 		text = redact.Untrusted(call.Name, text)
+		if out.Status == domain.CallFailed {
+			text = out.Ran.FailureNotice() + "\n" + text
+		}
 	}
 	return resultBlock(call.ID, text, out.IsError), nil
 }

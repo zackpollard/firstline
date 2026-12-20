@@ -178,7 +178,7 @@ func (s *Service) start(ctx context.Context, call domain.ToolCall) (time.Time, e
 		if err := s.Store.StartToolCall(ctx, call.ID, now, deadline); err != nil {
 			return err
 		}
-		call.Status, call.StartedAt, call.DeadlineAt = domain.CallRunning, &now, &deadline
+		call.Status, call.Ran, call.StartedAt, call.DeadlineAt = domain.CallRunning, domain.RanUnknown, &now, &deadline
 		return s.changed(ctx, call)
 	})
 	if err != nil {
@@ -200,7 +200,7 @@ func (s *Service) runApproved(ctx context.Context, call domain.ToolCall) {
 	var no refused
 	switch {
 	case errors.As(err, &no):
-		_, _, err = s.finish(ctx, call, result{status: domain.CallCancelled, output: "This wasn't run, because " + no.Error() + "."})
+		_, _, err = s.finish(ctx, call, result{status: domain.CallCancelled, ran: domain.RanNo, output: "This wasn't run, because " + no.Error() + "."})
 	case err == nil:
 		_, _, err = s.run(ctx, call, p.tool)
 	}

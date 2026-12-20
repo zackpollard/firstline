@@ -311,7 +311,7 @@ func TestAResultThatCannotBeSavedIsNotAFailureToRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("an error means that nothing ran: %v", err)
 		}
-		if out.CallID == "" || out.Status != domain.CallRunning || !out.IsError || out.Untrusted || out.Output != lostText {
+		if out.CallID == "" || out.Ran != "unknown" || out.Status != domain.CallRunning || !out.IsError || out.Untrusted || out.Output != lostText {
 			t.Fatalf("%+v", out)
 		}
 		e.incidents.noteFail = nil

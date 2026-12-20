@@ -149,6 +149,9 @@ func (s *server) call(ctx context.Context, caller core.ToolCaller, params *mcp.C
 	text := out.Output
 	if out.Untrusted {
 		text = redact.Untrusted("tool "+params.Name, text)
+		if out.Status == domain.CallFailed {
+			text = out.Ran.FailureNotice() + "\n" + text
+		}
 	}
 	return textResult(text, out.IsError)
 }
