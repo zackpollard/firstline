@@ -1,0 +1,204 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func publicUser(u domain.User) *domain.User {
+	u.HasPassword, u.SSOLinked = u.PasswordHash != "", u.OIDCSubject != nil
+	u.PasswordHash, u.OIDCSubject = "", nil
+	return &u
+}
+
+func newUser(in domain.User) (domain.User, error) {
+	u := domain.User{Email: in.Email, Name: in.Name, Role: in.Role, Timezone: in.Timezone, Hours: in.Hours}
+	if u.Timezone == "" {
+		u.Timezone = "UTC"
+	}
+	err := validateUser(&u)
+	return u, err
+}
+
+func validateUser(u *domain.User) error {
+	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
+	u.Name = strings.TrimSpace(u.Name)
+	if a, err := mail.ParseAddress(u.Email); err != nil || a.Address != u.Email {
+		return domain.Invalid("email", "enter a valid email address")
+	}
+	if u.Name == "" || utf8.RuneCountInString(u.Name) > 100 {
+		return domain.Invalid("name", "use between 1 and 100 characters")
+	}
+	if !u.Role.Valid() {
+		return domain.Invalid("role", "choose viewer, responder or admin")
+	}
+	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" {
+		return domain.Invalid("timezone", "enter a known time zone")
+	}
+	for _, w := range u.Hours {
+		if len(w.Days) == 0 {
+			return domain.Invalid("hours", "choose at least one day for each window")
+		}
+		var seen [7]bool
+		for _, d := range w.Days {
+			if d < 0 || d > 6 || seen[d] {
+				return domain.Invalid("hours", "use each day from 0 to 6 at most once per window")
+			}
+			seen[d] = true
+		}
+		if !validTime(w.Start) || (w.End != "24:00" && !validTime(w.End)) {
+			return domain.Invalid("hours", "use HH:MM times, with 24:00 allowed only as an end time")
+		}
+	}
+	return nil
+}
+
+func validTime(t string) bool {
+	_, err := time.Parse("15:04", t)
+	return len(t) == 5 && err == nil
+}
+
+func (s *Service) CreateUser(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error) {
+	if err := s.authorize(ctx, by, ""); err != nil {
+		return nil, err
+	}
+	u, err := newUser(user)
+	if err != nil {
+		return nil, err
+	}
+	if password != "" {
+		u.PasswordHash, err = hashPassword(ctx, password)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err = s.adminTx(ctx, by, func(ctx context.Context) error {
+		return s.saveUser(ctx, by, "user.create", &u)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return publicUser(u), nil
+}
+
+func (s *Service) saveUser(ctx context.Context, by domain.Actor, action string, u *domain.User) error {
+	if err := s.store.PutUser(ctx, u); err != nil {
+		return err
+	}
+	return s.store.AppendAudit(ctx, by, action, "user", u.ID, nil)
+}
+
+func (s *Service) usableAdmin(u domain.User) bool {
+	issuer := s.deps.Config.OIDC.Issuer
+	linked := issuer != "" && u.OIDCSubject != nil && strings.HasPrefix(*u.OIDCSubject, issuer+"#")
+	return u.Role == domain.RoleAdmin && !u.Disabled && (u.PasswordHash != "" || linked)
+}
+
+func (s *Service) keepAdmin(ctx context.Context, before, after domain.User) error {
+	if !s.usableAdmin(before) || s.usableAdmin(after) {
+		return nil
+	}
+	ok, err := s.store.HasOtherAdmin(ctx, before.ID, s.deps.Config.OIDC.Issuer)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: keep at least one enabled admin who can sign in", domain.ErrConflict)
+	}
+	return nil
+}
+
+func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error) {
+	var out *domain.User
+	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
+		old, err := s.store.User(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		u := old
+		u.Name, u.Email, u.Role, u.Disabled = user.Name, user.Email, user.Role, user.Disabled
+		u.Timezone, u.Hours = user.Timezone, user.Hours
+		privileged := old.Role != u.Role || old.Email != u.Email || old.Disabled != u.Disabled
+		if old.Managed && (privileged || old.Name != u.Name || !user.Managed) {
+			return domain.ErrManaged
+		}
+		self := old.ID
+		if privileged {
+			self = ""
+		}
+		if err := s.authorize(ctx, by, self); err != nil {
+			return err
+		}
+		if err := validateUser(&u); err != nil {
+			return err
+		}
+		if err := s.keepAdmin(ctx, old, u); err != nil {
+			return err
+		}
+		if err := s.saveUser(ctx, by, "user.update", &u); err != nil {
+			return err
+		}
+		if u.Disabled {
+			if err := s.store.DeleteOtherSessions(ctx, u.ID, ""); err != nil {
+				return err
+			}
+		}
+		out = publicUser(u)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteUser(ctx context.Context, by domain.Actor, userID string) error {
+	return s.adminTx(ctx, by, func(ctx context.Context) error {
+		u, err := s.store.User(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if u.Managed {
+			return domain.ErrManaged
+		}
+		if err := s.keepAdmin(ctx, u, domain.User{}); err != nil {
+			return err
+		}
+		if err := s.store.DeleteUser(ctx, userID); err != nil {
+			return err
+		}
+		return s.store.AppendAudit(ctx, by, "user.delete", "user", userID, nil)
+	})
+}
+
+func (s *Service) UnlinkSSO(ctx context.Context, by domain.Actor, userID string) (*domain.User, error) {
+	var u domain.User
+	err := s.adminTx(ctx, by, func(ctx context.Context) error {
+		old, err := s.store.User(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if old.Managed {
+			return domain.ErrManaged
+		}
+		u = old
+		u.OIDCSubject = nil
+		if err := s.keepAdmin(ctx, old, u); err != nil {
+			return err
+		}
+		if err := s.saveUser(ctx, by, "user.oidc.unlink", &u); err != nil {
+			return err
+		}
+		return s.store.DeleteOtherSessions(ctx, userID, "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return publicUser(u), nil
+}

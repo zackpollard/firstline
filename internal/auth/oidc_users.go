@@ -1,0 +1,134 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func claimRole(cfg config.OIDC, claims map[string]any) domain.Role {
+	var value any = claims
+	for key := range strings.SplitSeq(cfg.RoleClaim, ".") {
+		obj, _ := value.(map[string]any)
+		value = obj[key]
+	}
+	roles, _ := value.([]any)
+	if role, ok := value.(string); ok {
+		roles = []any{role}
+	}
+	for _, mapping := range []struct {
+		name string
+		role domain.Role
+	}{
+		{cfg.AdminRole, domain.RoleAdmin}, {cfg.ResponderRole, domain.RoleResponder}, {cfg.ViewerRole, domain.RoleViewer},
+	} {
+		if mapping.name != "" && slices.Contains(roles, any(mapping.name)) {
+			return mapping.role
+		}
+	}
+	return domain.Role(cfg.DefaultRole)
+}
+
+func (s *Service) oidcLogin(ctx context.Context, f flow, sub string, claims map[string]any, agent string) (*http.Cookie, error) {
+	subject := s.deps.Config.OIDC.Issuer + "#" + sub
+	var cookie *http.Cookie
+	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
+		if f.LinkUser != "" {
+			if err := s.store.CheckSession(ctx, f.LinkUser, f.LinkSession, s.deps.Clock.Now()); err != nil {
+				return err
+			}
+			u, err := s.store.User(ctx, f.LinkUser)
+			if err != nil {
+				return err
+			}
+			if u.Disabled || u.OIDCSubject != nil {
+				return domain.ErrForbidden
+			}
+			u.OIDCSubject = &subject
+			return s.saveUser(ctx, domain.UserActor(u.ID), "user.oidc.link", &u)
+		}
+		u, err := s.resolveIdentity(ctx, subject, claims)
+		if err != nil {
+			return err
+		}
+		cookie, err = s.signIn(ctx, &u, agent)
+		return err
+	})
+	return cookie, err
+}
+
+func (s *Service) resolveIdentity(ctx context.Context, subject string, claims map[string]any) (domain.User, error) {
+	u, err := s.store.UserByOIDCSubject(ctx, subject)
+	role := claimRole(s.deps.Config.OIDC, claims)
+	if errors.Is(err, domain.ErrNotFound) {
+		return s.provision(ctx, subject, claims, role)
+	}
+	if err != nil {
+		return u, err
+	}
+	if u.Disabled {
+		return u, domain.ErrForbidden
+	}
+	inherited, err := s.store.OIDCRoleFromClaim(ctx, u.ID)
+	if err != nil {
+		return u, err
+	}
+	if !inherited || u.Managed {
+		return u, nil
+	}
+	if !role.Valid() {
+		return u, domain.ErrForbidden
+	}
+	if role != u.Role {
+		next := u
+		next.Role = role
+		if err := s.keepAdmin(ctx, u, next); err != nil {
+			return u, err
+		}
+		if err := s.saveUser(ctx, domain.Actor{Kind: domain.ActorProvider, ID: s.deps.Config.OIDC.Issuer}, "user.oidc.role", &next); err != nil {
+			return u, err
+		}
+		u = next
+	}
+	return u, nil
+}
+
+func (s *Service) provision(ctx context.Context, subject string, claims map[string]any, role domain.Role) (domain.User, error) {
+	email, _ := claims["email"].(string)
+	verified, _ := claims["email_verified"].(bool)
+	email = strings.TrimSpace(email)
+	if email == "" || !verified {
+		return domain.User{}, domain.ErrForbidden
+	}
+	u, err := s.store.UserByEmail(ctx, email)
+	if err == nil {
+		if u.Disabled || u.HasPassword || u.SSOLinked {
+			return u, domain.ErrForbidden
+		}
+		u.OIDCSubject = &subject
+		return u, s.saveUser(ctx, domain.UserActor(u.ID), "user.oidc.link", &u)
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return u, err
+	}
+	if !role.Valid() {
+		return u, domain.ErrForbidden
+	}
+	name, _ := claims["name"].(string)
+	if strings.TrimSpace(name) == "" {
+		name = email
+	}
+	u, err = newUser(domain.User{Name: name, Email: email, Role: role})
+	if err != nil {
+		return u, err
+	}
+	u.OIDCSubject = &subject
+	by := domain.Actor{Kind: domain.ActorProvider, ID: s.deps.Config.OIDC.Issuer}
+	err = s.saveUser(ctx, by, "user.oidc.create", &u)
+	return u, err
+}

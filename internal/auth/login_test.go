@@ -1,0 +1,286 @@
+package auth
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+func TestPasswordFormatAndBound(t *testing.T) {
+	for _, n := range []int{11, 12, 256, 257} {
+		pw := strings.Repeat("é", n)
+		hash, err := hashPassword(t.Context(), pw)
+		if n < 12 || n > 256 {
+			invalid(t, err, "password")
+			continue
+		}
+		must(t, err)
+		if !strings.HasPrefix(hash, "$argon2id$v=19$m=65536,t=3,p=4$") {
+			t.Fatal("unexpected password parameters")
+		}
+		ok, err := checkPassword(t.Context(), hash, pw)
+		must(t, err)
+		if !ok {
+			t.Fatal("password did not round trip")
+		}
+	}
+	if cap(hashSlots) > 4 {
+		t.Fatal("too many simultaneous hashes")
+	}
+	for range cap(hashSlots) {
+		hashSlots <- struct{}{}
+	}
+	defer func() {
+		for range cap(hashSlots) {
+			<-hashSlots
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, hash := range []string{"", "malformed"} {
+		_, err := checkPassword(ctx, hash, password)
+		wantError(t, err, context.Canceled)
+	}
+}
+
+func TestLoginLimits(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		v := f.seed(t, "b", domain.RoleViewer, true)
+		reject := func(email, pw, addr string) {
+			t.Helper()
+			user, c, err := f.Login(f.ctx, email, pw, "", addr)
+			invalid(t, err, "password")
+			if err.Error() != badLogin().Error() || user != nil || c != nil {
+				t.Fatal("different failure response", err)
+			}
+		}
+		reject("unknown@example.org", password, "192.0.2.2")
+		reject(u.Email, "wrong", "192.0.2.1:3")
+		reject(strings.ToUpper(u.Email), password, "192.0.2.3")
+		reject(v.Email, password, "192.0.2.1:7")
+		f.clk.Advance(250 * time.Millisecond)
+		reject(u.Email, "wrong", "192.0.2.1")
+		f.clk.Advance(250 * time.Millisecond)
+		reject(u.Email, password, "192.0.2.1")
+		f.clk.Advance(250 * time.Millisecond)
+		f.login(t, u)
+		f.login(t, u)
+		u.Disabled = true
+		must(t, f.store.PutUser(f.ctx, &u))
+		reject(u.Email, password, "192.0.2.1")
+		if len(f.audit(t)) != 2 {
+			t.Fatal("failed login opened a session")
+		}
+	})
+}
+
+func TestSessionLifetime(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		f.cfg.PublicURL.Scheme = "https"
+		u := f.seed(t, "a", domain.RoleAdmin, true)
+		c := f.login(t, u)
+		raw, err := base64.RawURLEncoding.DecodeString(c.Value)
+		must(t, err)
+		if len(raw) != 32 || c.Name != "__Host-firstline_session" || !c.Secure || !c.HttpOnly || c.Path != "/" || c.Domain != "" || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*86400 {
+			t.Fatal("bad session cookie")
+		}
+		f.Service = New(f.deps)
+		start := f.clk.Now()
+		for _, tc := range []struct {
+			at, seen, expires time.Duration
+			renew             bool
+		}{
+			{4 * time.Minute, 0, 30 * 24 * time.Hour, false},
+			{5 * time.Minute, 5 * time.Minute, 30*24*time.Hour + 5*time.Minute, true},
+			{29 * 24 * time.Hour, 29 * 24 * time.Hour, 59 * 24 * time.Hour, true},
+			{58 * 24 * time.Hour, 58 * 24 * time.Hour, 88 * 24 * time.Hour, true},
+			{87 * 24 * time.Hour, 87 * 24 * time.Hour, 90 * 24 * time.Hour, true},
+		} {
+			f.clk.Set(start.Add(tc.at))
+			r := httptest.NewRequest("GET", "/api/v1/me", nil)
+			r.AddCookie(c)
+			p, w := f.request(r)
+			if p == nil || p.User.ID != u.ID || p.Actor() != domain.UserActor(u.ID) || p.SessionID == "" || p.Token != nil {
+				t.Fatal("missing session", tc)
+			}
+			cookies := w.Result().Cookies()
+			if tc.renew != (len(cookies) == 1) || tc.renew && (!cookies[0].Expires.Equal(start.Add(tc.expires)) || cookies[0].Value != c.Value) {
+				t.Fatal("bad refresh", tc)
+			}
+			v, err := f.store.SessionByHash(f.ctx, id.Hash(c.Value))
+			must(t, err)
+			if v.ID != p.SessionID || v.UserAgent != "Browser" || !v.LastSeenAt.Equal(start.Add(tc.seen)) || !v.ExpiresAt.Equal(start.Add(tc.expires)) {
+				t.Fatal("wrong stored session", tc)
+			}
+		}
+		f.clk.Set(start.Add(90 * 24 * time.Hour))
+		if f.who(c) != nil {
+			t.Fatal("hard end ignored")
+		}
+		f.audit(t, c.Value, id.Hash(c.Value))
+	})
+}
+
+func TestPruneAndLogout(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		old := f.login(t, u)
+		if old.Secure || old.Name != "firstline_session" || !old.HttpOnly || old.SameSite != http.SameSiteLaxMode {
+			t.Fatal("bad HTTP cookie")
+		}
+		f.clk.Advance(24 * time.Hour)
+		active := f.login(t, u)
+		f.clk.Advance(29 * 24 * time.Hour)
+		if f.who(old) != nil {
+			t.Fatal("expired session accepted")
+		}
+		for range 2 {
+			must(t, New(f.deps).Prune(f.ctx))
+		}
+		_, err := f.store.SessionByHash(f.ctx, id.Hash(old.Value))
+		wantError(t, err, domain.ErrNotFound)
+		p := f.who(active)
+		if p == nil {
+			t.Fatal("pruned a live session")
+		}
+		wantError(t, f.EndSession(f.ctx, "another", p.SessionID), domain.ErrNotFound)
+		if f.who(active) == nil {
+			t.Fatal("ended another user's session")
+		}
+		clear, err := f.Logout(WithPrincipal(f.ctx, p), p.SessionID)
+		must(t, err)
+		if clear.Name != active.Name || clear.MaxAge >= 0 || clear.Value != "" || f.who(active) != nil {
+			t.Fatal("logout failed")
+		}
+		other := f.login(t, u)
+		must(t, f.EndSession(f.ctx, u.ID, f.who(other).SessionID))
+		if f.who(other) != nil {
+			t.Fatal("session still active")
+		}
+	})
+}
+
+func TestChangePasswordAndDisable(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		admin := f.seed(t, "admin", domain.RoleAdmin, true)
+		by := domain.UserActor(admin.ID)
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		c, other := f.login(t, u), f.login(t, u)
+		ctx := WithPrincipal(f.ctx, f.who(c))
+		next := "new long test password"
+		invalid(t, f.SetPassword(ctx, u.ID, "wrong", next), "current")
+		if f.who(other) == nil {
+			t.Fatal("failed password change revoked sessions")
+		}
+		must(t, f.SetPassword(ctx, u.ID, password, next))
+		f.Service = New(f.deps)
+		sessions, err := f.Sessions(ctx, u.ID)
+		must(t, err)
+		if len(sessions) != 1 || sessions[0].TokenHash != "" || f.who(c) == nil || f.who(other) != nil {
+			t.Fatal("password change kept wrong sessions")
+		}
+		_, _, err = f.Login(f.ctx, u.Email, password, "", "192.0.2.1")
+		invalid(t, err, "password")
+		f.clk.Advance(time.Second)
+		_, newCookie, err := f.Login(f.ctx, u.Email, next, "", "192.0.2.1")
+		must(t, err)
+		must(t, f.ResetPassword(f.ctx, by, u.ID, password))
+		if f.who(c) != nil || f.who(newCookie) != nil {
+			t.Fatal("admin reset kept sessions")
+		}
+		c = f.login(t, u)
+		u.Disabled = true
+		_, err = f.UpdateUser(f.ctx, by, u)
+		must(t, err)
+		if f.who(c) != nil {
+			t.Fatal("disabled user authenticated")
+		}
+		u.Disabled = false
+		_, err = f.UpdateUser(f.ctx, by, u)
+		must(t, err)
+		if f.who(c) != nil {
+			t.Fatal("session revived on enable")
+		}
+		f.audit(t, next, c.Value)
+	})
+}
+
+func TestOrigins(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		c := f.login(t, f.seed(t, "a", domain.RoleAdmin, true))
+		const me = "/api/v1/me"
+		for _, tc := range []struct {
+			method, path, origin string
+			cookie               bool
+			want                 int
+		}{
+			{"GET", me, "", true, 204}, {"HEAD", me, "", true, 204}, {"OPTIONS", me, "", true, 204},
+			{"POST", me, "", true, 403}, {"PATCH", me, "null", true, 403}, {"PUT", me, "http://other.org", true, 403},
+			{"DELETE", me, "http://localhost:8080.evil.org", true, 403}, {"DELETE", me, "https://localhost:8080", true, 403},
+			{"PATCH", me, "http://localhost:8080", true, 204}, {"PATCH", me, "http://example.com", true, 204},
+			{"POST", "/api/v1/auth/login", "", false, 403}, {"POST", "/api/v1/auth/setup", "http://other.org", false, 403},
+			{"POST", "/api/v1/auth/login", "http://example.com", false, 204}, {"POST", "/api/v1/auth/setup", "http://localhost:8080", false, 204},
+			{"POST", "/ingest/abc", "", false, 204},
+		} {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.cookie {
+				r.AddCookie(c)
+			}
+			if tc.origin != "" {
+				r.Header.Set("Origin", tc.origin)
+			}
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			_, w := f.request(r)
+			if w.Code != tc.want {
+				t.Errorf("%+v got %d", tc, w.Code)
+			}
+		}
+	})
+}
+
+func TestRejectedWriteDoesNotRenew(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		c := f.login(t, f.seed(t, "user", domain.RoleViewer, true))
+		created := f.clk.Now()
+		f.clk.Advance(6 * time.Minute)
+		r := httptest.NewRequest("PATCH", "/api/v1/me", nil)
+		r.AddCookie(c)
+		r.Header.Set("Origin", "http://elsewhere.example.org")
+		_, w := f.request(r)
+		v, err := f.store.SessionByHash(f.ctx, id.Hash(c.Value))
+		must(t, err)
+		if w.Code != 403 || len(w.Result().Cookies()) != 0 || !v.LastSeenAt.Equal(created) || !v.ExpiresAt.Equal(created.Add(30*24*time.Hour)) {
+			t.Fatal("rejected write extended the session")
+		}
+	})
+}
+
+func TestTrustedProxyLoginLimit(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "user", domain.RoleViewer, true)
+		f.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+		login := func(ip, email string) error {
+			r := httptest.NewRequest("POST", "/api/v1/auth/login", nil)
+			r.RemoteAddr = "10.0.0.3:3000"
+			r.Header.Set("X-Forwarded-For", ip+", 10.0.0.2")
+			r.Header.Set("Origin", f.cfg.PublicURL.String())
+			var err error
+			f.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _, err = f.Login(r.Context(), email, password, "", r.RemoteAddr)
+			})).ServeHTTP(httptest.NewRecorder(), r)
+			return err
+		}
+		invalid(t, login("192.0.2.1", "unknown@example.org"), "password")
+		invalid(t, login("192.0.2.1", u.Email), "password")
+		must(t, login("192.0.2.2", u.Email))
+	})
+}

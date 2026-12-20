@@ -1,0 +1,85 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"fmt"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+func (s *Service) SetupNeeded(ctx context.Context) (bool, error) {
+	exists, err := s.store.HasAdmin(ctx)
+	return !exists, err
+}
+
+func (s *Service) setupToken(ctx context.Context) (string, error) {
+	if token := s.deps.Config.SetupToken; token != "" {
+		return token, nil
+	}
+	return s.deps.Secrets.Ensure(ctx, core.SecretSetupToken, func() (string, error) { return id.Token("fls_"), nil })
+}
+
+func (s *Service) AnnounceSetup(ctx context.Context) error {
+	needed, err := s.SetupNeeded(ctx)
+	if err != nil || !needed {
+		return err
+	}
+	token, err := s.setupToken(ctx)
+	if err != nil {
+		return err
+	}
+	s.deps.Log.InfoContext(ctx, "Create the first admin", "url", s.deps.Config.PublicURL.JoinPath("app/setup").String(), "token", token)
+	return nil
+}
+
+func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User, password string) (*domain.User, error) {
+	if p := From(ctx); p != nil && p.Token != nil {
+		return nil, domain.ErrForbidden
+	}
+	if setupToken == "" {
+		return nil, domain.ErrForbidden
+	}
+	needed, err := s.SetupNeeded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !needed {
+		return nil, domain.ErrConflict
+	}
+	token, err := s.setupToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare([]byte(id.Hash(token)), []byte(id.Hash(setupToken))) != 1 {
+		return nil, domain.ErrForbidden
+	}
+	user.Role = domain.RoleAdmin
+	u, err := newUser(user)
+	if err != nil {
+		return nil, err
+	}
+	u.PasswordHash, err = hashPassword(ctx, password)
+	if err != nil {
+		return nil, err
+	}
+	err = s.store.AuthTx(ctx, func(ctx context.Context) error {
+		needed, err := s.SetupNeeded(ctx)
+		if err != nil {
+			return err
+		}
+		if !needed {
+			return fmt.Errorf("%w: an admin already exists", domain.ErrConflict)
+		}
+		if err := s.store.PutUser(ctx, &u); err != nil {
+			return err
+		}
+		return s.store.AppendAudit(ctx, domain.UserActor(u.ID), "user.setup", "user", u.ID, nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return publicUser(u), nil
+}
