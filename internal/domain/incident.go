@@ -18,7 +18,7 @@ const (
 
 // Actor is who did something. ID is a user, run or token ID; empty for the system.
 type Actor struct {
-	Kind ActorKind `json:"kind"`
+	Kind ActorKind `json:"kind" enum:"system,agent,user,token,provider"`
 	ID   string    `json:"id,omitempty"`
 }
 
@@ -83,14 +83,14 @@ type Incident struct {
 	Number           int64               `json:"number"`
 	Title            string              `json:"title"`
 	PublicTitle      string              `json:"publicTitle"`
-	Status           IncidentStatus      `json:"status"`
-	Severity         Severity            `json:"severity"`
+	Status           IncidentStatus      `json:"status" enum:"triggered,investigating,identified,monitoring,resolved"`
+	Severity         Severity            `json:"severity" enum:"minor,major,critical"`
 	SeverityLocked   bool                `json:"severityLocked"`
 	Public           bool                `json:"public"`
 	PublicLocked     bool                `json:"publicLocked"`
 	Automatic        bool                `json:"automatic"`
 	HoldResolve      bool                `json:"holdResolve"`
-	OwnerKind        OwnerKind           `json:"ownerKind"`
+	OwnerKind        OwnerKind           `json:"ownerKind" enum:"none,agent,user"`
 	OwnerID          string              `json:"ownerId"`
 	Summary          string              `json:"summary"`
 	Postmortem       string              `json:"postmortem"`
@@ -106,7 +106,7 @@ type Incident struct {
 
 type IncidentComponent struct {
 	ComponentID string     `json:"componentId"`
-	Impact      Impact     `json:"impact"`
+	Impact      Impact     `json:"impact" enum:"none,degraded,outage"`
 	Manual      bool       `json:"manual" doc:"Set by a person or the responder rather than by checks"`
 	Root        bool       `json:"root" doc:"Believed to be the cause"`
 	AddedAt     time.Time  `json:"addedAt"`
@@ -164,7 +164,7 @@ type TimelineEntry struct {
 	Seq        int64           `json:"seq"`
 	ID         string          `json:"id"`
 	IncidentID string          `json:"incidentId"`
-	Kind       TimelineKind    `json:"kind"`
+	Kind       TimelineKind    `json:"kind" enum:"opened,reopened,status,severity,owner,component,alert,recovery,update,note,message,tool,approval,question,answer,page,responder,resolved,postmortem,settings"`
 	Actor      Actor           `json:"actor"`
 	Title      string          `json:"title"`
 	Body       string          `json:"body"`

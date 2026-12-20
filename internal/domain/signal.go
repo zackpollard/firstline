@@ -23,7 +23,7 @@ const BuiltinSourceID = "src_builtin"
 
 type Source struct {
 	ID         string          `json:"id"`
-	Kind       SourceKind      `json:"kind"`
+	Kind       SourceKind      `json:"kind" enum:"kuma,healthchecks,alertmanager,grafana,netdata,webhook,builtin"`
 	Name       string          `json:"name"`
 	TokenHint  string          `json:"tokenHint" doc:"Last characters of the URL token"`
 	Config     json.RawMessage `json:"config"`
@@ -49,10 +49,10 @@ type Check struct {
 	ExternalKey     string            `json:"externalKey"`
 	Name            string            `json:"name"`
 	ComponentID     *string           `json:"componentId"`
-	Impact          Impact            `json:"impact"`
+	Impact          Impact            `json:"impact" enum:"none,degraded,outage"`
 	GraceSeconds    *int64            `json:"graceSeconds" doc:"Null uses the default"`
 	Muted           bool              `json:"muted"`
-	State           CheckState        `json:"state"`
+	State           CheckState        `json:"state" enum:"unknown,ok,firing"`
 	StateSince      time.Time         `json:"stateSince"`
 	Summary         string            `json:"summary"`
 	Labels          map[string]string `json:"labels"`
@@ -88,7 +88,7 @@ type Alert struct {
 	SourceID       string     `json:"sourceId"`
 	CheckID        string     `json:"checkId"`
 	IdempotencyKey string     `json:"-"`
-	State          CheckState `json:"state"`
+	State          CheckState `json:"state" enum:"unknown,ok,firing"`
 	Title          string     `json:"title"`
 	Summary        string     `json:"summary"`
 	Payload        string     `json:"payload,omitempty"`
@@ -125,7 +125,7 @@ type MonitorConfig struct {
 
 type Monitor struct {
 	ID              string        `json:"id"`
-	Kind            MonitorKind   `json:"kind"`
+	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns"`
 	Name            string        `json:"name"`
 	CheckID         string        `json:"checkId"`
 	Config          MonitorConfig `json:"config"`

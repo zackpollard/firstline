@@ -35,8 +35,8 @@ type Run struct {
 	IncidentID   string     `json:"incidentId"`
 	Engine       string     `json:"engine"`
 	Model        string     `json:"model"`
-	Mode         Mode       `json:"mode"`
-	Status       RunStatus  `json:"status"`
+	Mode         Mode       `json:"mode" enum:"observe,assist,autonomous"`
+	Status       RunStatus  `json:"status" enum:"queued,working,waiting,handed_over,done,stopped"`
 	SessionID    string     `json:"-"`
 	SessionHost  string     `json:"-"`
 	TokenHash    *string    `json:"-"`
@@ -84,8 +84,8 @@ type Message struct {
 	ID           string           `json:"id"`
 	IncidentID   string           `json:"incidentId"`
 	RunID        *string          `json:"runId"`
-	Direction    MessageDirection `json:"direction"`
-	Kind         MessageKind      `json:"kind"`
+	Direction    MessageDirection `json:"direction" enum:"in,out"`
+	Kind         MessageKind      `json:"kind" enum:"brief,alert,recovery,human,answer,approval,ack,followup,owner,text"`
 	AuthorID     string           `json:"authorId"`
 	Body         string           `json:"body"`
 	RefID        string           `json:"refId"`
@@ -132,12 +132,12 @@ type PolicyRule struct {
 	Position         int               `json:"position"`
 	Name             string            `json:"name"`
 	Tools            []string          `json:"tools" doc:"Globs such as docker_*"`
-	Classes          []ToolClass       `json:"classes"`
+	Classes          []ToolClass       `json:"classes" enum:"platform,read,operate,write,dangerous"`
 	Runners          []string          `json:"runners" doc:"Globs on runner names"`
 	Components       []string          `json:"components" doc:"Slugs; matches when the incident affects one of them"`
 	Args             map[string]string `json:"args" doc:"Argument name to a regular expression that must match all of its value"`
-	Effect           Effect            `json:"effect"`
-	AutonomousEffect *Effect           `json:"autonomousEffect"`
+	Effect           Effect            `json:"effect" enum:"allow,ask,deny"`
+	AutonomousEffect *Effect           `json:"autonomousEffect" enum:"allow,ask,deny"`
 	MaxPerIncident   *int              `json:"maxPerIncident" doc:"After this many runs on the same target, allow becomes ask"`
 	Reason           string            `json:"reason" doc:"Shown to the responder"`
 	Enabled          bool              `json:"enabled"`
@@ -178,15 +178,15 @@ type ToolCall struct {
 	RunID       *string         `json:"runId"`
 	Actor       Actor           `json:"actor"`
 	Tool        string          `json:"tool"`
-	Class       ToolClass       `json:"class"`
+	Class       ToolClass       `json:"class" enum:"platform,read,operate,write,dangerous"`
 	Args        json.RawMessage `json:"args"`
 	Reason      string          `json:"reason" doc:"Why the caller wants it"`
 	RunnerID    *string         `json:"runnerId"`
-	Decision    Effect          `json:"decision"`
+	Decision    Effect          `json:"decision" enum:"allow,ask,deny"`
 	DecisionWhy string          `json:"decisionWhy"`
 	RuleID      string          `json:"ruleId"`
 	GrantID     string          `json:"grantId"`
-	Status      ToolCallStatus  `json:"status"`
+	Status      ToolCallStatus  `json:"status" enum:"pending_approval,approved,running,succeeded,failed,denied,rejected,expired,cancelled"`
 	Output      string          `json:"output"`
 	IsError     bool            `json:"isError"`
 	RequestedAt time.Time       `json:"requestedAt"`
@@ -211,7 +211,7 @@ type Question struct {
 	RunID      *string        `json:"runId"`
 	Body       string         `json:"body"`
 	Options    []string       `json:"options" doc:"Suggested answers; any text is accepted"`
-	Status     QuestionStatus `json:"status"`
+	Status     QuestionStatus `json:"status" enum:"open,answered,withdrawn"`
 	Answer     string         `json:"answer"`
 	AnsweredBy string         `json:"answeredBy"`
 	CreatedAt  time.Time      `json:"createdAt"`
@@ -222,7 +222,7 @@ type Question struct {
 type ToolSpec struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
-	Class       ToolClass       `json:"class"`
+	Class       ToolClass       `json:"class" enum:"platform,read,operate,write,dangerous"`
 	Schema      json.RawMessage `json:"schema"`
 }
 
@@ -311,7 +311,7 @@ type MCPServer struct {
 	Name       string    `json:"name"`
 	URL        string    `json:"url"`
 	HeadersEnc string    `json:"-"`
-	Class      ToolClass `json:"class" doc:"Class of its tools unless listed in readTools"`
+	Class      ToolClass `json:"class" doc:"Class of its tools unless listed in readTools" enum:"platform,read,operate,write,dangerous"`
 	ReadTools  []string  `json:"readTools" doc:"Globs of tools that only read"`
 	Enabled    bool      `json:"enabled"`
 	Managed    bool      `json:"managed"`

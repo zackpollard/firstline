@@ -22,7 +22,7 @@ const (
 type Channel struct {
 	ID         string      `json:"id"`
 	UserID     string      `json:"userId"`
-	Kind       ChannelKind `json:"kind"`
+	Kind       ChannelKind `json:"kind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
 	Name       string      `json:"name"`
 	ConfigEnc  string      `json:"-"`
 	Summary    string      `json:"summary" example:"topic alerts on ntfy.sh"`
@@ -115,7 +115,7 @@ const (
 )
 
 type PageReason struct {
-	Kind  PageReasonKind `json:"kind"`
+	Kind  PageReasonKind `json:"kind" enum:"question,approval,requested,severity,responder_unavailable,handover,unresolved"`
 	Text  string         `json:"text"`
 	RefID string         `json:"refId,omitempty" doc:"The question or tool call behind it"`
 	At    time.Time      `json:"at"`
@@ -125,8 +125,8 @@ type Page struct {
 	ID         string         `json:"id"`
 	IncidentID string         `json:"incidentId"`
 	PolicyID   *string        `json:"policyId"`
-	Urgency    Urgency        `json:"urgency"`
-	Status     PageStatus     `json:"status"`
+	Urgency    Urgency        `json:"urgency" enum:"normal,urgent"`
+	Status     PageStatus     `json:"status" enum:"held,active,acked,exhausted,cancelled"`
 	Title      string         `json:"title"`
 	Body       string         `json:"body"`
 	Reasons    []PageReason   `json:"reasons"`
@@ -158,10 +158,10 @@ type PageDelivery struct {
 	PageID        string         `json:"pageId"`
 	UserID        string         `json:"userId"`
 	ChannelID     *string        `json:"channelId"`
-	ChannelKind   ChannelKind    `json:"channelKind"`
+	ChannelKind   ChannelKind    `json:"channelKind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
 	Step          int            `json:"step"`
 	Round         int            `json:"round"`
-	Status        DeliveryStatus `json:"status"`
+	Status        DeliveryStatus `json:"status" enum:"pending,sending,sent,failed,acked,dropped"`
 	Attempts      int            `json:"attempts"`
 	NextAttemptAt *time.Time     `json:"nextAttemptAt"`
 	ProviderRef   string         `json:"-"`

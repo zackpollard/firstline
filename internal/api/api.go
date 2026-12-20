@@ -81,6 +81,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	cfg := huma.DefaultConfig("Firstline", "1")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "", "/api/schemas"
 	cfg.CreateHooks = nil // no $schema fields in responses
+	cfg.Transformers = append(cfg.Transformers, noNulls)
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"session": {Type: "apiKey", In: "cookie", Name: "firstline_session"},
 		"token":   {Type: "http", Scheme: "bearer"},

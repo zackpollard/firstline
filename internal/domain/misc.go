@@ -16,7 +16,7 @@ const (
 // subscriptions are operator webhooks that also see internal incidents.
 type Subscription struct {
 	ID          string           `json:"id"`
-	Kind        SubscriptionKind `json:"kind"`
+	Kind        SubscriptionKind `json:"kind" enum:"email,webhook"`
 	Target      string           `json:"target"`
 	SecretEnc   string           `json:"-"`
 	TokenHash   string           `json:"-"`
@@ -103,8 +103,8 @@ type ResponderSettings struct {
 	Enabled       bool     `json:"enabled"`
 	Engine        string   `json:"engine" enum:"claude-code,anthropic"`
 	Model         string   `json:"model"`
-	Mode          Mode     `json:"mode"`
-	MinSeverity   Severity `json:"minSeverity"`
+	Mode          Mode     `json:"mode" enum:"observe,assist,autonomous"`
+	MinSeverity   Severity `json:"minSeverity" enum:"minor,major,critical"`
 	MaxConcurrent int      `json:"maxConcurrent"`
 	MaxMinutes    int64    `json:"maxMinutes"`
 	MaxActions    int      `json:"maxActions"`

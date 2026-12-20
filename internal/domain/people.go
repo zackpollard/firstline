@@ -29,7 +29,7 @@ type User struct {
 	ID           string        `json:"id"`
 	Email        string        `json:"email"`
 	Name         string        `json:"name"`
-	Role         Role          `json:"role"`
+	Role         Role          `json:"role" enum:"viewer,responder,admin"`
 	PasswordHash string        `json:"-"`
 	OIDCSubject  *string       `json:"-"`
 	Timezone     string        `json:"timezone"`
@@ -70,7 +70,7 @@ type APIToken struct {
 	Name       string     `json:"name"`
 	TokenHash  string     `json:"-"`
 	Hint       string     `json:"hint"`
-	Scope      TokenScope `json:"scope"`
+	Scope      TokenScope `json:"scope" enum:"read,changes,agent,admin"`
 	CreatedBy  *string    `json:"createdBy"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  *time.Time `json:"expiresAt"`

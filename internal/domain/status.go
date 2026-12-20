@@ -78,9 +78,9 @@ type Component struct {
 	AlwaysPage     bool             `json:"alwaysPage" doc:"Pages about this component ignore working hours"`
 	RunnerID       *string          `json:"runnerId" doc:"The runner on the host this component lives on"`
 	DependsOn      []string         `json:"dependsOn" doc:"IDs of components this one needs"`
-	Status         ComponentStatus  `json:"status"`
+	Status         ComponentStatus  `json:"status" enum:"operational,maintenance,degraded,outage"`
 	StatusSince    time.Time        `json:"statusSince"`
-	OverrideStatus *ComponentStatus `json:"overrideStatus"`
+	OverrideStatus *ComponentStatus `json:"overrideStatus" enum:"operational,maintenance,degraded,outage"`
 	OverrideReason string           `json:"overrideReason"`
 	Managed        bool             `json:"managed"`
 	CreatedAt      time.Time        `json:"createdAt"`
@@ -91,7 +91,7 @@ type Component struct {
 type StatusInterval struct {
 	ID          string          `json:"id"`
 	ComponentID string          `json:"componentId"`
-	Status      ComponentStatus `json:"status"`
+	Status      ComponentStatus `json:"status" enum:"operational,maintenance,degraded,outage"`
 	StartedAt   time.Time       `json:"startedAt"`
 	EndedAt     *time.Time      `json:"endedAt"`
 }
@@ -99,7 +99,7 @@ type StatusInterval struct {
 // DayUptime is one bar of the uptime history.
 type DayUptime struct {
 	Date           string          `json:"date" example:"2026-12-20"`
-	Worst          ComponentStatus `json:"worst"`
+	Worst          ComponentStatus `json:"worst" enum:"operational,maintenance,degraded,outage"`
 	OutageSeconds  int64           `json:"outageSeconds"`
 	DegradedSecs   int64           `json:"degradedSeconds"`
 	HasData        bool            `json:"hasData"`
@@ -125,7 +125,7 @@ type Maintenance struct {
 	ID           string            `json:"id"`
 	Title        string            `json:"title"`
 	Description  string            `json:"description"`
-	Status       MaintenanceStatus `json:"status"`
+	Status       MaintenanceStatus `json:"status" enum:"scheduled,active,completed,cancelled"`
 	Public       bool              `json:"public"`
 	ComponentIDs []string          `json:"componentIds"`
 	StartsAt     time.Time         `json:"startsAt"`

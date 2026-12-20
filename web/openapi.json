@@ -38,6 +38,12 @@
             "type": "string"
           },
           "scope": {
+            "enum": [
+              "read",
+              "changes",
+              "agent",
+              "admin"
+            ],
             "type": "string"
           }
         },
@@ -60,6 +66,13 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "system",
+              "agent",
+              "user",
+              "token",
+              "provider"
+            ],
             "type": "string"
           }
         },
@@ -92,6 +105,11 @@
             "type": "string"
           },
           "state": {
+            "enum": [
+              "unknown",
+              "ok",
+              "firing"
+            ],
             "type": "string"
           },
           "summary": {
@@ -184,10 +202,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "createdAt": {
             "format": "date-time",
@@ -241,10 +256,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "kind": {
             "examples": [
@@ -288,6 +300,18 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "pushover",
+              "ntfy",
+              "telegram",
+              "email",
+              "webpush",
+              "twilio_sms",
+              "twilio_voice",
+              "discord",
+              "slack",
+              "webhook"
+            ],
             "type": "string"
           },
           "lastError": {
@@ -407,10 +431,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "required": {
             "type": "boolean"
@@ -455,10 +476,7 @@
             "items": {
               "$ref": "#/components/schemas/ChannelField"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "kind": {
             "type": "string"
@@ -508,6 +526,11 @@
             "type": "string"
           },
           "impact": {
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
             "type": "string"
           },
           "incidentId": {
@@ -545,6 +568,11 @@
             "type": "string"
           },
           "state": {
+            "enum": [
+              "unknown",
+              "ok",
+              "firing"
+            ],
             "type": "string"
           },
           "stateSince": {
@@ -663,10 +691,7 @@
             },
             "maxItems": 500,
             "minItems": 1,
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -695,10 +720,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "description": {
             "type": "string"
@@ -722,6 +744,12 @@
             "type": "string"
           },
           "overrideStatus": {
+            "enum": [
+              "operational",
+              "maintenance",
+              "degraded",
+              "outage"
+            ],
             "type": [
               "string",
               "null"
@@ -745,6 +773,12 @@
             "type": "string"
           },
           "status": {
+            "enum": [
+              "operational",
+              "maintenance",
+              "degraded",
+              "outage"
+            ],
             "type": "string"
           },
           "statusSince": {
@@ -791,10 +825,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "description": {
             "maxLength": 500,
@@ -837,10 +868,7 @@
             "items": {
               "$ref": "#/components/schemas/Check"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "component": {
             "$ref": "#/components/schemas/Component"
@@ -849,19 +877,13 @@
             "items": {
               "$ref": "#/components/schemas/Incident"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "runbooks": {
             "items": {
               "$ref": "#/components/schemas/Runbook"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "uptime": {
             "$ref": "#/components/schemas/Uptime"
@@ -1079,16 +1101,19 @@
               "format": "int64",
               "type": "integer"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "outageSeconds": {
             "format": "int64",
             "type": "integer"
           },
           "worst": {
+            "enum": [
+              "operational",
+              "maintenance",
+              "degraded",
+              "outage"
+            ],
             "type": "string"
           }
         },
@@ -1143,10 +1168,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -1222,10 +1244,7 @@
             "items": {
               "$ref": "#/components/schemas/ErrorDetail"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "instance": {
             "description": "A URI reference that identifies the specific occurrence of the problem.",
@@ -1290,10 +1309,7 @@
             },
             "maxItems": 10,
             "minItems": 1,
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -1335,10 +1351,7 @@
             "items": {
               "$ref": "#/components/schemas/EscalationStep"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "updatedAt": {
             "format": "date-time",
@@ -1365,10 +1378,7 @@
             "items": {
               "$ref": "#/components/schemas/PageTarget"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "waitMinutes": {
             "description": "How long to wait for an acknowledgement before the next step",
@@ -1461,10 +1471,7 @@
               "format": "int64",
               "type": "integer"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "end": {
             "examples": [
@@ -1524,10 +1531,7 @@
             "items": {
               "$ref": "#/components/schemas/IncidentComponent"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "holdResolve": {
             "type": "boolean"
@@ -1547,6 +1551,11 @@
             "type": "string"
           },
           "ownerKind": {
+            "enum": [
+              "none",
+              "agent",
+              "user"
+            ],
             "type": "string"
           },
           "postmortem": {
@@ -1572,6 +1581,11 @@
             ]
           },
           "severity": {
+            "enum": [
+              "minor",
+              "major",
+              "critical"
+            ],
             "type": "string"
           },
           "severityLocked": {
@@ -1585,6 +1599,13 @@
             ]
           },
           "status": {
+            "enum": [
+              "triggered",
+              "investigating",
+              "identified",
+              "monitoring",
+              "resolved"
+            ],
             "type": "string"
           },
           "summary": {
@@ -1669,6 +1690,11 @@
             "type": "string"
           },
           "impact": {
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
             "type": "string"
           },
           "manual": {
@@ -1704,19 +1730,13 @@
             "items": {
               "$ref": "#/components/schemas/IncidentCheck"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/Check"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "incident": {
             "$ref": "#/components/schemas/Incident"
@@ -1725,19 +1745,13 @@
             "items": {
               "$ref": "#/components/schemas/Runbook"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "updates": {
             "items": {
               "$ref": "#/components/schemas/Update"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -1789,10 +1803,7 @@
             "items": {
               "$ref": "#/components/schemas/ImpactBody"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "public": {
             "description": "Left out, it's public when an affected component is",
@@ -1858,6 +1869,13 @@
         "properties": {
           "class": {
             "description": "Class of its tools unless listed in readTools",
+            "enum": [
+              "platform",
+              "read",
+              "operate",
+              "write",
+              "dangerous"
+            ],
             "type": "string"
           },
           "createdAt": {
@@ -1884,10 +1902,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "slug": {
             "description": "Prefix of its tool names",
@@ -1930,10 +1945,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "createdAt": {
             "format": "date-time",
@@ -1967,6 +1979,12 @@
             "type": "string"
           },
           "status": {
+            "enum": [
+              "scheduled",
+              "active",
+              "completed",
+              "cancelled"
+            ],
             "type": "string"
           },
           "title": {
@@ -2002,10 +2020,7 @@
               "type": "string"
             },
             "minItems": 1,
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "description": {
             "maxLength": 5000,
@@ -2046,10 +2061,7 @@
             "items": {
               "$ref": "#/components/schemas/Update"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -2089,10 +2101,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "slug": {
             "maxLength": 32,
@@ -2164,6 +2173,10 @@
             ]
           },
           "direction": {
+            "enum": [
+              "in",
+              "out"
+            ],
             "type": "string"
           },
           "id": {
@@ -2173,6 +2186,18 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "brief",
+              "alert",
+              "recovery",
+              "human",
+              "answer",
+              "approval",
+              "ack",
+              "followup",
+              "owner",
+              "text"
+            ],
             "type": "string"
           },
           "refId": {
@@ -2251,6 +2276,12 @@
             "type": "integer"
           },
           "kind": {
+            "enum": [
+              "heartbeat",
+              "http",
+              "tcp",
+              "dns"
+            ],
             "type": "string"
           },
           "lastError": {
@@ -2402,10 +2433,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "headers": {
             "additionalProperties": {
@@ -2450,37 +2478,25 @@
             "items": {
               "$ref": "#/components/schemas/OnCallNow"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "overrides": {
             "items": {
               "$ref": "#/components/schemas/RotaOverride"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "policies": {
             "items": {
               "$ref": "#/components/schemas/EscalationPolicy"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "rotas": {
             "items": {
               "$ref": "#/components/schemas/Rota"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -2508,10 +2524,7 @@
             "items": {
               "$ref": "#/components/schemas/OnCallStep"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -2565,10 +2578,7 @@
             "items": {
               "$ref": "#/components/schemas/OnCallPerson"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -2609,58 +2619,40 @@
             "items": {
               "$ref": "#/components/schemas/Component"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/ComponentGroup"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "incidents": {
             "description": "Open ones",
             "items": {
               "$ref": "#/components/schemas/Incident"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "liveRuns": {
             "items": {
               "$ref": "#/components/schemas/Run"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "maintenance": {
             "description": "Active and upcoming",
             "items": {
               "$ref": "#/components/schemas/Maintenance"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "recent": {
             "description": "Resolved in the last 7 days",
             "items": {
               "$ref": "#/components/schemas/Incident"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "responder": {
             "$ref": "#/components/schemas/ResponderStatus"
@@ -2735,10 +2727,7 @@
             "items": {
               "$ref": "#/components/schemas/PageDelivery"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "endedAt": {
             "format": "date-time",
@@ -2770,10 +2759,7 @@
             "items": {
               "$ref": "#/components/schemas/PageReason"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "remindedAt": {
             "format": "date-time",
@@ -2787,6 +2773,13 @@
             "type": "integer"
           },
           "status": {
+            "enum": [
+              "held",
+              "active",
+              "acked",
+              "exhausted",
+              "cancelled"
+            ],
             "type": "string"
           },
           "step": {
@@ -2801,6 +2794,10 @@
             "type": "string"
           },
           "urgency": {
+            "enum": [
+              "normal",
+              "urgent"
+            ],
             "type": "string"
           }
         },
@@ -2864,6 +2861,18 @@
             ]
           },
           "channelKind": {
+            "enum": [
+              "pushover",
+              "ntfy",
+              "telegram",
+              "email",
+              "webpush",
+              "twilio_sms",
+              "twilio_voice",
+              "discord",
+              "slack",
+              "webhook"
+            ],
             "type": "string"
           },
           "createdAt": {
@@ -2898,6 +2907,14 @@
             ]
           },
           "status": {
+            "enum": [
+              "pending",
+              "sending",
+              "sent",
+              "failed",
+              "acked",
+              "dropped"
+            ],
             "type": "string"
           },
           "step": {
@@ -2934,6 +2951,15 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "question",
+              "approval",
+              "requested",
+              "severity",
+              "responder_unavailable",
+              "handover",
+              "unresolved"
+            ],
             "type": "string"
           },
           "refId": {
@@ -3058,6 +3084,11 @@
             "type": "object"
           },
           "autonomousEffect": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
             "type": [
               "string",
               "null"
@@ -3065,28 +3096,34 @@
           },
           "classes": {
             "items": {
+              "enum": [
+                "platform",
+                "read",
+                "operate",
+                "write",
+                "dangerous"
+              ],
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "components": {
             "description": "Slugs; matches when the incident affects one of them",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "createdAt": {
             "format": "date-time",
             "type": "string"
           },
           "effect": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
             "type": "string"
           },
           "enabled": {
@@ -3122,20 +3159,14 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "tools": {
             "description": "Globs such as docker_*",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "updatedAt": {
             "format": "date-time",
@@ -3234,10 +3265,7 @@
             "items": {
               "$ref": "#/components/schemas/PublishTarget"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -3360,10 +3388,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "runId": {
             "type": [
@@ -3372,6 +3397,11 @@
             ]
           },
           "status": {
+            "enum": [
+              "open",
+              "answered",
+              "withdrawn"
+            ],
             "type": "string"
           }
         },
@@ -3424,9 +3454,19 @@
             "type": "integer"
           },
           "minSeverity": {
+            "enum": [
+              "minor",
+              "major",
+              "critical"
+            ],
             "type": "string"
           },
           "mode": {
+            "enum": [
+              "observe",
+              "assist",
+              "autonomous"
+            ],
             "type": "string"
           },
           "model": {
@@ -3454,10 +3494,7 @@
             "items": {
               "$ref": "#/components/schemas/EngineStatus"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "problem": {
             "type": "string"
@@ -3504,55 +3541,37 @@
             "items": {
               "$ref": "#/components/schemas/Grant"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/Message"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "pages": {
             "items": {
               "$ref": "#/components/schemas/Page"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "questions": {
             "items": {
               "$ref": "#/components/schemas/Question"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "runs": {
             "items": {
               "$ref": "#/components/schemas/Run"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "toolCalls": {
             "items": {
               "$ref": "#/components/schemas/ToolCall"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -3583,10 +3602,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -3632,10 +3648,7 @@
               "type": "string"
             },
             "minItems": 1,
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "name": {
             "maxLength": 100,
@@ -3750,19 +3763,13 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "components": {
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "effect": {
             "enum": [
@@ -3796,19 +3803,13 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "tools": {
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -3868,6 +3869,11 @@
             "type": "integer"
           },
           "mode": {
+            "enum": [
+              "observe",
+              "assist",
+              "autonomous"
+            ],
             "type": "string"
           },
           "model": {
@@ -3892,6 +3898,14 @@
             ]
           },
           "status": {
+            "enum": [
+              "queued",
+              "working",
+              "waiting",
+              "handed_over",
+              "done",
+              "stopped"
+            ],
             "type": "string"
           },
           "turns": {
@@ -3939,20 +3953,14 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "components": {
             "description": "Component slugs it applies to",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "createdAt": {
             "format": "date-time",
@@ -3999,19 +4007,13 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "components": {
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "slug": {
             "maxLength": 64,
@@ -4084,10 +4086,7 @@
             "items": {
               "$ref": "#/components/schemas/ToolSpec"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "version": {
             "type": "string"
@@ -4355,6 +4354,15 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "kuma",
+              "healthchecks",
+              "alertmanager",
+              "grafana",
+              "netdata",
+              "webhook",
+              "builtin"
+            ],
             "type": "string"
           },
           "lastSeenAt": {
@@ -4487,10 +4495,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "showUptime": {
             "type": "boolean"
@@ -4531,10 +4536,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "confirmedAt": {
             "format": "date-time",
@@ -4554,6 +4556,10 @@
             "type": "boolean"
           },
           "kind": {
+            "enum": [
+              "email",
+              "webhook"
+            ],
             "type": "string"
           },
           "target": {
@@ -4606,6 +4612,28 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "opened",
+              "reopened",
+              "status",
+              "severity",
+              "owner",
+              "component",
+              "alert",
+              "recovery",
+              "update",
+              "note",
+              "message",
+              "tool",
+              "approval",
+              "question",
+              "answer",
+              "page",
+              "responder",
+              "resolved",
+              "postmortem",
+              "settings"
+            ],
             "type": "string"
           },
           "seq": {
@@ -4665,6 +4693,13 @@
           },
           "args": {},
           "class": {
+            "enum": [
+              "platform",
+              "read",
+              "operate",
+              "write",
+              "dangerous"
+            ],
             "type": "string"
           },
           "decidedAt": {
@@ -4678,6 +4713,11 @@
             "type": "string"
           },
           "decision": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
             "type": "string"
           },
           "decisionWhy": {
@@ -4746,6 +4786,17 @@
             ]
           },
           "status": {
+            "enum": [
+              "pending_approval",
+              "approved",
+              "running",
+              "succeeded",
+              "failed",
+              "denied",
+              "rejected",
+              "expired",
+              "cancelled"
+            ],
             "type": "string"
           },
           "tool": {
@@ -4782,6 +4833,13 @@
         "additionalProperties": false,
         "properties": {
           "class": {
+            "enum": [
+              "platform",
+              "read",
+              "operate",
+              "write",
+              "dangerous"
+            ],
             "type": "string"
           },
           "description": {
@@ -4862,10 +4920,7 @@
             "items": {
               "$ref": "#/components/schemas/DayUptime"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "percent": {
             "description": "Null until there is data",
@@ -4901,10 +4956,7 @@
             "items": {
               "$ref": "#/components/schemas/HoursWindow"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "id": {
             "type": "string"
@@ -4923,6 +4975,11 @@
             "type": "string"
           },
           "role": {
+            "enum": [
+              "viewer",
+              "responder",
+              "admin"
+            ],
             "type": "string"
           },
           "timezone": {
@@ -5017,29 +5074,20 @@
             "items": {
               "$ref": "#/components/schemas/ToolCall"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "pages": {
             "description": "Nobody has acknowledged these",
             "items": {
               "$ref": "#/components/schemas/Page"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "questions": {
             "items": {
               "$ref": "#/components/schemas/Question"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "required": [
@@ -5068,10 +5116,7 @@
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "internal": {
             "description": "Also send incidents that aren't public",
@@ -5141,10 +5186,7 @@
                   "items": {
                     "$ref": "#/components/schemas/AuditEntry"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5363,10 +5405,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Change"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5448,10 +5487,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ChannelKindInfo"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5712,10 +5748,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Check"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5766,10 +5799,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Check"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5867,10 +5897,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Alert"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -5913,10 +5940,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Component"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -6417,10 +6441,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ComponentGroup"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -6668,10 +6689,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Incident"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -6976,10 +6994,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Message"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -7618,10 +7633,7 @@
                   "items": {
                     "$ref": "#/components/schemas/TimelineEntry"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -7795,10 +7807,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Maintenance"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -8213,10 +8222,7 @@
                   "items": {
                     "$ref": "#/components/schemas/MCPServer"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -8421,10 +8427,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ToolSpec"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -8598,10 +8601,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Session"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -8688,10 +8688,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Monitor"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -9118,10 +9115,7 @@
                   "items": {
                     "$ref": "#/components/schemas/PolicyRule"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -9161,10 +9155,7 @@
                 "items": {
                   "$ref": "#/components/schemas/RuleBody"
                 },
-                "type": [
-                  "array",
-                  "null"
-                ]
+                "type": "array"
               }
             }
           },
@@ -9178,10 +9169,7 @@
                   "items": {
                     "$ref": "#/components/schemas/PolicyRule"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -9274,10 +9262,7 @@
                   "items": {
                     "$ref": "#/components/schemas/PublishTargetStatus"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -9776,10 +9761,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Runbook"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -9973,10 +9955,7 @@
                   "items": {
                     "$ref": "#/components/schemas/RunnerToken"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10067,10 +10046,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Runner"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10201,10 +10177,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10449,10 +10422,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Source"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10697,10 +10667,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Subscription"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10787,10 +10754,7 @@
                   "items": {
                     "$ref": "#/components/schemas/APIToken"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -10948,10 +10912,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ToolCall"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -11055,10 +11016,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ToolSpec"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -11176,10 +11134,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Uptime"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -11222,10 +11177,7 @@
                   "items": {
                     "$ref": "#/components/schemas/User"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
@@ -11430,10 +11382,7 @@
                   "items": {
                     "$ref": "#/components/schemas/Channel"
                   },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
+                  "type": "array"
                 }
               }
             },
