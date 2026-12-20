@@ -227,14 +227,18 @@ func TestResolutionAndReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, by := range []domain.Actor{agent, token, domain.System, user} {
-			_, err := f.SetStatus(ctx, by, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearFiring: by != user})
+			var ids []string
+			if by != user {
+				ids = []string{a.ID, b.ID}
+			}
+			_, err := f.SetStatus(ctx, by, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: ids})
 			if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "Web") || !strings.Contains(err.Error(), "API") {
 				t.Fatal(err)
 			}
 		}
 		f.observe(t, &b, domain.CheckOK)
 		clk.Advance(time.Minute)
-		i, err := f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearFiring: true, IfVersion: i.Version})
+		i, err := f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{a.ID, b.ID}, IfVersion: i.Version})
 		require(t, err)
 		if i.ResolvedAt == nil || !i.ResolvedAt.Equal(clk.Now()) {
 			t.Fatal(i)

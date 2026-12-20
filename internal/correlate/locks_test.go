@@ -96,7 +96,7 @@ func TestSourceAndCorrelatorNeverDeadlock(t *testing.T) {
 	}
 }
 
-func TestClearFiringAndSourceNeverDeadlock(t *testing.T) {
+func TestClearChecksAndSourceNeverDeadlock(t *testing.T) {
 	each(t, func(f *fixture) {
 		if !f.db.Replicated() {
 			f.t.Skip("SQLite has one writer at a time")
@@ -108,9 +108,11 @@ func TestClearFiringAndSourceNeverDeadlock(t *testing.T) {
 
 		pub := &halfway{Publisher: f.deps.Publisher, reached: make(chan struct{}), carryOn: make(chan struct{})}
 		slow := incident.New(incident.Deps{Store: f.db, Publisher: pub, Projector: f.status, Settings: f.deps.Settings, Clock: f.clk, Log: f.deps.Log})
+		web, err := f.db.CheckByKey(f.ctx, f.source, "web")
+		f.must(err)
 		person, source := make(chan error, 1), make(chan error, 1)
 		go func() {
-			_, err := slow.SetStatus(f.ctx, operator, inc.ID, core.StatusChange{To: domain.IncidentResolved, ClearFiring: true})
+			_, err := slow.SetStatus(f.ctx, operator, inc.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{web.ID}})
 			person <- err
 		}()
 		<-pub.reached

@@ -49,6 +49,7 @@ type checkEdit struct {
 }
 
 type checkRuleBody struct {
+	ID           string            `json:"id,omitempty" doc:"An existing rule ID. Rules from config files are left alone."`
 	SourceID     *string           `json:"sourceId,omitempty"`
 	MatchName    string            `json:"matchName,omitempty" maxLength:"200"`
 	MatchLabels  map[string]string `json:"matchLabels,omitempty"`
@@ -150,21 +151,13 @@ func (a *API) registerSignals() {
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/check-rules", "listCheckRules", "Which component new checks belong to, first match wins", func(ctx context.Context, _ *None) ([]domain.CheckRule, error) {
 		return a.Store.CheckRules(ctx)
 	})
-	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace the whole ordered list and apply it", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
-		have, err := a.Store.CheckRules(ctx)
-		if err != nil {
-			return nil, err
-		}
-		managed := false
-		for _, r := range have {
-			managed = managed || r.Managed
-		}
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace console rules and apply them after rules from config files", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
 		rules := make([]domain.CheckRule, len(in.Body))
 		for i, b := range in.Body {
-			rules[i] = domain.CheckRule{SourceID: b.SourceID, MatchName: b.MatchName, MatchLabels: b.MatchLabels, ComponentID: b.ComponentID, Impact: b.Impact, GraceSeconds: b.GraceSeconds, Muted: b.Muted}
+			rules[i] = domain.CheckRule{ID: b.ID, SourceID: b.SourceID, MatchName: b.MatchName, MatchLabels: b.MatchLabels, ComponentID: b.ComponentID, Impact: b.Impact, GraceSeconds: b.GraceSeconds, Muted: b.Muted}
 		}
-		err = a.save(ctx, "checkrules.replace", "checkrules", func() string { return "" }, managed, func(ctx context.Context) error {
-			if err := a.Store.ReplaceCheckRules(ctx, rules); err != nil {
+		err := a.save(ctx, "checkrules.replace", "checkrules", func() string { return "" }, false, func(ctx context.Context) error {
+			if err := a.Store.ReplaceConsoleCheckRules(ctx, rules); err != nil {
 				return err
 			}
 			return a.Signals.ApplyRules(ctx)
@@ -175,7 +168,10 @@ func (a *API) registerSignals() {
 		if err := a.Incidents.RefreshComponents(ctx, nil); err != nil {
 			return nil, err
 		}
-		return rules, a.Projector.Recompute(ctx)
+		if err := a.Projector.Recompute(ctx); err != nil {
+			return nil, err
+		}
+		return a.Store.CheckRules(ctx)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks/{id}/alerts", "listAlerts", "What a source said about a check", func(ctx context.Context, in *ByID) ([]domain.Alert, error) {
 		return a.Store.Alerts(ctx, 100, in.ID)

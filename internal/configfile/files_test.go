@@ -155,10 +155,10 @@ func TestMonitorsAndSourcesAreCheckedLikeTheConsoleDoes(t *testing.T) {
 			t.Fatal(c)
 		}
 		for text, want := range map[string]string{
-			"monitors: [{name: Site, kind: http, intervalSeconds: 60, config: {url: 'https://example.org', expectStatus: [2xx]}}]": "expectStatus",
+			"monitors: [{name: Site, kind: http, intervalSeconds: 60, config: {url: 'https://example.org', expectStatus: [2xx]}}]": "config.expectStatus",
 			"monitors: [{name: Site, kind: http, intervalSeconds: 1, config: {url: 'https://example.org'}}]":                       "intervalSeconds",
-			"monitors: [{name: Names, kind: dns, intervalSeconds: 60, config: {hostname: example.org, recordType: SRV}}]":          "recordType",
-			"monitors: [{name: Port, kind: tcp, intervalSeconds: 60, config: {address: 'example.org:http'}}]":                      "address",
+			"monitors: [{name: Names, kind: dns, intervalSeconds: 60, config: {hostname: example.org, recordType: SRV}}]":          "config.recordType",
+			"monitors: [{name: Port, kind: tcp, intervalSeconds: 60, config: {address: 'example.org:http'}}]":                      "config.address",
 			"sources: [{name: Hook, kind: webhook, token: \"${T}\", config: {stat: state}}]":                                       "field paths",
 		} {
 			f.refuse(text, "firstline.yaml:1:", want)

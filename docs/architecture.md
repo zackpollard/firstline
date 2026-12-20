@@ -99,9 +99,15 @@ The projector computes a component's status as:
 
 A change closes the open row in `status_intervals` and opens another, in one transaction with the component update. Uptime is `1 - outage time / (window - maintenance time)`. Degraded time colours the bar but doesn't reduce uptime.
 
+**Starting maintenance by hand.** `POST /maintenance/{id}/start` moves a scheduled window to now and keeps its planned duration. An optional `endsAt` in the request body sets a different end time, which must be in the future. The new times, active status and projection commit together. The automatic start keeps the scheduled end.
+
 ## 5. Correlation
 
+**First contact.** The first accepted message from a source sets `last_seen_at` and publishes `settings.changed` with the source ID in the same transaction. This includes a test message with no alert. Later receipts do not publish that event.
+
 **Mapping.** When a check is first seen, in the same transaction as its signal, the first row of `check_rules` whose source, name glob and label globs all match sets its component, impact, grace and mute. Empty matchers match anything. Changing the rules applies them again to every check that isn't `configured` or `managed`. Editing a check by hand sets `configured`. Until then a check takes its source's current name. A check's effective impact is its own `impact`, else `reported_impact`, which every firing signal updates.
+
+Rules from config files run first. `PUT /check-rules` replaces only console rules in the order supplied, ignores entries with managed IDs and returns the whole ordered list. Check rules and runbooks use `domain.Glob` on check names, ignoring case and letting `*` match across slashes.
 
 **Incident impact.** `incident_components.impact` is the worst impact of the attached checks that count on that component, or `none` if none count. A person or the responder can also set a floor in `manual_impact`. Setting it to `none` removes it (null). Checks never change it. `IncidentComponent.EffectiveImpact()` takes the worse of the two. This is the impact used for status and uptime, grouping, severity, names, titles and public text. Incident JSON exposes it as `impact`, with the two inputs in `checkImpact` and `manualImpact`.
 
@@ -129,7 +135,7 @@ Each tick, on the leader, in one pass:
    4. an open incident, opened within `correlation.groupSeconds`, whose component shares an upstream component with this one;
    5. an incident resolved within `correlation.reopenSeconds` that contained this check: reopen it;
    6. otherwise open a new incident.
-5. Checks with no component open internal incidents unless `correlation.unmapped` is `ignore`. They group only by source and time window.
+5. Checks with no component open internal incidents unless `correlation.unmapped` is `ignore`. They group only by source and time window. The overview counts unmapped checks that could open such incidents if they fired, excluding muted checks and those with effective impact `none`. The count is zero when unmapped checks are ignored.
 
 **Recovery.** Each tick works from the current state of every open incident. Checks stay attached until resolution. `incident_checks.cleared_at` is set while a check doesn't count and cleared when it counts again. Deleting or moving a check removes its contribution to the old component. The component recovers (`recovered_at`) only when its effective impact reaches `none`. If a worse check clears, the hand-set floor still applies.
 
@@ -149,7 +155,7 @@ When an automatic incident has no uncleared checks, `ClearChecks` sets `stable_s
 
 `incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. It holds the row while it decides, so changes queue and never clash. A caller that decided on an earlier version passes it and gets `ErrConflict` if the incident moved on; automatic `resolved` changes do. Locks are taken in one order everywhere: checks, then the incident, then the projector's.
 
-**Resolving.** Explicit resolution clears all hand-set impacts. Resolution ends all remaining component impacts, and reopening alone restores none of them. In the same transaction it detaches every check. On each check, `checks.incident_id` becomes null and `incident_checks.cleared_at` is set. While an attached check counts, moving to `resolved` returns `ErrConflict` naming those checks. Only a user can override that, by sending `ClearFiring`, which says the checks are wrong: they become `unknown` with `state_since` = now, and the timeline records who did it. The responder, tokens and the system never can. Only a new firing signal opens or reopens an incident after that.
+**Resolving.** Explicit resolution clears all hand-set impacts. Resolution ends all remaining component impacts, and reopening alone restores none of them. In the same transaction it detaches every check. On each check, `checks.incident_id` becomes null and `incident_checks.cleared_at` is set. Only a signed-in user can mark firing checks as incorrect by listing their IDs in `clearChecks` on the status request. If any attached check counts and is missing from that list, resolution returns `ErrConflict` naming the remaining checks and changes nothing. The responder, tokens and the system cannot override any check. On success the listed attached checks that still count become `unknown` with `state_since` set to now, and the timeline records who cleared them. Only a new firing signal opens or reopens an incident after that.
 
 Resolving ends whatever was waiting on the incident. Each owner closes its own rows on its next tick, from state, so a missed event does no harm:
 
@@ -194,6 +200,8 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - With no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
 **Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement names the person and how they responded. Exhaustion says nobody answered.
+
+`GET /waiting` and the overview include held and active pages and the newest exhausted page until another page takes over. Each page carries its status. Only pages from the current opening of an open incident appear.
 
 **Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
 
@@ -259,6 +267,8 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 When dispatch fails, `reach` says "It didn't run" if Firstline knows nothing was sent. A lost answer or uncertain commit still calls for checking the result before repeating the action.
 
 Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, common flags such as `--password` and `-p`, Cookie and Set-Cookie headers and basic-auth URLs, including special characters in passwords.
+
+The incident room returns at most the first 2,000 Unicode code points of each stored output and sets `outputCut: true` only when it omits text. Viewers can fetch the complete stored call with `GET /toolcalls/{id}`. Both responses use the same redacted output.
 
 ## 9. Responder
 
@@ -367,6 +377,8 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
+
+Monitor validation names nested fields by their path, such as `config.url`, for API requests and config files alike. The API prefixes the location with `body.`.
 
 State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
 

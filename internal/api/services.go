@@ -39,7 +39,7 @@ type Accounts interface {
 type MaintenanceService interface {
 	Schedule(ctx context.Context, by domain.Actor, m domain.Maintenance) (*domain.Maintenance, error)
 	Edit(ctx context.Context, by domain.Actor, m domain.Maintenance) (*domain.Maintenance, error)
-	StartNow(ctx context.Context, by domain.Actor, maintenanceID string) (*domain.Maintenance, error)
+	StartNow(ctx context.Context, by domain.Actor, maintenanceID string, endsAt *time.Time) (*domain.Maintenance, error)
 	Complete(ctx context.Context, by domain.Actor, maintenanceID string) (*domain.Maintenance, error)
 	Cancel(ctx context.Context, by domain.Actor, maintenanceID string) (*domain.Maintenance, error)
 	PostUpdate(ctx context.Context, by domain.Actor, maintenanceID, body string) (*domain.Update, error)

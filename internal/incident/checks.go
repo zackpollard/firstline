@@ -185,19 +185,26 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 }
 
 // resolve refuses while attached checks count, unless a user overrides them.
-func (c *change) resolve(override bool) error {
+func (c *change) resolve(clearChecks []string) error {
+	reviewed := make(map[string]bool, len(clearChecks))
+	if c.by.Kind == domain.ActorUser {
+		for _, id := range clearChecks {
+			reviewed[id] = true
+		}
+	}
 	var firing []string
 	for _, v := range c.checks {
 		if !v.Counts() {
 			continue
 		}
-		firing = append(firing, v.Name)
-		if override && c.by.Kind == domain.ActorUser {
-			c.forget = append(c.forget, v.ID)
-			c.record(domain.TimelineRecovery, "Check “"+v.Name+"” was marked as incorrect", "", map[string]any{"checkId": v.ID, "from": v.State, "to": domain.CheckUnknown})
+		if !reviewed[v.ID] {
+			firing = append(firing, v.Name)
+			continue
 		}
+		c.forget = append(c.forget, v.ID)
+		c.record(domain.TimelineRecovery, "Check “"+v.Name+"” was marked as incorrect", "", map[string]any{"checkId": v.ID, "from": v.State, "to": domain.CheckUnknown})
 	}
-	if len(firing) > 0 && len(c.forget) == 0 {
+	if len(firing) > 0 {
 		return domain.Conflict("it can't be resolved while checks are firing: %s", strings.Join(firing, ", "))
 	}
 	if c.by.Kind == domain.ActorSystem && c.HasManualImpact() {

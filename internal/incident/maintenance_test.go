@@ -157,12 +157,12 @@ func TestMaintenanceActions(t *testing.T) {
 		if w.Status != domain.MaintenanceCancelled || w.CompletedAt == nil {
 			t.Fatal(w)
 		}
-		if _, err = m.StartNow(ctx, user, w.ID); !errors.Is(err, domain.ErrConflict) {
+		if _, err = m.StartNow(ctx, user, w.ID, nil); !errors.Is(err, domain.ErrConflict) {
 			t.Fatal(err)
 		}
 		w, err = m.Schedule(ctx, user, in)
 		require(t, err)
-		w, err = m.StartNow(ctx, user, w.ID)
+		w, err = m.StartNow(ctx, user, w.ID, nil)
 		require(t, err)
 		if w.Status != domain.MaintenanceActive || !w.StartedAt.Equal(clk.Now()) {
 			t.Fatal(w)
@@ -197,11 +197,11 @@ func TestMaintenanceStartedEarlyCanEndEarly(t *testing.T) {
 		p := f.component(t, "Photos", true)
 		w, err := m.Schedule(f.ctx, user, domain.Maintenance{Title: "Upgrade", ComponentIDs: []string{p.ID}, StartsAt: clk.Now().Add(time.Hour), EndsAt: clk.Now().Add(2 * time.Hour)})
 		require(t, err)
-		_, err = m.StartNow(f.ctx, user, w.ID)
+		_, err = m.StartNow(f.ctx, user, w.ID, nil)
 		require(t, err)
 		started, err := db.Maintenance(f.ctx, w.ID)
 		require(t, err)
-		if !started.StartsAt.Equal(clk.Now()) || !started.EndsAt.Equal(w.EndsAt) || started.Status != domain.MaintenanceActive {
+		if !started.StartsAt.Equal(clk.Now()) || !started.EndsAt.Equal(clk.Now().Add(time.Hour)) || started.Status != domain.MaintenanceActive {
 			t.Fatal(started)
 		}
 		started.EndsAt = clk.Now().Add(30 * time.Minute)
@@ -270,6 +270,47 @@ func TestConcurrentMaintenanceTicks(t *testing.T) {
 			updates, err := db.MaintenanceUpdates(f.ctx, w.ID)
 			require(t, err)
 			if len(updates) != index+1 {
+				t.Fatal(updates)
+			}
+		}
+	})
+}
+
+func TestManualStartSurvivesRestart(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		component := f.component(t, "Photos", true)
+		for _, custom := range []bool{false, true} {
+			now := clk.Now()
+			start := now.Add(24 * time.Hour)
+			m := NewMaintenance(f.d)
+			w, err := m.Schedule(f.ctx, user, domain.Maintenance{
+				Title: "Upgrade", Public: true, ComponentIDs: []string{component.ID},
+				StartsAt: start, EndsAt: start.Add(2 * time.Hour),
+			})
+			require(t, err)
+			want := now.Add(2 * time.Hour)
+			var end *time.Time
+			if custom {
+				want = now.Add(30 * time.Minute)
+				end = &want
+			}
+			_, err = m.StartNow(f.ctx, user, w.ID, end)
+			require(t, err)
+			next, err := NewMaintenance(f.d).Tick(f.ctx)
+			require(t, err)
+			if !next.Equal(want) {
+				t.Fatalf("next %v, want %v", next, want)
+			}
+			clk.Set(want)
+			for range 2 {
+				_, err = NewMaintenance(f.d).Tick(f.ctx)
+				require(t, err)
+			}
+			f.status(t, component.ID, domain.StatusOperational)
+			updates, err := db.MaintenanceUpdates(f.ctx, w.ID)
+			require(t, err)
+			if len(updates) != 2 || updates[0].Status != "completed" || updates[1].Status != "active" {
 				t.Fatal(updates)
 			}
 		}

@@ -39,9 +39,27 @@ type invokeInput struct {
 	}
 }
 
+type RoomToolCall struct {
+	domain.ToolCall
+	OutputCut bool `json:"outputCut,omitempty" doc:"Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}."`
+}
+
+func roomCall(call domain.ToolCall) RoomToolCall {
+	const limit = 2000
+	n := 0
+	for i := range call.Output {
+		if n == limit {
+			call.Output = call.Output[:i]
+			return RoomToolCall{ToolCall: call, OutputCut: true}
+		}
+		n++
+	}
+	return RoomToolCall{ToolCall: call}
+}
+
 type Room struct {
 	Messages  []domain.Message  `json:"messages"`
-	ToolCalls []domain.ToolCall `json:"toolCalls"`
+	ToolCalls []RoomToolCall    `json:"toolCalls"`
 	Questions []domain.Question `json:"questions"`
 	Runs      []domain.Run      `json:"runs"`
 	Pages     []domain.Page     `json:"pages"`
@@ -52,7 +70,7 @@ type Room struct {
 type Waiting struct {
 	Approvals []domain.ToolCall `json:"approvals"`
 	Questions []domain.Question `json:"questions"`
-	Pages     []domain.Page     `json:"pages" doc:"Nobody has acknowledged these"`
+	Pages     []domain.Page     `json:"pages" doc:"Held, active or exhausted pages still awaiting an answer on open incidents"`
 }
 
 type Overview struct {
@@ -65,7 +83,7 @@ type Overview struct {
 	Maintenance   []domain.Maintenance    `json:"maintenance" doc:"Active and upcoming"`
 	LiveRuns      []domain.Run            `json:"liveRuns"`
 	Waiting       Waiting                 `json:"waiting"`
-	Unmapped      int                     `json:"unmapped" doc:"Checks that belong to no component"`
+	Unmapped      int                     `json:"unmapped" doc:"Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact."`
 	Responder     core.ResponderStatus    `json:"responder"`
 }
 
@@ -77,11 +95,16 @@ func (a *API) registerRoom() {
 		if r.Messages, err = a.Store.Messages(ctx, in.ID, 0, 1000); err != nil {
 			return r, err
 		}
-		if r.ToolCalls, err = a.Store.IncidentToolCalls(ctx, in.ID); err != nil {
+		calls, err := a.Store.IncidentToolCalls(ctx, in.ID)
+		if err != nil {
 			return r, err
 		}
-		if err = a.approvalText(ctx, r.ToolCalls); err != nil {
+		if err = a.approvalText(ctx, calls); err != nil {
 			return r, err
+		}
+		r.ToolCalls = make([]RoomToolCall, len(calls))
+		for i, call := range calls {
+			r.ToolCalls[i] = roomCall(call)
 		}
 		if r.Questions, err = a.Store.IncidentQuestions(ctx, in.ID); err != nil {
 			return r, err
@@ -117,6 +140,15 @@ func (a *API) registerRoom() {
 			return None{}, err
 		}
 		return None{}, a.Conversation.Answer(ctx, u.ID, in.ID, in.Body.Answer)
+	})
+	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/toolcalls/{id}", "getToolCall", "One tool call with its full redacted output", func(ctx context.Context, in *ByID) (domain.ToolCall, error) {
+		call, err := a.Store.ToolCall(ctx, in.ID)
+		if err != nil {
+			return call, err
+		}
+		calls := []domain.ToolCall{call}
+		err = a.approvalText(ctx, calls)
+		return calls[0], err
 	})
 	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/toolcalls/{id}/decide", "decideToolCall", "Approve or reject an action", func(ctx context.Context, in *ByIDSent[decisionBody]) (*domain.ToolCall, error) {
 		u, err := person(ctx)
@@ -164,7 +196,7 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 	if w.Questions, err = a.Store.OpenQuestions(ctx); err != nil {
 		return w, err
 	}
-	w.Pages, err = a.Store.LivePages(ctx)
+	w.Pages, err = a.Store.WaitingPages(ctx)
 	return w, err
 }
 
@@ -201,7 +233,20 @@ func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
 	if err != nil {
 		return o, err
 	}
-	o.Unmapped = len(unmapped)
+	for _, check := range unmapped {
+		if !check.Muted && check.EffectiveImpact() != domain.ImpactNone {
+			o.Unmapped++
+		}
+	}
+	if o.Unmapped > 0 {
+		settings, err := a.Settings.Settings(ctx)
+		if err != nil {
+			return o, err
+		}
+		if settings.Correlation.Unmapped == "ignore" {
+			o.Unmapped = 0
+		}
+	}
 	o.Responder, err = a.Responder.Status(ctx)
 	return o, err
 }

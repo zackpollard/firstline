@@ -54,6 +54,10 @@ type maintenanceBody struct {
 	EndsAt       time.Time `json:"endsAt"`
 }
 
+type startMaintenanceBody struct {
+	EndsAt *time.Time `json:"endsAt,omitempty" doc:"A future end time. Omit to keep the planned duration from now."`
+}
+
 type MaintenanceDetail struct {
 	Maintenance domain.Maintenance `json:"maintenance"`
 	Updates     []domain.Update    `json:"updates"`
@@ -217,11 +221,17 @@ func (a *API) registerComponents() {
 	handle(a, domain.RoleResponder, tagComponents, http.MethodPut, "/maintenance/{id}", "updateMaintenance", "Change a maintenance window", func(ctx context.Context, in *ByIDSent[maintenanceBody]) (*domain.Maintenance, error) {
 		return a.Maintenance.Edit(ctx, actor(ctx), fill(domain.Maintenance{ID: in.ID}, in.Body))
 	})
+	handle(a, domain.RoleResponder, tagComponents, http.MethodPost, "/maintenance/{id}/start", "startMaintenance", "Start now for the planned duration or until a new end time", func(ctx context.Context, in *ByIDSent[*startMaintenanceBody]) (*domain.Maintenance, error) {
+		var end *time.Time
+		if in.Body != nil {
+			end = in.Body.EndsAt
+		}
+		return a.Maintenance.StartNow(ctx, actor(ctx), in.ID, end)
+	})
 	for _, t := range []struct {
 		path, id, summary string
 		do                func(MaintenanceService, context.Context, domain.Actor, string) (*domain.Maintenance, error)
 	}{
-		{"start", "startMaintenance", "Start it now", MaintenanceService.StartNow},
 		{"complete", "completeMaintenance", "Finish it now", MaintenanceService.Complete},
 		{"cancel", "cancelMaintenance", "Call it off", MaintenanceService.Cancel},
 	} {

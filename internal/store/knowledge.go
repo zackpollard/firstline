@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -42,8 +40,7 @@ func (s *Store) RunbooksFor(ctx context.Context, componentSlugs, checkNames []st
 		byComponent := slices.ContainsFunc(r.Components, func(slug string) bool { return slices.Contains(componentSlugs, slug) })
 		byCheck := slices.ContainsFunc(r.Checks, func(glob string) bool {
 			return slices.ContainsFunc(checkNames, func(name string) bool {
-				ok, _ := path.Match(strings.ToLower(glob), strings.ToLower(name))
-				return ok
+				return domain.Glob(glob, name)
 			})
 		})
 		if byComponent || byCheck {

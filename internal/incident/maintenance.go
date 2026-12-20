@@ -104,19 +104,19 @@ func (m *Maintenance) validate(ctx context.Context, by domain.Actor, w domain.Ma
 	return nil
 }
 
-func (m *Maintenance) StartNow(ctx context.Context, by domain.Actor, id string) (*domain.Maintenance, error) {
-	return m.transition(ctx, by, id, domain.MaintenanceScheduled, domain.MaintenanceActive)
+func (m *Maintenance) StartNow(ctx context.Context, by domain.Actor, id string, endsAt *time.Time) (*domain.Maintenance, error) {
+	return m.transition(ctx, by, id, domain.MaintenanceScheduled, domain.MaintenanceActive, endsAt)
 }
 
 func (m *Maintenance) Complete(ctx context.Context, by domain.Actor, id string) (*domain.Maintenance, error) {
-	return m.transition(ctx, by, id, domain.MaintenanceActive, domain.MaintenanceCompleted)
+	return m.transition(ctx, by, id, domain.MaintenanceActive, domain.MaintenanceCompleted, nil)
 }
 
 func (m *Maintenance) Cancel(ctx context.Context, by domain.Actor, id string) (*domain.Maintenance, error) {
-	return m.transition(ctx, by, id, domain.MaintenanceScheduled, domain.MaintenanceCancelled)
+	return m.transition(ctx, by, id, domain.MaintenanceScheduled, domain.MaintenanceCancelled, nil)
 }
 
-func (m *Maintenance) transition(ctx context.Context, by domain.Actor, id string, from, to domain.MaintenanceStatus) (*domain.Maintenance, error) {
+func (m *Maintenance) transition(ctx context.Context, by domain.Actor, id string, from, to domain.MaintenanceStatus, endsAt *time.Time) (*domain.Maintenance, error) {
 	var w domain.Maintenance
 	err := m.d.Store.Tx(ctx, func(ctx context.Context) error {
 		current, err := m.d.Store.MaintenanceForChange(ctx, id)
@@ -129,15 +129,16 @@ func (m *Maintenance) transition(ctx context.Context, by domain.Actor, id string
 		w = current
 		now := m.d.Clock.Now()
 		if to == domain.MaintenanceActive {
-			if !w.EndsAt.After(now) {
-				return domain.Conflict("the end time has passed; move it before starting")
+			w.EndsAt = now.Add(current.EndsAt.Sub(current.StartsAt))
+			if endsAt != nil {
+				w.EndsAt = endsAt.UTC().Truncate(time.Millisecond)
 			}
-			// Started early, it also has to be able to end before its planned start.
-			if w.StartsAt.After(now) {
-				w.StartsAt = now
-				if err := m.d.Store.PutMaintenance(ctx, &w); err != nil {
-					return err
-				}
+			if !w.EndsAt.After(now) {
+				return domain.Invalid("endsAt", "must be in the future")
+			}
+			w.StartsAt = now
+			if err := m.d.Store.PutMaintenance(ctx, &w); err != nil {
+				return err
 			}
 		}
 		if err := m.move(ctx, by, &w, to, now); err != nil {

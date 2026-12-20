@@ -209,23 +209,27 @@ func (s *Store) ReplaceCheckRules(ctx context.Context, rules []domain.CheckRule)
 		if _, err := s.exec(ctx, `DELETE FROM check_rules`); err != nil {
 			return err
 		}
-		now := s.clock.Now()
-		for i := range rules {
-			v := &rules[i]
-			if v.ID == "" {
-				v.ID = id.New("crl")
-			}
-			if v.CreatedAt.IsZero() {
-				v.CreatedAt = now
-			}
-			v.Position, v.UpdatedAt = i, now
-			if _, err := s.exec(ctx, `INSERT INTO check_rules (id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.Position, v.SourceID, v.MatchName, asJSON(v.MatchLabels), v.ComponentID, v.Impact, v.GraceSeconds, v.Muted, v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt)); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.insertCheckRules(ctx, rules, 0)
 	})
+}
+
+func (s *Store) insertCheckRules(ctx context.Context, rules []domain.CheckRule, start int) error {
+	now := s.clock.Now()
+	for i := range rules {
+		v := &rules[i]
+		if v.ID == "" {
+			v.ID = id.New("crl")
+		}
+		if v.CreatedAt.IsZero() {
+			v.CreatedAt = now
+		}
+		v.Position, v.UpdatedAt = start+i, now
+		if _, err := s.exec(ctx, `INSERT INTO check_rules (id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.Position, v.SourceID, v.MatchName, asJSON(v.MatchLabels), v.ComponentID, v.Impact, v.GraceSeconds, v.Muted, v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Alerts ----------------------------------------------------------------------

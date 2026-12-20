@@ -174,5 +174,11 @@ func (s *Service) touch(ctx context.Context, src domain.Source) error {
 	if src.LastSeenAt != nil && now.Sub(*src.LastSeenAt) < 10*time.Second {
 		return nil
 	}
-	return s.Store.TouchSource(ctx, src.ID, now)
+	if err := s.Store.TouchSource(ctx, src.ID, now); err != nil {
+		return err
+	}
+	if src.LastSeenAt == nil {
+		return s.Publisher.Publish(ctx, core.EventSettingsChanged, "", src.ID, nil)
+	}
+	return nil
 }

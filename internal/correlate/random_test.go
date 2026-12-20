@@ -268,9 +268,16 @@ func (w *night) person(inc domain.Incident) {
 	switch w.rng.IntN(9) {
 	case 0, 1:
 		to := pick(w, []domain.IncidentStatus{domain.IncidentResolved, domain.IncidentResolved, domain.IncidentIdentified, domain.IncidentMonitoring})
-		force := w.rng.IntN(2) == 0
-		w.did("#%d to %s force=%v", inc.Number, to, force)
-		_, err = w.incidents.SetStatus(w.ctx, operator, inc.ID, core.StatusChange{To: to, ClearFiring: force})
+		var clear []string
+		if w.rng.IntN(2) == 0 {
+			checks, err := w.db.Checks(w.ctx, store.CheckFilter{IncidentID: inc.ID, State: domain.CheckFiring})
+			w.must(err)
+			for _, check := range checks {
+				clear = append(clear, check.ID)
+			}
+		}
+		w.did("#%d to %s clear=%v", inc.Number, to, clear)
+		_, err = w.incidents.SetStatus(w.ctx, operator, inc.ID, core.StatusChange{To: to, ClearChecks: clear})
 	case 2:
 		w.did("#%d reopen", inc.Number)
 		_, err = w.incidents.Reopen(w.ctx, operator, inc.ID, "")

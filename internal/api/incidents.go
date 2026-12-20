@@ -51,11 +51,10 @@ type incidentEdit struct {
 }
 
 type statusBody struct {
-	Status domain.IncidentStatus `json:"status" enum:"investigating,identified,monitoring,resolved"`
-	Update string                `json:"update,omitempty" maxLength:"10000" doc:"Public update to post with it"`
-	Reason string                `json:"reason,omitempty" maxLength:"2000" doc:"Internal note"`
-	// Resolving is refused while checks still fire, unless this says they're wrong.
-	ClearFiring bool `json:"clearFiring,omitempty" doc:"The checks still firing are wrong: forget their state"`
+	Status      domain.IncidentStatus `json:"status" enum:"investigating,identified,monitoring,resolved"`
+	Update      string                `json:"update,omitempty" maxLength:"10000" doc:"Public update to post with it"`
+	Reason      string                `json:"reason,omitempty" maxLength:"2000" doc:"Internal note"`
+	ClearChecks []string              `json:"clearChecks,omitempty" doc:"IDs of firing checks a signed-in user marked as incorrect. Any other firing check that counts blocks resolution."`
 }
 
 type ownerBody struct {
@@ -146,7 +145,7 @@ func (a *API) registerIncidents() {
 		return a.Incidents.Edit(ctx, actor(ctx), in.ID, core.IncidentEdit{Title: b.Title, PublicTitle: b.PublicTitle, Severity: b.Severity, Public: b.Public, HoldResolve: b.HoldResolve, Summary: b.Summary})
 	})
 	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/status", "setIncidentStatus", "Move an incident on", func(ctx context.Context, in *ByIDSent[statusBody]) (*domain.Incident, error) {
-		return a.Incidents.SetStatus(ctx, actor(ctx), in.ID, core.StatusChange{To: in.Body.Status, PublicBody: in.Body.Update, Reason: in.Body.Reason, ClearFiring: in.Body.ClearFiring})
+		return a.Incidents.SetStatus(ctx, actor(ctx), in.ID, core.StatusChange{To: in.Body.Status, PublicBody: in.Body.Update, Reason: in.Body.Reason, ClearChecks: in.Body.ClearChecks})
 	})
 	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/reopen", "reopenIncident", "Open a resolved incident again", func(ctx context.Context, in *ByIDSent[textBody]) (*domain.Incident, error) {
 		return a.Incidents.Reopen(ctx, actor(ctx), in.ID, in.Body.Body)

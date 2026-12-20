@@ -84,7 +84,7 @@ func TestProjectingTwiceDoesNotDeadlock(t *testing.T) {
 		second := f.component(t, "Photos", true)
 		web := f.firing(t, "Web", &second.ID, domain.ImpactOutage)
 		i := f.automatic(t, web)
-		_, err := f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearFiring: true})
+		_, err := f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{web.ID}})
 		require(t, err)
 		smtp := f.firing(t, "SMTP", &first.ID, domain.ImpactOutage)
 		ticked := make(chan error, 1)
@@ -116,7 +116,8 @@ func TestOnlyImpactIsProjected(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		f := setup(t, db, clk)
 		p := f.component(t, "Photos", true)
-		i := f.automatic(t, f.firing(t, "Web", &p.ID, domain.ImpactDegraded))
+		web := f.firing(t, "Web", &p.ID, domain.ImpactDegraded)
+		i := f.automatic(t, web)
 		count := &countingProjector{}
 		d := f.d
 		d.Projector = count
@@ -134,7 +135,7 @@ func TestOnlyImpactIsProjected(t *testing.T) {
 		}
 		_, err = s.SetComponentImpact(f.ctx, user, i.ID, p.ID, domain.ImpactOutage)
 		require(t, err)
-		_, err = s.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearFiring: true})
+		_, err = s.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{web.ID}})
 		require(t, err)
 		_, err = s.Reopen(f.ctx, user, i.ID, "")
 		require(t, err)

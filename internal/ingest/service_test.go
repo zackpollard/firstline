@@ -17,6 +17,7 @@ import (
 	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/bus"
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/store"
@@ -599,6 +600,47 @@ func TestGroupedAlertFiresAgainWithOriginalStart(t *testing.T) {
 					}
 					clk.Advance(time.Minute)
 				}
+			}
+		}
+	})
+}
+
+func TestFirstSourceMessage(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		for name, sig := range map[string]domain.Signal{
+			"test":  {Heartbeat: true},
+			"alert": {ExternalKey: "web", State: domain.CheckFiring},
+		} {
+			src, _, err := s.Create(ctx, domain.System, domain.SourceKuma, name, nil)
+			must(t, err)
+			before, err := db.LastEventSeq(ctx)
+			must(t, err)
+			if err := s.Record(ctx, src.ID, "", []domain.Signal{{}}); err == nil {
+				t.Fatal("accepted an invalid signal")
+			}
+			saved, err := db.Source(ctx, src.ID)
+			must(t, err)
+			seq, err := db.LastEventSeq(ctx)
+			must(t, err)
+			if saved.LastSeenAt != nil || seq != before {
+				t.Fatal("a failed first message left a trace")
+			}
+			for range 2 {
+				clk.Advance(time.Minute)
+				must(t, service(db, clk).Record(ctx, src.ID, "", []domain.Signal{sig}))
+			}
+			events, err := db.EventsAfter(ctx, before, 10)
+			must(t, err)
+			changes := 0
+			for _, e := range events {
+				if e.Type == core.EventSettingsChanged && e.ObjectID == src.ID {
+					changes++
+				}
+			}
+			if changes != 1 {
+				t.Errorf("%s: got %d first messages, want 1", name, changes)
 			}
 		}
 	})

@@ -45,9 +45,9 @@ type StatusChange struct {
 	PublicBody string
 	// Reason goes on the internal timeline.
 	Reason string
-	// ClearFiring is a user saying the checks still firing are wrong. It's ignored
-	// from anyone else. Without it, resolving with such checks is ErrConflict.
-	ClearFiring bool
+	// ClearChecks names the firing checks a user says are wrong. Resolving
+	// conflicts if any other check counts. Ignored for all other actors.
+	ClearChecks []string
 	// IfVersion, when set, makes the change ErrConflict unless the incident is still at this version.
 	IfVersion int64
 }

@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -159,23 +160,28 @@ func serveDNS(conn net.PacketConn) {
 
 func TestInvalidConfiguration(t *testing.T) {
 	for _, tc := range []struct {
-		kind domain.MonitorKind
-		cfg  domain.MonitorConfig
+		field string
+		kind  domain.MonitorKind
+		cfg   domain.MonitorConfig
 	}{
-		{domain.MonitorHeartbeat, domain.MonitorConfig{HeartbeatGrace: -1}},
-		{domain.MonitorHTTP, domain.MonitorConfig{URL: "file:///etc/hosts"}},
-		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"500-400"}}},
-		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"abc"}}},
-		{domain.MonitorHTTP, domain.MonitorConfig{URL: "http://example.org", CertDaysLeft: 5}},
-		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", Headers: map[string]string{"key": "x\ny"}}},
-		{domain.MonitorTCP, domain.MonitorConfig{Address: "localhost"}},
-		{domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", RecordType: "NS"}},
-		{domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", Resolver: "localhost:bad"}},
+		{"config.heartbeatGraceSeconds", domain.MonitorHeartbeat, domain.MonitorConfig{HeartbeatGrace: -1}},
+		{"config.url", domain.MonitorHTTP, domain.MonitorConfig{URL: "file:///etc/hosts"}},
+		{"config.expectStatus", domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"500-400"}}},
+		{"config.expectStatus", domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"abc"}}},
+		{"config.certDaysLeft", domain.MonitorHTTP, domain.MonitorConfig{URL: "http://example.org", CertDaysLeft: 5}},
+		{"config.headers", domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", Headers: map[string]string{"key": "x\ny"}}},
+		{"config.address", domain.MonitorTCP, domain.MonitorConfig{Address: "localhost"}},
+		{"config.recordType", domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", RecordType: "NS"}},
+		{"config.resolver", domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", Resolver: "localhost:bad"}},
+		{"config.hostname", domain.MonitorDNS, domain.MonitorConfig{}},
+		{"config.method", domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", Method: "BAD METHOD"}},
+		{"config.headers", domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", Headers: map[string]string{"key": "{{secret.setup_token}}"}}},
 	} {
 		m := heartbeat()
 		m.Kind, m.Config = tc.kind, tc.cfg
-		if err := validate(&m); err == nil {
-			t.Error(tc)
+		err := Validate(&m)
+		if invalid, ok := errors.AsType[*domain.InvalidError](err); !ok || invalid.Field != tc.field {
+			t.Errorf("want %s, got %v", tc.field, err)
 		}
 	}
 }

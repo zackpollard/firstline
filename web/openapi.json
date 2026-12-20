@@ -789,6 +789,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "id": {
+            "description": "An existing rule ID. Rules from config files are left alone.",
+            "type": "string"
+          },
           "impact": {
             "enum": [
               "none",
@@ -2887,7 +2891,7 @@
             "type": "string"
           },
           "unmapped": {
-            "description": "Checks that belong to no component",
+            "description": "Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact.",
             "format": "int64",
             "type": "integer"
           },
@@ -3820,7 +3824,7 @@
           },
           "toolCalls": {
             "items": {
-              "$ref": "#/components/schemas/ToolCall"
+              "$ref": "#/components/schemas/RoomToolCall"
             },
             "type": "array"
           }
@@ -3832,6 +3836,170 @@
           "runs",
           "pages",
           "grants"
+        ],
+        "type": "object"
+      },
+      "RoomToolCall": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "approvalAction": {
+            "description": "The action to approve, rendered by Firstline",
+            "type": "string"
+          },
+          "approvalClaim": {
+            "description": "The caller's labelled claim, when supplied",
+            "type": "string"
+          },
+          "args": {},
+          "class": {
+            "enum": [
+              "platform",
+              "read",
+              "operate",
+              "write",
+              "dangerous"
+            ],
+            "type": "string"
+          },
+          "deadlineAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "decisionWhy": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isError": {
+            "type": "boolean"
+          },
+          "output": {
+            "type": "string"
+          },
+          "outputCut": {
+            "description": "Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why the caller wants it",
+            "type": "string"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ruleId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runnerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "pending_approval",
+              "approved",
+              "running",
+              "succeeded",
+              "failed",
+              "denied",
+              "rejected",
+              "expired",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "incidentId",
+          "runId",
+          "actor",
+          "tool",
+          "class",
+          "args",
+          "reason",
+          "runnerId",
+          "decision",
+          "decisionWhy",
+          "ruleId",
+          "grantId",
+          "status",
+          "output",
+          "isError",
+          "requestedAt",
+          "expiresAt",
+          "decidedAt",
+          "decidedBy",
+          "startedAt",
+          "deadlineAt",
+          "finishedAt"
         ],
         "type": "object"
       },
@@ -4694,12 +4862,26 @@
         },
         "type": "object"
       },
+      "StartMaintenanceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "endsAt": {
+            "description": "A future end time. Omit to keep the planned duration from now.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "StatusBody": {
         "additionalProperties": false,
         "properties": {
-          "clearFiring": {
-            "description": "The checks still firing are wrong: forget their state",
-            "type": "boolean"
+          "clearChecks": {
+            "description": "IDs of firing checks a signed-in user marked as incorrect. Any other firing check that counts blocks resolution.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "reason": {
             "description": "Internal note",
@@ -5368,7 +5550,7 @@
             "type": "array"
           },
           "pages": {
-            "description": "Nobody has acknowledged these",
+            "description": "Held, active or exhausted pages still awaiting an answer on open incidents",
             "items": {
               "$ref": "#/components/schemas/Page"
             },
@@ -6087,7 +6269,7 @@
             "token": []
           }
         ],
-        "summary": "Replace the whole ordered list and apply it",
+        "summary": "Replace console rules and apply them after rules from config files",
         "tags": [
           "Signals"
         ]
@@ -8501,6 +8683,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMaintenanceBody"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -8531,7 +8722,7 @@
             "token": []
           }
         ],
-        "summary": "Start it now",
+        "summary": "Start now for the planned duration or until a new end time",
         "tags": [
           "Components"
         ]
@@ -11328,6 +11519,57 @@
         "summary": "Recent actions on every incident",
         "tags": [
           "Policy"
+        ]
+      }
+    },
+    "/api/v1/toolcalls/{id}": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "getToolCall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolCall"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "One tool call with its full redacted output",
+        "tags": [
+          "Incident room"
         ]
       }
     },

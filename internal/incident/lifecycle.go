@@ -29,7 +29,7 @@ func (s *Service) SetStatus(ctx context.Context, by domain.Actor, id string, in 
 		moved := c.Status != in.To
 		if moved {
 			if in.To == domain.IncidentResolved {
-				if err := c.resolve(in.ClearFiring); err != nil {
+				if err := c.resolve(in.ClearChecks); err != nil {
 					return err
 				}
 			}
