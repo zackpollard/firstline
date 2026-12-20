@@ -12,12 +12,22 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-func claimRole(cfg config.OIDC, claims map[string]any) domain.Role {
+// claimValue finds a claim by its whole name, which can be a URL with dots of
+// its own, and otherwise follows the dots into nested claims.
+func claimValue(claims map[string]any, name string) any {
+	if value, ok := claims[name]; ok {
+		return value
+	}
 	var value any = claims
-	for key := range strings.SplitSeq(cfg.RoleClaim, ".") {
+	for key := range strings.SplitSeq(name, ".") {
 		obj, _ := value.(map[string]any)
 		value = obj[key]
 	}
+	return value
+}
+
+func claimRole(cfg config.OIDC, claims map[string]any) domain.Role {
+	value := claimValue(claims, cfg.RoleClaim)
 	roles, _ := value.([]any)
 	if role, ok := value.(string); ok {
 		roles = []any{role}
@@ -122,7 +132,7 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 		return u, fmt.Errorf("%w: %s grants no role", domain.ErrForbidden, s.deps.Config.OIDC.RoleClaim)
 	}
 	name, _ := claims["name"].(string)
-	if strings.TrimSpace(name) == "" {
+	if checkName(strings.TrimSpace(name)) != nil {
 		name = email
 	}
 	u, err = newUser(domain.User{Name: name, Email: email, Role: role})

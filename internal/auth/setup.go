@@ -27,9 +27,11 @@ func (s *Service) AnnounceSetup(ctx context.Context) error {
 	if err != nil || !needed {
 		return err
 	}
-	token, err := s.setupToken(ctx)
-	if err != nil {
-		return err
+	token := "the value of FIRSTLINE_SETUP_TOKEN" // whoever set it knows it
+	if s.deps.Config.SetupToken == "" {
+		if token, err = s.setupToken(ctx); err != nil {
+			return err
+		}
 	}
 	s.deps.Log.InfoContext(ctx, "Create the first admin", "url", s.deps.Config.PublicURL.JoinPath("app/setup").String(), "token", token)
 	return nil

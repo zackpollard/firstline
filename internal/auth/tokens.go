@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
@@ -30,8 +29,8 @@ func (s *Service) Tokens(ctx context.Context) ([]domain.APIToken, error) {
 
 func (s *Service) CreateToken(ctx context.Context, by domain.Actor, name string, scope domain.TokenScope, expiresAt *time.Time) (*domain.APIToken, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return nil, "", domain.Invalid("name", "use between 1 and 100 characters")
+	if err := checkName(name); err != nil {
+		return nil, "", err
 	}
 	if !scope.Valid() {
 		return nil, "", domain.Invalid("scope", "choose read, changes, agent or admin")

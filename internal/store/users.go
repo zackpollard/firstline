@@ -39,8 +39,13 @@ func (s *Store) CountUsers(ctx context.Context) (int64, error) {
 	return one(ctx, s, scanInt64, `SELECT COUNT(*) FROM users`)
 }
 
+// PutUser always moves updated_at forward, also within one millisecond, so that
+// an edit made from an older copy can be told apart.
 func (s *Store) PutUser(ctx context.Context, u *domain.User) error {
 	now := s.clock.Now()
+	if !now.After(u.UpdatedAt) {
+		now = u.UpdatedAt.Add(time.Millisecond)
+	}
 	if u.ID == "" {
 		u.ID, u.CreatedAt = id.New("usr"), now
 	}

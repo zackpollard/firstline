@@ -30,6 +30,7 @@ type issuer struct {
 	codes       sync.Map
 	key         *rsa.PrivateKey
 	published   rsa.PublicKey
+	userinfo    map[string]any
 }
 
 type grant struct{ challenge, token string }
@@ -61,8 +62,21 @@ func (p *issuer) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(503)
 			return
 		}
-		enc.Encode(map[string]any{"issuer": p.url, "authorization_endpoint": p.url + "/authorize", "token_endpoint": p.url + "/token",
-			"jwks_uri": p.url + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+		doc := map[string]any{"issuer": p.url, "authorization_endpoint": p.url + "/authorize", "token_endpoint": p.url + "/token",
+			"jwks_uri": p.url + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}}
+		if p.userinfo != nil {
+			doc["userinfo_endpoint"] = p.url + "/userinfo"
+		}
+		enc.Encode(doc)
+	case "/userinfo":
+		if r.Header.Get("Authorization") != "Bearer unused" {
+			w.WriteHeader(401)
+			return
+		}
+		if p.userinfo["error"] != nil {
+			w.WriteHeader(403)
+		}
+		enc.Encode(p.userinfo)
 	case "/keys":
 		b64 := base64.RawURLEncoding.EncodeToString
 		enc.Encode(map[string]any{"keys": []any{map[string]string{"kty": "RSA", "kid": "key", "use": "sig", "alg": "RS256",
@@ -97,6 +111,7 @@ func (p *issuer) signed(t *testing.T, claims map[string]any) string {
 
 func (p *issuer) get(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", oidcPath+path, nil)
+	r.Header.Set("Sec-Fetch-Site", "same-origin") // as from a link in the console
 	for _, c := range cookies {
 		if c != nil {
 			r.AddCookie(c)

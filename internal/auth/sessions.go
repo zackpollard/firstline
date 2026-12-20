@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -40,6 +41,8 @@ func (s *Service) cookie(name, value string, ttl time.Duration) *http.Cookie {
 // signIn joins the transaction that checked or provisioned the account.
 func (s *Service) signIn(ctx context.Context, u *domain.User, agent string) (*http.Cookie, error) {
 	now := s.deps.Clock.Now()
+	// Headers may hold any bytes and Postgres only takes UTF-8.
+	agent = strings.ToValidUTF8(agent[:min(len(agent), 512)], "?")
 	token := id.Token("")
 	session := domain.Session{
 		ID: id.New("ses"), UserID: u.ID, TokenHash: id.Hash(token), UserAgent: agent,
@@ -82,7 +85,7 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, v domain.Session
 	}
 	ttl := min(sessionLife, v.CreatedAt.Add(sessionMax).Sub(now))
 	if err := s.store.TouchSession(r.Context(), v, now, now.Add(ttl)); err != nil {
-		s.deps.Log.ErrorContext(r.Context(), "Could not extend the session")
+		s.logError(r.Context(), "couldn't extend a session", err)
 		return
 	}
 	c, err := r.Cookie(s.cookieName(sessionName))

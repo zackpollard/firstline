@@ -3,11 +3,13 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -238,6 +240,92 @@ func TestOIDCLastAdmin(t *testing.T) {
 		p.signOn(t, nil, accountError)
 		if got := f.who(c).User; got.Role != domain.RoleAdmin {
 			t.Fatal("claim demoted last admin")
+		}
+	})
+}
+
+// Linking is a GET, so another site can send someone to it. If their browser
+// has been signed in to the attacker's provider account, that account would
+// become a way in to theirs.
+func TestOnlyTheConsoleStartsLinking(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		newIssuer(t, f)
+		c := f.login(t, f.seed(t, "a", domain.RoleAdmin, true))
+		for _, tc := range []struct {
+			site, referer string
+			ok            bool
+		}{
+			{"", "", false}, {"cross-site", "", false}, {"same-site", "", false}, {"none", "", false},
+			{"cross-site", "https://localhost:8080/app/", false}, {"", "https://evil.example.org/", false},
+			{"same-origin", "", true}, {"", "https://localhost:8080/app/profile", true},
+		} {
+			r := httptest.NewRequest("GET", oidcPath+"start?link=1", nil)
+			r.AddCookie(c)
+			if tc.site != "" {
+				r.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			if tc.referer != "" {
+				r.Header.Set("Referer", tc.referer)
+			}
+			w := httptest.NewRecorder()
+			f.Middleware(f.OIDCHandler()).ServeHTTP(w, r)
+			if got := w.Header().Get("Location"); (got != linkError) != tc.ok {
+				t.Errorf("%+v went to %s", tc, got)
+			}
+		}
+	})
+}
+
+func TestRoleClaimNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claims map[string]any
+	}{
+		{"groups", map[string]any{"groups": []any{"admins"}}},
+		{"realm_access.roles", map[string]any{"realm_access": map[string]any{"roles": []any{"admins"}}}},
+		{"https://example.org/roles", map[string]any{"https://example.org/roles": []any{"admins"}}}, // Auth0 allows no other kind
+	} {
+		if got := claimRole(config.OIDC{RoleClaim: tc.name, AdminRole: "admins"}, tc.claims); got != domain.RoleAdmin {
+			t.Errorf("%s gave %q", tc.name, got)
+		}
+	}
+}
+
+// Providers may leave email and groups out of the ID token when there's an
+// access token to fetch them with (OpenID Connect Core 5.4).
+func TestOIDCReadsUserInfo(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		p := newIssuer(t, f)
+		thin := map[string]any{"email": nil, "email_verified": nil, "name": nil, "realm": nil}
+		p.userinfo = map[string]any{"sub": "subject", "email": "a@example.org", "email_verified": true, "name": "Example",
+			"realm": map[string]any{"groups": []string{"firstline-responder"}}}
+		u := f.who(p.signOn(t, thin, "/app/")).User
+		if u.Email != "a@example.org" || u.Name != "Example" || u.Role != domain.RoleResponder {
+			t.Fatalf("%+v", u)
+		}
+		p.userinfo["sub"] = "someone else"
+		p.signOn(t, thin, "/app/login?error=identity")
+
+		// An address and whether it's verified come from the same place.
+		f.seed(t, "victim", domain.RoleAdmin, false)
+		p.userinfo["sub"] = "attacker"
+		p.signOn(t, map[string]any{"sub": "attacker", "email": "victim@example.org", "email_verified": nil, "realm": nil}, accountError)
+		p.userinfo["email"], p.userinfo["email_verified"] = "victim@example.org", false
+		p.signOn(t, map[string]any{"sub": "attacker", "email": nil, "email_verified": true, "realm": nil}, accountError)
+
+		// The token may hold part of the object the role is in.
+		p.userinfo["sub"] = "subject"
+		u = f.who(p.signOn(t, map[string]any{"realm": map[string]any{"id": 7}}, "/app/")).User
+		if u.Role != domain.RoleResponder {
+			t.Fatalf("%+v", u)
+		}
+
+		delete(p.userinfo, "sub")
+		p.userinfo["error"] = "about a person"
+		f.logs.Reset()
+		p.signOn(t, thin, "/app/login?error=identity")
+		if f.logs.Len() == 0 || strings.Contains(f.logs.String(), "about a person") {
+			t.Fatal("the log quotes the provider's answer:", f.logs)
 		}
 	})
 }

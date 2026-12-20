@@ -249,3 +249,56 @@ func TestGeneratedSetupToken(t *testing.T) {
 		f.audit(t, token)
 	})
 }
+
+func TestAwkwardProfileText(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		by := domain.UserActor(f.seed(t, "owner", domain.RoleAdmin, true).ID)
+		for _, tc := range []struct {
+			field string
+			edit  func(*domain.User)
+		}{
+			{"name", func(u *domain.User) { u.Name = "A\x00" }},
+			{"name", func(u *domain.User) { u.Name = "A\r\nBcc: b@example.org" }},
+			{"timezone", func(u *domain.User) { u.Timezone = "Local" }}, // differs between replicas
+			{"email", func(u *domain.User) { u.Email = strings.Repeat("a", 300) + "@example.org" }},
+		} {
+			u := domain.User{Name: "A", Email: "a@example.org", Role: domain.RoleViewer}
+			tc.edit(&u)
+			_, err := f.CreateUser(f.ctx, by, u, "")
+			invalid(t, err, tc.field)
+		}
+		_, _, err := f.CreateToken(f.ctx, by, "ci\x00", domain.ScopeRead, nil)
+		invalid(t, err, "name")
+	})
+}
+
+// The API reads a person, applies the edit and writes the whole row back.
+func TestStaleEditDoesNotRestoreARole(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		p := newIssuer(t, f)
+		by := domain.UserActor(f.seed(t, "owner", domain.RoleAdmin, true).ID)
+		groups := func(v string) map[string]any { return map[string]any{"realm": map[string]any{"groups": v}} }
+		p.signOn(t, groups("firstline-admin"), "/app/")
+		loaded, err := f.store.UserByOIDCSubject(f.ctx, p.url+"#subject")
+		must(t, err)
+		p.signOn(t, groups("firstline-viewer"), "/app/") // the provider takes admin away, in the same millisecond
+		loaded.Name = "Renamed"
+		_, err = f.UpdateUser(f.ctx, by, loaded)
+		wantError(t, err, domain.ErrConflict)
+		got, err := f.store.User(f.ctx, loaded.ID)
+		must(t, err)
+		if got.Role != domain.RoleViewer || !got.RoleFromSSO {
+			t.Fatalf("a rename left them %s, following the provider: %t", got.Role, got.RoleFromSSO)
+		}
+	})
+}
+
+func TestConfiguredSetupTokenIsNotLogged(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		f.cfg.SetupToken = "chosen by the operator"
+		must(t, f.AnnounceSetup(f.ctx))
+		if logs := f.logs.String(); strings.Contains(logs, f.cfg.SetupToken) || !strings.Contains(logs, "FIRSTLINE_SETUP_TOKEN") {
+			t.Fatal(logs)
+		}
+	})
+}

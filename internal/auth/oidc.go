@@ -25,6 +25,7 @@ const (
 )
 
 type provider struct {
+	remote   *oidc.Provider
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	box      *secretbox.Box
@@ -55,6 +56,7 @@ func (s *Service) discover(ctx context.Context) (*provider, error) {
 		scopes = append([]string{oidc.ScopeOpenID}, scopes...)
 	}
 	s.provider = &provider{
+		remote: remote,
 		oauth: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, Endpoint: remote.Endpoint(), Scopes: scopes,
 			RedirectURL: s.deps.Config.PublicURL.JoinPath(oidcPath + "callback").String()},
 		verifier: remote.Verifier(&oidc.Config{ClientID: cfg.ClientID, Now: s.deps.Clock.Now}),
@@ -105,6 +107,12 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 			s.oidcError(w, r, "link", errors.New("linking needs a signed-in person"))
 			return
 		}
+		// Without this, another site could sign someone's browser in to the attacker's
+		// provider account and then link that account to theirs.
+		if !s.fromConsole(r) {
+			s.oidcError(w, r, "link", errors.New("linking has to start from the console's own pages"))
+			return
+		}
 		f.LinkUser, f.LinkSession = p.User.ID, p.SessionID
 	}
 	provider, err := s.discover(r.Context())
@@ -125,11 +133,11 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	clear := s.cookie(flowName, "", 0)
-	http.SetCookie(w, clear)
-	cookie, err := r.Cookie(clear.Name)
+	http.SetCookie(w, s.cookie(flowName, "", 0))
+	cookie, err := r.Cookie(s.cookieName(flowName))
 	if err != nil {
-		s.oidcError(w, r, "state", err)
+		s.oidcError(w, r, "state", fmt.Errorf("this browser has no sign-in in progress; it took over %s, was already finished, or began at an address other than %s",
+			flowLifetime, s.deps.Config.PublicURL))
 		return
 	}
 	ctx := oidc.ClientContext(r.Context(), s.client)
@@ -183,6 +191,10 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.oidcError(w, r, "identity", err)
 		return
 	}
+	if err := s.addUserInfo(ctx, provider, token, identity.Subject, claims); err != nil {
+		s.oidcError(w, r, "identity", err)
+		return
+	}
 	session, err := s.oidcLogin(ctx, f, identity.Subject, claims, r.UserAgent())
 	if err != nil {
 		s.oidcError(w, r, "account", err)
@@ -192,4 +204,41 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, session)
 	}
 	http.Redirect(w, r, nextPath(f.Next), http.StatusFound)
+}
+
+// addUserInfo fills in what the ID token left out. Providers may hand over the
+// email and groups only through userinfo (OpenID Connect Core, section 5.4).
+func (s *Service) addUserInfo(ctx context.Context, p *provider, token *oauth2.Token, subject string, claims map[string]any) error {
+	roleClaim := s.deps.Config.OIDC.RoleClaim
+	complete := claims["email"] != nil && claimValue(claims, roleClaim) != nil
+	if complete || p.remote.UserInfoEndpoint() == "" {
+		return nil
+	}
+	info, err := p.remote.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	var unreachable *url.Error
+	if errors.As(err, &unreachable) {
+		return fmt.Errorf("read userinfo: %w", err)
+	}
+	if err != nil {
+		// The library's other errors quote the answer, which describes a person.
+		return errors.New("the provider's userinfo endpoint refused, or sent something unreadable")
+	}
+	if info.Subject != subject {
+		return errors.New("userinfo describes someone other than the identity token does")
+	}
+	var more map[string]any
+	if err := info.Claims(&more); err != nil {
+		return errors.New("the provider's userinfo isn't an object")
+	}
+	if claims["email"] == nil {
+		// Together, so one address never counts as verified on the word of another.
+		claims["email"], claims["email_verified"] = more["email"], more["email_verified"]
+	}
+	if claims["name"] == nil {
+		claims["name"] = more["name"]
+	}
+	if claimValue(claims, roleClaim) == nil {
+		claims[roleClaim] = claimValue(more, roleClaim)
+	}
+	return nil
 }

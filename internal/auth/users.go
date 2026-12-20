@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -29,16 +30,17 @@ func newUser(in domain.User) (domain.User, error) {
 func validateUser(u *domain.User) error {
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	u.Name = strings.TrimSpace(u.Name)
-	if a, err := mail.ParseAddress(u.Email); err != nil || a.Address != u.Email {
+	if a, err := mail.ParseAddress(u.Email); err != nil || a.Address != u.Email || len(u.Email) > 254 {
 		return domain.Invalid("email", "enter a valid email address")
 	}
-	if u.Name == "" || utf8.RuneCountInString(u.Name) > 100 {
-		return domain.Invalid("name", "use between 1 and 100 characters")
+	if err := checkName(u.Name); err != nil {
+		return err
 	}
 	if !u.Role.Valid() {
 		return domain.Invalid("role", "choose viewer, responder or admin")
 	}
-	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" {
+	// "Local" is whatever the server it runs on happens to use.
+	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" || u.Timezone == "Local" {
 		return domain.Invalid("timezone", "enter a known time zone")
 	}
 	for _, w := range u.Hours {
@@ -55,6 +57,13 @@ func validateUser(u *domain.User) error {
 		if !validTime(w.Start) || (w.End != "24:00" && !validTime(w.End)) {
 			return domain.Invalid("hours", "use HH:MM times, with 24:00 allowed only as an end time")
 		}
+	}
+	return nil
+}
+
+func checkName(name string) error {
+	if name == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsFunc(name, unicode.IsControl) {
+		return domain.Invalid("name", "use between 1 and 100 characters, on one line")
 	}
 	return nil
 }
@@ -114,12 +123,18 @@ func (s *Service) keepAdmin(ctx context.Context, before, after domain.User) erro
 	return nil
 }
 
+// UpdateUser writes back a user the caller read and changed. It refuses when the
+// row has changed since then, because an old copy could restore a role that an
+// admin or the sign-on provider has just taken away.
 func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error) {
 	var out *domain.User
 	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
 		old, err := s.store.User(ctx, user.ID)
 		if err != nil {
 			return err
+		}
+		if !user.UpdatedAt.Equal(old.UpdatedAt) {
+			return fmt.Errorf("%w: the account changed since it was loaded", domain.ErrConflict)
 		}
 		u := old
 		u.Name, u.Email, u.Role, u.Disabled = user.Name, user.Email, user.Role, user.Disabled

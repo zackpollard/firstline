@@ -55,28 +55,28 @@ func TestLoginLimits(t *testing.T) {
 	each(t, func(t *testing.T, f *fixture) {
 		u := f.seed(t, "a", domain.RoleViewer, true)
 		v := f.seed(t, "b", domain.RoleViewer, true)
-		reject := func(email, pw, addr string) {
+		reject := func(email, pw, addr string, throttled bool) {
 			t.Helper()
 			user, c, err := f.Login(f.ctx, email, pw, "", addr)
 			invalid(t, err, "password")
-			if err.Error() != badLogin().Error() || user != nil || c != nil {
-				t.Fatal("different failure response", err)
+			if (err.Error() == badLogin().Error()) == throttled || user != nil || c != nil {
+				t.Fatalf("throttled %t, got %v", throttled, err)
 			}
 		}
-		reject("unknown@example.org", password, "192.0.2.2")
-		reject(u.Email, "wrong", "192.0.2.1:3")
-		reject(strings.ToUpper(u.Email), password, "192.0.2.3")
-		reject(v.Email, password, "192.0.2.1:7")
+		reject("unknown@example.org", password, "192.0.2.2", false)
+		reject(u.Email, "wrong", "192.0.2.1:3", false)
+		reject(strings.ToUpper(u.Email), password, "192.0.2.3", true)
+		reject(v.Email, password, "192.0.2.1:7", true)
 		f.clk.Advance(250 * time.Millisecond)
-		reject(u.Email, "wrong", "192.0.2.1")
+		reject(u.Email, "wrong", "192.0.2.1", false)
 		f.clk.Advance(250 * time.Millisecond)
-		reject(u.Email, password, "192.0.2.1")
+		reject(u.Email, password, "192.0.2.1", true)
 		f.clk.Advance(250 * time.Millisecond)
 		f.login(t, u)
 		f.login(t, u)
 		u.Disabled = true
 		must(t, f.store.PutUser(f.ctx, &u))
-		reject(u.Email, password, "192.0.2.1")
+		reject(u.Email, password, "192.0.2.1", false)
 		if len(f.audit(t)) != 2 {
 			t.Fatal("failed login opened a session")
 		}
@@ -198,14 +198,16 @@ func TestChangePasswordAndDisable(t *testing.T) {
 			t.Fatal("admin reset kept sessions")
 		}
 		c = f.login(t, u)
+		u, err = f.store.User(f.ctx, u.ID)
+		must(t, err)
 		u.Disabled = true
-		_, err = f.UpdateUser(f.ctx, by, u)
+		disabled, err := f.UpdateUser(f.ctx, by, u)
 		must(t, err)
 		if f.who(c) != nil {
 			t.Fatal("disabled user authenticated")
 		}
-		u.Disabled = false
-		_, err = f.UpdateUser(f.ctx, by, u)
+		disabled.Disabled = false
+		_, err = f.UpdateUser(f.ctx, by, *disabled)
 		must(t, err)
 		if f.who(c) != nil {
 			t.Fatal("session revived on enable")
@@ -282,5 +284,95 @@ func TestTrustedProxyLoginLimit(t *testing.T) {
 		invalid(t, login("192.0.2.1", "unknown@example.org"), "password")
 		invalid(t, login("192.0.2.1", u.Email), "password")
 		must(t, login("192.0.2.2", u.Email))
+	})
+}
+
+// Hanging up mid-attempt proves nothing, so it can't wipe the delay earned by
+// earlier guesses.
+func TestAbortedLoginKeepsTheDelay(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		guess := func(ctx context.Context, pw string) error {
+			_, _, err := f.Login(ctx, u.Email, pw, "", "192.0.2.1")
+			return err
+		}
+		for range 3 { // 250 ms, 500 ms, 1 s
+			invalid(t, guess(f.ctx, "wrong"), "password")
+			f.clk.Advance(time.Second)
+		}
+		gone, cancel := context.WithCancel(f.ctx)
+		cancel()
+		wantError(t, guess(gone, "wrong"), context.Canceled)
+		invalid(t, guess(f.ctx, "wrong"), "password")
+		f.clk.Advance(time.Second)
+		if guess(f.ctx, password) == nil {
+			t.Fatal("the delay started again from nothing")
+		}
+	})
+}
+
+// One host usually has a whole /64 to pick addresses from.
+func TestLoginLimitCoversAnIPv6Network(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		login := func(email, addr string) error {
+			_, _, err := f.Login(f.ctx, email, password, "", addr)
+			return err
+		}
+		invalid(t, login("unknown@example.org", "[2001:db8:1:2::1]:50"), "password")
+		invalid(t, login(u.Email, "[2001:db8:1:2:ffff::9]:50"), "password")
+		must(t, login(u.Email, "[2001:db8:1:3::1]:50"))
+	})
+}
+
+func TestPeopleAtOneAddressSignInTogether(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		people := []domain.User{f.seed(t, "a", domain.RoleViewer, true), f.seed(t, "b", domain.RoleViewer, true)}
+		results := make(chan error)
+		for i := range 4 { // each of them double-clicks
+			go func() {
+				_, _, err := f.Login(f.ctx, people[i%2].Email, password, "", "192.0.2.1")
+				results <- err
+			}()
+		}
+		for range 4 {
+			if err := <-results; err != nil {
+				t.Error("a right password was refused:", err)
+			}
+		}
+	})
+}
+
+// Being told a right password is wrong sends people off to reset it.
+func TestThrottledLoginSaysToWait(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		for _, email := range []string{u.Email, "unknown@example.org"} {
+			_, _, err := f.Login(f.ctx, email, "wrong", "", "192.0.2.1")
+			invalid(t, err, "password")
+			_, _, err = f.Login(f.ctx, email, password, "", "192.0.2.1")
+			invalid(t, err, "password")
+			if !strings.Contains(err.Error(), "wait") {
+				t.Errorf("%s was told %q", email, err)
+			}
+			f.clk.Advance(time.Minute)
+		}
+	})
+}
+
+// Postgres refuses bytes that SQLite stores.
+func TestLoginTakesAnyText(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		_, _, err := f.Login(f.ctx, "a\x00b@example.org", password, "", "192.0.2.1")
+		invalid(t, err, "password")
+		f.clk.Advance(time.Second)
+		_, c, err := f.Login(f.ctx, u.Email, password, "Caf\xe9/1.0 "+strings.Repeat("x", 100_000), "192.0.2.1")
+		must(t, err)
+		sessions, err := f.Sessions(f.ctx, u.ID)
+		must(t, err)
+		if f.who(c) == nil || len(sessions) != 1 || len(sessions[0].UserAgent) > 600 {
+			t.Fatal("bad session")
+		}
 	})
 }

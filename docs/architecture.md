@@ -338,7 +338,9 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
 
-State-changing console requests need a same-origin `Origin` header. Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies.
+State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
+
+Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies. They count only under `/api/`: public pages are cached, and signed links work whoever is signed in. When the database can't say who is asking, the answer is 503 and not 401.
 
 ## 12. Several replicas
 
@@ -350,7 +352,7 @@ Replicas learn about each other's writes by polling `events` every second.
 
 **Setup.** While no admin account exists, setup needs the setup token. That is `FIRSTLINE_SETUP_TOKEN` or, when it's empty, the generated secret `setup_token`, which every replica logs at start until setup is done. It's the only token that may be logged. An empty token never matches.
 
-**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when `email_verified` is true and the account has neither a password nor a link. Any other account with that email refuses the sign-in: its owner links it from their profile while signed in. An admin can remove a link. With no account for that email, one is created with the role from the claim.
+**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when `email_verified` is true and the account has neither a password nor a link. Any other account with that email refuses the sign-in: its owner links it from their profile while signed in. An admin can remove a link. With no account for that email, one is created with the role from the claim. The email and the role claim are read from the ID token, and from userinfo when the token leaves either out.
 
 **Tokens.** An `admin` token can't manage users, passwords, sessions or tokens. Those need a signed-in admin, because otherwise a token could create someone who can approve.
 
