@@ -291,6 +291,10 @@ func TestSpellsAndReplays(t *testing.T) {
 		if c.State != domain.CheckOK {
 			t.Fatal("late repeat undid recovery")
 		}
+		c = observe(3, domain.CheckFiring, "")
+		if c.State != domain.CheckOK {
+			t.Fatal("a message held up on the way undid a later recovery")
+		}
 		c = observe(64, domain.CheckFiring, "")
 		if !c.BadSince.Equal(first) || !c.StateSince.Equal(first.Add(64*time.Second)) {
 			t.Fatal(c)
@@ -307,7 +311,7 @@ func TestSpellsAndReplays(t *testing.T) {
 		}
 		alerts, err := db.Alerts(ctx, 100)
 		must(t, err)
-		if len(alerts) != 6 {
+		if len(alerts) != 7 {
 			t.Fatal(alerts)
 		}
 		c.GraceSeconds = new(int64(5))
@@ -316,6 +320,10 @@ func TestSpellsAndReplays(t *testing.T) {
 		c = observe(138, domain.CheckFiring, "")
 		if !c.BadSince.Equal(c.StateSince) {
 			t.Fatal(c)
+		}
+		c = observe(7200, domain.CheckOK, "")
+		if c.StateSince.After(clk.Now()) {
+			t.Fatal("a source's fast clock moved a check into the future")
 		}
 	})
 }

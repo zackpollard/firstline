@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"context"
 	"encoding/binary"
 	"net"
 	"net/http"
@@ -175,5 +176,23 @@ func TestInvalidConfiguration(t *testing.T) {
 		if err := validate(&m); err == nil {
 			t.Error(tc)
 		}
+	}
+}
+
+type secrets map[string]string
+
+func (s secrets) Secret(_ context.Context, name string) (string, error) { return s[name], nil }
+func (s secrets) Ensure(context.Context, string, func() (string, error)) (string, error) {
+	return "", nil
+}
+
+func TestHeadersCanUseStoredSecrets(t *testing.T) {
+	s := &Service{Deps: Deps{Secrets: secrets{"photos_token": "hunter2"}}}
+	got, err := s.fillSecrets(t.Context(), map[string]string{"Authorization": "Bearer {{ secret.photos_token }}", "X-Plain": "{{other}}"})
+	if err != nil || got["Authorization"] != "Bearer hunter2" || got["X-Plain"] != "{{other}}" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := s.fillSecrets(t.Context(), map[string]string{"A": "{{secret.missing}}"}); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("a missing secret must be named: %v", err)
 	}
 }

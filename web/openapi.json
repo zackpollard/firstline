@@ -2603,6 +2603,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "Write {{secret.name}} for a stored secret",
             "type": "object"
           },
           "heartbeatGraceSeconds": {

@@ -19,6 +19,8 @@ type Deps struct {
 	Store     *store.Store
 	Sink      core.SignalSink
 	Publisher core.Publisher
+	// Secrets fills {{secret.name}} in HTTP headers.
+	Secrets   core.Secrets
 	Clock     clock.Clock
 	Log       *slog.Logger
 	PublicURL *url.URL

@@ -112,7 +112,7 @@ const (
 type MonitorConfig struct {
 	URL            string            `json:"url,omitempty"`
 	Method         string            `json:"method,omitempty"`
-	Headers        map[string]string `json:"headers,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty" doc:"Write {{secret.name}} for a stored secret"`
 	ExpectStatus   []string          `json:"expectStatus,omitempty" doc:"Codes or ranges such as 200-299"`
 	ExpectBody     string            `json:"expectBody,omitempty" doc:"Text the response must contain"`
 	NoRedirects    bool              `json:"noRedirects,omitempty"`

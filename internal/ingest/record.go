@@ -131,22 +131,21 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 			sig.IdempotencyKey = eventKey(sig)
 		}
 	}
-	if sig.OccurredAt.IsZero() {
-		sig.OccurredAt = s.Clock.Now()
+	// A source whose clock runs ahead mustn't put off when its check comes due.
+	if now := s.Clock.Now(); sig.OccurredAt.IsZero() || sig.OccurredAt.After(now) {
+		sig.OccurredAt = now
 	}
 	alert := domain.Alert{
 		SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey,
 		State: sig.State, Title: sig.Name, Summary: sig.Summary, Payload: payload, OccurredAt: sig.OccurredAt,
 	}
-	inserted, err := s.Store.InsertAlert(ctx, &alert)
-	if err != nil {
+	if _, err := s.Store.InsertAlert(ctx, &alert); err != nil {
 		return false, err
 	}
-	if !inserted {
-		latest, err := s.Store.LatestAlertKey(ctx, c.ID)
-		if err != nil || latest != sig.IdempotencyKey {
-			return false, err
-		}
+	// Only the newest thing a source said counts, whether this is a repeat or a
+	// message that was held up on the way.
+	if latest, err := s.Store.LatestAlertKey(ctx, c.ID); err != nil || latest != sig.IdempotencyKey {
+		return false, err
 	}
 	if c.State != sig.State {
 		if err := s.transition(ctx, c, sig); err != nil {

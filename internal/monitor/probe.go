@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -21,8 +24,12 @@ func (s *Service) probe(ctx context.Context, m domain.Monitor) error {
 	options := outbound.Options{Timeout: timeout}
 	switch m.Kind {
 	case domain.MonitorHTTP:
-		options.Redirects, options.NoRedirects, options.SkipTLSVerify, options.Headers = true, c.NoRedirects, c.SkipTLSVerify, c.Headers
-		return s.httpProbe(ctx, c, outbound.Client(options))
+		headers, err := s.fillSecrets(ctx, c.Headers)
+		if err != nil {
+			return err
+		}
+		options.Redirects, options.NoRedirects, options.SkipTLSVerify, options.Headers = true, c.NoRedirects, c.SkipTLSVerify, headers
+		return s.httpProbe(ctx, c, outbound.Client(options), timeout)
 	case domain.MonitorTCP:
 		conn, err := outbound.Dialer(options)(ctx, "tcp", c.Address)
 		if err != nil {
@@ -36,18 +43,44 @@ func (s *Service) probe(ctx context.Context, m domain.Monitor) error {
 	}
 }
 
-func (s *Service) httpProbe(ctx context.Context, c domain.MonitorConfig, client *http.Client) error {
+var secretRef = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_]{1,64})\s*\}\}`)
+
+// fillSecrets replaces {{secret.name}} with stored secrets, so a monitor's settings
+// never hold a credential.
+func (s *Service) fillSecrets(ctx context.Context, headers map[string]string) (map[string]string, error) {
+	out := make(map[string]string, len(headers))
+	for name, value := range headers {
+		for _, ref := range secretRef.FindAllStringSubmatch(value, -1) {
+			secret, err := s.Secrets.Secret(ctx, ref[1])
+			if err != nil {
+				return nil, err
+			}
+			if secret == "" {
+				return nil, fmt.Errorf("there's no stored secret called %s", ref[1])
+			}
+			value = strings.ReplaceAll(value, ref[0], secret)
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
+func (s *Service) httpProbe(ctx context.Context, c domain.MonitorConfig, client *http.Client, timeout time.Duration) error {
 	req, err := http.NewRequestWithContext(ctx, c.Method, c.URL, nil)
 	if err != nil {
 		return errors.New("could not create the HTTP request")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// Transport errors can include the URL, its query and redirect targets.
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return fmt.Errorf("no answer within %s", timeout)
 		}
-		return errors.New("HTTP request failed")
+		// The outer error repeats the whole URL, which may hold a token.
+		var request *url.Error
+		if errors.As(err, &request) {
+			err = request.Err
+		}
+		return err
 	}
 	defer resp.Body.Close()
 	if !accepted(resp.StatusCode, c.ExpectStatus) {
