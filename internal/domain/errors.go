@@ -1,0 +1,34 @@
+// Package domain holds the types and rules of Firstline. It does no I/O and
+// imports nothing else from this module.
+package domain
+
+import (
+	"errors"
+	"fmt"
+)
+
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrConflict  = errors.New("conflict")
+	ErrForbidden = errors.New("forbidden")
+	// ErrManaged means the object comes from config files and can't be edited here.
+	ErrManaged = fmt.Errorf("%w: managed by config files", ErrConflict)
+)
+
+// InvalidError is a validation failure on one field.
+type InvalidError struct {
+	Field   string
+	Message string
+}
+
+func (e *InvalidError) Error() string {
+	if e.Field == "" {
+		return e.Message
+	}
+	return e.Field + ": " + e.Message
+}
+
+// Invalid reports a validation failure on field.
+func Invalid(field, format string, args ...any) error {
+	return &InvalidError{Field: field, Message: fmt.Sprintf(format, args...)}
+}

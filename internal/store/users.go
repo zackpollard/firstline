@@ -1,0 +1,65 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+const userCols = `id, email, name, role, password_hash, oidc_subject, timezone, hours, disabled, managed, created_at, updated_at, last_login_at`
+
+func scanUser(r scanner) (u domain.User, err error) {
+	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed,
+		timeCol{&u.CreatedAt}, timeCol{&u.UpdatedAt}, timePtrCol{&u.LastLoginAt})
+	return u, err
+}
+
+func (s *Store) Users(ctx context.Context) ([]domain.User, error) {
+	return all(ctx, s, scanUser, `SELECT `+userCols+` FROM users ORDER BY name, id`)
+}
+
+func (s *Store) User(ctx context.Context, userID string) (domain.User, error) {
+	return one(ctx, s, scanUser, `SELECT `+userCols+` FROM users WHERE id = ?`, userID)
+}
+
+// UserByEmail ignores case; emails are stored in lower case.
+func (s *Store) UserByEmail(ctx context.Context, email string) (domain.User, error) {
+	return one(ctx, s, scanUser, `SELECT `+userCols+` FROM users WHERE email = ?`, strings.ToLower(email))
+}
+
+func (s *Store) UserByOIDCSubject(ctx context.Context, subject string) (domain.User, error) {
+	return one(ctx, s, scanUser, `SELECT `+userCols+` FROM users WHERE oidc_subject = ?`, subject)
+}
+
+func (s *Store) CountUsers(ctx context.Context) (int64, error) {
+	return one(ctx, s, scanInt64, `SELECT COUNT(*) FROM users`)
+}
+
+func (s *Store) PutUser(ctx context.Context, u *domain.User) error {
+	now := s.clock.Now()
+	if u.ID == "" {
+		u.ID, u.CreatedAt = id.New("usr"), now
+	}
+	if u.Timezone == "" {
+		u.Timezone = "UTC"
+	}
+	u.Email, u.UpdatedAt = strings.ToLower(u.Email), now
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, role = excluded.role, password_hash = excluded.password_hash,
+			oidc_subject = excluded.oidc_subject, timezone = excluded.timezone, hours = excluded.hours, disabled = excluded.disabled,
+			managed = excluded.managed, updated_at = excluded.updated_at`,
+		u.ID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.OIDCSubject, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed,
+		ms(u.CreatedAt), ms(u.UpdatedAt), msPtr(u.LastLoginAt))
+	return err
+}
+
+func (s *Store) TouchUserLogin(ctx context.Context, userID string, at time.Time) error {
+	return s.execOne(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, ms(at), userID)
+}
+
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	return s.execOne(ctx, `DELETE FROM users WHERE id = ?`, userID)
+}

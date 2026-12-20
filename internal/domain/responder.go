@@ -1,0 +1,321 @@
+package domain
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Mode is how much freedom the responder has.
+type Mode string
+
+const (
+	ModeObserve    Mode = "observe"
+	ModeAssist     Mode = "assist"
+	ModeAutonomous Mode = "autonomous"
+)
+
+func (m Mode) Valid() bool { return m == ModeObserve || m == ModeAssist || m == ModeAutonomous }
+
+type RunStatus string
+
+const (
+	RunQueued     RunStatus = "queued"
+	RunWorking    RunStatus = "working"
+	RunWaiting    RunStatus = "waiting"     // nothing to do until a message arrives
+	RunHandedOver RunStatus = "handed_over" // gave up and paged a human
+	RunDone       RunStatus = "done"
+	RunStopped    RunStatus = "stopped" // a human stopped it
+)
+
+func (s RunStatus) Live() bool { return s == RunQueued || s == RunWorking || s == RunWaiting }
+
+// Run is one responder working one incident.
+type Run struct {
+	ID           string     `json:"id"`
+	IncidentID   string     `json:"incidentId"`
+	Engine       string     `json:"engine"`
+	Model        string     `json:"model"`
+	Mode         Mode       `json:"mode"`
+	Status       RunStatus  `json:"status"`
+	SessionID    string     `json:"-"`
+	SessionHost  string     `json:"-"`
+	TokenHash    *string    `json:"-"`
+	Attempt      int        `json:"attempt"`
+	Failures     int        `json:"failures"`
+	Turns        int        `json:"turns"`
+	Actions      int        `json:"actions"`
+	ActiveMS     int64      `json:"activeMs"`
+	InputTokens  int64      `json:"inputTokens"`
+	OutputTokens int64      `json:"outputTokens"`
+	CostUSD      float64    `json:"costUsd"`
+	Error        string     `json:"error"`
+	NextAt       *time.Time `json:"nextAt"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	StartedAt    *time.Time `json:"startedAt"`
+	EndedAt      *time.Time `json:"endedAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+}
+
+type MessageDirection string
+
+const (
+	ToAgent   MessageDirection = "in"
+	FromAgent MessageDirection = "out"
+)
+
+type MessageKind string
+
+const (
+	MessageBrief    MessageKind = "brief"
+	MessageAlert    MessageKind = "alert"
+	MessageRecovery MessageKind = "recovery"
+	MessageHuman    MessageKind = "human"
+	MessageAnswer   MessageKind = "answer"
+	MessageApproval MessageKind = "approval"
+	MessageAck      MessageKind = "ack"
+	MessageFollowup MessageKind = "followup"
+	MessageOwner    MessageKind = "owner"
+	MessageText     MessageKind = "text" // what the agent said
+)
+
+// Message is one entry in the conversation between people and the responder.
+type Message struct {
+	Seq          int64            `json:"seq"`
+	ID           string           `json:"id"`
+	IncidentID   string           `json:"incidentId"`
+	RunID        *string          `json:"runId"`
+	Direction    MessageDirection `json:"direction"`
+	Kind         MessageKind      `json:"kind"`
+	AuthorID     string           `json:"authorId"`
+	Body         string           `json:"body"`
+	RefID        string           `json:"refId"`
+	CreatedAt    time.Time        `json:"createdAt"`
+	DeliverAfter time.Time        `json:"deliverAfter"`
+	DeliveredAt  *time.Time       `json:"deliveredAt"`
+}
+
+// ToolClass is how risky a tool is.
+type ToolClass string
+
+const (
+	ClassPlatform  ToolClass = "platform"
+	ClassRead      ToolClass = "read"
+	ClassOperate   ToolClass = "operate"
+	ClassWrite     ToolClass = "write"
+	ClassDangerous ToolClass = "dangerous"
+)
+
+func (c ToolClass) Valid() bool {
+	switch c {
+	case ClassPlatform, ClassRead, ClassOperate, ClassWrite, ClassDangerous:
+		return true
+	}
+	return false
+}
+
+// Acts reports whether the class changes something outside Firstline.
+func (c ToolClass) Acts() bool { return c == ClassOperate || c == ClassWrite || c == ClassDangerous }
+
+type Effect string
+
+const (
+	EffectAllow Effect = "allow"
+	EffectAsk   Effect = "ask"
+	EffectDeny  Effect = "deny"
+)
+
+func (e Effect) Valid() bool { return e == EffectAllow || e == EffectAsk || e == EffectDeny }
+
+// PolicyRule decides what happens to matching tool calls. Empty lists match everything.
+type PolicyRule struct {
+	ID               string            `json:"id"`
+	Position         int               `json:"position"`
+	Name             string            `json:"name"`
+	Tools            []string          `json:"tools" doc:"Globs such as docker_*"`
+	Classes          []ToolClass       `json:"classes"`
+	Runners          []string          `json:"runners" doc:"Globs on runner names"`
+	Components       []string          `json:"components" doc:"Slugs; matches when the incident affects one of them"`
+	Args             map[string]string `json:"args" doc:"Argument name to a regular expression that must match all of its value"`
+	Effect           Effect            `json:"effect"`
+	AutonomousEffect *Effect           `json:"autonomousEffect"`
+	MaxPerIncident   *int              `json:"maxPerIncident" doc:"After this many runs on the same target, allow becomes ask"`
+	Reason           string            `json:"reason" doc:"Shown to the responder"`
+	Enabled          bool              `json:"enabled"`
+	Managed          bool              `json:"managed"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	UpdatedAt        time.Time         `json:"updatedAt"`
+}
+
+// Grant turns ask into allow for matching calls on one incident.
+type Grant struct {
+	ID         string            `json:"id"`
+	IncidentID string            `json:"incidentId"`
+	Tool       string            `json:"tool"`
+	RunnerID   *string           `json:"runnerId"`
+	Args       map[string]string `json:"args"`
+	CreatedBy  string            `json:"createdBy"`
+	CreatedAt  time.Time         `json:"createdAt"`
+}
+
+type ToolCallStatus string
+
+const (
+	CallPendingApproval ToolCallStatus = "pending_approval"
+	CallApproved        ToolCallStatus = "approved" // waiting to run
+	CallRunning         ToolCallStatus = "running"
+	CallSucceeded       ToolCallStatus = "succeeded"
+	CallFailed          ToolCallStatus = "failed"
+	CallDenied          ToolCallStatus = "denied"    // by policy
+	CallRejected        ToolCallStatus = "rejected"  // by a person
+	CallExpired         ToolCallStatus = "expired"   // nobody decided
+	CallCancelled       ToolCallStatus = "cancelled" // no longer needed
+)
+
+// ToolCall is the audit record of one tool call, whoever made it.
+type ToolCall struct {
+	ID          string          `json:"id"`
+	IncidentID  *string         `json:"incidentId"`
+	RunID       *string         `json:"runId"`
+	Actor       Actor           `json:"actor"`
+	Tool        string          `json:"tool"`
+	Class       ToolClass       `json:"class"`
+	Args        json.RawMessage `json:"args"`
+	Reason      string          `json:"reason" doc:"Why the caller wants it"`
+	RunnerID    *string         `json:"runnerId"`
+	Decision    Effect          `json:"decision"`
+	DecisionWhy string          `json:"decisionWhy"`
+	RuleID      string          `json:"ruleId"`
+	GrantID     string          `json:"grantId"`
+	Status      ToolCallStatus  `json:"status"`
+	Output      string          `json:"output"`
+	IsError     bool            `json:"isError"`
+	RequestedAt time.Time       `json:"requestedAt"`
+	ExpiresAt   *time.Time      `json:"expiresAt"`
+	DecidedAt   *time.Time      `json:"decidedAt"`
+	DecidedBy   string          `json:"decidedBy"`
+	StartedAt   *time.Time      `json:"startedAt"`
+	FinishedAt  *time.Time      `json:"finishedAt"`
+}
+
+type QuestionStatus string
+
+const (
+	QuestionOpen      QuestionStatus = "open"
+	QuestionAnswered  QuestionStatus = "answered"
+	QuestionWithdrawn QuestionStatus = "withdrawn"
+)
+
+type Question struct {
+	ID         string         `json:"id"`
+	IncidentID string         `json:"incidentId"`
+	RunID      *string        `json:"runId"`
+	Body       string         `json:"body"`
+	Options    []string       `json:"options" doc:"Suggested answers; any text is accepted"`
+	Status     QuestionStatus `json:"status"`
+	Answer     string         `json:"answer"`
+	AnsweredBy string         `json:"answeredBy"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	AnsweredAt *time.Time     `json:"answeredAt"`
+}
+
+// ToolSpec describes a tool to a model. Schema is a JSON Schema object.
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Class       ToolClass       `json:"class"`
+	Schema      json.RawMessage `json:"schema"`
+}
+
+type Runner struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	PublicKey   string            `json:"-"`
+	Labels      map[string]string `json:"labels"`
+	Tools       []ToolSpec        `json:"tools"`
+	Version     string            `json:"version"`
+	OS          string            `json:"os"`
+	Arch        string            `json:"arch"`
+	ReplicaID   *string           `json:"-"`
+	Online      bool              `json:"online"`
+	ConnectedAt *time.Time        `json:"connectedAt"`
+	LastSeenAt  *time.Time        `json:"lastSeenAt"`
+	RevokedAt   *time.Time        `json:"revokedAt"`
+	CreatedAt   time.Time         `json:"createdAt"`
+}
+
+type RunnerToken struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	TokenHash string            `json:"-"`
+	Labels    map[string]string `json:"labels"`
+	RunnerID  *string           `json:"runnerId"`
+	CreatedBy string            `json:"createdBy"`
+	CreatedAt time.Time         `json:"createdAt"`
+	ExpiresAt time.Time         `json:"expiresAt"`
+	UsedAt    *time.Time        `json:"usedAt"`
+}
+
+type RunnerCallStatus string
+
+const (
+	RunnerCallQueued RunnerCallStatus = "queued"
+	RunnerCallSent   RunnerCallStatus = "sent"
+	RunnerCallDone   RunnerCallStatus = "done"
+)
+
+// RunnerCall is one tool call on its way to a runner and back.
+type RunnerCall struct {
+	ID         string
+	RunnerID   string
+	Tool       string
+	Args       json.RawMessage
+	Status     RunnerCallStatus
+	ClaimedBy  string
+	Output     string
+	IsError    bool
+	Truncated  bool
+	CreatedAt  time.Time
+	DeadlineAt time.Time
+	FinishedAt *time.Time
+}
+
+type Runbook struct {
+	ID         string    `json:"id"`
+	Slug       string    `json:"slug"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body" doc:"Markdown"`
+	Components []string  `json:"components" doc:"Component slugs it applies to"`
+	Checks     []string  `json:"checks" doc:"Globs on check names it applies to"`
+	Managed    bool      `json:"managed"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// Change is something that happened to the infrastructure, such as a deploy.
+type Change struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind" example:"deploy"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body"`
+	URL        string    `json:"url"`
+	Components []string  `json:"components" doc:"Component slugs"`
+	Author     string    `json:"author"`
+	OccurredAt time.Time `json:"occurredAt"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// MCPServer is an operator-connected tool server the responder may use.
+type MCPServer struct {
+	ID         string    `json:"id"`
+	Slug       string    `json:"slug" doc:"Prefix of its tool names"`
+	Name       string    `json:"name"`
+	URL        string    `json:"url"`
+	HeadersEnc string    `json:"-"`
+	Class      ToolClass `json:"class" doc:"Class of its tools unless listed in readTools"`
+	ReadTools  []string  `json:"readTools" doc:"Globs of tools that only read"`
+	Enabled    bool      `json:"enabled"`
+	Managed    bool      `json:"managed"`
+	LastError  string    `json:"lastError"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}

@@ -1,0 +1,277 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+const incidentCols = `id, number, title, public_title, status, severity, severity_locked, public, public_locked, automatic, hold_resolve,
+	owner_kind, owner_id, summary, postmortem, postmortem_public, opened_at, acknowledged_at, stable_since, resolved_at, updated_at, version`
+
+func scanIncident(r scanner) (v domain.Incident, err error) {
+	err = r.Scan(&v.ID, &v.Number, &v.Title, &v.PublicTitle, &v.Status, &v.Severity, &v.SeverityLocked, &v.Public, &v.PublicLocked, &v.Automatic, &v.HoldResolve,
+		&v.OwnerKind, &v.OwnerID, &v.Summary, &v.Postmortem, &v.PostmortemPublic, timeCol{&v.OpenedAt}, timePtrCol{&v.AcknowledgedAt},
+		timePtrCol{&v.StableSince}, timePtrCol{&v.ResolvedAt}, timeCol{&v.UpdatedAt}, &v.Version)
+	v.Components = []domain.IncidentComponent{}
+	return v, err
+}
+
+// CreateIncident inserts an incident with the next number.
+func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
+	now := s.clock.Now()
+	v.ID, v.OpenedAt, v.UpdatedAt, v.Version = id.New("inc"), now, now, 1
+	if v.OwnerKind == "" {
+		v.OwnerKind = domain.OwnerNone
+	}
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if s.dialect == dialectPostgres {
+			// SQLite's immediate transactions already serialise numbering.
+			if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602543)`); err != nil {
+				return err
+			}
+		}
+		number, err := one(ctx, s, scanInt64, `SELECT COALESCE(MAX(number), 0) + 1 FROM incidents`)
+		if err != nil {
+			return err
+		}
+		v.Number = number
+		_, err = s.exec(ctx, `INSERT INTO incidents (`+incidentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			v.ID, v.Number, v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked, v.Automatic, v.HoldResolve,
+			string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.OpenedAt), msPtr(v.AcknowledgedAt),
+			msPtr(v.StableSince), msPtr(v.ResolvedAt), ms(v.UpdatedAt), v.Version)
+		if err != nil {
+			return err
+		}
+		return s.putIncidentComponents(ctx, v)
+	})
+}
+
+// UpdateIncident saves every field if nobody else changed the row since it was
+// read, and ErrConflict otherwise. It bumps v.Version.
+func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		now := s.clock.Now()
+		err := s.execOne(ctx, `UPDATE incidents SET title = ?, public_title = ?, status = ?, severity = ?, severity_locked = ?, public = ?, public_locked = ?,
+				hold_resolve = ?, owner_kind = ?, owner_id = ?, summary = ?, postmortem = ?, postmortem_public = ?, acknowledged_at = ?, stable_since = ?,
+				resolved_at = ?, updated_at = ?, version = version + 1
+			WHERE id = ? AND version = ?`,
+			v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked,
+			v.HoldResolve, string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, msPtr(v.AcknowledgedAt), msPtr(v.StableSince),
+			msPtr(v.ResolvedAt), ms(now), v.ID, v.Version)
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		v.UpdatedAt = now
+		v.Version++
+		return s.putIncidentComponents(ctx, v)
+	})
+}
+
+func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident) error {
+	for _, c := range v.Components {
+		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual, root, added_at, recovered_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual = excluded.manual, root = excluded.root, recovered_at = excluded.recovered_at`,
+			v.ID, c.ComponentID, string(c.Impact), c.Manual, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) Incident(ctx context.Context, incidentID string) (domain.Incident, error) {
+	return s.incident(ctx, `id = ?`, incidentID)
+}
+
+func (s *Store) IncidentByNumber(ctx context.Context, number int64) (domain.Incident, error) {
+	return s.incident(ctx, `number = ?`, number)
+}
+
+func (s *Store) incident(ctx context.Context, where string, arg any) (domain.Incident, error) {
+	v, err := one(ctx, s, scanIncident, `SELECT `+incidentCols+` FROM incidents WHERE `+where, arg)
+	if err != nil {
+		return v, err
+	}
+	list := []domain.Incident{v}
+	err = s.fillIncidentComponents(ctx, list)
+	return list[0], err
+}
+
+// IncidentFilter narrows Incidents. Zero fields match everything.
+type IncidentFilter struct {
+	Open          bool
+	Resolved      bool
+	PublicOnly    bool
+	ComponentID   string
+	ResolvedSince time.Time
+	OpenedSince   time.Time
+	OpenedBefore  time.Time
+	BeforeNumber  int64 // for paging through history
+	Search        string
+	Limit         int
+}
+
+// Incidents returns matching incidents, newest first.
+func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incident, error) {
+	query, args := `SELECT `+incidentCols+` FROM incidents WHERE 1 = 1`, []any{}
+	if f.Open {
+		query += ` AND status <> 'resolved'`
+	}
+	if f.Resolved {
+		query += ` AND status = 'resolved'`
+	}
+	if f.PublicOnly {
+		query += ` AND public = TRUE`
+	}
+	if f.ComponentID != "" {
+		query, args = query+` AND id IN (SELECT incident_id FROM incident_components WHERE component_id = ?)`, append(args, f.ComponentID)
+	}
+	if !f.ResolvedSince.IsZero() {
+		query, args = query+` AND resolved_at >= ?`, append(args, ms(f.ResolvedSince))
+	}
+	if !f.OpenedSince.IsZero() {
+		query, args = query+` AND opened_at >= ?`, append(args, ms(f.OpenedSince))
+	}
+	if !f.OpenedBefore.IsZero() {
+		query, args = query+` AND opened_at < ?`, append(args, ms(f.OpenedBefore))
+	}
+	if f.BeforeNumber > 0 {
+		query, args = query+` AND number < ?`, append(args, f.BeforeNumber)
+	}
+	if f.Search != "" {
+		pattern := "%" + escapeLike(f.Search) + "%"
+		query += ` AND (LOWER(title) LIKE LOWER(?) ESCAPE '\' OR LOWER(summary) LIKE LOWER(?) ESCAPE '\' OR LOWER(postmortem) LIKE LOWER(?) ESCAPE '\')`
+		args = append(args, pattern, pattern, pattern)
+	}
+	if f.Limit <= 0 {
+		f.Limit = 100
+	}
+	list, err := all(ctx, s, scanIncident, query+` ORDER BY number DESC LIMIT ?`, append(args, f.Limit)...)
+	if err != nil {
+		return nil, err
+	}
+	return list, s.fillIncidentComponents(ctx, list)
+}
+
+func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incident) error {
+	ids, at := make([]string, len(list)), map[string]int{}
+	for i, v := range list {
+		ids[i], at[v.ID] = v.ID, i
+	}
+	type row struct {
+		incidentID string
+		domain.IncidentComponent
+	}
+	marks, args := in(ids)
+	rows, err := all(ctx, s, func(r scanner) (v row, err error) {
+		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.Manual, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
+		return v, err
+	}, `SELECT incident_id, component_id, impact, manual, root, added_at, recovered_at FROM incident_components
+		WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		i := at[r.incidentID]
+		list[i].Components = append(list[i].Components, r.IncidentComponent)
+	}
+	return nil
+}
+
+// Incident checks -------------------------------------------------------------
+
+// JoinIncidentCheck records a check in an incident; joining again clears cleared_at.
+func (s *Store) JoinIncidentCheck(ctx context.Context, incidentID, checkID string) error {
+	_, err := s.exec(ctx, `INSERT INTO incident_checks (incident_id, check_id, joined_at) VALUES (?, ?, ?)
+		ON CONFLICT (incident_id, check_id) DO UPDATE SET cleared_at = NULL`, incidentID, checkID, ms(s.clock.Now()))
+	return err
+}
+
+func (s *Store) ClearIncidentCheck(ctx context.Context, incidentID, checkID string) error {
+	return s.execOne(ctx, `UPDATE incident_checks SET cleared_at = ? WHERE incident_id = ? AND check_id = ?`, ms(s.clock.Now()), incidentID, checkID)
+}
+
+func (s *Store) IncidentChecks(ctx context.Context, incidentID string) ([]domain.IncidentCheck, error) {
+	return all(ctx, s, func(r scanner) (v domain.IncidentCheck, err error) {
+		err = r.Scan(&v.IncidentID, &v.CheckID, timeCol{&v.JoinedAt}, timePtrCol{&v.ClearedAt})
+		return v, err
+	}, `SELECT incident_id, check_id, joined_at, cleared_at FROM incident_checks WHERE incident_id = ? ORDER BY joined_at, check_id`, incidentID)
+}
+
+// Updates ---------------------------------------------------------------------
+
+func scanUpdate(r scanner) (u domain.Update, err error) {
+	err = r.Scan(&u.ID, &u.IncidentID, &u.MaintenanceID, &u.Status, &u.Body, &u.Actor.Kind, &u.Actor.ID, timeCol{&u.CreatedAt}, timePtrCol{&u.EditedAt})
+	return u, err
+}
+
+const updateCols = `id, incident_id, maintenance_id, status, body, actor_kind, actor_id, created_at, edited_at`
+
+func (s *Store) InsertUpdate(ctx context.Context, u *domain.Update) error {
+	u.ID, u.CreatedAt = id.New("upd"), s.clock.Now()
+	_, err := s.exec(ctx, `INSERT INTO updates (`+updateCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.IncidentID, u.MaintenanceID, u.Status, u.Body, string(u.Actor.Kind), u.Actor.ID, ms(u.CreatedAt), msPtr(u.EditedAt))
+	return err
+}
+
+func (s *Store) EditUpdate(ctx context.Context, updateID, body string) error {
+	return s.execOne(ctx, `UPDATE updates SET body = ?, edited_at = ? WHERE id = ?`, body, ms(s.clock.Now()), updateID)
+}
+
+func (s *Store) Update(ctx context.Context, updateID string) (domain.Update, error) {
+	return one(ctx, s, scanUpdate, `SELECT `+updateCols+` FROM updates WHERE id = ?`, updateID)
+}
+
+// IncidentUpdates returns public updates of incidents, newest first.
+func (s *Store) IncidentUpdates(ctx context.Context, incidentIDs ...string) ([]domain.Update, error) {
+	list, args := in(incidentIDs)
+	return all(ctx, s, scanUpdate, `SELECT `+updateCols+` FROM updates WHERE incident_id IN `+list+` ORDER BY created_at DESC, id DESC`, args...)
+}
+
+func (s *Store) MaintenanceUpdates(ctx context.Context, maintenanceIDs ...string) ([]domain.Update, error) {
+	list, args := in(maintenanceIDs)
+	return all(ctx, s, scanUpdate, `SELECT `+updateCols+` FROM updates WHERE maintenance_id IN `+list+` ORDER BY created_at DESC, id DESC`, args...)
+}
+
+// Timeline --------------------------------------------------------------------
+
+func (s *Store) AppendTimeline(ctx context.Context, e *domain.TimelineEntry) error {
+	e.ID, e.CreatedAt = id.New("tml"), s.clock.Now()
+	if len(e.Data) == 0 {
+		e.Data = json.RawMessage(`{}`)
+	}
+	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`INSERT INTO timeline (id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`),
+		e.ID, e.IncidentID, string(e.Kind), string(e.Actor.Kind), e.Actor.ID, e.Title, e.Body, string(e.Data), ms(e.CreatedAt)).Scan(&e.Seq)
+	return translate(err)
+}
+
+// Timeline returns entries after a sequence number, oldest first.
+func (s *Store) Timeline(ctx context.Context, incidentID string, afterSeq int64, limit int) ([]domain.TimelineEntry, error) {
+	return all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
+		var data string
+		err = r.Scan(&e.Seq, &e.ID, &e.IncidentID, &e.Kind, &e.Actor.Kind, &e.Actor.ID, &e.Title, &e.Body, &data, timeCol{&e.CreatedAt})
+		e.Data = json.RawMessage(data)
+		return e, err
+	}, `SELECT seq, id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at FROM timeline
+		WHERE incident_id = ? AND seq > ? ORDER BY seq LIMIT ?`, incidentID, afterSeq, limit)
+}
+
+func escapeLike(v string) string {
+	out := make([]rune, 0, len(v))
+	for _, r := range v {
+		if r == '\\' || r == '%' || r == '_' {
+			out = append(out, '\\')
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}

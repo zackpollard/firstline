@@ -1,0 +1,13 @@
+/data/
+/dist/
+/firstline
+*.db
+*.db-shm
+*.db-wal
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+node_modules/
+.svelte-kit/
+/web/build/
+.env
+coverage.out
