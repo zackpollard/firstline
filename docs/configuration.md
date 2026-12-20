@@ -70,4 +70,6 @@ Set on each host that runs `firstline runner`. See [runners](runners.md).
 | `FIRSTLINE_RUNNER_TOKEN` | | Enrolment token from the console. Needed once. |
 | `FIRSTLINE_RUNNER_DATA` | `/data` | Holds the runner's key and state. |
 | `FIRSTLINE_RUNNER_CONFIG` | | YAML file saying what's allowed on this host. |
+| `FIRSTLINE_RUNNER_DOCKER_SOCKET` | found under the host root | Path of the Docker socket, for rootless Docker or Podman. |
+| `FIRSTLINE_RUNNER_ALLOW_HTTP` | `false` | Let the runner connect without TLS. Everything it sends can then be read on the network in between. |
 | `FIRSTLINE_RUNNER_HOST_ROOT` | `/` | Where the host's filesystem is mounted, when the runner is in a container. |

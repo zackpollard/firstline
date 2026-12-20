@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // time zones work in any image
 
 	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/app"

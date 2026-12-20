@@ -144,11 +144,15 @@ type host struct {
 	configFile string
 }
 
-func newHost(root, file string) host {
+// newHost finds the Docker socket, unless the operator says where it is.
+func newHost(root, file, socket string) host {
 	if root == "" {
 		root = "/"
 	}
-	socket := filepath.Join(root, "run/docker.sock")
+	if socket != "" {
+		return host{root: root, socket: socket, configFile: file}
+	}
+	socket = filepath.Join(root, "run/docker.sock")
 	if !isSocket(socket) {
 		socket = filepath.Join(root, "var/run/docker.sock")
 		if !isSocket(socket) {

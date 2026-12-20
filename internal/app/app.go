@@ -71,6 +71,7 @@ type App struct {
 	hub     *runnerhub.Hub
 	files   *configfile.Service
 	paging  *paging.Service
+	agent   *responder.Service
 }
 
 // The responder, paging and tools all call each other. These are filled in once
@@ -188,7 +189,8 @@ func (a *App) build(c *Core) {
 	})
 	publisher := publish.New(publish.Deps{Store: s, Renderer: page, Settings: c.Vault, Secrets: c.Vault, Clock: clk, Log: log})
 	a.auth = auth.New(auth.Deps{Store: s, Config: cfg, Secrets: c.Vault, Clock: clk, Log: log})
-	a.files = configfile.New(configfile.Deps{Store: s, Publisher: c.Bus, Projector: projector, Signals: a.sources, Box: c.Box, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Lookup: os.LookupEnv})
+	a.files = configFiles(c, projector, a.sources)
+	a.agent = agent
 
 	a.tickers = []core.Ticker{projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
@@ -197,7 +199,7 @@ func (a *App) build(c *Core) {
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
 		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,
-		RunnerAdmin: a.hub, Responder: agent, MCP: external, Vault: c.Vault, Publish: publisher, Subscribers: subscribers, Uptime: projector,
+		RunnerAdmin: a.hub, Responder: agent, MCP: external.Admin(), Vault: c.Vault, Publish: publisher, Subscribers: subscribers, Uptime: projector,
 	})
 	surface := api.Surface{
 		Config: cfg, Clock: clk, Log: log, Store: s, Subscriber: c.Bus, Middleware: a.auth.Middleware,
@@ -207,6 +209,18 @@ func (a *App) build(c *Core) {
 		Watch: a.watch, Metrics: http.HandlerFunc(a.metrics),
 	}
 	a.handler = surface.Mount(mux)
+}
+
+func configFiles(c *Core, projector core.Projector, signals core.SignalSink) *configfile.Service {
+	issuer := ""
+	if c.Config.OIDC.Enabled() {
+		issuer = c.Config.OIDC.Issuer
+	}
+	return configfile.New(configfile.Deps{
+		Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Box: c.Box, Clock: c.Clock, Log: c.Log,
+		PublicURL: c.Config.PublicURL, Lookup: os.LookupEnv, OIDCIssuer: issuer,
+		ValidateMonitor: monitor.Validate, ValidateSource: ingest.ValidateSource, ValidateChannel: paging.ValidateChannel,
+	})
 }
 
 func statusURL(cfg *config.Config) *url.URL {
@@ -240,11 +254,13 @@ func (a *App) prepare(ctx context.Context) error {
 		return fmt.Errorf("default policy: %w", err)
 	}
 	if a.cfg.ConfigDir != "" {
-		plan, err := a.files.Apply(ctx, a.cfg.ConfigDir, false)
-		if err != nil {
-			return fmt.Errorf("config files: %w", err)
+		// A mistake in a file, or a folder that isn't mounted yet, must not stop paging.
+		// The last good configuration is still in the database, and Watch tries again.
+		if plan, err := a.files.Apply(ctx, a.cfg.ConfigDir, false); err != nil {
+			a.log.Error("config files weren't applied; carrying on with what was there", "error", err)
+		} else {
+			a.log.Info("config files applied", "changes", len(plan.Lines()))
 		}
-		a.log.Info("config files applied", "changes", len(plan.Lines()))
 	}
 	return a.auth.AnnounceSetup(ctx)
 }
@@ -309,6 +325,7 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 // lead runs the reconcilers while this replica is the leader.
 func (a *App) lead(ctx context.Context, _ int64) {
 	loop.Run(ctx, a.clock, a.bus, a.log, a.health, a.tickers...)
+	a.agent.Wait() // turns run beside the loop, and must be over before another replica leads
 }
 
 // presence tells the other replicas this one is alive.

@@ -1298,7 +1298,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Also allow similar calls for the rest of this incident: argument names to regular expressions. An empty object allows any arguments.",
+            "description": "Also allow similar calls for the rest of this incident: argument names to regular expressions that must match the whole value. Arguments left out must be the same as in this call.",
             "type": "object"
           }
         },

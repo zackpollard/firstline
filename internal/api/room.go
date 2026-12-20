@@ -22,7 +22,7 @@ type answerBody struct {
 type decisionBody struct {
 	Approve bool               `json:"approve"`
 	Comment string             `json:"comment,omitempty" maxLength:"2000"`
-	Grant   *map[string]string `json:"grant,omitempty" doc:"Also allow similar calls for the rest of this incident: argument names to regular expressions. An empty object allows any arguments."`
+	Grant   *map[string]string `json:"grant,omitempty" doc:"Also allow similar calls for the rest of this incident: argument names to regular expressions that must match the whole value. Arguments left out must be the same as in this call."`
 }
 
 type pageBody struct {

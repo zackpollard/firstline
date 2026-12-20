@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/config"
-	"github.com/zackpollard/firstline/internal/configfile"
 	"github.com/zackpollard/firstline/internal/ingest"
 	"github.com/zackpollard/firstline/internal/status"
 )
@@ -43,8 +41,7 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 	if err := signals.EnsureBuiltin(ctx); err != nil {
 		return err
 	}
-	files := configfile.New(configfile.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Box: c.Box, Clock: c.Clock, Log: log, PublicURL: cfg.PublicURL, Lookup: os.LookupEnv})
-	plan, err := files.Apply(ctx, *dir, *dryRun)
+	plan, err := configFiles(c, projector, signals).Apply(ctx, *dir, *dryRun)
 	if err != nil {
 		return err
 	}

@@ -65,7 +65,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 			"Anyone on the network between this host and Firstline can read the logs, files and other output this runner sends, and can fake its answers. " +
 			"Anyone there while it enrols can take control of it. Use https unless you trust that network")
 	}
-	h := newHost(get("HOST_ROOT"), get("CONFIG"))
+	h := newHost(get("HOST_ROOT"), get("CONFIG"), get("DOCKER_SOCKET"))
 	if _, err := loadConfig(h.configFile); err != nil {
 		return err
 	}

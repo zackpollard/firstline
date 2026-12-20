@@ -68,6 +68,7 @@ func run(dir string, play Play, args []string) {
 	if session == "" {
 		session = option(args, "--resume")
 	}
+	check(keepSession(session))
 	mcp := connect(option(args, "--mcp-config"))
 	emit(map[string]any{"type": "system", "subtype": "init", "session_id": session, "model": "fake", "claude_code_version": "2.1.353",
 		"mcp_servers": []any{map[string]any{"name": "firstline", "status": "connected"}}, "tools": mcp.tools()})
@@ -126,6 +127,15 @@ func run(dir string, play Play, args []string) {
 		}
 		state("idle", session)
 	}
+}
+
+// keepSession leaves a file where Claude Code keeps its sessions.
+func keepSession(session string) error {
+	project := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "fake")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(project, session+".jsonl"), []byte("{}\n"), 0o600)
 }
 
 func perform(dir string, mcp *client, session string, s Step, saveUsed func()) {

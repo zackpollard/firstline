@@ -43,6 +43,8 @@ func TestMain(m *testing.M) {
 	if err := build.Run(); err != nil {
 		panic(err)
 	}
+	// The stand-in keeps its sessions where Claude Code does, but not in a real one's folder.
+	os.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "config"))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -193,7 +195,8 @@ func (w *world) startRunner(name, url, yaml string) (stop func()) {
 	}
 	env := map[string]string{
 		"FIRSTLINE_RUNNER_URL": url, "FIRSTLINE_RUNNER_TOKEN": created.Secret, "FIRSTLINE_RUNNER_DATA": dir, "FIRSTLINE_RUNNER_CONFIG": path,
-		"DOCKER_HOST": "unix://" + w.docker.socket,
+		// Never this machine's own Docker: these tests restart and stop containers.
+		"FIRSTLINE_RUNNER_DOCKER_SOCKET": w.docker.socket, "FIRSTLINE_RUNNER_HOST_ROOT": dir, "FIRSTLINE_RUNNER_ALLOW_HTTP": "true",
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -272,7 +275,10 @@ func (w *world) get(path string) (int, string) {
 
 func (w *world) eventually(what string, ok func() bool) {
 	w.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
+	if strings.Contains(what, "second attempt") {
+		deadline = deadline.Add(25 * time.Second) // the real delay before an engine is tried again is 30 seconds
+	}
 	for time.Now().Before(deadline) {
 		if ok() {
 			return

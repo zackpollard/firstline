@@ -202,11 +202,16 @@ func (a *API) registerRunners() {
 }
 
 func (a *API) runnerCommand(secret string) string {
+	insecure := ""
+	if !a.Config.Secure() {
+		insecure = "  -e FIRSTLINE_RUNNER_ALLOW_HTTP=true \\\n"
+	}
 	return "docker run -d --name firstline-runner --restart unless-stopped \\\n" +
+		"  --group-add \"$(stat -c %g /var/run/docker.sock)\" \\\n" +
 		"  -v /var/run/docker.sock:/var/run/docker.sock \\\n" +
 		"  -v firstline-runner:/data \\\n" +
 		"  -e FIRSTLINE_RUNNER_URL=" + a.Config.PublicURL.String() + " \\\n" +
-		"  -e FIRSTLINE_RUNNER_TOKEN=" + secret + " \\\n" +
+		"  -e FIRSTLINE_RUNNER_TOKEN=" + secret + " \\\n" + insecure +
 		"  " + Image + " runner"
 }
 

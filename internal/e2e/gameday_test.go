@@ -19,7 +19,9 @@ const runnerYAML = "containers: [app]\ntools:\n  enable: [docker_restart, docker
 // incident, and the public page tells the story without giving anything away.
 func TestAgentFixesAContainer(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, options{play: `{"rules": [
+	// Long enough for the agent to hear about the recovery and close the incident itself.
+	settings := map[string]any{"correlation": map[string]any{"resolveSeconds": 60}}
+	w := newWorld(t, options{settings: settings, play: `{"rules": [
 		{"when": "Photos", "do": [
 			{"say": "Looking at the Photos container."},
 			{"tool": "set_status", "args": {"status": "investigating"}},
