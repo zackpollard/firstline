@@ -37,21 +37,22 @@ func (s *Service) historyContent(ctx context.Context, b base, month string) (con
 	if at < 0 {
 		return content{}, domain.ErrNotFound
 	}
-	from, err := time.ParseInLocation(monthLayout, months[at], b.zone)
+	from, err := time.Parse(monthLayout, months[at])
 	if err != nil {
 		return content{}, err
 	}
-	to := from.AddDate(0, 1, 0)
-	incidents, err := s.Store.Incidents(ctx, store.IncidentFilter{PublicOnly: true, OpenedSince: from, OpenedBefore: to, Limit: noLimit})
+	// A day more on either side covers the month in every zone. The page's own then decides.
+	incidents, err := s.Store.Incidents(ctx, store.IncidentFilter{PublicOnly: true, OpenedSince: from.AddDate(0, 0, -1), OpenedBefore: from.AddDate(0, 1, 1), Limit: noLimit})
 	if err != nil {
 		return content{}, err
 	}
+	incidents = slices.DeleteFunc(incidents, func(v domain.Incident) bool { return b.month(v.OpenedAt) != months[at] })
 	var view historyView
-	for _, v := range incidents {
-		view.Entries = append(view.Entries, b.incidentEntry(v))
+	if view.Entries, err = s.incidentEntries(ctx, b, incidents); err != nil {
+		return content{}, err
 	}
 	for _, m := range windows {
-		if !m.StartsAt.Before(from) && m.StartsAt.Before(to) {
+		if b.month(began(m)) == months[at] {
 			view.Entries = append(view.Entries, b.maintenanceEntry(m))
 		}
 	}
@@ -70,14 +71,24 @@ func (s *Service) historyContent(ctx context.Context, b base, month string) (con
 func (b base) months(index []store.PublicIncidentRef, windows []domain.Maintenance) []string {
 	var months []string
 	for _, ref := range index {
-		months = append(months, ref.OpenedAt.In(b.zone).Format(monthLayout))
+		months = append(months, b.month(ref.OpenedAt))
 	}
 	for _, m := range windows {
-		months = append(months, m.StartsAt.In(b.zone).Format(monthLayout))
+		months = append(months, b.month(began(m)))
 	}
 	slices.Sort(months)
 	slices.Reverse(months)
 	return slices.Compact(months)
+}
+
+func (b base) month(t time.Time) string { return t.In(b.zone).Format(monthLayout) }
+
+// began is when the work of a window started, or was due to if that isn't known.
+func began(m domain.Maintenance) time.Time {
+	if m.StartedAt != nil {
+		return *m.StartedAt
+	}
+	return m.StartsAt
 }
 
 func (b base) monthLink(month string) *monthLink {
@@ -88,19 +99,27 @@ func (b base) monthLink(month string) *monthLink {
 	return &monthLink{Page: historyPage(month), Name: name}
 }
 
-func (b base) incidentEntry(v domain.Incident) entryView {
-	view := b.incident(v, nil)
-	return entryView{
-		Page: view.Page, Title: view.Title, State: view.State, Word: view.Word,
-		When: view.Opened, Lasted: view.Lasted,
+func (s *Service) incidentEntries(ctx context.Context, b base, list []domain.Incident) ([]entryView, error) {
+	paused, err := s.pauses(ctx, list)
+	if err != nil {
+		return nil, err
 	}
+	var out []entryView
+	for _, v := range list {
+		view := b.incident(v, nil, paused[v.ID])
+		out = append(out, entryView{
+			Page: view.Page, Title: view.Title, State: view.State, Word: view.Word,
+			When: view.Opened, Lasted: view.Lasted,
+		})
+	}
+	return out, nil
 }
 
 func (b base) maintenanceEntry(m domain.Maintenance) entryView {
 	view := b.maintenance(m, nil)
 	e := entryView{
 		Page: view.Page, Title: view.Title, State: string(domain.StatusMaintenance), Word: "Maintenance finished",
-		When: view.Starts,
+		When: b.moment(began(m)),
 	}
 	if m.StartedAt != nil && m.CompletedAt != nil {
 		e.Lasted = lasting(m.CompletedAt.Sub(*m.StartedAt))

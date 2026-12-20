@@ -148,9 +148,13 @@ func (s *Store) ToolCallsByStatus(ctx context.Context, status domain.ToolCallSta
 	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE status = ? ORDER BY requested_at, id`, string(status))
 }
 
-// RecentToolCalls returns the newest calls across all incidents.
+// RecentToolCalls returns the newest calls across all incidents. The page is longer than
+// limit when the last call on it shares its time with others, because the next one starts
+// before that time.
 func (s *Store) RecentToolCalls(ctx context.Context, before time.Time, limit int) ([]domain.ToolCall, error) {
-	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE requested_at < ? ORDER BY requested_at DESC, id DESC LIMIT ?`, ms(before), limit)
+	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE requested_at < ? AND requested_at >= COALESCE(
+			(SELECT requested_at FROM tool_calls WHERE requested_at < ? ORDER BY requested_at DESC LIMIT 1 OFFSET ?), 0)
+		ORDER BY requested_at DESC, id DESC`, ms(before), ms(before), limit-1)
 }
 
 // Grants ----------------------------------------------------------------------

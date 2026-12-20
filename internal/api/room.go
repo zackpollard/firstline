@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/auth"
@@ -58,7 +60,7 @@ func roomCall(call domain.ToolCall) RoomToolCall {
 }
 
 type Room struct {
-	Messages  []domain.Message  `json:"messages"`
+	Messages  []domain.Message  `json:"messages" doc:"The first 1,000. The rest come from listMessages, after the last one's sequence number."`
 	ToolCalls []RoomToolCall    `json:"toolCalls"`
 	Questions []domain.Question `json:"questions"`
 	Runs      []domain.Run      `json:"runs"`
@@ -80,7 +82,7 @@ type Overview struct {
 	Groups        []domain.ComponentGroup `json:"groups"`
 	Incidents     []domain.Incident       `json:"incidents" doc:"Open ones"`
 	Recent        []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
-	Maintenance   []domain.Maintenance    `json:"maintenance" doc:"Active and upcoming"`
+	Maintenance   []domain.Maintenance    `json:"maintenance" doc:"Active and the next ones, earliest first"`
 	LiveRuns      []domain.Run            `json:"liveRuns"`
 	Waiting       Waiting                 `json:"waiting"`
 	Unmapped      int                     `json:"unmapped" doc:"Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact."`
@@ -214,15 +216,17 @@ func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
 	if o.Groups, err = a.Store.Groups(ctx); err != nil {
 		return o, err
 	}
-	if o.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{Open: true, Limit: 200}); err != nil {
+	if o.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{Open: true, Limit: math.MaxInt32}); err != nil {
 		return o, err
 	}
 	if o.Recent, err = a.Store.Incidents(ctx, store.IncidentFilter{Resolved: true, ResolvedSince: a.Clock.Now().Add(-7 * 24 * time.Hour), Limit: 10}); err != nil {
 		return o, err
 	}
-	if o.Maintenance, err = a.Store.Maintenances(ctx, 20, domain.MaintenanceActive, domain.MaintenanceScheduled); err != nil {
+	if o.Maintenance, err = a.Store.Maintenances(ctx, math.MaxInt32, domain.MaintenanceActive, domain.MaintenanceScheduled); err != nil {
 		return o, err
 	}
+	slices.Reverse(o.Maintenance) // what's under way first, then what's next
+	o.Maintenance = o.Maintenance[:min(len(o.Maintenance), 20)]
 	if o.LiveRuns, err = a.Store.LiveRuns(ctx); err != nil {
 		return o, err
 	}

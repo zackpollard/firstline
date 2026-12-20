@@ -36,7 +36,7 @@ A **status** is `operational`, `maintenance`, `degraded` or `outage`.
 | `status` | status | |
 | `since` | time | When it got this status |
 | `uptime` | object or null | Null when the page doesn't show uptime |
-| `uptime.days` | integer | How many days it covers |
+| `uptime.days` | integer | How many days it covers. Fewer than the page shows for a component that's newer than that |
 | `uptime.percent` | number or null | Time not in `outage`, leaving maintenance out. Null without data |
 
 ### Incident
@@ -48,7 +48,7 @@ A **status** is `operational`, `maintenance`, `degraded` or `outage`.
 | `title` | string | |
 | `status` | string | `investigating`, `identified` or `monitoring` |
 | `openedAt` | time | |
-| `components` | list of strings | Names of the affected components |
+| `components` | list of strings | Names of the components it affects, or that it did once they've all recovered |
 | `updates` | list | Newest first |
 
 ### Maintenance

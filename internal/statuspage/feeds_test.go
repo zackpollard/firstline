@@ -167,6 +167,64 @@ func TestReopenedWithoutAWord(t *testing.T) {
 	})
 }
 
+func TestReopenedIncidentLastedWhileItWasOpen(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOperational)
+		v := f.incident(domain.Incident{Public: true}, domain.ImpactOutage, photos)
+		mark := func(kind domain.TimelineKind) {
+			must(f.t, f.store.AppendTimeline(ctx, &domain.TimelineEntry{IncidentID: v.ID, Kind: kind, Actor: domain.System}))
+		}
+		f.clock.Advance(5 * time.Minute)
+		f.resolve(v)
+		mark(domain.TimelineResolved)
+		f.clock.Advance(7 * 24 * time.Hour)
+		v, err := f.store.Incident(ctx, v.ID)
+		must(f.t, err)
+		v.Status, v.ResolvedAt, v.ActiveSince = domain.IncidentInvestigating, nil, f.clock.Now()
+		must(f.t, f.store.UpdateIncident(ctx, &v))
+		mark(domain.TimelineReopened)
+		f.clock.Advance(10 * time.Minute)
+		f.resolve(v)
+		mark(domain.TimelineResolved)
+		if _, _, rest := signalOf(f.t, f.page("/incidents/1")); !strings.Contains(rest, "It lasted 15 minutes.") {
+			f.t.Error(rest)
+		}
+		for _, path := range []string{"/", "/history"} {
+			if !strings.Contains(f.page(path), "Resolved after 15 minutes") {
+				f.t.Errorf("%s counts the week in between", path)
+			}
+		}
+	})
+}
+
+// Work that starts as soon as it's planned is announced first and starts second.
+func TestAnnouncementComesBeforeTheStart(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusMaintenance)
+		f.clock.Advance(700 * time.Millisecond)
+		m := f.window(domain.Maintenance{Title: "New disks", Public: true, Status: domain.MaintenanceActive}, photos)
+		must(f.t, f.store.InsertUpdate(ctx, &domain.Update{MaintenanceID: &m.ID, Status: "active", Body: "Maintenance has started.", Actor: domain.System}))
+		rss := f.page("/feed.rss")
+		if started, planned := strings.Index(rss, "In progress: New disks"), strings.Index(rss, "Planned: New disks"); started < 0 || started > planned {
+			f.t.Error("the newest entry says the work is still planned")
+		}
+	})
+}
+
+func TestRescheduledWorkIsAnUpdatedEntry(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOperational)
+		m := f.window(domain.Maintenance{Title: "New disks", Public: true, Status: domain.MaintenanceScheduled, StartsAt: f.clock.Now().Add(24 * time.Hour)}, photos)
+		f.clock.Advance(time.Hour)
+		m.StartsAt, m.EndsAt = m.StartsAt.Add(24*time.Hour), m.EndsAt.Add(24*time.Hour)
+		must(f.t, f.store.PutMaintenance(ctx, &m))
+		atom := f.page("/feed.atom")
+		if !strings.Contains(atom, "Tuesday 22 December") || strings.Count(atom, "<updated>2026-12-20T13:00:00Z</updated>") != 2 || !strings.Contains(atom, "<published>2026-12-20T12:00:00Z</published>") {
+			f.t.Error("readers can't tell that the plan changed", atom)
+		}
+	})
+}
+
 func TestFeedHasTheLatestNewsOfOldIncidents(t *testing.T) {
 	each(t, func(f *fixture) {
 		photos := f.component("Photos", true, domain.StatusOperational)

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
@@ -37,6 +38,7 @@ type Service struct {
 	Deps
 	client  *http.Client
 	workers chan struct{}
+	sending sync.WaitGroup
 }
 
 var _ core.Ticker = (*Service)(nil)
@@ -45,13 +47,17 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d, outbound.Client(outbound.Options{NoRedirects: true}), make(chan struct{}, 8)}
+	return &Service{Deps: d, client: outbound.Client(outbound.Options{NoRedirects: true}), workers: make(chan struct{}, 8)}
 }
 
 func (*Service) Name() string { return "subscribers" }
 func (*Service) Wakes() []string {
 	return []string{core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentReopened, core.EventUpdatePosted, core.EventMaintenance}
 }
+
+// Wait returns once every message being sent has its result written down. Call it when
+// Tick won't run again.
+func (s *Service) Wait() { s.sending.Wait() }
 
 func (s *Service) List(ctx context.Context) ([]domain.Subscription, error) {
 	return s.Store.Subscriptions(ctx)

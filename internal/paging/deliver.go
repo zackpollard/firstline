@@ -17,13 +17,13 @@ import (
 func (s *Service) effects(ctx context.Context) (time.Time, error) {
 	now := s.d.Clock.Now()
 	done := make(chan error, 1)
-	go func() {
+	s.working.Go(func() {
 		err := guard(func() error { return s.runEffects(ctx) })
 		if err != nil && ctx.Err() == nil {
 			s.d.Log.Error("Could not finish paging work", "error", err)
 		}
 		done <- err
-	}()
+	})
 	select {
 	case err := <-done:
 		next, e := s.d.Store.PagingWake(ctx, s.polls.next(now))
@@ -142,6 +142,10 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if err != nil || !claimed {
 		return err
 	}
+	// From here it's carried through, even if this replica stops leading. A message cut
+	// off halfway may have arrived, and would be sent again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
 	d.Attempts++
 	p, err := s.d.Store.PageState(ctx, d.PageID)
 	if err != nil {

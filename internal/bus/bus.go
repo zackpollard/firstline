@@ -32,6 +32,7 @@ type Bus struct {
 	store Store
 	log   *slog.Logger
 	kick  chan struct{}
+	last  int64 // the newest event that's been delivered
 
 	mu   sync.Mutex
 	subs map[*subscription]struct{}
@@ -88,23 +89,22 @@ func (b *Bus) drop(sub *subscription) {
 	}
 }
 
-// Run delivers events until the context ends.
+// Start notes where the stream is. Whatever commits from here on reaches everyone who
+// has subscribed by the time Run gets to it.
+func (b *Bus) Start(ctx context.Context) (err error) {
+	b.last, err = b.store.LastEventSeq(ctx)
+	return err
+}
+
+// Run delivers events from where Start left off, until the context ends.
 func (b *Bus) Run(ctx context.Context) error {
-	last, err := b.store.LastEventSeq(ctx)
-	for err != nil {
-		b.log.Warn("can't read events yet", "error", err)
-		if !sleep(ctx, pollEvery) {
-			return nil
-		}
-		last, err = b.store.LastEventSeq(ctx)
-	}
 	for {
-		batch, err := b.store.EventsAfter(ctx, last, batchSize)
+		batch, err := b.store.EventsAfter(ctx, b.last, batchSize)
 		if err != nil && ctx.Err() == nil {
 			b.log.Warn("can't read events", "error", err)
 		}
 		for _, e := range batch {
-			last = e.Seq
+			b.last = e.Seq
 			b.deliver(e)
 		}
 		if len(batch) == batchSize {
@@ -135,16 +135,5 @@ func (b *Bus) deliver(e domain.Event) {
 			delete(b.subs, sub)
 			close(sub.ch)
 		}
-	}
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
 	}
 }

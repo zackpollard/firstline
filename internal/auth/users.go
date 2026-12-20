@@ -128,6 +128,23 @@ func (s *Service) keepAdmin(ctx context.Context, before, after domain.User) erro
 // row has changed since then, because an old copy could restore a role that an
 // admin or the sign-on provider has just taken away.
 func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error) {
+	return s.updateUser(ctx, by, user, "")
+}
+
+// UpdateUserWithPassword also sets a password, in the same transaction, and ends the
+// user's sessions.
+func (s *Service) UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error) {
+	if err := s.authorize(ctx, by, ""); err != nil {
+		return nil, err
+	}
+	hash, err := hashPassword(ctx, password)
+	if err != nil {
+		return nil, err
+	}
+	return s.updateUser(ctx, by, user, hash)
+}
+
+func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.User, passwordHash string) (*domain.User, error) {
 	var out *domain.User
 	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
 		old, err := s.store.User(ctx, user.ID)
@@ -149,6 +166,9 @@ func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.U
 			fields.Timezone && old.Timezone != u.Timezone || fields.Hours && !reflect.DeepEqual(old.Hours, u.Hours)) {
 			return domain.ErrManaged
 		}
+		if passwordHash != "" {
+			u.PasswordHash, privileged = passwordHash, true
+		}
 		self := old.ID
 		if privileged {
 			self = ""
@@ -165,7 +185,12 @@ func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.U
 		if err := s.saveUser(ctx, by, "user.update", &u); err != nil {
 			return err
 		}
-		if u.Disabled {
+		if passwordHash != "" {
+			if err := s.store.AppendAudit(ctx, by, "user.password.reset", "user", u.ID, nil); err != nil {
+				return err
+			}
+		}
+		if u.Disabled || passwordHash != "" {
 			if err := s.store.DeleteOtherSessions(ctx, u.ID, ""); err != nil {
 				return err
 			}

@@ -201,6 +201,21 @@ func (s *Store) Tx(ctx context.Context, fn func(ctx context.Context) error) erro
 	return nil
 }
 
+// View runs fn on one unchanging view of the database, so that what it reads fits
+// together whatever others write meanwhile. fn must only read.
+func (s *Store) View(ctx context.Context, fn func(ctx context.Context) error) error {
+	options := &sql.TxOptions{ReadOnly: true}
+	if s.Replicated() {
+		options.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := s.db.BeginTx(ctx, options)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+	return fn(context.WithValue(ctx, txKey{}, &txState{tx: tx}))
+}
+
 // RetryTx is like Tx, but retries an outermost Postgres transaction up to three
 // times after a deadlock or serialization failure. fn must not change anything
 // outside the database. Use AfterCommit for effects that must happen once.

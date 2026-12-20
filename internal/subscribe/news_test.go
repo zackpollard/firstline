@@ -183,6 +183,14 @@ func TestScheduledMaintenanceSaysWhen(t *testing.T) {
 	})
 }
 
+func TestMaintenanceWhileTheClocksChange(t *testing.T) {
+	from := time.Date(2026, 10, 25, 0, 45, 0, 0, time.UTC)
+	to := from.Add(30 * time.Minute)
+	if got := (news{StartsAt: &from, EndsAt: &to}).when("Europe/London"); got != "25 October 2026, 01:45 BST to 01:15 GMT" {
+		t.Fatal(got)
+	}
+}
+
 func TestPublicWebhookHearsOnlyPublicNews(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

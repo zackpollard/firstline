@@ -28,7 +28,7 @@ type Health struct {
 }
 
 type State struct {
-	LastOK    time.Time `json:"lastOk"`
+	LastOK    time.Time `json:"lastOk"` // until it has finished once, when it started
 	LastError string    `json:"lastError,omitempty"`
 	Failures  int       `json:"failures"`
 }
@@ -43,6 +43,17 @@ func (h *Health) Snapshot() map[string]State {
 		out[k] = v
 	}
 	return out
+}
+
+// start forgets an earlier term as leader, and expects something from every ticker of
+// this one. Otherwise a ticker that hangs on its first round would never be noticed.
+func (h *Health) start(now time.Time, tickers []core.Ticker) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = map[string]State{}
+	for _, t := range tickers {
+		h.seen[t.Name()] = State{LastOK: now}
+	}
 }
 
 func (h *Health) record(name string, now time.Time, err error) int {
@@ -60,6 +71,7 @@ func (h *Health) record(name string, now time.Time, err error) int {
 
 // Run drives every ticker until the context ends.
 func Run(ctx context.Context, clk clock.Clock, bus core.Subscriber, log *slog.Logger, health *Health, tickers ...core.Ticker) {
+	health.start(clk.Now(), tickers)
 	var wg sync.WaitGroup
 	for _, t := range tickers {
 		wg.Go(func() { drive(ctx, clk, bus, log.With("loop", t.Name()), health, t) })

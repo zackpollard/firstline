@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -185,6 +186,18 @@ func TestMadeUpAddressesAreNotKept(t *testing.T) {
 		}
 		if n := len(f.service.cache.entries); n != 1 { // the shared 404 page
 			f.t.Fatalf("keeps %d pages", n)
+		}
+	})
+}
+
+// An open tab on a page that's withdrawn puts the 404 page in its place, so that one
+// needs the same parts and stylesheet.
+func TestMissingPageFitsAnOpenTab(t *testing.T) {
+	each(t, func(f *fixture) {
+		parts := regexp.MustCompile(`<link rel="stylesheet" href="[^"]+">|<div id="(?:signal|content)"|<link rel="icon"`)
+		front, missing := f.get("/").Body.String(), f.get("/incidents/7").Body.String()
+		if a, b := parts.FindAllString(front, -1), parts.FindAllString(missing, -1); len(a) != 4 || !slices.Equal(a, b) {
+			f.t.Fatalf("%q on a page, %q on a missing one", a, b)
 		}
 	})
 }

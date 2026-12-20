@@ -66,7 +66,7 @@ type passwordChange struct {
 	Next    string `json:"next" minLength:"12" maxLength:"256"`
 }
 
-type profileEdit struct {
+type ProfileEdit struct {
 	Name     *string               `json:"name,omitempty" minLength:"1" maxLength:"100"`
 	Timezone *string               `json:"timezone,omitempty"`
 	Hours    *[]domain.HoursWindow `json:"hours,omitempty"`
@@ -81,11 +81,11 @@ type userCreate struct {
 }
 
 type userEdit struct {
-	profileEdit
-	Email    *string      `json:"email,omitempty" format:"email"`
-	Role     *domain.Role `json:"role,omitempty" enum:"viewer,responder,admin"`
-	Disabled *bool        `json:"disabled,omitempty"`
-	Password *string      `json:"password,omitempty" minLength:"12" maxLength:"256"`
+	ProfileEdit              // huma leaves out the fields of an embedded type that isn't exported
+	Email       *string      `json:"email,omitempty" format:"email"`
+	Role        *domain.Role `json:"role,omitempty" enum:"viewer,responder,admin"`
+	Disabled    *bool        `json:"disabled,omitempty"`
+	Password    *string      `json:"password,omitempty" minLength:"12" maxLength:"256"`
 }
 
 type tokenCreate struct {
@@ -144,7 +144,7 @@ func (a *API) registerAuth() {
 		}
 		return me, nil
 	})
-	handle(a, domain.RoleViewer, tagAuth, http.MethodPatch, "/me", "updateMe", "Change your name, time zone or hours", func(ctx context.Context, in *Sent[profileEdit]) (*domain.User, error) {
+	handle(a, domain.RoleViewer, tagAuth, http.MethodPatch, "/me", "updateMe", "Change your name, time zone or hours", func(ctx context.Context, in *Sent[ProfileEdit]) (*domain.User, error) {
 		u, err := person(ctx)
 		if err != nil {
 			return nil, err
@@ -194,15 +194,14 @@ func (a *API) registerAuth() {
 			return nil, err
 		}
 		b := in.Body
-		b.profileEdit.apply(&u)
+		b.ProfileEdit.apply(&u)
 		set(&u.Email, b.Email)
 		set(&u.Role, b.Role)
 		set(&u.Disabled, b.Disabled)
-		out, err := a.Accounts.UpdateUser(ctx, actor(ctx), u)
-		if err != nil || b.Password == nil {
-			return out, err
+		if b.Password != nil {
+			return a.Accounts.UpdateUserWithPassword(ctx, actor(ctx), u, *b.Password)
 		}
-		return out, a.Accounts.ResetPassword(ctx, actor(ctx), u.ID, *b.Password)
+		return a.Accounts.UpdateUser(ctx, actor(ctx), u)
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/users/{id}", "deleteUser", "Remove a person", func(ctx context.Context, in *ByID) (None, error) {
 		if err := adminPerson(ctx); err != nil {
@@ -247,7 +246,7 @@ func (a *API) login(ctx context.Context, email, password, userAgent, remoteAddr 
 	return &signedIn{SetCookie: *cookie, Body: *u}, nil
 }
 
-func (e profileEdit) apply(u *domain.User) {
+func (e ProfileEdit) apply(u *domain.User) {
 	set(&u.Name, e.Name)
 	set(&u.Timezone, e.Timezone)
 	set(&u.Hours, e.Hours)

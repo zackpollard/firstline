@@ -60,8 +60,8 @@ func TestUptimeBars(t *testing.T) {
 			t.Errorf("bar %d is %s, want %s", i, bars[i], want)
 		}
 	}
-	if v.Caption != "99.99% uptime over 60 days" {
-		t.Error(v.Caption)
+	if v.Caption != "99.99% uptime over 60 days" || v.Days != 60 {
+		t.Error(v.Caption, v.Days)
 	}
 	if want := "The last 90 days: 56 working, 1 maintenance, 1 having problems, 2 unavailable, 30 with no data"; v.Summary != want {
 		t.Error(v.Summary)

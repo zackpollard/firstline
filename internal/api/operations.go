@@ -235,7 +235,7 @@ type ruleBody struct {
 type policyTest struct {
 	Tool       string         `json:"tool"`
 	Args       map[string]any `json:"args,omitempty"`
-	IncidentID string         `json:"incidentId,omitempty"`
+	IncidentID string         `json:"incidentId,omitempty" doc:"Left out, the rules alone decide, although the responder can only act on an open incident"`
 	Mode       domain.Mode    `json:"mode" enum:"observe,assist,autonomous"`
 }
 
@@ -254,7 +254,7 @@ func (a *API) registerPolicy() {
 	handle(a, domain.RoleViewer, tagPolicy, http.MethodGet, "/policy/rules", "listPolicyRules", "What the responder may do, first match wins", func(ctx context.Context, _ *None) ([]domain.PolicyRule, error) {
 		return a.Store.PolicyRules(ctx)
 	})
-	handle(a, domain.RoleAdmin, tagPolicy, http.MethodPut, "/policy/rules", "replacePolicyRules", "Replace the whole ordered list", func(ctx context.Context, in *Sent[[]ruleBody]) ([]domain.PolicyRule, error) {
+	handleEdit(a, domain.RoleAdmin, tagPolicy, http.MethodPut, "/policy/rules", "replacePolicyRules", "Replace the whole ordered list", func(ctx context.Context, in *Sent[[]ruleBody]) ([]domain.PolicyRule, error) {
 		have, err := a.Store.PolicyRules(ctx)
 		if err != nil {
 			return nil, err
@@ -285,7 +285,11 @@ func (a *API) registerPolicy() {
 		if err != nil {
 			return PolicyAnswer{}, err
 		}
-		d, err := a.Tools.Preview(ctx, core.ToolCaller{Actor: domain.System, IncidentID: in.Body.IncidentID, Mode: in.Body.Mode}, in.Body.Tool, args)
+		caller := core.ToolCaller{Actor: domain.System, IncidentID: in.Body.IncidentID, Mode: in.Body.Mode}
+		if caller.IncidentID != "" {
+			caller.Actor.Kind = domain.ActorAgent
+		}
+		d, err := a.Tools.Preview(ctx, caller, in.Body.Tool, args)
 		return PolicyAnswer{Effect: d.Effect, Why: d.Why, RuleID: d.RuleID}, err
 	})
 	handle(a, domain.RoleViewer, tagPolicy, http.MethodGet, "/tools", "listTools", "Every tool the responder could use now", func(ctx context.Context, _ *None) ([]domain.ToolSpec, error) {

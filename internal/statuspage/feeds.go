@@ -66,7 +66,8 @@ func (s *Service) news(ctx context.Context, b base) ([]feedItem, error) {
 		add(v.Page, v.Title, v.Updates)
 		items = append(items, feedItem{
 			Title: maintenanceWords[domain.MaintenanceScheduled] + ": " + v.Title, Link: s.absolute(v.Page),
-			At: windows[i].CreatedAt, Changed: windows[i].CreatedAt, HTML: "<p>" + v.Window + "</p>" + string(v.Description),
+			// In whole seconds like the updates, which then stay ahead when work starts at once.
+			At: windows[i].CreatedAt.Truncate(time.Second), Changed: windows[i].UpdatedAt, HTML: "<p>" + v.Window + "</p>" + string(v.Description),
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].At.After(items[j].At) })

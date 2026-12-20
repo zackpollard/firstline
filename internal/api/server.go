@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,6 +90,9 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 		if s.Config.StatusHost != "" && strings.EqualFold(hostOnly(r.Host), hostOnly(s.Config.StatusHost)) {
 			statusOnly.ServeHTTP(w, r)
 			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store") // the answer depends on who asks
 		}
 		signedIn.ServeHTTP(w, r)
 	}))
@@ -198,7 +202,8 @@ func bearer(r *http.Request, want string) bool {
 
 const (
 	streamPing = 20 * time.Second
-	// Streams end now and then, so a session that has ended stops seeing events.
+	// Streams end now and then, so a session that has ended stops seeing events. So does
+	// one whose client has stopped reading, which would otherwise wait forever.
 	streamLife  = 10 * time.Minute
 	streamBatch = 500
 )
@@ -224,9 +229,10 @@ func (s *Surface) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
-	_ = out.SetWriteDeadline(time.Time{})
+	_ = out.SetWriteDeadline(time.Now().Add(streamLife + streamPing))
+	end := time.NewTimer(streamLife)
+	defer end.Stop()
 	if last < 0 {
 		if last, err = s.Store.LastEventSeq(ctx); err != nil {
 			return
@@ -250,13 +256,12 @@ func (s *Surface) stream(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if _, err := w.Write([]byte(": ready\n\n")); err != nil || out.Flush() != nil {
+	// The ID is for a client that hears nothing before it has to reconnect.
+	if _, err := w.Write([]byte(": ready\nid: " + strconv.FormatInt(last, 10) + "\n\n")); err != nil || out.Flush() != nil {
 		return
 	}
 	ping := time.NewTicker(streamPing)
 	defer ping.Stop()
-	end := time.NewTimer(streamLife)
-	defer end.Stop()
 	for {
 		select {
 		case <-ctx.Done():

@@ -106,4 +106,13 @@ func TestTimesUseThePagesZone(t *testing.T) {
 	if got := b.window(at.Add(-time.Hour), at); got != "Wednesday 1 July, 23:30 to Thursday 2 July, 00:30 BST" {
 		t.Error(got)
 	}
+	// The clocks go back during this one.
+	night := time.Date(2026, 10, 25, 0, 45, 0, 0, time.UTC)
+	if got := b.window(night, night.Add(30*time.Minute)); got != "Sunday 25 October, 01:45 BST to 01:15 GMT" {
+		t.Error(got)
+	}
+	b.zone, night = load("America/Santiago"), time.Date(2026, 4, 5, 2, 45, 0, 0, time.UTC)
+	if got := b.window(night, night.Add(30*time.Minute)); got != "Saturday 4 April, 23:45 UTC-03 to 23:15 UTC-04" {
+		t.Error(got)
+	}
 }

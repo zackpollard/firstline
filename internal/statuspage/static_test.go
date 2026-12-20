@@ -166,6 +166,39 @@ func TestHistoryPaging(t *testing.T) {
 	})
 }
 
+// Work can start long after it was due, and the history tells what happened.
+func TestHistoryUsesWhenWorkBegan(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOperational)
+		due := time.Date(2026, 11, 30, 23, 0, 0, 0, time.UTC)
+		started, ended := due.Add(2*time.Hour), due.Add(2*time.Hour+15*time.Minute)
+		f.window(domain.Maintenance{Title: "New disks", Public: true, Status: domain.MaintenanceCompleted, StartsAt: due, StartedAt: &started, CompletedAt: &ended}, photos)
+		if body := f.page("/history/2026-12"); !strings.Contains(body, "Maintenance finished after 15 minutes") || !strings.Contains(body, "1 Dec, 01:00 UTC") {
+			f.t.Error("doesn't say when the work began")
+		}
+	})
+}
+
+// In Asunción the clocks went from 23:59 to 01:00 as October 2023 began.
+func TestHistoryOfAMonthWithoutItsFirstMidnight(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.settings.StatusPage.Timezone = "America/Asuncion"
+		photos := f.component("Photos", true, domain.StatusOperational)
+		for title, at := range map[string]time.Time{
+			"September": time.Date(2023, 10, 1, 3, 30, 0, 0, time.UTC), "October": time.Date(2023, 10, 1, 4, 30, 0, 0, time.UTC),
+		} {
+			f.clock.Set(at)
+			f.resolve(f.incident(domain.Incident{Public: true, PublicTitle: title + " problem"}, domain.ImpactOutage, photos))
+		}
+		for month, want := range map[string]string{"2023-09": "September", "2023-10": "October"} {
+			body := f.page("/history/" + month)
+			if _, headline, _ := signalOf(f.t, body); headline != want+" 2023" || !strings.Contains(body, want+" problem") || strings.Count(body, " problem</a>") != 1 {
+				f.t.Errorf("%s is headed %s", month, headline)
+			}
+		}
+	})
+}
+
 func TestCopyFailsWithItsContent(t *testing.T) {
 	broken := content{write: func(*time.Time) ([]byte, error) { return nil, errors.New("no") }}
 	if err := newCopy().add("index.html", broken, base{}); err == nil {

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path"
 	"slices"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -59,6 +62,23 @@ type checkRuleBody struct {
 	Muted        bool              `json:"muted,omitempty"`
 }
 
+// A pattern that can't be read matches nothing, and applying the rules takes the checks
+// that nothing matches off their components.
+func (b *checkRuleBody) Resolve(_ huma.Context, at *huma.PathBuffer) []error {
+	problems := pattern(at.With("matchName"), b.MatchName)
+	for name, glob := range b.MatchLabels {
+		problems = append(problems, pattern(at.With("matchLabels."+name), glob)...)
+	}
+	return problems
+}
+
+func pattern(location, glob string) []error {
+	if _, err := path.Match(glob, ""); err != nil {
+		return []error{&huma.ErrorDetail{Location: location, Message: "isn't a pattern Firstline can read", Value: glob}}
+	}
+	return nil
+}
+
 type checksEdit struct {
 	IDs  []string  `json:"ids" minItems:"1" maxItems:"500"`
 	Edit checkEdit `json:"edit"`
@@ -107,7 +127,6 @@ func (a *API) registerSignals() {
 		return a.Store.Checks(ctx, store.CheckFilter{SourceID: in.SourceID, State: domain.CheckState(in.State), Unmapped: in.Unmapped})
 	})
 	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/checks", "updateChecks", "Change several checks at once", func(ctx context.Context, in *Sent[checksEdit]) ([]domain.Check, error) {
-		out := make([]domain.Check, 0, len(in.Body.IDs))
 		ids := []string{}
 		for _, id := range in.Body.IDs {
 			c, err := a.Store.Check(ctx, id)
@@ -127,7 +146,6 @@ func (a *API) registerSignals() {
 			if err := a.Publisher.Publish(ctx, core.EventCheckChanged, "", c.ID, nil); err != nil {
 				return nil, err
 			}
-			out = append(out, c)
 			if c.IncidentID != nil {
 				ids = append(ids, *c.IncidentID)
 			}
@@ -142,7 +160,18 @@ func (a *API) registerSignals() {
 		if err := a.Incidents.RefreshComponents(ctx, slices.Compact(ids)); err != nil {
 			return nil, err
 		}
-		return out, a.Projector.Recompute(ctx)
+		if err := a.Projector.Recompute(ctx); err != nil {
+			return nil, err
+		}
+		// Going back to the rules changes more than the edit said.
+		out := make([]domain.Check, len(in.Body.IDs))
+		for i, id := range in.Body.IDs {
+			var err error
+			if out[i], err = a.Store.Check(ctx, id); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/check-rules", "listCheckRules", "Which component new checks belong to, first match wins", func(ctx context.Context, _ *None) ([]domain.CheckRule, error) {
 		return a.Store.CheckRules(ctx)

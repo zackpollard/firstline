@@ -103,7 +103,8 @@ type incidentView struct {
 	Updates    []updateView
 	Postmortem template.HTML
 
-	hiddenImpact bool
+	hiddenImpact bool     // someone set an impact that no status on the page shows
+	affecting    []string // IDs of the public components it affects now
 }
 
 // stepView is one stage between opening and resolving.
@@ -160,14 +161,19 @@ type monthLink struct {
 }
 
 // Others names everything affected, unless the title already does.
-func (v incidentView) Others() string { return unlessNamed(v.Title, v.Affects) }
+func (v incidentView) Others() string {
+	if len(v.affecting) == 0 {
+		return unlessNamed(v.Title, "Affected", v.Affects)
+	}
+	return unlessNamed(v.Title, "Affects", v.Affects)
+}
 
-func (v maintenanceView) Others() string { return unlessNamed(v.Title, v.Affects) }
+func (v maintenanceView) Others() string { return unlessNamed(v.Title, "Affects", v.Affects) }
 
-func unlessNamed(title string, affects []string) string {
-	for _, name := range affects {
+func unlessNamed(title, verb string, names []string) string {
+	for _, name := range names {
 		if !strings.Contains(title, name) {
-			return "Affects " + strings.Join(affects, ", ")
+			return verb + " " + strings.Join(names, ", ")
 		}
 	}
 	return ""

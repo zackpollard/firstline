@@ -16,26 +16,38 @@ import (
 // Render writes the whole public site as static files, with links that work from any
 // static host. Every page says when it was made.
 func (s *Service) Render(ctx context.Context) (fs.FS, error) {
-	b, err := s.base(ctx)
+	files := newCopy()
+	// All files come from one view of the database, so they never contradict each other.
+	if err := s.Store.View(ctx, func(ctx context.Context) error { return s.renderAll(ctx, files) }); err != nil {
+		return nil, err
+	}
+	tree, err := files.open()
 	if err != nil {
 		return nil, err
+	}
+	if err = s.Store.SavePageStamps(ctx, files.changed); err != nil {
+		return nil, err
+	}
+	return tree, nil
+}
+
+func (s *Service) renderAll(ctx context.Context, files *staticCopy) error {
+	b, err := s.base(ctx)
+	if err != nil {
+		return err
 	}
 	b.site = b.site.forCopy(s.BaseURL)
 	// There's nothing behind a static copy to take a subscription.
 	b.site.CanSubscribe = false
 
-	files := newCopy()
 	files.stamps, err = s.Store.PageStamps(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	page := func(name string, build func(b base) (content, error)) error {
 		b := b
 		b.location = copyAt(name)
 		c, err := build(b)
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil // made internal while this ran
-		}
 		if err != nil {
 			return fmt.Errorf("render %s: %w", name, err)
 		}
@@ -57,31 +69,31 @@ func (s *Service) Render(ctx context.Context) (fs.FS, error) {
 		page(styleName, func(b base) (content, error) { return styleContent(b.settings.AccentColor), nil }),
 	)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for name, c := range plainAssets {
 		if err := page(name, func(base) (content, error) { return c, nil }); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
 	incidents, err := s.Store.PublicIncidentIndex(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, ref := range incidents {
 		if err := page(index(incidentPage(ref.Number)), func(b base) (content, error) { return s.incidentContent(ctx, b, ref.Number) }); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	windows, err := s.Store.PublicMaintenances(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	finished := windows[:0:0]
 	for _, m := range windows {
 		if err := page(index(maintenancePage(m.ID)), func(b base) (content, error) { return s.maintenanceContent(ctx, b, m.ID) }); err != nil {
-			return nil, err
+			return err
 		}
 		if m.Status == domain.MaintenanceCompleted {
 			finished = append(finished, m)
@@ -89,17 +101,10 @@ func (s *Service) Render(ctx context.Context) (fs.FS, error) {
 	}
 	for _, month := range b.months(incidents, finished) {
 		if err := page(index(historyPage(month)), func(b base) (content, error) { return s.historyContent(ctx, b, month) }); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	tree, err := files.open()
-	if err != nil {
-		return nil, err
-	}
-	if err = s.Store.SavePageStamps(ctx, files.changed); err != nil {
-		return nil, err
-	}
-	return tree, nil
+	return nil
 }
 
 // staticCopy collects files in an uncompressed zip archive, because the standard

@@ -59,7 +59,11 @@ func (b base) window(from, to time.Time) string {
 	if from.Format(time.DateOnly) == to.Format(time.DateOnly) {
 		end = "15:04"
 	}
-	return from.Format(full) + " to " + to.Format(end) + " " + zoneName(to)
+	start := from.Format(full)
+	if zoneName(from) != zoneName(to) {
+		start += " " + zoneName(from) // the clocks change in between
+	}
+	return start + " to " + to.Format(end) + " " + zoneName(to)
 }
 
 // zoneName is a zone's abbreviation, or its offset where it has none.

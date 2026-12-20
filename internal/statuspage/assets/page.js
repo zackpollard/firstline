@@ -70,7 +70,9 @@
     if (doc.hidden) return;
     var turn = ++asked;
     checkCopy().then(function () { return fetch(location.href, { cache: 'no-cache' }); }).then(function (r) {
-      if (!r.ok) throw r.status;
+      // The site's own 404 takes the place of a page that was withdrawn. A proxy's has
+      // no stylesheet, so reading it fails below and what's shown stays.
+      if (!r.ok && r.status !== 404) throw r.status;
       return r.text();
     }).then(function (html) {
       if (turn !== asked) return; // a later answer is on its way, or already here

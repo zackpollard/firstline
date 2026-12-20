@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +39,7 @@ type Service struct {
 	admin, public *http.Client
 	cancelling    atomic.Bool
 	polls         pace
+	working       sync.WaitGroup // providers being called, beside or after the tick
 	// patience is how long a tick waits for providers before leaving them to finish.
 	patience time.Duration
 }
@@ -59,6 +61,10 @@ func (s *Service) Name() string { return "paging" }
 func (s *Service) Wakes() []string {
 	return []string{core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentReopened, core.EventPageChanged, core.EventSettingsChanged, core.EventComponentsChanged, core.EventQuestionChanged, core.EventToolCallChanged}
 }
+
+// Wait returns once every message being sent has its result written down. Call it when
+// Tick won't run again.
+func (s *Service) Wait() { s.working.Wait() }
 
 func (s *Service) Failing(ctx context.Context) (bool, error) { return s.d.Store.PagingFailing(ctx) }
 func (s *Service) changed(ctx context.Context, p domain.Page) error {

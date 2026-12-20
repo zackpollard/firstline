@@ -63,12 +63,14 @@ type builder func(ctx context.Context, b base, r *http.Request) (content, error)
 func (s *Service) serve(build builder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// The path is all that decides what a page says, so it's also its key.
-		res, err := s.cache.get(r.Context(), r.URL.Path, func(ctx context.Context) (content, error) {
-			b, err := s.base(ctx)
-			if err != nil {
-				return content{}, err
-			}
-			return build(ctx, b, r)
+		res, err := s.cache.get(r.Context(), r.URL.Path, func(ctx context.Context) (page content, err error) {
+			return page, s.Store.View(ctx, func(ctx context.Context) error {
+				b, err := s.base(ctx)
+				if err == nil {
+					page, err = build(ctx, b, r)
+				}
+				return err
+			})
 		})
 		switch {
 		case errors.Is(err, domain.ErrNotFound):

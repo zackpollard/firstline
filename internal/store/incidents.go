@@ -140,9 +140,10 @@ type IncidentFilter struct {
 	Limit         int
 }
 
-// Incidents returns matching incidents, newest first.
+// Incidents returns matching incidents, newest first. With ResolvedSince, the last one
+// resolved comes first.
 func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incident, error) {
-	query, args := `SELECT `+incidentCols+` FROM incidents WHERE 1 = 1`, []any{}
+	query, args, order := `SELECT `+incidentCols+` FROM incidents WHERE 1 = 1`, []any{}, `number DESC`
 	if f.Open {
 		query += ` AND status <> 'resolved'`
 	}
@@ -156,7 +157,7 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incid
 		query, args = query+` AND id IN (SELECT incident_id FROM incident_components WHERE component_id = ?)`, append(args, f.ComponentID)
 	}
 	if !f.ResolvedSince.IsZero() {
-		query, args = query+` AND resolved_at >= ?`, append(args, ms(f.ResolvedSince))
+		query, args, order = query+` AND resolved_at >= ?`, append(args, ms(f.ResolvedSince)), `resolved_at DESC, number DESC`
 	}
 	if !f.OpenedSince.IsZero() {
 		query, args = query+` AND opened_at >= ?`, append(args, ms(f.OpenedSince))
@@ -175,7 +176,7 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incid
 	if f.Limit <= 0 {
 		f.Limit = 100
 	}
-	list, err := all(ctx, s, scanIncident, query+` ORDER BY number DESC LIMIT ?`, append(args, f.Limit)...)
+	list, err := all(ctx, s, scanIncident, query+` ORDER BY `+order+` LIMIT ?`, append(args, f.Limit)...)
 	if err != nil {
 		return nil, err
 	}

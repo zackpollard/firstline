@@ -58,7 +58,7 @@ func (s *Service) uptimes(ctx context.Context, b base) (map[string]*uptimeView, 
 }
 
 func newUptime(u domain.Uptime, public map[int64]bool) *uptimeView {
-	v := &uptimeView{Percent: u.Percent, Days: len(u.Days), Caption: "No history yet"}
+	v := &uptimeView{Percent: u.Percent, Caption: "No history yet"}
 	firstData := len(u.Days)
 	for i := len(u.Days) - 1; i >= 0; i-- {
 		d := u.Days[i]
@@ -80,12 +80,13 @@ func newUptime(u domain.Uptime, public map[int64]bool) *uptimeView {
 		}
 		v.Problems = append(v.Problems, p)
 	}
+	v.Days = len(u.Days) - firstData
 	switch {
-	case firstData == len(u.Days)-1:
+	case v.Days == 1:
 		// Minutes of data make any percentage look absurd.
 		v.Percent, v.Caption = nil, "History starts today"
-	case u.Percent != nil && firstData < len(u.Days):
-		v.Caption = percent(*u.Percent) + " uptime over " + count(len(u.Days)-firstData, "day")
+	case u.Percent != nil && v.Days > 0:
+		v.Caption = percent(*u.Percent) + " uptime over " + count(v.Days, "day")
 	}
 	v.draw(u.Days)
 	return v

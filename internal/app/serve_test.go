@@ -1,0 +1,130 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/api"
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+// eventually waits for something the background work does.
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("waited too long for " + what)
+		}
+	}
+}
+
+// A message on its way when the server stops has to be written down as sent, or the
+// next start sends it again.
+func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
+	// open starts the server, opens an incident, and stops it as soon as someone is told.
+	open := func(s *server, tell func(url string)) (incident domain.Incident) {
+		ctx, stop := context.WithCancel(s.t.Context())
+		defer stop()
+		provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			stop()
+			time.Sleep(300 * time.Millisecond)
+		}))
+		defer provider.Close()
+		tell(provider.URL)
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		must(s.t, err)
+		stopped := make(chan error, 1)
+		go func() { stopped <- s.app.Serve(ctx, listener) }()
+		eventually(s.t, "subscribers to take their place", func() bool {
+			_, ok, err := s.app.store.Cursor(ctx, "subscribers")
+			return err == nil && ok
+		})
+		s.call("POST", "/api/v1/incidents", map[string]any{"title": "disk full", "severity": "critical"}, &incident)
+		must(s.t, <-stopped)
+		return incident
+	}
+	t.Run("page", func(t *testing.T) {
+		servers(t, func(s *server) {
+			incident := open(s, func(url string) {
+				config, _ := json.Marshal(map[string]string{"url": url, "secret": strings.Repeat("s", 40)})
+				_, err := s.app.paging.Channels().Create(s.t.Context(), domain.UserActor(s.admin.ID), domain.Channel{UserID: s.admin.ID, Kind: domain.ChannelWebhook, Name: "phone", Enabled: true}, config)
+				must(s.t, err)
+			})
+			pages, err := s.app.store.IncidentPages(s.t.Context(), incident.ID)
+			must(s.t, err)
+			if len(pages) != 1 || len(pages[0].Deliveries) != 1 || pages[0].Deliveries[0].Status != domain.DeliverySent {
+				s.t.Fatalf("%+v", pages)
+			}
+		})
+	})
+	t.Run("subscriber", func(t *testing.T) {
+		servers(t, func(s *server) {
+			open(s, func(url string) {
+				s.call("POST", "/api/v1/webhooks", map[string]any{"url": url, "internal": true}, &api.CreatedWebhook{})
+			})
+			unsent, err := s.app.store.DueNotifications(s.t.Context(), s.app.clock.Now().Add(time.Hour), 10)
+			must(s.t, err)
+			if len(unsent) != 0 {
+				s.t.Fatalf("%+v", unsent)
+			}
+		})
+	})
+}
+
+type stuck struct{ began chan struct{} }
+
+func (stuck) Name() string    { return "stuck" }
+func (stuck) Wakes() []string { return nil }
+func (t stuck) Tick(ctx context.Context) (time.Time, error) {
+	close(t.began)
+	<-ctx.Done()
+	return time.Time{}, ctx.Err()
+}
+
+// A loop that never finishes its first round has nothing to show for itself, which is the problem.
+func TestWatchSeesALoopThatNeverFinishes(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx, stop := context.WithCancel(s.t.Context())
+		defer stop()
+		now := clock.NewFake(s.app.clock.Now())
+		work := stuck{began: make(chan struct{})}
+		s.app.clock, s.app.tickers = now, []core.Ticker{work}
+		_, held, err := s.app.store.AcquireLease(ctx, "leader", s.app.replica, time.Hour)
+		must(s.t, err)
+		if !held {
+			s.t.Fatal("another replica leads")
+		}
+		healthy := func() bool {
+			s.t.Helper()
+			report, err := s.app.watch(httptest.NewRequest("GET", "/watch", nil))
+			must(s.t, err)
+			return report.OK
+		}
+		now.Advance(time.Hour) // as a follower, before it led
+		led := make(chan struct{})
+		go func() { defer close(led); s.app.lead(ctx, 1) }()
+		<-work.began
+		if !healthy() {
+			s.t.Error("unhealthy before it had a chance")
+		}
+		now.Advance(2*loopStale + time.Second)
+		if healthy() {
+			s.t.Error("healthy although it hangs")
+		}
+		report, err := s.app.watch(httptest.NewRequest("GET", "/watch", nil))
+		must(s.t, err)
+		if want := int64((2*loopStale + time.Second).Seconds()); report.Leader.HeldForSeconds != want {
+			s.t.Errorf("says it has led for %d seconds, want %d", report.Leader.HeldForSeconds, want)
+		}
+		stop()
+		<-led
+	})
+}

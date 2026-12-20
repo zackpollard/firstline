@@ -26,7 +26,7 @@ func (b base) frontSignal(open []incidentView, active []domain.Maintenance) sign
 	for _, c := range b.listed {
 		byStatus[c.Status] = append(byStatus[c.Status], c)
 	}
-	out, poor, paused := namesOf(byStatus[domain.StatusOutage]), namesOf(byStatus[domain.StatusDegraded]), byStatus[domain.StatusMaintenance]
+	out, poor, paused := byStatus[domain.StatusOutage], byStatus[domain.StatusDegraded], byStatus[domain.StatusMaintenance]
 	if len(out)+len(poor) > 0 {
 		return troubleSignal(out, poor, len(b.listed), open)
 	}
@@ -59,16 +59,18 @@ func namesOf(components []domain.Component) []string {
 	return names
 }
 
-func troubleSignal(out, poor []string, listed int, open []incidentView) signalView {
-	affected := append(slices.Clone(out), poor...)
-	v := signalView{State: string(domain.StatusDegraded), Headline: troubleHeadline(out, poor, listed)}
+func troubleSignal(out, poor []domain.Component, listed int, open []incidentView) signalView {
+	broken := slices.Concat(out, poor)
+	v := signalView{State: string(domain.StatusDegraded), Headline: troubleHeadline(namesOf(out), namesOf(poor), listed)}
 	if len(out) > 0 {
 		v.State = string(domain.StatusOutage)
 	}
-	if !strings.HasPrefix(v.Headline, affected[0]) {
-		v.Names = domain.JoinNames(affected)
+	if !strings.HasPrefix(v.Headline, broken[0].Name) {
+		v.Names = domain.JoinNames(namesOf(broken))
 	}
-	about := slices.DeleteFunc(slices.Clone(open), func(i incidentView) bool { return !sharesAny(i.Affects, affected) })
+	about := slices.DeleteFunc(slices.Clone(open), func(i incidentView) bool {
+		return !slices.ContainsFunc(broken, func(c domain.Component) bool { return slices.Contains(i.affecting, c.ID) })
+	})
 	if len(about) == 0 {
 		v.Lead = "We don't have any details yet. We'll post them here."
 		return v
@@ -132,8 +134,4 @@ func leastFixed(open []incidentView) incidentView {
 
 func (v incidentView) stage() int {
 	return slices.IndexFunc(v.Steps, func(s stepView) bool { return s.Current })
-}
-
-func sharesAny(a, b []string) bool {
-	return slices.ContainsFunc(a, func(name string) bool { return slices.Contains(b, name) })
 }

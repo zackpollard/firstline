@@ -22,10 +22,10 @@ type Accounts interface {
 	// Logout ends a session and returns the cookie that clears it.
 	Logout(ctx context.Context, sessionID string) (*http.Cookie, error)
 	SetPassword(ctx context.Context, userID, current, next string) error
-	// ResetPassword is for admins; it ends the user's sessions.
-	ResetPassword(ctx context.Context, by domain.Actor, userID, next string) error
 	CreateUser(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error)
 	UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error)
+	// UpdateUserWithPassword is for admins; it also ends the user's sessions.
+	UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error)
 	DeleteUser(ctx context.Context, by domain.Actor, userID string) error
 	UnlinkSSO(ctx context.Context, by domain.Actor, userID string) (*domain.User, error)
 	Sessions(ctx context.Context, userID string) ([]domain.Session, error)

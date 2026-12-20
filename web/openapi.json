@@ -2871,7 +2871,7 @@
             "type": "array"
           },
           "maintenance": {
-            "description": "Active and upcoming",
+            "description": "Active and the next ones, earliest first",
             "items": {
               "$ref": "#/components/schemas/Maintenance"
             },
@@ -3456,6 +3456,7 @@
             "type": "object"
           },
           "incidentId": {
+            "description": "Left out, the rules alone decide, although the responder can only act on an open incident",
             "type": "string"
           },
           "mode": {
@@ -3799,6 +3800,7 @@
             "type": "array"
           },
           "messages": {
+            "description": "The first 1,000. The rest come from listMessages, after the last one's sequence number.",
             "items": {
               "$ref": "#/components/schemas/Message"
             },
@@ -5524,6 +5526,17 @@
             "format": "email",
             "type": "string"
           },
+          "hours": {
+            "items": {
+              "$ref": "#/components/schemas/HoursWindow"
+            },
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
           "password": {
             "maxLength": 256,
             "minLength": 12,
@@ -5535,6 +5548,9 @@
               "responder",
               "admin"
             ],
+            "type": "string"
+          },
+          "timezone": {
             "type": "string"
           }
         },

@@ -60,7 +60,7 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 
 **Hand-offs commit together.** When a change obliges another service to act, the caller makes both inside one `store.Tx`: ending a run as `handed_over` and its page; a question or pending approval and its page; an answer, acknowledgement or approval result and the message to the responder. Methods of `Incidents`, `Pager`, `Conversation` and `Projector` only write to the database, and join the transaction in `ctx`. Nothing inside a `Tx` touches the network, an engine or `Runners.Call`; ticks do that after commit. Inside a shared `Tx`, never insert and then handle the unique violation, because it aborts the whole transaction on Postgres. Use `ON CONFLICT DO NOTHING` and check the row count. A transaction that changes several checks locks them all first, in ID order, or two of them can deadlock on Postgres.
 
-**Retries.** Signal intake (including HTTP), config-file apply, console API edits to checks, rules and components, and platform tools use `Store.RetryTx`. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
+**Retries.** Signal intake (including HTTP), platform tools, config-file apply and console API edits to checks, rules, components, groups, runbooks, settings and policy use `Store.RetryTx`. Those edits hold the same lock as an apply, so that files can't take something over between the check that it isn't managed and the write. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
 
 **Ticks never overwrite people.** Rows that both ticks and people change (`pages`, `maintenances`, `responder_runs`, `tool_calls`, `questions`) change state only through `UPDATE ... WHERE id = ? AND status = ?`, and for pages also `step` and `round`. Zero rows means someone else moved it: read it again, never write over it.
 
@@ -148,6 +148,8 @@ When an automatic incident has no uncleared checks, `ClearChecks` sets `stable_s
 **Title.** `domain.AutomaticTitle` names an automatic incident after its likely cause and what that takes down: "Atlas is down, affecting Photos, Mail and 5 others". It's rendered again as components join, the cause changes or a component is renamed, until someone names the incident, which sets `title_locked`. Sending the title it already has locks that one.
 
 **Public face.** An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. When an automatic incident becomes public and has no public update yet, `incident.Service` posts the first one in the same transaction, whether it became public on opening or because a public component joined. The text comes from its status and the names of its public components alone: "We're investigating a problem with Photos." `public_title` is stored only when a person or the responder sets it. Empty means it's rendered by `domain.PublicTitle`, from the components affected now ("Photos is unavailable") or, once none is, from `worst_impact`, which remembers the worst each one got ("Photos was unavailable"), which every public surface uses; none of them ever falls back to `title`.
+
+The status page says how long an incident lasted without the time it spent resolved before a reopening. An open incident that has recovered, with no component affected and no impact set by hand, shows as working, like the front page, and isn't used to explain a later outage of the same component. The history lists maintenance by when the work began, not when it was due.
 
 ## 6. Incidents
 
@@ -367,8 +369,8 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | --- | --- | --- |
 | `/`, `/assets/`, `/incidents/{number}`, `/history`, `/history/{month}`, `/maintenance/{id}`, `/feed.rss`, `/feed.atom`, `/status.json`, `/subscribe` | public | no JavaScript needed, cacheable |
 | `/app/` | console | static files; the API authorises |
-| `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json` |
-| `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID` |
+| `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json`. Nothing under `/api/` may be stored by a cache |
+| `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID`. The first thing it sends has an ID too, so nothing is missed by a client that heard no event before it reconnects. Ends after 10 minutes, so a session or token that's gone stops seeing events |
 | `/ingest/{token}` | alert sources | token names the source |
 | `/hb/{token}[/start\|/fail]` | heartbeats | any method. `/start` arms a heartbeat that has never been heard from, and otherwise changes nothing |
 | `/ack/{token}` | paged people | signed link |
@@ -376,7 +378,7 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/runner/enroll`, `/runner/ws` | runners | |
 | `/mcp` | agents | bearer token: a run's, or an API token with the `agent` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
 | `/healthz`, `/readyz` | orchestrators | liveness; database reachable |
-| `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader), and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
+| `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader; a loop that hasn't finished a round yet counts from when this replica began to lead), and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
@@ -391,7 +393,9 @@ Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax`
 
 Any replica serves HTTP and holds runner connections. One holds the `leader` lease (15 s, renewed every 5 s) and runs the ticks; it stops them, and kills engine processes, as soon as it can't renew. If two replicas briefly both think they lead, the conditional updates in section 2, `LinkCheck` and the unique indexes on live pages and live runs keep effects single. SQLite refuses to start a second replica.
 
-Replicas learn about each other's writes by polling `events` every second.
+Replicas learn about each other's writes by polling `events` every second, from where the stream stood when they started.
+
+**Stopping.** The background work stops first, while HTTP can still answer an engine's last calls. Then HTTP gets 5 seconds. Last, the server waits for pages and notifications that are being sent. One that has been claimed is carried through even when the replica stops leading, because a message cut off halfway may have arrived and would be sent again. An unfinished tool call is settled at its deadline, as after a crash (section 8).
 
 ## 13. Accounts
 
@@ -411,4 +415,5 @@ Both read `events` after their row in `cursors`, so a new leader carries on wher
 
 - `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event. Operator webhooks marked internal get every event. Public webhooks don't get `incident.updated`, which every internal note causes. Emails also leave out edits, and a change that has its own update: people get one email for each piece of news.
 - `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due at least every 15 minutes, and sooner when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed`, `settings.changed` or `publish.requested` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute. A directory is updated file by file and never swapped for another, because a web server's container may have it mounted.
+- `statuspage` reads everything for a page, or for a whole static copy, through `Store.View`: one unchanging view of the database. Otherwise a change made between two queries could publish the new internal name of something that was public a moment earlier.
 - The front page, feeds and `status.json` get the time of each refresh. Other HTML pages keep their stamp while their rendered content is unchanged. `statuspage` remembers each path's digest and stamp in `static_page_stamps` across restarts. Each target's manifest limits uploads to changed files. Detail and history pages check `status.json` for the age of the whole copy so an unchanged page alone never triggers the 30-minute warning.

@@ -42,7 +42,7 @@ Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "firstline:", err)
 		os.Exit(1) //nolint:gocritic // nothing left to clean up
 	}
@@ -61,14 +61,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		server, err := app.New(ctx, cfg, log)
 		if err != nil {
-			return err
+			return untilStopped(err)
 		}
 		defer server.Close()
-		return server.Run(ctx)
+		return untilStopped(server.Run(ctx))
 	case "runner":
-		return runner.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT")))
+		return untilStopped(runner.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT"))))
 	case "watchdog":
-		return watchdog.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT")))
+		return untilStopped(watchdog.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT"))))
 	case "apply", "reset-password":
 		cfg, log, err := load()
 		if err != nil {
@@ -91,6 +91,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
 	}
+}
+
+// untilStopped is for commands that run until they're told to stop, which is then how
+// they succeed. Any other command that's interrupted hasn't done what it was asked to.
+func untilStopped(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func load() (*config.Config, *slog.Logger, error) {

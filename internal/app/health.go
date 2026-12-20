@@ -28,8 +28,8 @@ func (a *App) watch(r *http.Request) (api.WatchReport, error) {
 		return report, err
 	}
 	report.Leader.Held = holder != ""
-	if holder == a.replica {
-		report.Leader.HeldForSeconds = int64(a.clock.Now().Sub(a.started).Seconds())
+	if since := a.leadingSince.Load(); holder == a.replica && since != nil {
+		report.Leader.HeldForSeconds = int64(a.clock.Now().Sub(*since).Seconds())
 	} else {
 		report.Loops = nil
 	}
@@ -43,7 +43,7 @@ func (a *App) watch(r *http.Request) (api.WatchReport, error) {
 	report.OK = report.Leader.Held && !failing
 	now := a.clock.Now()
 	for _, s := range report.Loops {
-		if s.Failures > 0 && now.Sub(s.LastOK) > loopStale || !s.LastOK.IsZero() && now.Sub(s.LastOK) > 2*loopStale {
+		if idle := now.Sub(s.LastOK); s.Failures > 0 && idle > loopStale || idle > 2*loopStale {
 			report.OK = false
 		}
 	}

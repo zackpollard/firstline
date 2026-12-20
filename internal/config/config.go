@@ -121,8 +121,8 @@ func Load(lookup Lookup) (*Config, error) {
 	c.OutboundAllow = strings.Fields(strings.ToLower(strings.ReplaceAll(r.str("OUTBOUND_ALLOW", ""), ",", " ")))
 	c.DatabaseURL = r.str("DATABASE_URL", "sqlite://"+filepath.Join(c.DataDir, "firstline.db"))
 	public := r.str("PUBLIC_URL", "http://localhost:8080")
-	if u, err := url.Parse(strings.TrimRight(public, "/")); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" {
-		r.fail("PUBLIC_URL", "must look like https://firstline.example.com, with no path")
+	if u, err := url.Parse(strings.TrimRight(public, "/")); err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.String() != u.Scheme+"://"+u.Host {
+		r.fail("PUBLIC_URL", "must look like https://firstline.example.com, with nothing after it and no user name in it")
 	} else {
 		c.PublicURL = u
 	}

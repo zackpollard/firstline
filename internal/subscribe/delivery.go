@@ -51,14 +51,14 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		}
 		count++
 		n.Attempts++
-		go func() {
+		s.sending.Go(func() {
 			err := s.deliver(ctx, n)
 			<-s.workers
-			if err != nil && ctx.Err() == nil {
+			if err != nil {
 				s.Log.Error("Could not record notification result", "notification", n.ID, "error", err)
 			}
 			done <- err
-		}()
+		})
 	}
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
@@ -77,7 +77,11 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	return s.Store.NextNotification(ctx)
 }
 
+// deliver carries a claimed message through, even if this replica stops leading. One
+// that's cut off halfway may have arrived, and would be sent again.
 func (s *Service) deliver(ctx context.Context, n domain.Notification) error {
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer stop()
 	work, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	err := s.send(work, n)
@@ -183,7 +187,11 @@ func (n news) when(zone string) string {
 	if from.Format(day) != to.Format(day) {
 		end = to.Format(day + ", " + clock + " MST")
 	}
-	return from.Format(day+", "+clock) + " to " + end
+	start := from.Format(day + ", " + clock)
+	if zone := from.Format(" MST"); zone != to.Format(" MST") {
+		start += zone // the clocks change in between
+	}
+	return start + " to " + end
 }
 
 func (s *Service) webhook(ctx context.Context, sub domain.Subscription, item news) error {

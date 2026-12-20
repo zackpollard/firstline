@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/api"
@@ -63,8 +64,8 @@ type App struct {
 	handler http.Handler
 	unlock  func()
 
-	replica string
-	started time.Time
+	replica      string
+	leadingSince atomic.Pointer[time.Time] // nil while another replica leads
 
 	auth    *auth.Service
 	sources *ingest.Service
@@ -73,6 +74,8 @@ type App struct {
 	files   *configfile.Service
 	paging  *paging.Service
 	agent   *responder.Service
+
+	subscribers *subscribe.Service
 }
 
 // The responder, paging and tools all call each other. These are filled in once
@@ -129,7 +132,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 		unlock()
 		return nil, err
 	}
-	a := &App{cfg: cfg, log: log, clock: c.Clock, store: c.Store, bus: c.Bus, health: loop.NewHealth(), unlock: unlock, replica: id.New("rep"), started: c.Clock.Now()}
+	a := &App{cfg: cfg, log: log, clock: c.Clock, store: c.Store, bus: c.Bus, health: loop.NewHealth(), unlock: unlock, replica: id.New("rep")}
 	a.elector = leader.New(c.Store, a.replica, log)
 	a.build(c)
 	if err := a.prepare(ctx); err != nil {
@@ -194,7 +197,7 @@ func (a *App) build(c *Core) {
 	publisher := publish.New(publish.Deps{Store: s, Renderer: page, Settings: c.Vault, Secrets: c.Vault, Clock: clk, Log: log})
 	a.auth = auth.New(auth.Deps{Store: s, Config: cfg, Secrets: c.Vault, Clock: clk, Log: log})
 	a.files = configFiles(c, projector, a.sources, incidents)
-	a.agent = agent
+	a.agent, a.subscribers = agent, subscribers
 
 	a.tickers = []core.Ticker{projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
@@ -249,6 +252,9 @@ func loopback(listen string) string {
 
 // prepare writes what a new installation starts with.
 func (a *App) prepare(ctx context.Context) error {
+	if err := a.bus.Start(ctx); err != nil {
+		return err
+	}
 	if err := a.store.TouchReplica(ctx, a.replica, version.Version); err != nil {
 		return err
 	}
@@ -320,11 +326,18 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	if err := server.Shutdown(grace); err != nil {
 		_ = server.Close() // live streams and runner connections don't end by themselves
 	}
+	// A message whose result isn't written down is sent again after the restart. Each
+	// has its own time limit.
+	a.paging.Wait()
+	a.subscribers.Wait()
 	return result
 }
 
 // lead runs the reconcilers while this replica is the leader.
 func (a *App) lead(ctx context.Context, _ int64) {
+	now := a.clock.Now()
+	a.leadingSince.Store(&now)
+	defer a.leadingSince.Store(nil)
 	loop.Run(ctx, a.clock, a.bus, a.log, a.health, a.tickers...)
 	a.agent.Wait() // turns run beside the loop, and must be over before another replica leads
 }

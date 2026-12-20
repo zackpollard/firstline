@@ -1,8 +1,11 @@
 package statuspage
 
 import (
+	"context"
+	"io/fs"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,6 +280,92 @@ func TestHandSetImpactDuringMaintenance(t *testing.T) {
 		must(f.t, f.store.UpdateIncident(ctx, &v))
 		if state, text, _ := signalOf(f.t, f.page("/")); state != "maintenance" || text != "Photos is under maintenance" {
 			f.t.Fatal(state, text)
+		}
+	})
+}
+
+// A page takes several queries. What was public at the first and renamed for internal use
+// by the second must not be published under its new name.
+func TestPagesShowOneMoment(t *testing.T) {
+	for name, build := range map[string]func(f *fixture) string{
+		"live": func(f *fixture) string { return f.page("/") + f.page("/status.json") },
+		"static": func(f *fixture) string {
+			files, err := f.service.Render(ctx)
+			must(f.t, err)
+			body, err := fs.ReadFile(files, "index.html")
+			must(f.t, err)
+			return string(body)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				group := domain.ComponentGroup{Slug: "media", Name: "Media"}
+				must(f.t, f.store.PutGroup(ctx, &group))
+				photos := f.put(domain.Component{Name: "Photos", Public: true, GroupID: &group.ID}, domain.StatusOperational)
+				f.settings.StatusPage.Subscriptions = true
+				var once sync.Once
+				f.service.SubscribeEnabled = func(context.Context) bool {
+					once.Do(func() {
+						photos.Public, group.Name = false, "codename"
+						must(f.t, f.store.PutComponent(ctx, &photos))
+						must(f.t, f.store.PutGroup(ctx, &group))
+					})
+					return true
+				}
+				if body := build(f); strings.Contains(body, "codename") {
+					f.t.Error("shows the new name of a group that's internal by now")
+				}
+			})
+		})
+	}
+}
+
+// An incident whose services have recovered knows nothing about what breaks next.
+func TestNewOutageIsntTheRecoveredIncident(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOutage)
+		v := f.incident(domain.Incident{Public: true, Status: domain.IncidentMonitoring}, domain.ImpactOutage, photos)
+		v.Components[0].Impact, v.Components[0].RecoveredAt = domain.ImpactNone, new(f.clock.Now())
+		must(f.t, f.store.UpdateIncident(ctx, &v))
+		if _, text, rest := signalOf(f.t, f.page("/")); text != "Photos is unavailable" || !strings.Contains(rest, "We don't have any details yet") || strings.Contains(rest, "/incidents/") {
+			f.t.Errorf("%s: %s", text, rest)
+		}
+	})
+}
+
+func TestRecoveredIncidentSaysSo(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOperational)
+		v := f.incident(domain.Incident{Public: true, PublicTitle: "Uploads fail"}, domain.ImpactOutage, photos)
+		path := "/" + incidentPage(v.Number)
+		check := func(when, wantState, wantNote string) {
+			f.t.Helper()
+			body := f.page(path)
+			if state, _, _ := signalOf(f.t, body); state != wantState || !strings.Contains(body, `<p class="note">`+wantNote+`</p>`) {
+				f.t.Errorf("%s it's %s, want %s and %q", when, state, wantState, wantNote)
+			}
+		}
+		check("while it's broken", "outage", "Affects Photos")
+		v.Status, v.Components[0].Impact, v.Components[0].RecoveredAt = domain.IncidentMonitoring, domain.ImpactNone, new(f.clock.Now())
+		must(f.t, f.store.UpdateIncident(ctx, &v))
+		check("once it recovered", "operational", "Affected Photos")
+		f.resolve(v)
+		check("once it's resolved", "operational", "Affected Photos")
+	})
+}
+
+func TestRecentlyFixedAreTheLatestFixes(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusOperational)
+		long := f.incident(domain.Incident{Public: true, PublicTitle: "Slow since spring"}, domain.ImpactDegraded, photos)
+		for range recentCount {
+			f.resolve(f.incident(domain.Incident{Public: true, PublicTitle: "A blip"}, domain.ImpactDegraded, photos))
+			f.clock.Advance(time.Minute)
+		}
+		f.resolve(long)
+		_, fixed, _ := strings.Cut(f.page("/"), "Recently fixed")
+		if at := strings.Index(fixed, "Slow since spring"); at < 0 || at > strings.Index(fixed, "A blip") || strings.Count(fixed, "A blip") != recentCount-1 {
+			f.t.Error("the incident that was fixed last isn't first")
 		}
 	})
 }

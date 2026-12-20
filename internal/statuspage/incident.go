@@ -12,8 +12,8 @@ import (
 func incidentPage(number int64) string { return fmt.Sprintf("incidents/%d", number) }
 
 // incident copies what outsiders may know about a public incident. updates are its
-// public updates, newest first.
-func (b base) incident(v domain.Incident, updates []domain.Update) incidentView {
+// public updates, newest first. paused is how long it was resolved before reopening.
+func (b base) incident(v domain.Incident, updates []domain.Update, paused time.Duration) incidentView {
 	status := v.Status.Public()
 	out := incidentView{
 		Number: v.Number, Page: incidentPage(v.Number), Title: domain.PublicTitle(v, b.byID),
@@ -24,8 +24,16 @@ func (b base) incident(v domain.Incident, updates []domain.Update) incidentView 
 	if v.PostmortemPublic {
 		out.Postmortem = render(v.Postmortem)
 	}
-	if v.ResolvedAt != nil && !v.Status.Open() {
-		out.Resolved, out.Lasted = b.momentPtr(v.ResolvedAt), lasting(v.ResolvedAt.Sub(v.OpenedAt))
+	if !v.Status.Open() {
+		if v.ResolvedAt != nil {
+			out.Resolved, out.Lasted = b.momentPtr(v.ResolvedAt), lasting(v.ResolvedAt.Sub(v.OpenedAt)-paused)
+		}
+		return out
+	}
+	for _, ic := range v.Components {
+		if b.byID[ic.ComponentID].Public && ic.EffectiveImpact() != domain.ImpactNone {
+			out.affecting = append(out.affecting, ic.ComponentID)
+		}
 	}
 	return out
 }
@@ -37,16 +45,21 @@ func (b base) hiddenImpact(v domain.Incident) bool {
 	})
 }
 
-// incidentState is the worst thing the incident is doing to a public component now.
+// incidentState is the worst thing the incident is doing to a public component now. While
+// it's open, only a recovery makes that nothing.
 func (b base) incidentState(v domain.Incident) string {
 	if !v.Status.Open() {
 		return string(domain.StatusOperational)
 	}
-	worst := domain.StatusDegraded
+	worst := domain.StatusOperational
 	for _, ic := range v.Components {
-		if b.byID[ic.ComponentID].Public && ic.RecoveredAt == nil {
+		if b.byID[ic.ComponentID].Public {
 			worst = domain.WorstStatus(worst, ic.EffectiveImpact().Status())
 		}
+	}
+	recovered := !b.hiddenImpact(v) && (v.Status == domain.IncidentMonitoring || len(domain.PublicNames(v, b.byID)) > 0)
+	if worst == domain.StatusOperational && !recovered {
+		worst = domain.StatusDegraded
 	}
 	return string(worst)
 }
@@ -115,11 +128,42 @@ func (s *Service) incidentsWithUpdates(ctx context.Context, b base, list []domai
 	for _, u := range updates {
 		byIncident[*u.IncidentID] = append(byIncident[*u.IncidentID], u)
 	}
+	paused, err := s.pauses(ctx, list)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]incidentView, len(list))
 	for i, v := range list {
-		out[i] = b.incident(v, byIncident[v.ID])
+		out[i] = b.incident(v, byIncident[v.ID], paused[v.ID])
 	}
 	return out, nil
+}
+
+// pauses adds up how long each incident was resolved before someone or something reopened it.
+func (s *Service) pauses(ctx context.Context, list []domain.Incident) (map[string]time.Duration, error) {
+	var reopened []string
+	for _, v := range list {
+		if v.ActiveSince.After(v.OpenedAt) {
+			reopened = append(reopened, v.ID)
+		}
+	}
+	if len(reopened) == 0 {
+		return nil, nil
+	}
+	entries, err := s.Store.ImpactHistory(ctx, reopened)
+	if err != nil {
+		return nil, err
+	}
+	resolved, paused := map[string]time.Time{}, map[string]time.Duration{}
+	for _, e := range entries {
+		switch e.Kind {
+		case domain.TimelineResolved:
+			resolved[e.IncidentID] = e.CreatedAt
+		case domain.TimelineReopened:
+			paused[e.IncidentID] += e.CreatedAt.Sub(resolved[e.IncidentID])
+		}
+	}
+	return paused, nil
 }
 
 // incidentContent is /incidents/{number}.

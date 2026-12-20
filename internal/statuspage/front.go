@@ -63,8 +63,8 @@ func (s *Service) front(ctx context.Context, b base) (signalView, frontView, err
 	}
 
 	view := frontView{Incidents: incidents, Maintenance: windows, Groups: b.groups(groups, uptime), HasUptime: len(uptime) > 0, DaysPerBar: daysPerBar(b.settings.HistoryDays)}
-	for _, v := range recent {
-		view.Recent = append(view.Recent, b.incidentEntry(v))
+	if view.Recent, err = s.incidentEntries(ctx, b, recent); err != nil {
+		return fail(err)
 	}
 	return b.frontSignal(incidents, active), view, nil
 }

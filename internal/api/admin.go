@@ -3,8 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
@@ -20,6 +23,13 @@ type runbookBody struct {
 	Body       string   `json:"body" maxLength:"100000"`
 	Components []string `json:"components,omitempty"`
 	Checks     []string `json:"checks,omitempty"`
+}
+
+func (b *runbookBody) Resolve(_ huma.Context, at *huma.PathBuffer) (problems []error) {
+	for i, glob := range b.Checks {
+		problems = append(problems, pattern(at.With(fmt.Sprintf("checks[%d]", i)), glob)...)
+	}
+	return problems
 }
 
 type changeBody struct {
@@ -70,17 +80,17 @@ func (a *API) registerKnowledge() {
 		r.Slug, r.Title, r.Body, r.Components, r.Checks = b.Slug, b.Title, b.Body, b.Components, b.Checks
 		return &r, a.save(ctx, "runbook.save", "runbook", func() string { return r.ID }, r.Managed, func(ctx context.Context) error { return a.Store.PutRunbook(ctx, &r) })
 	}
-	handle(a, domain.RoleResponder, tagKnowledge, http.MethodPost, "/runbooks", "createRunbook", "Add a runbook", func(ctx context.Context, in *Sent[runbookBody]) (*domain.Runbook, error) {
+	handleEdit(a, domain.RoleResponder, tagKnowledge, http.MethodPost, "/runbooks", "createRunbook", "Add a runbook", func(ctx context.Context, in *Sent[runbookBody]) (*domain.Runbook, error) {
 		return put(ctx, domain.Runbook{}, in.Body)
 	})
-	handle(a, domain.RoleResponder, tagKnowledge, http.MethodPut, "/runbooks/{id}", "updateRunbook", "Change a runbook", func(ctx context.Context, in *ByIDSent[runbookBody]) (*domain.Runbook, error) {
+	handleEdit(a, domain.RoleResponder, tagKnowledge, http.MethodPut, "/runbooks/{id}", "updateRunbook", "Change a runbook", func(ctx context.Context, in *ByIDSent[runbookBody]) (*domain.Runbook, error) {
 		r, err := a.Store.Runbook(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
 		return put(ctx, r, in.Body)
 	})
-	handle(a, domain.RoleResponder, tagKnowledge, http.MethodDelete, "/runbooks/{id}", "deleteRunbook", "Remove a runbook", func(ctx context.Context, in *ByID) (None, error) {
+	handleEdit(a, domain.RoleResponder, tagKnowledge, http.MethodDelete, "/runbooks/{id}", "deleteRunbook", "Remove a runbook", func(ctx context.Context, in *ByID) (None, error) {
 		r, err := a.Store.Runbook(ctx, in.ID)
 		if err != nil {
 			return None{}, err
@@ -110,7 +120,7 @@ func (a *API) registerAdmin() {
 	handle(a, domain.RoleViewer, tagAdmin, http.MethodGet, "/settings", "getSettings", "Settings with defaults filled in", func(ctx context.Context, _ *None) (domain.Settings, error) {
 		return a.Settings.Settings(ctx)
 	})
-	handle(a, domain.RoleAdmin, tagAdmin, http.MethodPut, "/settings/{section}", "updateSettings", "Replace one section of the settings", func(ctx context.Context, in *settingsInput) (domain.Settings, error) {
+	handleEdit(a, domain.RoleAdmin, tagAdmin, http.MethodPut, "/settings/{section}", "updateSettings", "Replace one section of the settings", func(ctx context.Context, in *settingsInput) (domain.Settings, error) {
 		s, err := a.Settings.Settings(ctx)
 		if err != nil {
 			return s, err

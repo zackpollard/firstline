@@ -84,17 +84,17 @@ func (a *API) registerComponents() {
 		g.Slug, g.Name, g.Position, g.Collapsed = b.Slug, b.Name, b.Position, b.Collapsed
 		return &g, a.save(ctx, "group.save", "group", func() string { return g.ID }, g.Managed, func(ctx context.Context) error { return a.Store.PutGroup(ctx, &g) })
 	}
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodPost, "/groups", "createGroup", "Add a group", func(ctx context.Context, in *Sent[groupBody]) (*domain.ComponentGroup, error) {
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPost, "/groups", "createGroup", "Add a group", func(ctx context.Context, in *Sent[groupBody]) (*domain.ComponentGroup, error) {
 		return putGroup(ctx, domain.ComponentGroup{}, in.Body)
 	})
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodPut, "/groups/{id}", "updateGroup", "Change a group", func(ctx context.Context, in *ByIDSent[groupBody]) (*domain.ComponentGroup, error) {
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPut, "/groups/{id}", "updateGroup", "Change a group", func(ctx context.Context, in *ByIDSent[groupBody]) (*domain.ComponentGroup, error) {
 		g, err := a.Store.Group(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
 		return putGroup(ctx, g, in.Body)
 	})
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodDelete, "/groups/{id}", "deleteGroup", "Remove a group, keeping its components", func(ctx context.Context, in *ByID) (None, error) {
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodDelete, "/groups/{id}", "deleteGroup", "Remove a group, keeping its components", func(ctx context.Context, in *ByID) (None, error) {
 		g, err := a.Store.Group(ctx, in.ID)
 		if err != nil {
 			return None{}, err

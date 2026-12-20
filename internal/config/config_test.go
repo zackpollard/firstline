@@ -38,6 +38,20 @@ func TestFilesAndProxies(t *testing.T) {
 	}
 }
 
+// It's in every feed, page and email, so nothing but the address may be in it.
+func TestPublicURLIsOnlyAnAddress(t *testing.T) {
+	for _, bad := range []string{"https://user:secret@fl.example.com", "https://fl.example.com?token=secret", "https://fl.example.com#secret", "https://fl.example.com/app", "https://:443"} {
+		if _, err := Load(env(map[string]string{"FIRSTLINE_PUBLIC_URL": bad})); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	for _, good := range []string{"https://fl.example.com", "http://127.0.0.1:8080/", "https://[2001:db8::1]:8443"} {
+		if _, err := Load(env(map[string]string{"FIRSTLINE_PUBLIC_URL": good})); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+}
+
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	_, err := Load(env(map[string]string{
 		"FIRSTLINE_PUBLIC_URL": "fl.example.com", "FIRSTLINE_DATABASE_URL": "postgres://db/x", "FIRSTLINE_OIDC_ISSUER": "https://sso",
