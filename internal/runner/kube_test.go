@@ -180,3 +180,26 @@ func TestKubeDoesNotFollowRedirectsOrPrintErrorBodies(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestKubeSaysWhenAChangeMayHaveHappened(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer  http.HandlerFunc
+		mayHave bool
+	}{
+		"gateway timeout": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGatewayTimeout) }, true},
+		"lost answer":     {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, true},
+		"forbidden":       {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := clusterHost(t, "namespaces: [photos]\ntools: {enable: ['kube_*']}", tc.answer)
+			for tool, args := range map[string]string{
+				"kube_rollout_restart": `{"kind":"deployments","namespace":"photos","name":"web"}`,
+				"kube_delete_pod":      `{"pod":"web","namespace":"photos"}`,
+			} {
+				if out := execute(t, h, tool, args, true); strings.Contains(out, "may have taken effect") != tc.mayHave {
+					t.Errorf("%s: %s", tool, out)
+				}
+			}
+		})
+	}
+}

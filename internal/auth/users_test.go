@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -352,5 +353,33 @@ func TestManagedFieldsComeFromStoredUser(t *testing.T) {
 		must(t, err)
 		c := f.login(t, u)
 		must(t, f.SetPassword(WithPrincipal(f.ctx, f.who(c)), u.ID, password, "new long test password"))
+	})
+}
+
+func TestSetupWithTheEmailOfAnAdminFromAFile(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "ada", domain.RoleAdmin, false)
+		u.Managed = true
+		must(t, f.store.PutUser(f.ctx, &u))
+		f.cfg.SetupToken = "configured"
+		_, err := f.Setup(f.ctx, "configured", domain.User{Name: "Ada", Email: u.Email}, password)
+		invalid(t, err, "email")
+		if !strings.Contains(err.Error(), "firstline reset-password "+u.Email) {
+			t.Fatal(err)
+		}
+	})
+}
+
+// The page tells a new owner which line of the log to look for.
+func TestGettingStartedFindsTheSetupToken(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		doc, err := os.ReadFile("../../docs/getting-started.md")
+		must(t, err)
+		_, rest, _ := strings.Cut(string(doc), `docker compose logs firstline | grep -i "`)
+		words, _, found := strings.Cut(rest, `"`)
+		must(t, f.AnnounceSetup(f.ctx))
+		if !found || !strings.Contains(strings.ToLower(f.logs.String()), words) {
+			t.Fatalf("%q isn't in %s", words, f.logs)
+		}
 	})
 }

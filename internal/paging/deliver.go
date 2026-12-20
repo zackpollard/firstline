@@ -228,7 +228,9 @@ func (s *Service) record(ctx context.Context, original domain.Page, d domain.Pag
 				if err != nil {
 					return err
 				}
-				delay = min(after, wait)
+				// The next person is called once these retries fail, so together they get
+				// the step's wait and no more.
+				delay = max(delay, min(after, d.CreatedAt.Add(wait).Sub(now)))
 			}
 			retry := now.Add(delay)
 			d.Status, d.NextAttemptAt = domain.DeliveryPending, &retry

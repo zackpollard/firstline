@@ -127,6 +127,23 @@ func TestGetChecks(t *testing.T) {
 	})
 }
 
+func TestSecretsAtTheStartOfALineAreMasked(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.change(func(i *domain.Incident) {
+			i.Summary = "It sent:\nAuthorization: Bearer abc.def-ghi\nCookie: sid=hunter2\nghp_0123456789abcdefghijABCDEFGHIJ\nand got a 500"
+		})
+		out := e.call(e.agent(), "get_incident", ``, domain.CallSucceeded)
+		for _, secret := range []string{"abc.def-ghi", "hunter2", "ghp_"} {
+			if strings.Contains(out.Output, secret) {
+				t.Errorf("%s reached the model", secret)
+			}
+		}
+		if !strings.Contains(out.Output, "and got a 500") {
+			t.Error("the line after a secret was lost")
+		}
+	})
+}
+
 func TestRunbooksAreTrusted(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		must(t, e.s.PutRunbook(bg, &domain.Runbook{Slug: "photos", Title: "Photos", Body: "Restart it."}))

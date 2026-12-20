@@ -7,10 +7,10 @@ You need Docker, and about fifteen minutes.
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/zackpollard/firstline/main/deploy/compose/compose.yaml
 FIRSTLINE_PUBLIC_URL=https://firstline.example.com docker compose up -d
-docker compose logs firstline | grep -i "first admin"
+docker compose logs firstline | grep -i "admin account"
 ```
 
-Open the address from the log. It has a setup token in it, which works until the first admin exists.
+Open the address from the log. It has a setup token in it, which works until an admin can sign in.
 
 Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser need HTTPS too. If the proxy is on another address, list it in `FIRSTLINE_TRUSTED_PROXIES`. [Configuration](configuration.md) has every setting.
 

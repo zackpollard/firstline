@@ -442,3 +442,17 @@ func TestTargetVariantsShareOneLimit(t *testing.T) {
 		}
 	})
 }
+
+func TestARuleMayLeaveOutTheUnitSuffix(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(
+			domain.PolicyRule{Args: map[string]string{"unit": "sshd"}, Effect: domain.EffectDeny},
+			domain.PolicyRule{Effect: domain.EffectAllow},
+		)
+		for unit, want := range map[string]domain.ToolCallStatus{
+			"sshd": domain.CallDenied, "sshd.service": domain.CallDenied, "sshd.socket": domain.CallSucceeded, "photos": domain.CallSucceeded,
+		} {
+			e.call(e.agent(), "systemd_restart", `{"runner":"web-1","reason":"recover","unit":"`+unit+`"}`, want)
+		}
+	})
+}

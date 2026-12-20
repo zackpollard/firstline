@@ -27,11 +27,19 @@ func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
 	}
 	for name, pattern := range r.Args {
 		value, given := req.Args[name]
-		if !given || !wholeMatch(pattern, text(value)) {
+		if !given || !ruleMatches(name, pattern, text(value)) {
 			return false
 		}
 	}
 	return true
+}
+
+// ruleMatches lets a rule call a unit nginx. Calls always say nginx.service, so a rule
+// that denies the short name would otherwise deny nothing.
+func ruleMatches(name, pattern, value string) bool {
+	short, service := strings.CutSuffix(value, ".service")
+	return wholeMatch(pattern, value) ||
+		name == "unit" && service && !strings.Contains(short, ".") && wholeMatch(pattern, short)
 }
 
 // covers reports whether a standing approval applies: the same tool and runner, the

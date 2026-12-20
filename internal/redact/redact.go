@@ -9,11 +9,14 @@ import (
 	"strings"
 )
 
+// escaped is a line break or tab as JSON writes it. A word or line can start after one.
+const escaped = `\\[nrt]`
+
 var secretShapes = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`),
-	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
-	regexp.MustCompile(`\b(?:sk-ant-|sk-|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abprs]-|whsec_|AKIA|ASIA|tskey-|fl[a-z]{1,2}_)[A-Za-z0-9_-]{12,}`),
-	regexp.MustCompile(`\b\d{8,10}:[A-Za-z0-9_-]{35}\b`),
+	regexp.MustCompile(`(` + escaped + `|\b)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+	regexp.MustCompile(`(` + escaped + `|\b)(?:sk-ant-|sk-|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abprs]-|whsec_|AKIA|ASIA|tskey-|fl[a-z]{1,2}_)[A-Za-z0-9_-]{12,}`),
+	regexp.MustCompile(`(` + escaped + `|\b)\d{8,10}:[A-Za-z0-9_-]{35}\b`),
 }
 
 const (
@@ -22,10 +25,12 @@ const (
 )
 
 var (
-	assignment   = regexp.MustCompile(`(?i)([A-Z0-9_.-]*` + credential + `[A-Z0-9_]*(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
-	flag         = regexp.MustCompile(`(?im)((?:^|[ \t])(?:--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)|(?-i:-p))(?:[ \t]+|=))` + value)
-	cookie       = regexp.MustCompile(`(?im)((?:^|[ \t'"])(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|[^"\r\n])+`)
-	authHeader   = regexp.MustCompile(`(?i)\b(authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)[^\s"',;\\]+`)
+	assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*` + credential + `[A-Z0-9_]*(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
+	flag       = regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + value)
+	// Elsewhere -p is a port, or makes parent directories.
+	shortFlag    = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + value)
+	cookie       = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
+	authHeader   = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
 	urlUser      = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
 	untrustedTag = regexp.MustCompile(`(?i)<\s*/?\s*u\s*n\s*t\s*r\s*u\s*s\s*t\s*e\s*d`)
 )
@@ -35,12 +40,13 @@ const mask = "[redacted]"
 // Secrets masks anything shaped like a credential.
 func Secrets(text string) string {
 	for _, re := range secretShapes {
-		text = re.ReplaceAllString(text, mask)
+		text = re.ReplaceAllString(text, "${1}"+mask)
 	}
 	text = cookie.ReplaceAllString(text, "${1}"+mask)
 	text = authHeader.ReplaceAllString(text, "${1}"+mask)
 	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
 	text = flag.ReplaceAllString(text, "${1}"+mask)
+	text = shortFlag.ReplaceAllString(text, "${1}"+mask)
 	return assignment.ReplaceAllString(text, "${1}"+mask)
 }
 

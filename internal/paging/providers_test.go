@@ -608,6 +608,30 @@ func TestTemporaryProviderFailures(t *testing.T) {
 	}
 }
 
+func TestRateLimitDoesNotHoldBackTheNextPerson(t *testing.T) {
+	each(t, func(f *fixture) {
+		next := f.user("Bo", domain.RoleResponder)
+		f.policy(1, f.u, next)
+		f.channel(f.u, domain.ChannelNtfy, `{"topic":"pages"}`)
+		f.email(next)
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+		f.request(false)
+		start := f.clk.Now()
+		due := f.tick()
+		for f.out.count() == 0 {
+			f.clk.Set(due)
+			due = f.tick()
+		}
+		// The step's wait, then the retries that were still to come.
+		if late := f.clk.Now().Sub(start); late > 90*time.Second {
+			f.t.Fatalf("the next person was paged after %s, with a wait of a minute", late)
+		}
+	})
+}
+
 func TestLiveChannelProtectedUntilAcknowledged(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t

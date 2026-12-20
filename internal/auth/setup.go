@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -75,7 +76,11 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 		if !needed {
 			return fmt.Errorf("%w: an enabled admin can already sign in", domain.ErrConflict)
 		}
-		if err := s.store.PutUser(ctx, &u); err != nil {
+		err = s.store.PutUser(ctx, &u)
+		if errors.Is(err, domain.ErrConflict) {
+			return domain.Invalid("email", "belongs to an account that exists already. Use another address, or if that account is an admin, set its password with: firstline reset-password %s", u.Email)
+		}
+		if err != nil {
 			return err
 		}
 		return s.store.AppendAudit(ctx, domain.UserActor(u.ID), "user.setup", "user", u.ID, nil)
