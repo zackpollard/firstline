@@ -1,0 +1,213 @@
+// Package api is Firstline's HTTP surface. Every console operation is registered
+// here with its types, which is also what generates the OpenAPI document and the
+// web app's client.
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+// Deps is what the API needs. Reads go straight to the store. Writes go through
+// the service that owns the data.
+type Deps struct {
+	Config    *config.Config
+	Clock     clock.Clock
+	Log       *slog.Logger
+	Store     *store.Store
+	Publisher Publisher
+	Settings  core.SettingsReader
+
+	Incidents    core.Incidents
+	Projector    core.Projector
+	Pager        core.Pager
+	Tools        core.Tools
+	Policy       core.Policy
+	Conversation core.Conversation
+
+	Accounts    Accounts
+	Maintenance MaintenanceService
+	Monitors    MonitorService
+	Sources     SourceService
+	Channels    ChannelService
+	OnCall      OnCallService
+	RunnerAdmin RunnerAdmin
+	Responder   ResponderAdmin
+	MCP         MCPAdmin
+	Vault       Vault
+	Publish     PublishService
+	Subscribers SubscriberService
+	Uptime      UptimeService
+}
+
+// Publisher records events; see bus.
+type Publisher interface {
+	Publish(ctx context.Context, eventType, incidentID, objectID string, data any) error
+}
+
+type API struct {
+	Deps
+	huma huma.API
+}
+
+const (
+	tagAuth       = "Sign-in"
+	tagComponents = "Components"
+	tagSignals    = "Signals"
+	tagIncidents  = "Incidents"
+	tagRoom       = "Incident room"
+	tagPaging     = "Paging"
+	tagRunners    = "Runners"
+	tagPolicy     = "Policy"
+	tagResponder  = "Responder"
+	tagKnowledge  = "Knowledge"
+	tagAdmin      = "Administration"
+)
+
+// New registers every operation on mux under /api/v1.
+func New(mux *http.ServeMux, deps Deps) *API {
+	cfg := huma.DefaultConfig("Firstline", "1")
+	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "", "/api/schemas"
+	cfg.CreateHooks = nil // no $schema fields in responses
+	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		"session": {Type: "apiKey", In: "cookie", Name: "firstline_session"},
+		"token":   {Type: "http", Scheme: "bearer"},
+	}
+	a := &API{Deps: deps, huma: humago.New(mux, cfg)}
+	a.registerAuth()
+	a.registerComponents()
+	a.registerSignals()
+	a.registerIncidents()
+	a.registerRoom()
+	a.registerPaging()
+	a.registerRunners()
+	a.registerPolicy()
+	a.registerResponder()
+	a.registerKnowledge()
+	a.registerAdmin()
+	return a
+}
+
+// OpenAPI is the generated document.
+func (a *API) OpenAPI() *huma.OpenAPI { return a.huma.OpenAPI() }
+
+// anyone marks operations that need no sign-in.
+const anyone domain.Role = ""
+
+// Reply wraps a response body.
+type Reply[T any] struct{ Body T }
+
+// None is an empty input or a 204 reply.
+type None struct{}
+
+// Sent is an input that is only a JSON body.
+type Sent[T any] struct{ Body T }
+
+type ByID struct {
+	ID string `path:"id" maxLength:"64"`
+}
+
+// ByIDSent is an object's ID and a JSON body.
+type ByIDSent[T any] struct {
+	ID   string `path:"id" maxLength:"64"`
+	Body T
+}
+
+// handle registers one operation. It checks the role, and turns domain errors
+// into HTTP ones. A handler that returns None replies 204.
+func handle[I, O any](a *API, role domain.Role, tag, method, path, id, summary string, h func(ctx context.Context, in *I) (O, error)) {
+	op := huma.Operation{OperationID: id, Method: method, Path: "/api/v1" + path, Summary: summary, Tags: []string{tag}, MaxBodyBytes: 1 << 20}
+	if role != anyone {
+		op.Security = []map[string][]string{{"session": {}}, {"token": {}}}
+		op.Description = "Needs the " + string(role) + " role."
+	}
+	guard := func(ctx context.Context) error {
+		if role == anyone {
+			return nil
+		}
+		p := auth.From(ctx)
+		if p == nil {
+			return huma.Error401Unauthorized("sign in first")
+		}
+		if !p.Can(role) {
+			return huma.Error403Forbidden("this needs the " + string(role) + " role")
+		}
+		return nil
+	}
+	var zero O
+	if _, empty := any(zero).(None); empty {
+		op.DefaultStatus = http.StatusNoContent
+		huma.Register(a.huma, op, func(ctx context.Context, in *I) (*struct{}, error) {
+			if err := guard(ctx); err != nil {
+				return nil, err
+			}
+			_, err := h(ctx, in)
+			return nil, a.httpError(ctx, id, err)
+		})
+		return
+	}
+	huma.Register(a.huma, op, func(ctx context.Context, in *I) (*Reply[O], error) {
+		if err := guard(ctx); err != nil {
+			return nil, err
+		}
+		out, err := h(ctx, in)
+		if err != nil {
+			return nil, a.httpError(ctx, id, err)
+		}
+		return &Reply[O]{Body: out}, nil
+	})
+}
+
+var errNotBuilt = errors.New("not built yet")
+
+func (a *API) httpError(ctx context.Context, op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var invalid *domain.InvalidError
+	var already huma.StatusError
+	switch {
+	case errors.As(err, &already):
+		return err
+	case errors.As(err, &invalid):
+		return huma.Error422UnprocessableEntity(invalid.Error(), &huma.ErrorDetail{Location: "body." + invalid.Field, Message: invalid.Message})
+	case errors.Is(err, domain.ErrNotFound):
+		return huma.Error404NotFound("not found")
+	case errors.Is(err, domain.ErrManaged):
+		return huma.Error409Conflict("this comes from your config files, so change it there")
+	case errors.Is(err, domain.ErrConflict):
+		return huma.Error409Conflict("it clashes with something that already exists, or it changed since you loaded it")
+	case errors.Is(err, domain.ErrForbidden):
+		return huma.Error403Forbidden("not allowed")
+	case errors.Is(err, errNotBuilt):
+		return huma.Error501NotImplemented("not built yet")
+	case errors.Is(err, context.Canceled):
+		return huma.NewError(499, "the request was cancelled")
+	}
+	a.Log.ErrorContext(ctx, "request failed", "operation", op, "error", err)
+	return huma.Error500InternalServerError("something went wrong; the server log has the details")
+}
+
+// actor is who is making the request.
+func actor(ctx context.Context) domain.Actor { return auth.From(ctx).Actor() }
+
+// person is the signed-in user, for operations a token must not do.
+func person(ctx context.Context) (*domain.User, error) {
+	p := auth.From(ctx)
+	if p == nil || p.User == nil || p.Token != nil {
+		return nil, huma.Error403Forbidden("only a signed-in person can do this, not an API token")
+	}
+	return p.User, nil
+}

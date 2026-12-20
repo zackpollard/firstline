@@ -1,0 +1,174 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+// Runs ------------------------------------------------------------------------
+
+const runCols = `id, incident_id, engine, model, mode, status, session_id, session_host, token_hash, attempt, failures, turns, actions, active_ms,
+	input_tokens, output_tokens, cost_usd, error, next_at, created_at, started_at, ended_at, updated_at`
+
+func scanRun(r scanner) (v domain.Run, err error) {
+	err = r.Scan(&v.ID, &v.IncidentID, &v.Engine, &v.Model, &v.Mode, &v.Status, &v.SessionID, &v.SessionHost, &v.TokenHash, &v.Attempt, &v.Failures,
+		&v.Turns, &v.Actions, &v.ActiveMS, &v.InputTokens, &v.OutputTokens, &v.CostUSD, &v.Error, timePtrCol{&v.NextAt}, timeCol{&v.CreatedAt},
+		timePtrCol{&v.StartedAt}, timePtrCol{&v.EndedAt}, timeCol{&v.UpdatedAt})
+	return v, err
+}
+
+// Runs returns an incident's runs, newest first.
+func (s *Store) Runs(ctx context.Context, incidentID string) ([]domain.Run, error) {
+	return all(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE incident_id = ? ORDER BY created_at DESC, id DESC`, incidentID)
+}
+
+// LiveRuns returns every run that hasn't ended, oldest first.
+func (s *Store) LiveRuns(ctx context.Context) ([]domain.Run, error) {
+	return all(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE ended_at IS NULL ORDER BY created_at, id`)
+}
+
+func (s *Store) Run(ctx context.Context, runID string) (domain.Run, error) {
+	return one(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE id = ?`, runID)
+}
+
+// LiveRun returns the run working an incident now, or ErrNotFound.
+func (s *Store) LiveRun(ctx context.Context, incidentID string) (domain.Run, error) {
+	return one(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE incident_id = ? AND ended_at IS NULL`, incidentID)
+}
+
+func (s *Store) RunByTokenHash(ctx context.Context, hash string) (domain.Run, error) {
+	return one(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE token_hash = ? AND ended_at IS NULL`, hash)
+}
+
+// CreateRun fails with ErrConflict when the incident already has a live run.
+func (s *Store) CreateRun(ctx context.Context, v *domain.Run) error {
+	now := s.clock.Now()
+	v.ID, v.CreatedAt, v.UpdatedAt = id.New("run"), now, now
+	_, err := s.exec(ctx, `INSERT INTO responder_runs (id, incident_id, engine, model, mode, status, session_id, next_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.IncidentID, v.Engine, v.Model, string(v.Mode), string(v.Status), v.SessionID, msPtr(v.NextAt), ms(now), ms(now))
+	return err
+}
+
+// Messages --------------------------------------------------------------------
+
+const messageCols = `seq, id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at`
+
+func scanMessage(r scanner) (m domain.Message, err error) {
+	err = r.Scan(&m.Seq, &m.ID, &m.IncidentID, &m.RunID, &m.Direction, &m.Kind, &m.AuthorID, &m.Body, &m.RefID, timeCol{&m.CreatedAt}, timeCol{&m.DeliverAfter}, timePtrCol{&m.DeliveredAt})
+	return m, err
+}
+
+// Messages returns the conversation after a sequence number, oldest first.
+func (s *Store) Messages(ctx context.Context, incidentID string, afterSeq int64, limit int) ([]domain.Message, error) {
+	return all(ctx, s, scanMessage, `SELECT `+messageCols+` FROM responder_messages WHERE incident_id = ? AND seq > ? ORDER BY seq LIMIT ?`, incidentID, afterSeq, limit)
+}
+
+func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
+	m.ID, m.CreatedAt = id.New("msg"), s.clock.Now()
+	if m.DeliverAfter.IsZero() {
+		m.DeliverAfter = m.CreatedAt
+	}
+	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`INSERT INTO responder_messages (id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`),
+		m.ID, m.IncidentID, m.RunID, string(m.Direction), string(m.Kind), m.AuthorID, m.Body, m.RefID, ms(m.CreatedAt), ms(m.DeliverAfter), msPtr(m.DeliveredAt)).Scan(&m.Seq)
+	return translate(err)
+}
+
+// Questions -------------------------------------------------------------------
+
+const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at`
+
+func scanQuestion(r scanner) (q domain.Question, err error) {
+	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt})
+	return q, err
+}
+
+func (s *Store) Question(ctx context.Context, questionID string) (domain.Question, error) {
+	return one(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE id = ?`, questionID)
+}
+
+func (s *Store) IncidentQuestions(ctx context.Context, incidentID string) ([]domain.Question, error) {
+	return all(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE incident_id = ? ORDER BY created_at DESC, id DESC`, incidentID)
+}
+
+func (s *Store) OpenQuestions(ctx context.Context) ([]domain.Question, error) {
+	return all(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE status = 'open' ORDER BY created_at, id`)
+}
+
+func (s *Store) InsertQuestion(ctx context.Context, q *domain.Question) error {
+	q.ID, q.CreatedAt, q.Status = id.New("qst"), s.clock.Now(), domain.QuestionOpen
+	_, err := s.exec(ctx, `INSERT INTO questions (id, incident_id, run_id, body, options, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		q.ID, q.IncidentID, q.RunID, q.Body, asJSON(q.Options), string(q.Status), ms(q.CreatedAt))
+	return err
+}
+
+// AnswerQuestion closes an open question. It returns ErrConflict when someone already did.
+func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID string) error {
+	err := s.execOne(ctx, `UPDATE questions SET status = 'answered', answer = ?, answered_by = ?, answered_at = ? WHERE id = ? AND status = 'open'`, answer, userID, ms(s.clock.Now()), questionID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrConflict
+	}
+	return err
+}
+
+// WithdrawQuestions closes an incident's open questions without an answer.
+func (s *Store) WithdrawQuestions(ctx context.Context, incidentID string) (int64, error) {
+	return s.exec(ctx, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE incident_id = ? AND status = 'open'`, ms(s.clock.Now()), incidentID)
+}
+
+// Tool calls ------------------------------------------------------------------
+
+const toolCallCols = `id, incident_id, run_id, actor_kind, actor_id, tool, class, args, reason, runner_id, decision, decision_why, rule_id, grant_id,
+	status, output, is_error, requested_at, expires_at, decided_at, decided_by, started_at, finished_at`
+
+func scanToolCall(r scanner) (c domain.ToolCall, err error) {
+	var args string
+	err = r.Scan(&c.ID, &c.IncidentID, &c.RunID, &c.Actor.Kind, &c.Actor.ID, &c.Tool, &c.Class, &args, &c.Reason, &c.RunnerID, &c.Decision, &c.DecisionWhy, &c.RuleID, &c.GrantID,
+		&c.Status, &c.Output, &c.IsError, timeCol{&c.RequestedAt}, timePtrCol{&c.ExpiresAt}, timePtrCol{&c.DecidedAt}, &c.DecidedBy, timePtrCol{&c.StartedAt}, timePtrCol{&c.FinishedAt})
+	c.Args = json.RawMessage(args)
+	return c, err
+}
+
+func (s *Store) ToolCall(ctx context.Context, callID string) (domain.ToolCall, error) {
+	return one(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE id = ?`, callID)
+}
+
+// IncidentToolCalls returns an incident's calls, oldest first.
+func (s *Store) IncidentToolCalls(ctx context.Context, incidentID string) ([]domain.ToolCall, error) {
+	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE incident_id = ? ORDER BY requested_at, id`, incidentID)
+}
+
+// ToolCallsByStatus returns calls in a status, oldest first.
+func (s *Store) ToolCallsByStatus(ctx context.Context, status domain.ToolCallStatus) ([]domain.ToolCall, error) {
+	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE status = ? ORDER BY requested_at, id`, string(status))
+}
+
+// RecentToolCalls returns the newest calls across all incidents.
+func (s *Store) RecentToolCalls(ctx context.Context, before time.Time, limit int) ([]domain.ToolCall, error) {
+	return all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE requested_at < ? ORDER BY requested_at DESC, id DESC LIMIT ?`, ms(before), limit)
+}
+
+// Grants ----------------------------------------------------------------------
+
+func (s *Store) Grants(ctx context.Context, incidentID string) ([]domain.Grant, error) {
+	return all(ctx, s, func(r scanner) (g domain.Grant, err error) {
+		err = r.Scan(&g.ID, &g.IncidentID, &g.Tool, &g.RunnerID, jsonCol{&g.Args}, &g.CreatedBy, timeCol{&g.CreatedAt})
+		return g, err
+	}, `SELECT id, incident_id, tool, runner_id, args, created_by, created_at FROM grants WHERE incident_id = ? ORDER BY created_at, id`, incidentID)
+}
+
+func (s *Store) InsertGrant(ctx context.Context, g *domain.Grant) error {
+	g.ID, g.CreatedAt = id.New("grt"), s.clock.Now()
+	_, err := s.exec(ctx, `INSERT INTO grants (id, incident_id, tool, runner_id, args, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		g.ID, g.IncidentID, g.Tool, g.RunnerID, asJSON(g.Args), g.CreatedBy, ms(g.CreatedAt))
+	return err
+}
+
+func (s *Store) DeleteGrant(ctx context.Context, grantID string) error {
+	return s.execOne(ctx, `DELETE FROM grants WHERE id = ?`, grantID)
+}

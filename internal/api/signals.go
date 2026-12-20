@@ -1,0 +1,196 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+type sourceCreate struct {
+	Kind   domain.SourceKind `json:"kind" enum:"kuma,healthchecks,alertmanager,grafana,netdata,webhook"`
+	Name   string            `json:"name" minLength:"1" maxLength:"100"`
+	Config json.RawMessage   `json:"config,omitempty"`
+}
+
+type sourceEdit struct {
+	Name    *string         `json:"name,omitempty" minLength:"1" maxLength:"100"`
+	Config  json.RawMessage `json:"config,omitempty"`
+	Enabled *bool           `json:"enabled,omitempty"`
+}
+
+// CreatedSource carries the URL to give the tool, which is shown once.
+type CreatedSource struct {
+	Source domain.Source `json:"source"`
+	URL    string        `json:"url"`
+}
+
+type SecretURL struct {
+	URL string `json:"url" doc:"Shown once"`
+}
+
+type checksInput struct {
+	SourceID string `query:"sourceId"`
+	State    string `query:"state" enum:"unknown,ok,firing"`
+	Unmapped bool   `query:"unmapped"`
+}
+
+type checkEdit struct {
+	Name         *string        `json:"name,omitempty" minLength:"1" maxLength:"200"`
+	ComponentID  *string        `json:"componentId,omitempty" doc:"An empty string detaches it"`
+	Impact       *domain.Impact `json:"impact,omitempty" enum:"none,degraded,outage"`
+	GraceSeconds *int64         `json:"graceSeconds,omitempty" minimum:"-1" maximum:"86400" doc:"-1 goes back to the default"`
+	Muted        *bool          `json:"muted,omitempty"`
+}
+
+type checksEdit struct {
+	IDs  []string  `json:"ids" minItems:"1" maxItems:"500"`
+	Edit checkEdit `json:"edit"`
+}
+
+type monitorBody struct {
+	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns"`
+	Name            string               `json:"name" minLength:"1" maxLength:"100"`
+	Config          domain.MonitorConfig `json:"config"`
+	IntervalSeconds int64                `json:"intervalSeconds" minimum:"10" maximum:"2678400"`
+	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60" default:"10"`
+	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" default:"2"`
+	Enabled         *bool                `json:"enabled,omitempty"`
+	Check           CheckSettings        `json:"check,omitempty" doc:"Used only when creating; edit the check afterwards"`
+}
+
+// CreatedMonitor carries a heartbeat's URL, which is shown once.
+type CreatedMonitor struct {
+	Monitor domain.Monitor `json:"monitor"`
+	URL     string         `json:"url,omitempty"`
+}
+
+func (a *API) registerSignals() {
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/sources", "listSources", "Where alerts come from", func(ctx context.Context, _ *None) ([]domain.Source, error) {
+		return a.Store.Sources(ctx)
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/sources", "createSource", "Connect an alert source", func(ctx context.Context, in *Sent[sourceCreate]) (CreatedSource, error) {
+		s, url, err := a.Sources.Create(ctx, actor(ctx), in.Body.Kind, in.Body.Name, in.Body.Config)
+		if err != nil {
+			return CreatedSource{}, err
+		}
+		return CreatedSource{Source: *s, URL: url}, nil
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/sources/{id}", "updateSource", "Change an alert source", func(ctx context.Context, in *ByIDSent[sourceEdit]) (*domain.Source, error) {
+		return a.Sources.Update(ctx, actor(ctx), in.ID, in.Body.Name, in.Body.Config, in.Body.Enabled)
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/sources/{id}/rotate", "rotateSource", "Replace a source's URL", func(ctx context.Context, in *ByID) (SecretURL, error) {
+		url, err := a.Sources.Rotate(ctx, actor(ctx), in.ID)
+		return SecretURL{URL: url}, err
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/sources/{id}", "deleteSource", "Disconnect a source and forget its checks", func(ctx context.Context, in *ByID) (None, error) {
+		return None{}, a.Sources.Delete(ctx, actor(ctx), in.ID)
+	})
+
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks", "listChecks", "Everything the sources watch", func(ctx context.Context, in *checksInput) ([]domain.Check, error) {
+		return a.Store.Checks(ctx, store.CheckFilter{SourceID: in.SourceID, State: domain.CheckState(in.State), Unmapped: in.Unmapped})
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/checks", "updateChecks", "Change several checks at once", func(ctx context.Context, in *Sent[checksEdit]) ([]domain.Check, error) {
+		out := make([]domain.Check, 0, len(in.Body.IDs))
+		err := a.Store.Tx(ctx, func(ctx context.Context) error {
+			for _, id := range in.Body.IDs {
+				c, err := a.Store.Check(ctx, id)
+				if err != nil {
+					return err
+				}
+				if c.Managed && !in.Body.Edit.onlyMutes() {
+					return domain.ErrManaged
+				}
+				in.Body.Edit.apply(&c)
+				if err := a.Store.ConfigureCheck(ctx, &c); err != nil {
+					return err
+				}
+				if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, in.Body.Edit); err != nil {
+					return err
+				}
+				if err := a.Publisher.Publish(ctx, core.EventCheckChanged, "", c.ID, nil); err != nil {
+					return err
+				}
+				out = append(out, c)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return out, a.Projector.Recompute(ctx)
+	})
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks/{id}/alerts", "listAlerts", "What a source said about a check", func(ctx context.Context, in *ByID) ([]domain.Alert, error) {
+		return a.Store.Alerts(ctx, 100, in.ID)
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/checks/{id}", "deleteCheck", "Forget a check until its source mentions it again", func(ctx context.Context, in *ByID) (None, error) {
+		c, err := a.Store.Check(ctx, in.ID)
+		if err != nil {
+			return None{}, err
+		}
+		if c.SourceID == domain.BuiltinSourceID {
+			return None{}, domain.Invalid("id", "this check belongs to a monitor; delete the monitor instead")
+		}
+		if c.IncidentID != nil {
+			return None{}, domain.Invalid("id", "it's part of an open incident; resolve that first")
+		}
+		if err := a.save(ctx, "check.delete", "check", func() string { return c.ID }, c.Managed, func(ctx context.Context) error { return a.Store.DeleteCheck(ctx, c.ID) }); err != nil {
+			return None{}, err
+		}
+		return None{}, a.Projector.Recompute(ctx)
+	})
+
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/monitors", "listMonitors", "Built-in checks and heartbeats", func(ctx context.Context, _ *None) ([]domain.Monitor, error) {
+		return a.Monitors.List(ctx)
+	})
+	monitor := func(m domain.Monitor, b monitorBody) domain.Monitor {
+		m.Kind, m.Name, m.Config, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire = b.Kind, b.Name, b.Config, b.IntervalSeconds, b.TimeoutSeconds, b.FailuresToFire
+		m.Enabled = b.Enabled == nil || *b.Enabled
+		return m
+	}
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors", "createMonitor", "Add a built-in check", func(ctx context.Context, in *Sent[monitorBody]) (CreatedMonitor, error) {
+		m, url, err := a.Monitors.Create(ctx, actor(ctx), monitor(domain.Monitor{}, in.Body), in.Body.Check)
+		if err != nil {
+			return CreatedMonitor{}, err
+		}
+		return CreatedMonitor{Monitor: *m, URL: url}, nil
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/monitors/{id}", "updateMonitor", "Change a built-in check", func(ctx context.Context, in *ByIDSent[monitorBody]) (*domain.Monitor, error) {
+		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body))
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors/{id}/rotate", "rotateMonitor", "Replace a heartbeat's URL", func(ctx context.Context, in *ByID) (SecretURL, error) {
+		url, err := a.Monitors.Rotate(ctx, actor(ctx), in.ID)
+		return SecretURL{URL: url}, err
+	})
+	handle(a, domain.RoleResponder, tagSignals, http.MethodPost, "/monitors/{id}/run", "runMonitor", "Check it now", func(ctx context.Context, in *ByID) (*domain.Monitor, error) {
+		return a.Monitors.RunNow(ctx, in.ID)
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/monitors/{id}", "deleteMonitor", "Remove a built-in check", func(ctx context.Context, in *ByID) (None, error) {
+		return None{}, a.Monitors.Delete(ctx, actor(ctx), in.ID)
+	})
+}
+
+func (e checkEdit) onlyMutes() bool {
+	return e.Name == nil && e.ComponentID == nil && e.Impact == nil && e.GraceSeconds == nil
+}
+
+func (e checkEdit) apply(c *domain.Check) {
+	set(&c.Name, e.Name)
+	set(&c.Impact, e.Impact)
+	set(&c.Muted, e.Muted)
+	if e.ComponentID != nil {
+		c.ComponentID = e.ComponentID
+		if *e.ComponentID == "" {
+			c.ComponentID = nil
+		}
+	}
+	if e.GraceSeconds != nil {
+		c.GraceSeconds = e.GraceSeconds
+		if *e.GraceSeconds < 0 {
+			c.GraceSeconds = nil
+		}
+	}
+}

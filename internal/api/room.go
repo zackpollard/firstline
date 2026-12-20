@@ -1,0 +1,196 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+type messageBody struct {
+	Body string `json:"body" minLength:"1" maxLength:"10000"`
+}
+
+type answerBody struct {
+	Answer string `json:"answer" minLength:"1" maxLength:"10000"`
+}
+
+type decisionBody struct {
+	Approve bool               `json:"approve"`
+	Comment string             `json:"comment,omitempty" maxLength:"2000"`
+	Grant   *map[string]string `json:"grant,omitempty" doc:"Also allow similar calls for the rest of this incident: argument names to regular expressions. An empty object allows any arguments."`
+}
+
+type pageBody struct {
+	Text   string `json:"text" minLength:"1" maxLength:"2000"`
+	Urgent bool   `json:"urgent,omitempty" doc:"Ignore working hours"`
+}
+
+type invokeInput struct {
+	ID   string `path:"id" maxLength:"64"`
+	Tool string `path:"tool" maxLength:"128"`
+	Body struct {
+		Args json.RawMessage `json:"args"`
+	}
+}
+
+type Room struct {
+	Messages  []domain.Message  `json:"messages"`
+	ToolCalls []domain.ToolCall `json:"toolCalls"`
+	Questions []domain.Question `json:"questions"`
+	Runs      []domain.Run      `json:"runs"`
+	Pages     []domain.Page     `json:"pages"`
+	Grants    []domain.Grant    `json:"grants"`
+}
+
+// Waiting is everything that needs a person, across incidents.
+type Waiting struct {
+	Approvals []domain.ToolCall `json:"approvals"`
+	Questions []domain.Question `json:"questions"`
+	Pages     []domain.Page     `json:"pages" doc:"Nobody has acknowledged these"`
+}
+
+type Overview struct {
+	Status      domain.ComponentStatus  `json:"status"`
+	Components  []domain.Component      `json:"components"`
+	Groups      []domain.ComponentGroup `json:"groups"`
+	Incidents   []domain.Incident       `json:"incidents" doc:"Open ones"`
+	Recent      []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
+	Maintenance []domain.Maintenance    `json:"maintenance" doc:"Active and upcoming"`
+	LiveRuns    []domain.Run            `json:"liveRuns"`
+	Waiting     Waiting                 `json:"waiting"`
+	Unmapped    int                     `json:"unmapped" doc:"Checks that belong to no component"`
+	Responder   ResponderStatus         `json:"responder"`
+}
+
+func (a *API) registerRoom() {
+	handle(a, domain.RoleViewer, tagIncidents, http.MethodGet, "/overview", "getOverview", "The state of everything", a.overview)
+	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/waiting", "getWaiting", "What needs a person", func(ctx context.Context, _ *None) (Waiting, error) { return a.waiting(ctx) })
+
+	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/room", "getRoom", "Conversation, actions, questions and pages", func(ctx context.Context, in *ByID) (r Room, err error) {
+		if r.Messages, err = a.Store.Messages(ctx, in.ID, 0, 1000); err != nil {
+			return r, err
+		}
+		if r.ToolCalls, err = a.Store.IncidentToolCalls(ctx, in.ID); err != nil {
+			return r, err
+		}
+		if r.Questions, err = a.Store.IncidentQuestions(ctx, in.ID); err != nil {
+			return r, err
+		}
+		if r.Runs, err = a.Store.Runs(ctx, in.ID); err != nil {
+			return r, err
+		}
+		if r.Grants, err = a.Store.Grants(ctx, in.ID); err != nil {
+			return r, err
+		}
+		r.Pages, err = a.Store.IncidentPages(ctx, in.ID)
+		return r, err
+	})
+	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/messages", "listMessages", "The conversation", func(ctx context.Context, in *afterInput) ([]domain.Message, error) {
+		return a.Store.Messages(ctx, in.ID, in.After, in.Limit)
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/incidents/{id}/messages", "sendMessage", "Say something to the responder", func(ctx context.Context, in *ByIDSent[messageBody]) (None, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return None{}, err
+		}
+		return None{}, a.Conversation.Send(ctx, domain.Message{IncidentID: in.ID, Direction: domain.ToAgent, Kind: domain.MessageHuman, AuthorID: u.ID, Body: in.Body.Body})
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/incidents/{id}/run", "startRun", "Put the responder on it", func(ctx context.Context, in *ByID) (*domain.Run, error) {
+		return a.Conversation.Start(ctx, actor(ctx), in.ID)
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodDelete, "/incidents/{id}/run", "stopRun", "Take the responder off it", func(ctx context.Context, in *ByID) (None, error) {
+		return None{}, a.Conversation.Stop(ctx, actor(ctx), in.ID, "stopped from the console")
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/questions/{id}/answer", "answerQuestion", "Answer the responder", func(ctx context.Context, in *ByIDSent[answerBody]) (None, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return None{}, err
+		}
+		return None{}, a.Conversation.Answer(ctx, u.ID, in.ID, in.Body.Answer)
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/toolcalls/{id}/decide", "decideToolCall", "Approve or reject an action", func(ctx context.Context, in *ByIDSent[decisionBody]) (*domain.ToolCall, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Tools.Decide(ctx, u.ID, in.ID, core.ApprovalDecision{Approve: in.Body.Approve, Comment: in.Body.Comment, Grant: in.Body.Grant})
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodDelete, "/grants/{id}", "deleteGrant", "Withdraw a standing approval", func(ctx context.Context, in *ByID) (None, error) {
+		return None{}, a.save(ctx, "grant.delete", "grant", func() string { return in.ID }, false, func(ctx context.Context) error { return a.Store.DeleteGrant(ctx, in.ID) })
+	})
+	// People run tools through the same policy and audit trail as the responder. Being
+	// asked to approve your own action is skipped; being denied isn't.
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/incidents/{id}/tools/{tool}", "runTool", "Run a tool yourself", func(ctx context.Context, in *invokeInput) (*domain.ToolCall, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out, err := a.Tools.Invoke(ctx, core.ToolCaller{Actor: domain.UserActor(u.ID), IncidentID: in.ID, Mode: domain.ModeAssist}, in.Tool, in.Body.Args)
+		if err != nil {
+			return nil, err
+		}
+		call, err := a.Store.ToolCall(ctx, out.CallID)
+		return &call, err
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/incidents/{id}/page", "pageSomeone", "Page whoever is on call", func(ctx context.Context, in *ByIDSent[pageBody]) (*domain.Page, error) {
+		return a.Pager.Page(ctx, actor(ctx), core.PageRequest{IncidentID: in.ID, Kind: domain.ReasonRequested, Text: in.Body.Text, Urgent: in.Body.Urgent})
+	})
+	handle(a, domain.RoleResponder, tagRoom, http.MethodPost, "/pages/{id}/ack", "ackPage", "Say you've got it", func(ctx context.Context, in *ByID) (*domain.Page, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Pager.Ack(ctx, in.ID, u.ID, "console")
+	})
+}
+
+func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
+	if w.Approvals, err = a.Store.ToolCallsByStatus(ctx, domain.CallPendingApproval); err != nil {
+		return w, err
+	}
+	if w.Questions, err = a.Store.OpenQuestions(ctx); err != nil {
+		return w, err
+	}
+	w.Pages, err = a.Store.LivePages(ctx)
+	return w, err
+}
+
+func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
+	if o.Components, err = a.Store.Components(ctx); err != nil {
+		return o, err
+	}
+	o.Status = domain.StatusOperational
+	for _, c := range o.Components {
+		o.Status = domain.WorstStatus(o.Status, c.Status)
+	}
+	if o.Groups, err = a.Store.Groups(ctx); err != nil {
+		return o, err
+	}
+	if o.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{Open: true, Limit: 200}); err != nil {
+		return o, err
+	}
+	if o.Recent, err = a.Store.Incidents(ctx, store.IncidentFilter{Resolved: true, ResolvedSince: a.Clock.Now().Add(-7 * 24 * time.Hour), Limit: 10}); err != nil {
+		return o, err
+	}
+	if o.Maintenance, err = a.Store.Maintenances(ctx, 20, domain.MaintenanceActive, domain.MaintenanceScheduled); err != nil {
+		return o, err
+	}
+	if o.LiveRuns, err = a.Store.LiveRuns(ctx); err != nil {
+		return o, err
+	}
+	if o.Waiting, err = a.waiting(ctx); err != nil {
+		return o, err
+	}
+	unmapped, err := a.Store.Checks(ctx, store.CheckFilter{Unmapped: true})
+	if err != nil {
+		return o, err
+	}
+	o.Unmapped = len(unmapped)
+	o.Responder, err = a.Responder.Status(ctx)
+	return o, err
+}

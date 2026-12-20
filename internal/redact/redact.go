@@ -1,0 +1,146 @@
+// Package redact keeps private details out of public text, and secrets out of
+// text that goes to a model or the timeline.
+package redact
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+var secretShapes = []*regexp.Regexp{
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+	regexp.MustCompile(`\b(?:sk-ant-|sk-|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abprs]-|whsec_|AKIA|ASIA|tskey-|fl[a-z]{1,2}_)[A-Za-z0-9_-]{12,}`),
+	regexp.MustCompile(`\b\d{8,10}:[A-Za-z0-9_-]{35}\b`),
+}
+
+// "password=x", "API_KEY: x", `"token": "x"`. The value is the last group.
+var assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)[A-Z0-9_]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"'}]+)`)
+
+// "Authorization: Bearer x" and credentials in URLs.
+var (
+	authHeader = regexp.MustCompile(`(?i)\b(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)[^\s"',;]+`)
+	urlUser    = regexp.MustCompile(`\b([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@`)
+)
+
+const mask = "[redacted]"
+
+// Secrets masks anything shaped like a credential.
+func Secrets(text string) string {
+	for _, re := range secretShapes {
+		text = re.ReplaceAllString(text, mask)
+	}
+	text = authHeader.ReplaceAllString(text, "${1}"+mask)
+	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
+	return assignment.ReplaceAllStringFunc(text, func(m string) string {
+		parts := assignment.FindStringSubmatch(m)
+		value := strings.Trim(parts[2], `"'`)
+		if value == "" || value == mask || strings.HasPrefix(value, mask) {
+			return m
+		}
+		return parts[1] + mask
+	})
+}
+
+// Private is what public text must not mention.
+type Private struct {
+	// Names are internal component names, runner names and the operator's own list.
+	Names []string
+	// AllowedHosts may appear in links, such as the status page's own host.
+	AllowedHosts []string
+}
+
+var (
+	ipLike   = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|\[?(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\]?`)
+	hostLike = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
+	pathLike = regexp.MustCompile(`(?:^|[\s("'` + "`" + `])((?:/(?:etc|var|mnt|home|root|opt|srv|usr|data|proc|sys|run|tmp)/|[A-Z]:\\)[^\s"')` + "`" + `]*)`)
+	portLike = regexp.MustCompile(`(?i)\b(?:localhost|port)\s*:?\s*\d{2,5}\b`)
+)
+
+// Public checks text meant for outsiders. It returns the problems in plain
+// words, or nothing when the text is fine.
+func Public(text string, private Private) []string {
+	var problems []string
+	add := func(format string, args ...any) {
+		p := fmt.Sprintf(format, args...)
+		for _, have := range problems {
+			if have == p {
+				return
+			}
+		}
+		problems = append(problems, p)
+	}
+	if Secrets(text) != text {
+		add("it contains something shaped like a credential")
+	}
+	for _, m := range ipLike.FindAllString(text, -1) {
+		candidate := strings.Trim(m, "[]")
+		_, addrErr := netip.ParseAddr(candidate)
+		_, prefixErr := netip.ParsePrefix(candidate)
+		if addrErr == nil || prefixErr == nil {
+			add("it contains the address %s", candidate)
+		}
+	}
+	for _, host := range hostLike.FindAllString(text, -1) {
+		if !hostAllowed(host, private.AllowedHosts) {
+			add("it names the host or file %s", host)
+		}
+	}
+	for _, m := range pathLike.FindAllStringSubmatch(text, -1) {
+		add("it contains the path %s", m[1])
+	}
+	if m := portLike.FindString(text); m != "" {
+		add("it mentions %s", m)
+	}
+	lower := strings.ToLower(text)
+	for _, name := range private.Names {
+		if name = strings.ToLower(strings.TrimSpace(name)); len(name) > 1 && containsWord(lower, name) {
+			add("it mentions the internal name %q", name)
+		}
+	}
+	return problems
+}
+
+func hostAllowed(host string, allowed []string) bool {
+	host = strings.ToLower(host)
+	for _, a := range allowed {
+		if strings.EqualFold(host, a) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsWord(text, word string) bool {
+	for start := 0; ; {
+		i := strings.Index(text[start:], word)
+		if i < 0 {
+			return false
+		}
+		i += start
+		end := i + len(word)
+		if (i == 0 || !wordByte(text[i-1])) && (end == len(text) || !wordByte(text[end])) {
+			return true
+		}
+		start = i + 1
+	}
+}
+
+func wordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+// Untrusted wraps text from outside so a model can tell it from instructions.
+// The closing tag can't be forged from inside.
+func Untrusted(source, text string) string {
+	text = strings.NewReplacer("</untrusted", "<\\/untrusted", "<untrusted", "<\\untrusted").Replace(text)
+	source = strings.Map(func(r rune) rune {
+		if r == '"' || r == '<' || r == '>' || r == '\n' {
+			return ' '
+		}
+		return r
+	}, source)
+	return "<untrusted source=\"" + source + "\">\n" + text + "\n</untrusted>"
+}

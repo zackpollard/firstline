@@ -39,6 +39,17 @@ type StatusChange struct {
 	Reason string
 }
 
+// IncidentEdit holds the fields to change; nil leaves one alone.
+type IncidentEdit struct {
+	Title       *string
+	PublicTitle *string
+	Severity    *domain.Severity
+	Public      *bool
+	HoldResolve *bool
+	Summary     *string
+	Reason      string
+}
+
 // Incidents is the only way to change an incident.
 type Incidents interface {
 	Open(ctx context.Context, by domain.Actor, in OpenIncident) (*domain.Incident, error)
@@ -48,12 +59,13 @@ type Incidents interface {
 	ClearChecks(ctx context.Context, incidentID string, checks []domain.Check) (allClear bool, err error)
 	Reopen(ctx context.Context, by domain.Actor, incidentID, reason string) (*domain.Incident, error)
 	SetStatus(ctx context.Context, by domain.Actor, incidentID string, change StatusChange) (*domain.Incident, error)
-	SetSeverity(ctx context.Context, by domain.Actor, incidentID string, severity domain.Severity, reason string) (*domain.Incident, error)
+	// Edit changes several fields at once. A severity or visibility set by a person or the responder is locked.
+	Edit(ctx context.Context, by domain.Actor, incidentID string, edit IncidentEdit) (*domain.Incident, error)
 	SetComponentImpact(ctx context.Context, by domain.Actor, incidentID, componentID string, impact domain.Impact) (*domain.Incident, error)
 	SetOwner(ctx context.Context, by domain.Actor, incidentID string, kind domain.OwnerKind, ownerID string) (*domain.Incident, error)
-	SetSummary(ctx context.Context, by domain.Actor, incidentID, summary string) (*domain.Incident, error)
 	SetPostmortem(ctx context.Context, by domain.Actor, incidentID, body string, public bool) (*domain.Incident, error)
 	PostUpdate(ctx context.Context, by domain.Actor, incidentID, body string) (*domain.Update, error)
+	EditUpdate(ctx context.Context, by domain.Actor, updateID, body string) (*domain.Update, error)
 	// Note appends to the internal timeline.
 	Note(ctx context.Context, by domain.Actor, incidentID string, entry TimelineNote) (*domain.TimelineEntry, error)
 }
@@ -127,6 +139,8 @@ type Tools interface {
 	// List returns the tools this caller may see.
 	List(ctx context.Context, caller ToolCaller) ([]domain.ToolSpec, error)
 	Invoke(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (ToolOutcome, error)
+	// Preview says what policy would decide, without recording or running anything.
+	Preview(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (PolicyDecision, error)
 	// Decide answers a pending approval and, when approved, runs the call.
 	Decide(ctx context.Context, userID, callID string, decision ApprovalDecision) (*domain.ToolCall, error)
 }
@@ -172,6 +186,8 @@ type Runners interface {
 type Conversation interface {
 	// Send queues a message for the responder of an incident. It's kept even when no run is live.
 	Send(ctx context.Context, msg domain.Message) error
+	// Answer closes a question and tells the responder. ErrConflict means someone already did.
+	Answer(ctx context.Context, userID, questionID, answer string) error
 	// Start begins a run by hand. It fails with ErrConflict when one is live.
 	Start(ctx context.Context, by domain.Actor, incidentID string) (*domain.Run, error)
 	Stop(ctx context.Context, by domain.Actor, incidentID, reason string) error

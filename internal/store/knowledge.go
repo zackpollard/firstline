@@ -1,0 +1,89 @@
+package store
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+const runbookCols = `id, slug, title, body, components, checks, managed, created_at, updated_at`
+
+func scanRunbook(r scanner) (v domain.Runbook, err error) {
+	err = r.Scan(&v.ID, &v.Slug, &v.Title, &v.Body, jsonCol{&v.Components}, jsonCol{&v.Checks}, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
+	return v, err
+}
+
+func (s *Store) Runbooks(ctx context.Context) ([]domain.Runbook, error) {
+	return all(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks ORDER BY title, id`)
+}
+
+func (s *Store) Runbook(ctx context.Context, runbookID string) (domain.Runbook, error) {
+	return one(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks WHERE id = ?`, runbookID)
+}
+
+func (s *Store) RunbookBySlug(ctx context.Context, slug string) (domain.Runbook, error) {
+	return one(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks WHERE slug = ?`, slug)
+}
+
+// RunbooksFor returns runbooks that name one of the component slugs, or whose
+// check globs match one of the check names.
+func (s *Store) RunbooksFor(ctx context.Context, componentSlugs, checkNames []string) ([]domain.Runbook, error) {
+	list, err := s.Runbooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.Runbook{}
+	for _, r := range list {
+		byComponent := slices.ContainsFunc(r.Components, func(slug string) bool { return slices.Contains(componentSlugs, slug) })
+		byCheck := slices.ContainsFunc(r.Checks, func(glob string) bool {
+			return slices.ContainsFunc(checkNames, func(name string) bool {
+				ok, _ := path.Match(strings.ToLower(glob), strings.ToLower(name))
+				return ok
+			})
+		})
+		if byComponent || byCheck {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) PutRunbook(ctx context.Context, v *domain.Runbook) error {
+	now := s.clock.Now()
+	if v.ID == "" {
+		v.ID, v.CreatedAt = id.New("rbk"), now
+	}
+	v.UpdatedAt = now
+	_, err := s.exec(ctx, `INSERT INTO runbooks (`+runbookCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, body = excluded.body, components = excluded.components,
+			checks = excluded.checks, managed = excluded.managed, updated_at = excluded.updated_at`,
+		v.ID, v.Slug, v.Title, v.Body, asJSON(v.Components), asJSON(v.Checks), v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt))
+	return err
+}
+
+func (s *Store) DeleteRunbook(ctx context.Context, runbookID string) error {
+	return s.execOne(ctx, `DELETE FROM runbooks WHERE id = ?`, runbookID)
+}
+
+// Changes returns what changed between two times, newest first.
+func (s *Store) Changes(ctx context.Context, from, to time.Time, limit int) ([]domain.Change, error) {
+	return all(ctx, s, func(r scanner) (v domain.Change, err error) {
+		err = r.Scan(&v.ID, &v.Kind, &v.Title, &v.Body, &v.URL, jsonCol{&v.Components}, &v.Author, timeCol{&v.OccurredAt}, timeCol{&v.CreatedAt})
+		return v, err
+	}, `SELECT id, kind, title, body, url, components, author, occurred_at, created_at FROM changes WHERE occurred_at >= ? AND occurred_at < ? ORDER BY occurred_at DESC, id DESC LIMIT ?`, ms(from), ms(to), limit)
+}
+
+func (s *Store) InsertChange(ctx context.Context, v *domain.Change) error {
+	v.ID, v.CreatedAt = id.New("chg"), s.clock.Now()
+	if v.OccurredAt.IsZero() {
+		v.OccurredAt = v.CreatedAt
+	}
+	_, err := s.exec(ctx, `INSERT INTO changes (id, kind, title, body, url, components, author, occurred_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		v.ID, v.Kind, v.Title, v.Body, v.URL, asJSON(v.Components), v.Author, ms(v.OccurredAt), ms(v.CreatedAt))
+	return err
+}
