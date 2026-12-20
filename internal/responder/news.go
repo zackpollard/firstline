@@ -1,0 +1,249 @@
+package responder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+// Checks often change in a burst, when a whole host goes down or comes back. A run
+// hears about a burst once it has been quiet for settle, or has lasted maxSettle.
+const (
+	settle    = 5 * time.Second
+	maxSettle = 20 * time.Second
+)
+
+// tellNews queues messages about what changed on the incident since the run was last
+// told. It compares state, so nothing is lost or repeated after a restart. A run
+// without a brief hears everything in that.
+func (s *Service) tellNews(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, w *wake) error {
+	last, briefed, err := s.d.Store.LastRunMessage(ctx, run.ID, domain.MessageBrief, domain.MessageOwner)
+	if err != nil || !briefed {
+		return err
+	}
+	if last.RefID != ownerRef(inc) {
+		if err := s.tellOwner(ctx, set, run, inc, last.RefID); err != nil {
+			return err
+		}
+	}
+	return s.tellChecks(ctx, run, inc, w)
+}
+
+// ownerRef is the person who owns an incident, or "". Briefs and owner messages carry
+// it, so the next tick knows what the run was told.
+func ownerRef(inc domain.Incident) string {
+	if inc.OwnerKind == domain.OwnerUser {
+		return inc.OwnerID
+	}
+	return ""
+}
+
+func (s *Service) tellOwner(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, before string) error {
+	who, what := before, fmt.Sprintf("The person who led this incident has handed it back to you. You're in %s mode again.", set.Responder.Mode)
+	if owner := ownerRef(inc); owner != "" {
+		who, what = owner, "A person has taken over this incident. They lead from here: help them with what they ask for. Anything you do that changes something now needs approval first."
+	}
+	name, err := s.name(ctx, who)
+	if err != nil {
+		return err
+	}
+	return s.tell(ctx, domain.Message{IncidentID: inc.ID, RunID: &run.ID, Kind: domain.MessageOwner, RefID: ownerRef(inc), Body: lines(what, name)})
+}
+
+// tell queues a message the orchestrator wrote for one run.
+func (s *Service) tell(ctx context.Context, m domain.Message) error {
+	m.Direction = domain.ToAgent
+	m.Body = clean(m.Body)
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.d.Store.InsertMessage(ctx, &m); err != nil {
+			return err
+		}
+		return s.d.Publisher.Publish(ctx, core.EventMessage, m.IncidentID, m.ID, nil)
+	})
+}
+
+// member is a check in an incident.
+type member struct {
+	domain.IncidentCheck
+	check domain.Check
+}
+
+func (s *Service) members(ctx context.Context, incidentID string) ([]member, error) {
+	joined, err := s.d.Store.IncidentChecks(ctx, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]member, 0, len(joined))
+	for _, ic := range joined {
+		c, err := s.d.Store.Check(ctx, ic.CheckID)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue // deleted since
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, member{ic, c})
+	}
+	return out, nil
+}
+
+func (m member) changedAt() time.Time {
+	if m.ClearedAt != nil {
+		return *m.ClearedAt
+	}
+	return m.JoinedAt
+}
+
+// A mark is one number for what a run was told about a check: when it last joined or
+// cleared, and what it meant then.
+const (
+	markDegraded = iota
+	markOutage
+	markCleared
+	markStates
+)
+
+func (m member) mark() int64 {
+	state := int64(markDegraded)
+	switch {
+	case m.ClearedAt != nil:
+		state = markCleared
+	case m.check.EffectiveImpact() == domain.ImpactOutage:
+		state = markOutage
+	}
+	return m.changedAt().UnixMilli()*markStates + state
+}
+
+// worthTelling reports whether a check moved on since the run was told: it joined or
+// cleared again, or it now means something worse.
+func worthTelling(told, now int64) bool {
+	if told/markStates != now/markStates {
+		return true
+	}
+	before, after := told%markStates, now%markStates
+	return after > before || before == markCleared && after != markCleared
+}
+
+func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Incident, w *wake) error {
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		checks, err := s.members(ctx, inc.ID)
+		if err != nil {
+			return err
+		}
+		told, err := s.d.Store.ToldChecks(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		var firing, recovered []member
+		var oldest, newest time.Time
+		still := 0
+		for _, c := range checks {
+			if c.ClearedAt == nil {
+				still++
+			}
+			if !worthTelling(told[c.CheckID], c.mark()) {
+				continue
+			}
+			if c.ClearedAt == nil {
+				firing = append(firing, c)
+			} else {
+				recovered = append(recovered, c)
+			}
+			at := c.changedAt()
+			if oldest.IsZero() || at.Before(oldest) {
+				oldest = at
+			}
+			if at.After(newest) {
+				newest = at
+			}
+		}
+		if len(firing)+len(recovered) == 0 {
+			return nil
+		}
+		due := newest.Add(settle)
+		if latest := oldest.Add(maxSettle); latest.Before(due) {
+			due = latest
+		}
+		if s.d.Clock.Now().Before(due) {
+			w.at(due)
+			return nil
+		}
+		for _, c := range append(firing, recovered...) {
+			if err := s.d.Store.TellCheck(ctx, run.ID, c.CheckID, told[c.CheckID], c.mark()); err != nil {
+				return err
+			}
+		}
+		if err := s.tellGroup(ctx, run, domain.MessageAlert, firing, count(len(firing), "check")+" started firing, or got worse, on this incident."); err != nil {
+			return err
+		}
+		summary := count(len(recovered), "check") + " recovered. "
+		if still == 0 {
+			summary += "Nothing on this incident is firing now. Check that it really works before you resolve."
+		} else {
+			summary += fmt.Sprintf("%d still firing.", still)
+		}
+		return s.tellGroup(ctx, run, domain.MessageRecovery, recovered, summary)
+	})
+}
+
+func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.MessageKind, group []member, summary string) error {
+	if len(group) == 0 {
+		return nil
+	}
+	names, err := s.componentNames(ctx)
+	if err != nil {
+		return err
+	}
+	var list []string
+	for _, c := range group {
+		list = append(list, c.line(names))
+	}
+	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + "\n" + redact.Untrusted("checks", strings.Join(list, "\n"))}
+	if len(group) == 1 {
+		m.RefID = group[0].CheckID
+	}
+	return s.tell(ctx, m)
+}
+
+// line describes the check in one line.
+func (m member) line(components map[string]string) string {
+	c := m.check
+	state, means := "firing", "means"
+	if m.ClearedAt != nil {
+		means = "meant"
+		switch c.State {
+		case domain.CheckOK:
+			state = "recovered"
+		case domain.CheckFiring:
+			state = "still firing, but muted or marked harmless,"
+		default:
+			state = "dismissed, or no longer watched,"
+		}
+	}
+	line := fmt.Sprintf("- %s: %s since %s, %s %s", c.Name, state, stamp(m.changedAt()), means, c.EffectiveImpact())
+	if c.ComponentID != nil {
+		line += " of " + components[*c.ComponentID]
+	}
+	if c.Summary != "" {
+		line += ". " + cut(oneLine(c.Summary), 500)
+	}
+	return line
+}
+
+func (s *Service) componentNames(ctx context.Context) (map[string]string, error) {
+	list, err := s.d.Store.Components(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(list))
+	for _, c := range list {
+		names[c.ID] = c.Name
+	}
+	return names, nil
+}

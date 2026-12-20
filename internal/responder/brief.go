@@ -1,0 +1,409 @@
+package responder
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+const (
+	briefChecks   = 30
+	briefChanges  = 15
+	briefSimilar  = 5
+	runbookBudget = 32 << 10 // bytes, across all runbooks
+	changeWindow  = 24 * time.Hour
+)
+
+// onCall is the part of paging that knows who would be paged now.
+type onCall interface {
+	Now(ctx context.Context) ([]core.OnCallNow, error)
+}
+
+// sendBrief queues a run's first message and records what it already covers.
+func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident) error {
+	checks, err := s.members(ctx, inc.ID)
+	if err != nil {
+		return err
+	}
+	body, err := s.brief(ctx, set, inc, checks)
+	if err != nil {
+		return err
+	}
+	for _, c := range checks {
+		if err := s.d.Store.TellCheck(ctx, run.ID, c.CheckID, 0, c.mark()); err != nil {
+			return err
+		}
+	}
+	return s.tell(ctx, domain.Message{IncidentID: inc.ID, RunID: &run.ID, Kind: domain.MessageBrief, RefID: ownerRef(inc), Body: body})
+}
+
+// briefing is everything the brief's sections draw on.
+type briefing struct {
+	set        domain.Settings
+	inc        domain.Incident
+	now        time.Time
+	checks     []member
+	components map[string]domain.Component
+	names      map[string]string
+	runners    map[string]domain.Runner
+	affected   []string // component slugs
+	checkNames []string
+}
+
+// brief writes the first message, the most useful parts first.
+func (s *Service) brief(ctx context.Context, set domain.Settings, inc domain.Incident, checks []member) (string, error) {
+	b := briefing{
+		set: set, inc: inc, now: s.d.Clock.Now(), checks: checks,
+		components: map[string]domain.Component{}, names: map[string]string{}, runners: map[string]domain.Runner{},
+	}
+	if err := s.gather(ctx, &b); err != nil {
+		return "", err
+	}
+	head, err := s.briefHead(ctx, b)
+	if err != nil {
+		return "", err
+	}
+	out := []string{head}
+	for _, section := range []func(context.Context, briefing) (string, error){
+		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, s.briefSimilar, s.briefOnCall,
+	} {
+		text, err := section(ctx, b)
+		if err != nil {
+			return "", err
+		}
+		if text != "" {
+			out = append(out, text)
+		}
+	}
+	return strings.Join(out, "\n\n"), nil
+}
+
+func (s *Service) gather(ctx context.Context, b *briefing) error {
+	components, err := s.d.Store.Components(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range components {
+		b.components[c.ID], b.names[c.ID] = c, c.Name
+	}
+	runners, err := s.d.Store.Runners(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range runners {
+		b.runners[r.ID] = r
+	}
+	for _, c := range b.checks {
+		b.checkNames = append(b.checkNames, c.check.Name)
+	}
+	for _, ic := range b.inc.Components {
+		if c, ok := b.components[ic.ComponentID]; ok {
+			b.affected = append(b.affected, c.Slug)
+		}
+	}
+	return nil
+}
+
+func (s *Service) briefHead(ctx context.Context, b briefing) (string, error) {
+	inc := b.inc
+	head := []string{
+		fmt.Sprintf("You're the responder for incident #%d. It's %s now.", inc.Number, b.now.UTC().Format("Monday 2 January 2006, 15:04 UTC")),
+		redact.Untrusted("incident title", inc.Title),
+		fmt.Sprintf("- Severity: %s. Status: %s.", inc.Severity, inc.Status),
+		fmt.Sprintf("- Opened: %s, %s ago.", stamp(inc.OpenedAt), ago(b.now.Sub(inc.OpenedAt))),
+	}
+	if inc.ActiveSince.After(inc.OpenedAt) {
+		head = append(head, fmt.Sprintf("- It was resolved and came back: reopened %s, %s ago.", stamp(inc.ActiveSince), ago(b.now.Sub(inc.ActiveSince))))
+	}
+	if inc.Public {
+		head = append(head, "- Public: it's on the status page, so keep the people who use this posted.")
+	} else {
+		head = append(head, "- Internal: it isn't on the status page, so there's nothing to publish.")
+	}
+	owner := ownerRef(inc)
+	if owner == "" {
+		return lines(append(head, "- Mode: "+modeLine(b.set.Responder.Mode))...), nil
+	}
+	name, err := s.name(ctx, owner)
+	return lines(append(head, "- Owner: a person is leading. Help them; anything you do that changes something needs approval first.", name)...), err
+}
+
+func modeLine(mode domain.Mode) string {
+	switch mode {
+	case domain.ModeAutonomous:
+		return "autonomous. Act within the rules without waiting for anyone."
+	case domain.ModeAssist:
+		return "assist. Actions the rules allow run at once; the rest ask a person first."
+	default:
+		return "observe. Investigate freely; every action asks a person first."
+	}
+}
+
+func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
+	var firing, cleared []string
+	for _, m := range b.checks {
+		c, line := m.check, m.line(b.names)
+		if m.ClearedAt != nil {
+			cleared = append(cleared, line)
+			continue
+		}
+		if len(firing) >= briefChecks {
+			firing = append(firing, "- "+c.Name)
+			continue
+		}
+		alerts, err := s.d.Store.Alerts(ctx, 1, c.ID)
+		if err != nil {
+			return "", err
+		}
+		for _, a := range alerts {
+			text := a.Title
+			if a.Summary != "" && a.Summary != c.Summary {
+				text += ": " + a.Summary
+			}
+			line += fmt.Sprintf("\n  Latest alert, %s: %s", stamp(a.OccurredAt), cut(oneLine(text), 500))
+		}
+		if c.URL != "" {
+			line += "\n  Link: " + cut(oneLine(c.URL), 300)
+		}
+		firing = append(firing, line)
+	}
+	if len(firing)+len(cleared) == 0 {
+		return "## Checks\nNo check is attached. Someone opened this by hand.", nil
+	}
+	text := "## Checks\n" + fmt.Sprintf("%d firing, %d recovered.", len(firing), len(cleared))
+	return text + "\n" + redact.Untrusted("checks", strings.Join(append(firing, cleared...), "\n")), nil
+}
+
+func (s *Service) briefComponents(_ context.Context, b briefing) (string, error) {
+	if len(b.inc.Components) == 0 {
+		return "", nil
+	}
+	var lines []string
+	for _, ic := range b.inc.Components {
+		c, ok := b.components[ic.ComponentID]
+		if !ok {
+			continue
+		}
+		line := fmt.Sprintf("- %s (slug %s): %s", c.Name, c.Slug, ic.Impact)
+		if ic.RecoveredAt != nil {
+			line = fmt.Sprintf("- %s (slug %s): recovered %s", c.Name, c.Slug, stamp(*ic.RecoveredAt))
+		}
+		if ic.Root {
+			line += ", believed to be the cause"
+		}
+		if c.Critical {
+			line += ", critical"
+		}
+		if !c.Public {
+			line += ", internal: never name it in public text"
+		}
+		line += "\n  " + s.placement(b, c)
+		if up := relatives(b, c.DependsOn); up != "" {
+			line += "\n  Needs: " + up
+		}
+		var down []string
+		for _, other := range b.components {
+			if slices.Contains(other.DependsOn, c.ID) {
+				down = append(down, other.ID)
+			}
+		}
+		if needed := relatives(b, down); needed != "" {
+			line += "\n  Needed by: " + needed
+		}
+		lines = append(lines, line)
+	}
+	return "## Affected components\n" + redact.Untrusted("components", strings.Join(lines, "\n")), nil
+}
+
+func (s *Service) placement(b briefing, c domain.Component) string {
+	if c.RunnerID == nil {
+		return "No runner is linked to it."
+	}
+	r := b.runners[*c.RunnerID]
+	if !r.Online {
+		return fmt.Sprintf("Runs on the host of runner %s, which is NOT connected.", r.Name)
+	}
+	return fmt.Sprintf("Runs on the host of runner %s, which is connected.", r.Name)
+}
+
+// relatives lists components with their status, by name.
+func relatives(b briefing, ids []string) string {
+	var out []string
+	for _, id := range ids {
+		if c, ok := b.components[id]; ok {
+			out = append(out, fmt.Sprintf("%s (%s)", c.Name, c.Status))
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+// briefHistory tells a run that isn't the first what happened before it.
+func (s *Service) briefHistory(ctx context.Context, b briefing) (string, error) {
+	runs, err := s.d.Store.Runs(ctx, b.inc.ID)
+	if err != nil || len(runs) < 2 {
+		return "", err
+	}
+	history, err := s.history(ctx, b.inc.ID)
+	if err != nil {
+		return "", err
+	}
+	return "## What happened before\nA responder worked on this incident before you. Don't assume its conclusions still hold.\n" + redact.Untrusted("incident history", history), nil
+}
+
+func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) {
+	changes, err := s.d.Store.Changes(ctx, b.inc.ActiveSince.Add(-changeWindow), b.now.Add(time.Millisecond), 200)
+	if err != nil {
+		return "", err
+	}
+	if len(changes) == 0 {
+		return "## Recent changes\nNone were recorded in the 24 hours before this started.", nil
+	}
+	distance := func(c domain.Change) time.Duration { return c.OccurredAt.Sub(b.inc.ActiveSince).Abs() }
+	slices.SortStableFunc(changes, func(x, y domain.Change) int { return int(distance(x) - distance(y)) })
+	var lines []string
+	for _, c := range changes[:min(len(changes), briefChanges)] {
+		when := ago(distance(c)) + " before it started"
+		if c.OccurredAt.After(b.inc.ActiveSince) {
+			when = ago(distance(c)) + " after it started"
+		}
+		line := fmt.Sprintf("- %s, %s: %s: %s", stamp(c.OccurredAt), when, c.Kind, oneLine(c.Title))
+		if len(c.Components) > 0 {
+			line += " [" + strings.Join(c.Components, ", ") + "]"
+		}
+		if slices.ContainsFunc(c.Components, func(slug string) bool { return slices.Contains(b.affected, slug) }) {
+			line += " <- an affected component"
+		}
+		if c.Author != "" {
+			line += ", by " + c.Author
+		}
+		if c.URL != "" {
+			line += ", " + c.URL
+		}
+		if c.Body != "" {
+			line += "\n  " + cut(oneLine(c.Body), 300)
+		}
+		lines = append(lines, line)
+	}
+	head := "## Recent changes\nNearest to the start first."
+	if len(changes) > briefChanges {
+		head += fmt.Sprintf(" %d more are left out.", len(changes)-briefChanges)
+	}
+	return head + "\n" + redact.Untrusted("changes", strings.Join(lines, "\n")), nil
+}
+
+func (s *Service) briefRunbooks(ctx context.Context, b briefing) (string, error) {
+	books, err := s.d.Store.RunbooksFor(ctx, b.affected, b.checkNames)
+	if err != nil || len(books) == 0 {
+		return "", err
+	}
+	parts := []string{"## Runbooks\nWritten by the people who run this. Follow them unless what you see says otherwise."}
+	left := runbookBudget
+	for _, r := range books {
+		head := fmt.Sprintf("### %s (%s)\n", oneLine(r.Title), r.Slug)
+		if len(r.Body) > left {
+			parts = append(parts, head+"Too long to include. Read it before you act on what it covers.")
+			continue
+		}
+		left -= len(r.Body)
+		parts = append(parts, head+strings.TrimSpace(r.Body))
+	}
+	return strings.Join(parts, "\n\n"), nil
+}
+
+func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) {
+	past, err := s.d.Store.SimilarIncidents(ctx, b.inc.ID, briefSimilar)
+	if err != nil || len(past) == 0 {
+		return "", err
+	}
+	var lines []string
+	for _, inc := range past {
+		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), oneLine(inc.Title))
+		if inc.ResolvedAt != nil {
+			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)))
+		}
+		if summary := inc.Summary; summary != "" {
+			line += "\n  " + cut(oneLine(summary), 600)
+		} else if inc.Postmortem != "" {
+			line += "\n  " + cut(oneLine(inc.Postmortem), 600)
+		}
+		lines = append(lines, line)
+	}
+	return "## Similar incidents before\nThey share checks or components with this one. A matching symptom doesn't prove the same cause.\n" +
+		redact.Untrusted("past incidents", strings.Join(lines, "\n")), nil
+}
+
+// briefOnCall says who a page would reach now, when paging can tell.
+func (s *Service) briefOnCall(ctx context.Context, b briefing) (string, error) {
+	pager, ok := s.d.Pager.(onCall)
+	if !ok {
+		return "", nil
+	}
+	policies, err := pager.Now(ctx)
+	if err != nil || len(policies) == 0 {
+		return "", err
+	}
+	now := policies[0]
+	defaults, err := s.d.Store.EscalationPolicies(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range defaults {
+		at := slices.IndexFunc(policies, func(o core.OnCallNow) bool { return o.PolicyID == p.ID })
+		if p.IsDefault && at >= 0 {
+			now = policies[at]
+		}
+	}
+	var people []string
+	for i, step := range now.Steps {
+		for _, p := range step.People {
+			state := "in working hours"
+			switch {
+			case p.Channels == 0:
+				state = "no way to reach them is set up"
+			case !p.InHours && p.NextHours != nil:
+				state = "outside working hours until " + stamp(*p.NextHours)
+			case !p.InHours:
+				state = "outside working hours"
+			}
+			u, err := s.d.Store.User(ctx, p.UserID)
+			if err != nil {
+				return "", err
+			}
+			people = append(people, fmt.Sprintf("- Step %d: %s, %s", i+1, u.Name, state))
+		}
+	}
+	head := "## Who's on call\nA page goes out at once."
+	if now.HeldUntil != nil {
+		head = fmt.Sprintf("## Who's on call\nNobody is in working hours. A normal page waits until %s; an urgent one goes out at once and wakes someone.", stamp(*now.HeldUntil))
+	}
+	if len(people) == 0 {
+		return "## Who's on call\nNobody can be paged: no one is set up.", nil
+	}
+	return head + "\n" + redact.Untrusted("on call", strings.Join(people, "\n")), nil
+}
+
+// ago is a duration in the largest units that matter.
+func ago(d time.Duration) string {
+	d = d.Round(time.Minute)
+	switch {
+	case d < time.Minute:
+		return "less than a minute"
+	case d < time.Hour:
+		return count(int(d.Minutes()), "minute")
+	case d < 48*time.Hour:
+		hours := count(int(d.Hours()), "hour")
+		if m := int(d.Minutes()) % 60; m > 0 {
+			return hours + " " + count(m, "minute")
+		}
+		return hours
+	default:
+		return count(int(d.Hours()/24), "day")
+	}
+}

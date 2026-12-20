@@ -1,0 +1,566 @@
+package responder
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+func TestMessagesArriveInOrderAndOnce(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.say(inc.ID, "said before anyone was on it")
+		h.settled()
+		said := h.engine.said()
+		if len(said) != 2 {
+			t.Fatalf("heard %q, want the brief and one message", said)
+		}
+		wantContains(t, said[0], "You're the responder for incident")
+		wantContains(t, said[1], "They say:\nsaid before anyone was on it", "[message msg_")
+
+		h.say(inc.ID, "one")
+		h.say(inc.ID, "two")
+		h.settled()
+		h.settled()
+		said = h.engine.said()
+		if len(said) != 2 {
+			t.Fatalf("heard %q, want two messages once", said)
+		}
+		wantContains(t, said[0], "one")
+		wantContains(t, said[1], "two")
+	})
+}
+
+func TestMessagesReachATurnInProgress(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		started, release := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		h.say(inc.ID, "stop the import first")
+		h.tick()
+		h.tick()
+		within(t, "the message to arrive", func() bool { h.engine.mu.Lock(); defer h.engine.mu.Unlock(); return len(h.engine.heard) == 2 })
+		if m := h.messages(inc.ID, domain.MessageHuman)[0]; m.DeliveredAt != nil {
+			t.Error("marked as delivered before the turn succeeded")
+		}
+		close(release)
+		h.service.Wait()
+		if m := h.messages(inc.ID, domain.MessageHuman)[0]; m.DeliveredAt == nil {
+			t.Error("not marked as delivered")
+		}
+		h.settled()
+		if n := len(h.engine.turns()); n != 1 {
+			t.Errorf("got %d turns, want 1", n)
+		}
+	})
+}
+
+func TestAMessageTheEngineMissedStartsAnotherTurn(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+			m := <-inbox
+			return TurnResult{SessionID: s.SessionID, Consumed: []string{m.ID}}, nil
+		})
+		h.say(inc.ID, "left in the inbox")
+		h.settled()
+		h.engine.set(nil)
+		h.settled()
+		wantContains(t, h.engine.said()[0], "left in the inbox")
+	})
+}
+
+// An engine that claims success without reading anything would otherwise be started
+// again forever.
+func TestAnEngineThatReadsNothingHasFailed(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.set(func(_ context.Context, s Session, _ <-chan domain.Message, _ Sink) (TurnResult, error) {
+			return TurnResult{SessionID: s.SessionID}, nil
+		})
+		h.settled()
+		if run := h.wantStatus(inc.ID, domain.RunQueued); run.Failures != 1 {
+			t.Errorf("got %d failures, want 1", run.Failures)
+		}
+	})
+}
+
+func TestAFailedTurnIsTriedAgainTwice(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.failing(Failed(FailureOverloaded, "Anthropic's API is having problems."))
+		for i, wait := range []time.Duration{firstRetry, secondRetry} {
+			h.settled()
+			run := h.wantStatus(inc.ID, domain.RunQueued)
+			if run.Failures != i+1 || run.Attempt != i+1 || !run.NextAt.Equal(h.clock.Now().Add(wait)) {
+				t.Fatalf("after failure %d: %+v", i+1, run)
+			}
+			if m := h.messages(inc.ID, domain.MessageBrief)[0]; m.DeliveredAt != nil {
+				t.Fatal("the brief counts as delivered after a failed turn")
+			}
+			if next := h.tick(); !next.Equal(*run.NextAt) {
+				t.Errorf("the next tick is at %s, want %s", next, run.NextAt)
+			}
+			if n := len(h.engine.turns()); n != i+1 {
+				t.Fatalf("got %d turns before the wait was over", n)
+			}
+			h.clock.Advance(wait)
+		}
+		if len(h.pager.pages) != 0 {
+			t.Fatalf("paged %+v while still trying", h.pager.pages)
+		}
+		h.settled()
+		h.settled()
+		run := h.wantStatus(inc.ID, domain.RunHandedOver)
+		pages := h.pager.sent(domain.ReasonHandover)
+		if len(pages) != 1 {
+			t.Fatalf("got %d pages, want 1", len(pages))
+		}
+		wantContains(t, pages[0].Text, "failed three times", "Anthropic's API is having problems.")
+		wantContains(t, run.Error, "failed three times")
+		h.clock.Advance(time.Hour)
+		h.settled()
+		if n := len(h.engine.turns()); n != 3 {
+			t.Errorf("got %d turns, want 3", n)
+		}
+	})
+}
+
+func TestARetryRepeatsMessagesAndListsToolCalls(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		run := h.run(inc.ID)
+		h.engine.said()
+		h.clock.Advance(time.Minute)
+		h.toolCall(run, "docker_ps", domain.ClassRead, domain.CallSucceeded)
+
+		h.clock.Advance(time.Minute)
+		h.say(inc.ID, "try a restart")
+		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+			h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallSucceeded)
+			return h.engine.take(s, inbox), errBoom
+		})
+		h.settled()
+		h.engine.set(nil)
+		h.engine.said()
+		h.clock.Advance(firstRetry)
+		h.settled()
+		said := h.engine.said()
+		if len(said) != 2 {
+			t.Fatalf("heard %q, want a note and the message again", said)
+		}
+		wantContains(t, said[0], "cut short", "docker_restart", `{"container":"web"}`, "succeeded: it worked", `<untrusted source="your earlier tool calls">`)
+		wantContains(t, said[1], "try a restart", "[message "+h.messages(inc.ID, domain.MessageHuman)[0].ID)
+		if run := h.wantStatus(inc.ID, domain.RunWaiting); run.Failures != 0 || run.Attempt != 1 || run.Error != "" {
+			t.Errorf("success didn't clear the failure: %+v", run)
+		}
+		sessions := h.engine.turns()
+		if sessions[0].Recap != "" || sessions[2].Recap == "" {
+			t.Error("the recap belongs to every turn but the first")
+		}
+		if sessions[2].SessionID != run.SessionID {
+			t.Error("the retry changed the session")
+		}
+	})
+}
+
+func TestSomeFailuresHandOverAtOnce(t *testing.T) {
+	for kind, atOnce := range map[FailureKind]bool{
+		FailurePlanLimit: true, FailureSignedOut: true, FailureNotInstalled: true, FailureModel: true,
+		FailureOverloaded: false, FailureContext: false, FailureHung: false, FailureOther: false,
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				inc := h.incident()
+				h.engine.failing(Failed(kind, "It broke."))
+				h.settled()
+				want, pages := domain.RunQueued, 0
+				if atOnce {
+					want, pages = domain.RunHandedOver, 1
+				}
+				h.wantStatus(inc.ID, want)
+				if n := len(h.pager.sent(domain.ReasonHandover)); n != pages {
+					t.Errorf("got %d pages, want %d", n, pages)
+				}
+			})
+		})
+	}
+}
+
+func TestAConversationTheEngineCantContinueStartsFresh(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.failing(Failed(FailureContext, "The conversation grew too long for the model."))
+		before := h.service
+		h.settled()
+		h.clock.Advance(firstRetry)
+		h.engine.set(nil)
+		before.Wait()
+		h.settled()
+		h.wantStatus(inc.ID, domain.RunWaiting)
+		turns := h.engine.turns()
+		if turns[0].SessionID == turns[1].SessionID || turns[1].SessionID == "" || turns[1].Recap == "" {
+			t.Errorf("got sessions %q and %q, recap %q", turns[0].SessionID, turns[1].SessionID, turns[1].Recap)
+		}
+	})
+}
+
+func TestAPanicIsAFailedTurn(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.set(func(context.Context, Session, <-chan domain.Message, Sink) (TurnResult, error) {
+			panic("broken engine")
+		})
+		h.settled()
+		h.wantStatus(inc.ID, domain.RunQueued)
+	})
+}
+
+// Handing over and paging commit together: if the page can't be raised, the run
+// goes on existing and the next tick tries again.
+func TestHandingOverAndItsPageCommitTogether(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxCostUSD = 1 })
+		h.usage(inc.ID, 0, 2)
+		h.say(inc.ID, "keep going")
+		h.pager.fail = errBoom
+		if _, err := h.service.Tick(h.ctx); err == nil {
+			t.Fatal("the tick hid the pager's error")
+		}
+		h.service.Wait()
+		h.wantStatus(inc.ID, domain.RunWaiting)
+		if n := len(h.engine.turns()); n != 1 {
+			t.Errorf("got %d turns: a run over its limit went on working", n)
+		}
+		h.pager.fail = nil
+		h.tick()
+		h.wantStatus(inc.ID, domain.RunHandedOver)
+		if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+			t.Errorf("got %d pages, want 1", n)
+		}
+	})
+}
+
+func TestAWorkingRunNobodyIsWorkingOnWasInterrupted(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		started, _ := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		h.restart()
+		h.wantStatus(inc.ID, domain.RunWorking) // the old process recorded nothing
+		h.tick()
+		run := h.wantStatus(inc.ID, domain.RunQueued)
+		if run.Failures != 1 || run.Attempt != 1 {
+			t.Errorf("got %+v", run)
+		}
+		for range maxFailures {
+			h.clock.Advance(secondRetry)
+			h.tick()
+			<-started
+			h.restart()
+			h.tick()
+		}
+		h.wantStatus(inc.ID, domain.RunHandedOver)
+		if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+			t.Errorf("got %d pages, want 1", n)
+		}
+	})
+}
+
+// Two leaders at once: the old one's turn ends after the new one took over.
+func TestAResultFromAnEarlierAttemptIsIgnored(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		started, release := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		old := h.service
+		h.service = New(old.d)
+		h.tick()
+		h.wantStatus(inc.ID, domain.RunQueued)
+		close(release)
+		old.Wait()
+		run := h.wantStatus(inc.ID, domain.RunQueued)
+		if run.Turns != 0 || run.Failures != 1 {
+			t.Errorf("the old turn was recorded: %+v", run)
+		}
+		if m := h.messages(inc.ID, domain.MessageBrief)[0]; m.DeliveredAt != nil {
+			t.Error("the old turn marked the brief as delivered")
+		}
+	})
+}
+
+func TestLimitsHandOver(t *testing.T) {
+	cases := map[string]struct {
+		set   func(*domain.ResponderSettings)
+		spend func(h *harness, inc domain.Incident)
+		want  string
+	}{
+		"cost": {
+			set:   func(s *domain.ResponderSettings) { s.MaxCostUSD = 5 },
+			spend: func(h *harness, inc domain.Incident) { h.usage(inc.ID, 0, 5.1) },
+			want:  "It has cost $5.10, and the limit is $5.00.",
+		},
+		"time": {
+			set:   func(s *domain.ResponderSettings) { s.MaxMinutes = 10 },
+			spend: func(h *harness, inc domain.Incident) { h.usage(inc.ID, 10*time.Minute, 0) },
+			want:  "It has worked on this for 10 minutes",
+		},
+		"actions": {
+			set: func(s *domain.ResponderSettings) { s.MaxActions = 2 },
+			spend: func(h *harness, inc domain.Incident) {
+				h.toolCall(h.run(inc.ID), "docker_restart", domain.ClassOperate, domain.CallSucceeded)
+				h.toolCall(h.run(inc.ID), "write_file", domain.ClassWrite, domain.CallFailed)
+			},
+			want: "It has taken 2 actions",
+		},
+		"no actions allowed": {
+			set: func(s *domain.ResponderSettings) { s.MaxActions = 0 },
+			spend: func(h *harness, inc domain.Incident) {
+				h.toolCall(h.run(inc.ID), "docker_restart", domain.ClassOperate, domain.CallSucceeded)
+			},
+			want: "It has taken 1 action,",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				h.settings.set(func(s *domain.Settings) { c.set(&s.Responder) })
+				inc := h.incident()
+				h.settled()
+				h.tick()
+				h.wantStatus(inc.ID, domain.RunWaiting)
+				c.spend(h, inc)
+				h.tick()
+				h.wantStatus(inc.ID, domain.RunHandedOver)
+				pages := h.pager.sent(domain.ReasonHandover)
+				if len(pages) != 1 {
+					t.Fatalf("got %d pages, want 1", len(pages))
+				}
+				wantContains(t, pages[0].Text, c.want)
+			})
+		})
+	}
+}
+
+func TestWhatDoesntCountTowardsLimits(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxActions, s.Responder.MaxCostUSD = 1, 0 })
+		inc := h.incident()
+		h.settled()
+		run := h.run(inc.ID)
+		h.toolCall(run, "docker_logs", domain.ClassRead, domain.CallSucceeded)
+		h.toolCall(run, "post_update", domain.ClassPlatform, domain.CallSucceeded)
+		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallDenied)
+		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallPendingApproval)
+		h.usage(inc.ID, 0, 1000)
+		h.tick()
+		h.wantStatus(inc.ID, domain.RunWaiting)
+	})
+}
+
+func TestTheTimeLimitStopsATurnInProgress(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxMinutes = 10 })
+		started, _ := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		if next := h.tick(); !next.Equal(h.clock.Now().Add(10 * time.Minute)) {
+			t.Errorf("the next tick is at %s, want it when time runs out", next)
+		}
+		h.clock.Advance(10 * time.Minute)
+		h.tick()
+		h.service.Wait()
+		run := h.wantStatus(inc.ID, domain.RunHandedOver)
+		if run.ActiveMS != (10 * time.Minute).Milliseconds() {
+			t.Errorf("recorded %d ms of work", run.ActiveMS)
+		}
+		if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+			t.Errorf("got %d pages, want 1", n)
+		}
+	})
+}
+
+func TestTheCostLimitStopsATurnInProgress(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxCostUSD = 1 })
+		inc := h.incident()
+		asked := 0
+		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+			res := h.engine.take(s, inbox)
+			for _, cost := range []float64{0.4, 0.8, 1.2, 1.6} {
+				asked++
+				res.CostUSD = cost
+				if err := sink.(Meter).Used(ctx, res); err != nil {
+					return res, err
+				}
+			}
+			return res, nil
+		})
+		h.settled()
+		if asked != 3 {
+			t.Errorf("asked %d times, want it to stop at the limit", asked)
+		}
+		h.tick()
+		run := h.wantStatus(inc.ID, domain.RunHandedOver)
+		if math.Abs(run.CostUSD-1.2) > 1e-9 {
+			t.Errorf("recorded $%v, want each part once", run.CostUSD)
+		}
+	})
+}
+
+// Nobody can be paged, so the run can't be handed over yet. It must stop all the same.
+func TestALimitStopsTheEngineEvenWhenPagingFails(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxMinutes = 10 })
+		started, _ := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		h.clock.Advance(10 * time.Minute)
+		h.pager.fail = errBoom
+		for range 3 {
+			if _, err := h.service.Tick(h.ctx); err == nil {
+				t.Error("the tick hid the pager's error")
+			}
+			h.service.Wait() // returns only if the engine was stopped
+		}
+		if n := len(h.engine.turns()); n != 1 {
+			t.Errorf("got %d turns, want 1", n)
+		}
+		h.pager.fail = nil
+		h.tick()
+		h.wantStatus(inc.ID, domain.RunHandedOver)
+		if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+			t.Errorf("got %d pages, want 1", n)
+		}
+	})
+}
+
+func TestUsageIsRecordedOnceEvenWhenSavingFails(t *testing.T) {
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	u := usage{since: at}
+	var saved store.TurnUsage
+	save := func(part store.TurnUsage) error {
+		saved.Active += part.Active
+		saved.CostUSD += part.CostUSD
+		saved.InputTokens += part.InputTokens
+		return nil
+	}
+	must(t, u.record(at.Add(time.Minute), TurnResult{CostUSD: 1, InputTokens: 10}, save))
+	if err := u.record(at.Add(2*time.Minute), TurnResult{CostUSD: 2, InputTokens: 20}, func(store.TurnUsage) error { return errBoom }); err == nil {
+		t.Error("the error was lost")
+	}
+	must(t, u.record(at.Add(3*time.Minute), TurnResult{}, save)) // the tick
+	must(t, u.record(at.Add(4*time.Minute), TurnResult{CostUSD: 3, InputTokens: 30}, save))
+	must(t, u.record(at.Add(5*time.Minute), TurnResult{}, save)) // a panic
+	if want := (store.TurnUsage{Active: 5 * time.Minute, CostUSD: 3, InputTokens: 30}); saved != want {
+		t.Errorf("recorded %+v, want %+v", saved, want)
+	}
+}
+
+func TestATurnThatLostItsRunSaysNothing(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+			must(t, New(h.service.d).Stop(h.ctx, domain.System, inc.ID, "stopped elsewhere"))
+			err := sink.Text(h.ctx, "I'll restart it.")
+			if err == nil {
+				t.Error("it could still speak")
+			}
+			return h.engine.take(s, inbox), err
+		})
+		h.settled()
+		if said := h.messages(inc.ID, domain.MessageText); len(said) != 0 {
+			t.Errorf("kept %+v", said)
+		}
+	})
+}
+
+func TestACrashDoesntHideWorkingTime(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxMinutes = 10 })
+		started, _ := h.engine.blocking()
+		inc := h.incident()
+		h.tick()
+		<-started
+		for range 9 {
+			h.clock.Advance(time.Minute)
+			h.tick()
+		}
+		h.restart()
+		h.tick()
+		if run := h.wantStatus(inc.ID, domain.RunQueued); run.ActiveMS != (9 * time.Minute).Milliseconds() {
+			t.Fatalf("recorded %d ms, want 9 minutes", run.ActiveMS)
+		}
+		h.clock.Advance(firstRetry)
+		h.tick()
+		<-started
+		h.clock.Advance(time.Minute)
+		h.tick()
+		h.wantStatus(inc.ID, domain.RunHandedOver)
+	})
+}
+
+func TestUsageAddsUpAcrossTurnsAndFailures(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		var fail error
+		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+			h.clock.Advance(time.Minute)
+			res := h.engine.take(s, inbox)
+			res.InputTokens, res.OutputTokens, res.CostUSD = 100, 10, 0.25
+			return res, fail
+		})
+		h.settled()
+		h.say(inc.ID, "again")
+		fail = errBoom
+		h.settled()
+		run := h.wantStatus(inc.ID, domain.RunQueued)
+		if run.InputTokens != 200 || run.OutputTokens != 20 || run.CostUSD != 0.5 || run.ActiveMS != 120_000 || run.Turns != 1 {
+			t.Errorf("got %+v", run)
+		}
+	})
+}
+
+func TestWhatTheAgentSaysIsKeptWithoutSecrets(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+			for _, text := range []string{"The log has password=hunter2000 in it.\x00", "  "} {
+				if err := sink.Text(ctx, text); err != nil {
+					return TurnResult{}, err
+				}
+			}
+			return h.engine.take(s, inbox), nil
+		})
+		h.settled()
+		said := h.messages(inc.ID, domain.MessageText)
+		if len(said) != 1 || said[0].Direction != domain.FromAgent || said[0].RunID == nil {
+			t.Fatalf("got %+v", said)
+		}
+		if said[0].Body != "The log has password=[redacted] in it." {
+			t.Errorf("kept %q", said[0].Body)
+		}
+	})
+}
+
+// toolCall records a call as the tools package would.
+func (h *harness) toolCall(run domain.Run, tool string, class domain.ToolClass, status domain.ToolCallStatus) {
+	h.t.Helper()
+	h.pager.insertToolCall(run, tool, class, status)
+}
+
+func (h *harness) usage(incidentID string, active time.Duration, cost float64) {
+	must(h.t, h.store.AddRunUsage(h.ctx, h.run(incidentID).ID, store.TurnUsage{Active: active, CostUSD: cost}))
+}

@@ -1,0 +1,444 @@
+package claudecode
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/responder"
+)
+
+// server is what our MCP server is called in the tool's names, mcp__firstline__*.
+const server = "firstline"
+
+// errNoSession means the tool can't find the session it was asked to resume.
+var errNoSession = errors.New("session not found")
+
+// Turn runs the tool once. It resumes the session when its file is on this machine,
+// and otherwise starts a new one with the recap.
+func (e *Engine) Turn(ctx context.Context, s responder.Session, inbox <-chan domain.Message, sink responder.Sink) (responder.TurnResult, error) {
+	p := e.paths()
+	bin, ok := p.find()
+	if !ok {
+		return responder.TurnResult{SessionID: s.SessionID}, responder.Failed(responder.FailureNotInstalled, "Claude Code isn't installed.")
+	}
+	key, err := e.c.Secrets.Secret(ctx, core.SecretAnthropicAPIKey)
+	if err != nil {
+		return responder.TurnResult{SessionID: s.SessionID}, err
+	}
+	t := &turn{e: e, p: p, bin: bin, key: key, s: s, inbox: inbox, sink: sink, resume: p.hasSession(s.SessionID)}
+	if !t.resume && s.Recap != "" {
+		// Another machine may still hold the old session under its ID.
+		t.s.SessionID = uuid.NewString()
+	}
+	select {
+	case m := <-inbox:
+		t.take(m)
+	case <-ctx.Done():
+		return responder.TurnResult{SessionID: s.SessionID}, ctx.Err()
+	}
+	err = t.run(ctx)
+	if errors.Is(err, errNoSession) {
+		t.resume, t.s.SessionID = false, uuid.NewString()
+		for _, b := range t.written {
+			t.unsent = append(t.unsent, b.messages...)
+		}
+		t.written = nil
+		err = t.run(ctx)
+	}
+	t.res.SessionID = t.s.SessionID
+	if ctx.Err() == nil {
+		e.status.refusal.Learn(err, e.clock.Now(), t.troubles.resetsAt)
+	}
+	return t.res, err
+}
+
+func (p paths) hasSession(id string) bool {
+	found, err := filepath.Glob(filepath.Join(p.config, "projects", "*", id+".jsonl"))
+	return err == nil && len(found) > 0
+}
+
+type turn struct {
+	e      *Engine
+	p      paths
+	bin    string
+	key    string
+	s      responder.Session
+	inbox  <-chan domain.Message
+	sink   responder.Sink
+	resume bool
+
+	unsent   []domain.Message // taken from the inbox
+	written  []batch          // and those the agent hasn't read yet
+	inTools  int              // tool calls without a result
+	troubles troubles
+	res      responder.TurnResult
+}
+
+// batch is messages written together. The tool echoes the UUID when the agent reads them.
+type batch struct {
+	uuid     string
+	messages []domain.Message
+}
+
+// take picks up a message and everything behind it.
+func (t *turn) take(first domain.Message) {
+	t.unsent = append(t.unsent, first)
+	for {
+		select {
+		case m := <-t.inbox:
+			t.unsent = append(t.unsent, m)
+		default:
+			return
+		}
+	}
+}
+
+func (t *turn) run(ctx context.Context) error {
+	dir, err := t.prepare()
+	if err != nil {
+		return err
+	}
+	defer t.tidy(dir)
+	ctx, stop := context.WithCancel(ctx)
+	proc, err := t.start(ctx, dir)
+	if err != nil {
+		stop()
+		return fmt.Errorf("start Claude Code: %w", err)
+	}
+	err = t.converse(ctx, proc)
+	close(proc.input)
+	// After a good turn it exits by itself once its input ends. That gives it time to
+	// save the session.
+	if err == nil && !proc.ends(10*time.Second) {
+		t.e.c.Log.Warn("Claude Code didn't exit after its turn, so it was stopped", "run", t.s.RunID)
+	}
+	stop()
+	exit := proc.wait()
+	if errors.Is(err, errExited) {
+		return responder.Failed(responder.FailureOther, fmt.Sprintf("Claude Code stopped unexpectedly (%v). %s", exit, redact.Secrets(strings.TrimSpace(proc.stderr.String()))))
+	}
+	return err
+}
+
+// prepare writes the run's private directory. The token goes in a file there, never
+// on the command line, which other users of the machine can read. The path is the
+// same for every turn of a run because the tool files sessions by directory.
+func (t *turn) prepare() (string, error) {
+	if err := os.MkdirAll(t.p.runs, 0o700); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(t.p.runs, t.s.RunID)
+	if t.s.RunID == "" {
+		var err error
+		if dir, err = os.MkdirTemp(t.p.runs, "test-"); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(t.s.SystemPrompt), 0o600); err != nil {
+		return "", err
+	}
+	if t.s.MCPURL == "" {
+		return dir, nil
+	}
+	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{server: map[string]any{
+		"type": "http", "url": t.s.MCPURL, "headers": map[string]string{"Authorization": "Bearer " + t.s.Token},
+	}}})
+	if err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "mcp.json"), config, 0o600)
+}
+
+func (t *turn) tidy(dir string) {
+	if err := os.RemoveAll(dir); err != nil {
+		t.e.c.Log.Warn("can't remove a run's directory", "dir", dir, "error", err)
+	}
+}
+
+func (t *turn) args(dir string) []string {
+	args := []string{"--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"}
+	if t.resume {
+		args = append(args, "--resume", t.s.SessionID)
+	} else {
+		args = append(args, "--session-id", t.s.SessionID)
+	}
+	args = append(args, "--tools", "", "--strict-mcp-config")
+	if t.s.MCPURL != "" {
+		args = append(args, "--mcp-config", filepath.Join(dir, "mcp.json"), "--allowedTools", "mcp__"+server+"__*")
+	} else {
+		args = append(args, "--no-session-persistence")
+	}
+	return append(args, "--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
+		"--system-prompt-file", filepath.Join(dir, "prompt.md"), "--model", t.s.Model)
+}
+
+// process is a running tool. Cancelling its context kills its whole process group.
+type process struct {
+	cmd    *exec.Cmd
+	input  chan []byte // lines to write; closing it ends the tool's input
+	events chan event
+	stderr tail
+}
+
+// feed writes the input from a goroutine, so a tool that has stopped reading can't
+// keep us from noticing.
+func (p *process) feed(stdin io.WriteCloser) {
+	defer stdin.Close()
+	for line := range p.input {
+		if _, err := stdin.Write(line); err != nil {
+			break // it exited, and the output says why
+		}
+	}
+	for range p.input { // nobody is left to read the rest
+	}
+}
+
+func (t *turn) start(ctx context.Context, dir string) (*process, error) {
+	cmd := exec.CommandContext(ctx, t.bin, t.args(dir)...) //nolint:gosec // the operator's or the installed Claude Code
+	proc := &process{cmd: cmd, input: make(chan []byte, 16), events: make(chan event), stderr: tail{max: 2 << 10}}
+	cmd.Dir = dir
+	cmd.Env = t.p.env(append(keyEnv(t.key), "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1")...)
+	cmd.Stderr = &proc.stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	go proc.feed(stdin)
+	go func() {
+		defer close(proc.events)
+		lines := bufio.NewReader(stdout)
+		for {
+			line, err := lines.ReadBytes('\n')
+			var ev event
+			// A field of an unexpected type is skipped, not a reason to lose the event.
+			_ = json.Unmarshal(line, &ev)
+			if ev.Type != "" {
+				select {
+				case proc.events <- ev:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return proc, nil
+}
+
+// ends waits for the output to finish, and reports false if it takes too long.
+func (p *process) ends(within time.Duration) bool {
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	for {
+		select {
+		case _, open := <-p.events:
+			if !open {
+				return true
+			}
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+func (p *process) wait() error {
+	for range p.events { // the pipe has to be drained first
+	}
+	return p.cmd.Wait()
+}
+
+var errHung = responder.Failed(responder.FailureHung, "Claude Code stopped responding, so it was shut down.")
+
+// errExited means the tool went away in the middle of a turn.
+var errExited = errors.New("exited")
+
+// converse writes messages and follows the stream until the agent is idle with
+// nothing left to read.
+func (t *turn) converse(ctx context.Context, proc *process) error {
+	t.inTools, t.troubles = 0, troubles{continued: t.resume}
+	recap := ""
+	if !t.resume {
+		recap = t.s.Recap
+	}
+	if err := t.write(proc, recap); err != nil {
+		return err
+	}
+	quiet := time.NewTimer(t.e.quiet)
+	defer quiet.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case m := <-t.inbox:
+			t.take(m)
+			if err := t.write(proc, ""); err != nil {
+				return err
+			}
+		case ev, open := <-proc.events:
+			if !open {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return errExited
+			}
+			idle, err := t.handle(ctx, ev)
+			if err != nil {
+				return err
+			}
+			if idle && len(t.written) == 0 && len(t.inbox) == 0 {
+				return nil
+			}
+			wait := t.e.quiet
+			if t.inTools > 0 {
+				wait = t.e.quietInTool
+			}
+			quiet.Reset(wait)
+		case <-quiet.C:
+			return errHung
+		}
+	}
+}
+
+// write sends everything unsent as one message.
+func (t *turn) write(proc *process, recap string) error {
+	var texts []string
+	if recap != "" {
+		texts = append(texts, recap)
+	}
+	for _, m := range t.unsent {
+		texts = append(texts, m.Body)
+	}
+	b := batch{uuid: uuid.NewString(), messages: t.unsent}
+	line, err := userMessage(b.uuid, texts)
+	if err != nil {
+		return err
+	}
+	t.written, t.unsent = append(t.written, b), nil
+	select {
+	case proc.input <- line:
+		return nil
+	default: // it has left so many messages unread that it can't be working
+		return errHung
+	}
+}
+
+// read marks a batch as read by the agent.
+func (t *turn) read(id string) {
+	i := slices.IndexFunc(t.written, func(b batch) bool { return b.uuid == id })
+	if i < 0 {
+		return
+	}
+	for _, m := range t.written[i].messages {
+		t.res.Consumed = append(t.res.Consumed, m.ID)
+	}
+	t.written = slices.Delete(t.written, i, i+1)
+}
+
+// handle takes in one event and reports whether the agent is idle.
+func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
+	switch ev.Type {
+	case "system":
+		if ev.Subtype == "init" {
+			return false, t.checkTools(ev)
+		}
+		return ev.Subtype == "session_state_changed" && ev.State == "idle", nil
+	case "user":
+		if ev.IsReplay {
+			t.read(ev.UUID)
+		}
+		t.inTools = max(0, t.inTools-ev.Message.Content.count("tool_result"))
+	case "assistant":
+		if ev.Error != "" {
+			t.troubles.apiError = ev.Error
+			return false, nil
+		}
+		t.inTools += ev.Message.Content.count("tool_use")
+		for _, b := range ev.Message.Content {
+			if b.Type == "text" && ev.ParentToolUseID == nil {
+				if err := t.sink.Text(ctx, b.Text); err != nil {
+					return false, err
+				}
+			}
+		}
+	case "rate_limit_event":
+		if t.troubles.limited = ev.RateLimit.Status == "rejected"; t.troubles.limited && ev.RateLimit.ResetsAt > 0 {
+			t.troubles.resetsAt = time.Unix(ev.RateLimit.ResetsAt, 0).UTC()
+		}
+	case "result":
+		t.count(ev)
+		if meter, ok := t.sink.(responder.Meter); ok {
+			if err := meter.Used(ctx, t.res); err != nil {
+				return false, err
+			}
+		}
+		if ev.StartupFailureReason == "resume_target_not_found" {
+			return false, errNoSession
+		}
+		if ev.IsError {
+			t.troubles.plan = t.e.plan()
+			return false, explain(ev, t.troubles)
+		}
+	}
+	return false, nil
+}
+
+// checkTools fails the turn when the agent would have no tools to work with.
+func (t *turn) checkTools(ev event) error {
+	if t.s.MCPURL == "" {
+		return nil
+	}
+	for _, s := range ev.MCPServers {
+		if s.Name == server && s.Status != "failed" && s.Status != "needs-auth" {
+			return nil
+		}
+	}
+	return responder.Failed(responder.FailureOther, "Claude Code couldn't connect to Firstline's tools at "+t.s.MCPURL+".")
+}
+
+// count adds what a result used. The totals beside it start from what earlier turns
+// of a resumed session cost, so they're only for versions that print nothing better.
+func (t *turn) count(ev event) {
+	used := ev.UsageSinceLast
+	if used == nil {
+		used = ev.ModelUsage
+		t.res.CostUSD, t.res.InputTokens, t.res.OutputTokens = ev.TotalCostUSD, 0, 0
+	}
+	for _, u := range used {
+		if ev.UsageSinceLast != nil {
+			t.res.CostUSD += u.CostUSD
+		}
+		t.res.InputTokens += u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+		t.res.OutputTokens += u.OutputTokens
+	}
+}
