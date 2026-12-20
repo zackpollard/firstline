@@ -14,7 +14,7 @@ run = ["test -z \"$(gofmt -l cmd internal)\" || { gofmt -l cmd internal; exit 1;
 [tasks.web]
 description = "Build the console into the binary's embed directory"
 dir = "web"
-run = ["npm ci", "npm run build"]
+run = ["npm ci", "npm run build", "rm -rf ../internal/webui/dist && cp -r build ../internal/webui/dist && touch ../internal/webui/dist/.gitkeep"]
 
 [tasks.api]
 description = "Regenerate the OpenAPI document and the web client's types"

@@ -64,6 +64,12 @@ func Open(ctx context.Context, databaseURL string, clk clock.Clock) (*Store, err
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return nil, fmt.Errorf("create database directory: %w", err)
 		}
+		// SQLite would let everyone read a file it creates. Its journals copy the mode.
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the operator names the file
+		if err != nil {
+			return nil, fmt.Errorf("create database: %w", err)
+		}
+		f.Close()
 		// Immediate transactions take the write lock up front, so two writers
 		// queue on busy_timeout instead of failing halfway through.
 		q := url.Values{"_txlock": {"immediate"}, "_pragma": {
