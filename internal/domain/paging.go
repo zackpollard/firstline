@@ -158,20 +158,21 @@ const (
 )
 
 type PageDelivery struct {
-	ID            string         `json:"id"`
-	PageID        string         `json:"pageId"`
-	UserID        string         `json:"userId"`
-	ChannelID     *string        `json:"channelId"`
-	ChannelKind   ChannelKind    `json:"channelKind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
-	Step          int            `json:"step"`
-	Round         int            `json:"round"`
-	Status        DeliveryStatus `json:"status" enum:"pending,sending,sent,failed,acked,dropped"`
-	Attempts      int            `json:"attempts"`
-	NextAttemptAt *time.Time     `json:"nextAttemptAt"`
-	ProviderRef   string         `json:"-"`
-	AckHash       string         `json:"-"`
-	Error         string         `json:"error"`
-	CreatedAt     time.Time      `json:"createdAt"`
-	SentAt        *time.Time     `json:"sentAt"`
-	AckedAt       *time.Time     `json:"ackedAt"`
+	ID             string         `json:"id"`
+	PageID         string         `json:"pageId"`
+	UserID         string         `json:"userId"`
+	ChannelID      *string        `json:"channelId"`
+	ChannelKind    ChannelKind    `json:"channelKind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
+	Step           int            `json:"step"`
+	Round          int            `json:"round"`
+	Status         DeliveryStatus `json:"status" enum:"pending,sending,sent,failed,acked,dropped"`
+	Attempts       int            `json:"attempts"`
+	NextAttemptAt  *time.Time     `json:"nextAttemptAt"`
+	CancelTokenEnc string         `json:"-"`
+	ProviderRef    string         `json:"-"`
+	AckHash        string         `json:"-"`
+	Error          string         `json:"error"`
+	CreatedAt      time.Time      `json:"createdAt"`
+	SentAt         *time.Time     `json:"sentAt"`
+	AckedAt        *time.Time     `json:"ackedAt"`
 }

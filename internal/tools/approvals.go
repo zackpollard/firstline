@@ -31,11 +31,7 @@ func (refused) Unwrap() error   { return domain.ErrConflict }
 // requestApproval asks for a person, in the transaction that records the call. held
 // reports that everyone is out of hours, so nobody will see it yet.
 func (s *Service) requestApproval(ctx context.Context, by domain.Actor, call domain.ToolCall, runner string) (held bool, err error) {
-	text := approvalText(call, runner)
-	title := "Approval needed for " + callName(call.Tool, runner)
-	if err := s.note(ctx, by, call, domain.TimelineApproval, title, text+"\n"+call.DecisionWhy); err != nil {
-		return false, err
-	}
+	text := call.ApprovalText(runner)
 	page, err := s.Pager.Page(ctx, by, core.PageRequest{IncidentID: *call.IncidentID, Kind: domain.ReasonApproval, Text: text, RefID: call.ID})
 	return isHeld(page), err
 }
@@ -119,7 +115,7 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	if err := s.Store.ApproveToolCall(ctx, call.ID, user.ID); err != nil {
 		return err
 	}
-	name := callName(call.Tool, p.runnerName())
+	name := call.ActionName(p.runnerName())
 	body := decision.Comment
 	if decision.Grant != nil {
 		grant, err := s.grant(ctx, user, call, p, *decision.Grant)
@@ -146,7 +142,7 @@ func (s *Service) reject(ctx context.Context, user domain.User, call domain.Tool
 	if err != nil {
 		return err
 	}
-	name := callName(call.Tool, runner)
+	name := call.ActionName(runner)
 	if err := s.note(ctx, domain.UserActor(user.ID), call, domain.TimelineApproval, "Rejected "+name, comment); err != nil {
 		return err
 	}

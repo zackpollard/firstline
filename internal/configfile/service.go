@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -39,7 +40,11 @@ type Deps struct {
 	ValidateChannel func(domain.ChannelKind, json.RawMessage) (string, error)
 }
 
-type Service struct{ Deps }
+type Service struct {
+	Deps
+	problem atomic.Pointer[string]
+	checked map[string]string
+}
 
 func New(d Deps) *Service {
 	if d.ValidateMonitor == nil || d.ValidateSource == nil || d.ValidateChannel == nil {
@@ -48,7 +53,7 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d}
+	return &Service{Deps: d}
 }
 
 // Plan lists what an apply changes, or would change, in words.
@@ -64,36 +69,62 @@ func (s *Service) Apply(ctx context.Context, dir string, dryRun bool) (Plan, err
 	return s.apply(ctx, dir, data, dryRun)
 }
 
-// Watch applies the files when it starts and whenever they change, until the context
-// ends. Files it can't use leave everything as it is.
+// Problem is read by the console while Watch runs.
+func (s *Service) Problem() string {
+	if v := s.problem.Load(); v != nil {
+		return *v
+	}
+	return ""
+}
+
+// Load checks the files before setup is announced. Watch continues from here.
+func (s *Service) Load(ctx context.Context, dir string) {
+	data, err := readDir(dir)
+	s.check(ctx, dir, data, err)
+}
+
+func (s *Service) check(ctx context.Context, dir string, data map[string]string, err error) {
+	s.checked = data
+	var plan Plan
+	if err == nil {
+		plan, err = s.apply(ctx, dir, data, false)
+	}
+	if err != nil {
+		problem := err.Error()
+		if ctx.Err() == nil && problem != s.Problem() {
+			s.problem.Store(&problem)
+			s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
+		}
+		return
+	}
+	s.problem.Store(nil)
+	if len(plan) > 0 {
+		s.Log.Info("Applied configuration files", "changes", plan)
+	}
+}
+
+// Watch waits for two identical reads before accepting an edit. Every 30
+// seconds compare the desired rows again: another apply may have changed
+// them, or a missing runner may have enrolled.
 func (s *Service) Watch(ctx context.Context, dir string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	same := func(a, b map[string]string) bool { return a != nil && b != nil && maps.Equal(a, b) }
-	var seen, tried, applied map[string]string
-	var complaint string
+	return s.watch(ctx, dir, ticker.C)
+}
+
+func (s *Service) watch(ctx context.Context, dir string, ticks <-chan time.Time) error {
+	var seen map[string]string
 	for n := 0; ; n++ {
 		data, err := readDir(dir)
-		// Files that differ from a second ago may still be half written. One that was
-		// refused can become right without changing, when its runner enrols.
-		ready := same(data, seen) && !same(data, applied) && (!same(data, tried) || n%30 == 0)
+		stable := seen != nil && maps.Equal(data, seen)
+		if err != nil || stable && (s.checked == nil || !maps.Equal(data, s.checked) || n%30 == 0) {
+			s.check(ctx, dir, data, err)
+		}
 		seen = data
-		if err == nil && ready {
-			var plan Plan
-			tried = data
-			if plan, err = s.apply(ctx, dir, data, false); err == nil {
-				applied, complaint = data, ""
-				s.Log.Info("Applied configuration files", "changes", plan)
-			}
-		}
-		if err != nil && ctx.Err() == nil && err.Error() != complaint {
-			complaint = err.Error()
-			s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
-		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-ticks:
 		}
 	}
 }

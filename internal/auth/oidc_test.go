@@ -329,3 +329,39 @@ func TestOIDCReadsUserInfo(t *testing.T) {
 		}
 	})
 }
+
+func TestTrustEmailLinksConfiguredUser(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		p := newIssuer(t, f)
+		u := f.seed(t, "a", domain.RoleResponder, false)
+		u.Managed = true
+		must(t, f.store.PutUser(f.ctx, &u))
+		claims := map[string]any{"email_verified": nil, "realm": nil}
+		p.signOn(t, claims, accountError)
+		f.cfg.OIDC.TrustEmail = true
+		got := f.who(p.signOn(t, claims, "/app/")).User
+		if got.ID != u.ID || !got.Managed || !got.SSOLinked || got.Role != u.Role {
+			t.Fatal(got)
+		}
+		claims["sub"] = "another"
+		p.signOn(t, claims, accountError)
+		f.seed(t, "b", domain.RoleViewer, true)
+		claims["email"] = "b@example.org"
+		p.signOn(t, claims, accountError)
+	})
+}
+
+func TestManagedAccountCannotLinkManually(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		p := newIssuer(t, f)
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		u.Managed = true
+		must(t, f.store.PutUser(f.ctx, &u))
+		c := f.login(t, u)
+		h := p.startFlow(t, "link=1", c, nil)
+		p.finish(t, h, c, accountError)
+		if f.who(c).User.SSOLinked {
+			t.Fatal("linked a managed account from its profile")
+		}
+	})
+}

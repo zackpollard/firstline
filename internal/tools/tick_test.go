@@ -42,7 +42,7 @@ func TestApprovalExpiresOnlyOnceSomeoneCouldSeeIt(t *testing.T) {
 		if msgs := e.messages(); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "Nobody decided on docker_stop on web-1") {
 			t.Fatalf("%+v", msgs)
 		}
-		e.wantTimeline(out.CallID, "Approval needed for docker_stop on web-1", "Approval for docker_stop on web-1 expired")
+		e.wantTimeline(out.CallID, "Approval for docker_stop on web-1 expired")
 		e.tick()
 		if len(e.messages()) != 1 {
 			t.Fatal("told twice")
@@ -64,7 +64,7 @@ func TestPendingApprovalsAreCancelled(t *testing.T) {
 				if c := e.row(out.CallID); c.Status != domain.CallCancelled || c.FinishedAt == nil {
 					t.Fatalf("%+v", c)
 				}
-				e.wantTimeline(out.CallID, "Approval needed for docker_stop on web-1", "Approval for docker_stop on web-1 cancelled")
+				e.wantTimeline(out.CallID, "Approval for docker_stop on web-1 cancelled")
 				if len(e.messages()) != 0 {
 					t.Fatal("there is nobody left to tell")
 				}

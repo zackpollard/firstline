@@ -494,3 +494,83 @@ func TestMistakesAreNamed(t *testing.T) {
 }
 
 func (f folder) hash(name string) string { return id.Hash("secret-" + name) }
+
+func TestProfileOwnership(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := newFolder(t, fixture(db, clk))
+		const minimal = "users: [{email: ada@example.org, role: viewer}]"
+		read := func() domain.User {
+			u, err := db.UserByEmail(t.Context(), "ada@example.org")
+			must(t, err)
+			return u
+		}
+		f.apply(minimal)
+		u := read()
+		u.Name, u.Timezone = "Ada", "Europe/London"
+		u.Hours = []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "18:00"}}
+		must(t, db.PutUser(t.Context(), &u))
+		if plan := f.apply(minimal); len(plan) != 0 {
+			t.Fatal(plan)
+		}
+		if v := read(); v.Name != "Ada" || v.Timezone != u.Timezone || len(v.Hours) != 1 {
+			t.Fatal(v)
+		}
+		f.apply("users: [{email: ada@example.org, role: viewer, name: A, timezone: UTC, hours: []}]")
+		v := read()
+		if !v.ManagedFields.Name || !v.ManagedFields.Timezone || !v.ManagedFields.Hours || len(v.Hours) != 0 || v.Name != "A" || v.Timezone != "UTC" {
+			t.Fatal(v)
+		}
+		f.apply(minimal)
+		if v := read(); v.ManagedFields != (domain.ManagedFields{}) || v.Name != "A" {
+			t.Fatal(v)
+		}
+	})
+}
+
+func TestWatchChecksForDriftAndReportsOnce(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		d := fixture(db, clk)
+		log := &lines{}
+		d.Log = slog.New(slog.NewTextHandler(log, nil))
+		const good = "components: [{slug: web, name: Web}]"
+		f := newFolder(t, d).write(good)
+		s := New(d)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s.Load(ctx, f.dir)
+		ticks := make(chan time.Time)
+		done := make(chan error, 1)
+		go func() { done <- s.watch(ctx, f.dir, ticks) }()
+		poll := func(n int) {
+			for range n {
+				ticks <- clk.Advance(time.Second)
+			}
+		}
+		poll(65)
+		c, err := db.ComponentBySlug(ctx, "web")
+		must(t, err)
+		if !c.UpdatedAt.Equal(storetest.Start) || strings.Count(log.String(), "Applied configuration") != 1 {
+			t.Fatal(log.String(), c)
+		}
+		c.Name = "Elsewhere"
+		must(t, db.PutComponent(ctx, &c))
+		poll(31)
+		c, err = db.ComponentBySlug(ctx, "web")
+		must(t, err)
+		if c.Name != "Web" || strings.Count(log.String(), "Applied configuration") != 2 {
+			t.Fatal(log.String(), c)
+		}
+		f.write("components: [{slug: web}]")
+		poll(64)
+		if !strings.Contains(s.Problem(), "firstline.yaml:1") || strings.Count(log.String(), "Could not apply") != 1 {
+			t.Fatal(s.Problem(), log.String())
+		}
+		f.write(good)
+		poll(4)
+		cancel()
+		must(t, <-done)
+		if s.Problem() != "" || strings.Count(log.String(), "Applied configuration") != 2 {
+			t.Fatal(s.Problem(), log.String())
+		}
+	})
+}

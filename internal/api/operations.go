@@ -296,7 +296,11 @@ func (a *API) registerPolicy() {
 		if in.Before > 0 {
 			before = time.UnixMilli(in.Before)
 		}
-		return a.Store.RecentToolCalls(ctx, before, in.Limit)
+		calls, err := a.Store.RecentToolCalls(ctx, before, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return calls, a.approvalText(ctx, calls)
 	})
 }
 

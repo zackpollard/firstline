@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/zackpollard/firstline/internal/outbound"
@@ -95,6 +97,7 @@ type Channel interface {
 	Send(context.Context, Message) (Result, error)
 }
 
+var errRefused = errors.New("the provider refused the request")
 var errInvalidReply = errors.New("the provider did not confirm the request")
 var errTransport = errors.New("could not reach the provider")
 
@@ -105,8 +108,41 @@ func (e StatusError) Error() string { return fmt.Sprintf("the provider returned 
 // Refused reports whether asking again can't help. Pushover blocks callers that keep
 // repeating what it refused.
 func Refused(err error) bool {
-	var code StatusError
-	return errors.As(err, &code) && code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
+	if errors.Is(err, errRefused) || errors.Is(err, ErrExpired) {
+		return true
+	}
+	code, ok := errors.AsType[StatusError](err)
+	return ok && code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooEarly && code != http.StatusTooManyRequests
+}
+
+type rateLimit struct {
+	StatusError
+	after string
+}
+
+func (e rateLimit) Unwrap() error { return e.StatusError }
+
+func responseError(res *http.Response) error {
+	code := StatusError(res.StatusCode)
+	if code == http.StatusTooManyRequests {
+		return rateLimit{code, res.Header.Get("Retry-After")}
+	}
+	return code
+}
+
+// RetryAfter accepts both forms of the HTTP header without exposing its value in logs.
+func RetryAfter(err error, now time.Time) time.Duration {
+	limit, ok := errors.AsType[rateLimit](err)
+	if !ok {
+		return 0
+	}
+	if seconds, err := strconv.ParseUint(limit.after, 10, 63); err == nil {
+		return time.Duration(min(seconds, uint64((1<<63-1)/time.Second))) * time.Second
+	}
+	if at, err := http.ParseTime(limit.after); err == nil {
+		return max(0, at.Sub(now))
+	}
+	return 0
 }
 
 func transport(err error) error {
@@ -139,7 +175,7 @@ func request(ctx context.Context, client *http.Client, method, endpoint, content
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return StatusError(res.StatusCode)
+		return responseError(res)
 	}
 	if response != nil && json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(response) != nil {
 		return errInvalidReply

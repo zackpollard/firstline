@@ -41,15 +41,15 @@ command: "rm -rf /data\ntarget: \"harmless\""
 note: "\u202esselmrah"
 tail: 5
 The responder's claim, not checked: trust me \u202e and so on`
-	if got := approvalText(call, "web-1"); got != want {
+	if got := call.ApprovalText("web-1"); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 	call.Actor, call.Args = domain.Actor{Kind: domain.ActorToken}, json.RawMessage(`{}`)
-	if got := approvalText(call, ""); !strings.HasPrefix(got, "shell (dangerous)\nNo arguments.\nThe API client's claim, not checked: ") {
+	if got := call.ApprovalText(""); !strings.HasPrefix(got, "shell (dangerous)\nNo arguments.\nThe API client's claim, not checked: ") {
 		t.Fatal(got)
 	}
 	call.Args = json.RawMessage(`{"command":`) // never hide what can't be read
-	if got := approvalText(call, ""); !strings.Contains(got, `Arguments: {"command":`) {
+	if got := call.ApprovalText(""); !strings.Contains(got, `Arguments: {"command":`) {
 		t.Fatal(got)
 	}
 }

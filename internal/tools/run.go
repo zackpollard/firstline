@@ -213,7 +213,7 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	approved := call.DecidedAt != nil
 	// What a platform tool did is already on the timeline, written by the service it used.
 	if call.Class != domain.ClassPlatform || approved {
-		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, callName(call.Tool, runner)+" "+endedAs(res.status), argLines(call.Args)); err != nil {
+		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, call.ActionName(runner)+" "+endedAs(res.status), call.ArgumentLines()); err != nil {
 			return call, err
 		}
 	}
@@ -248,7 +248,7 @@ func (s *Service) runnerName(ctx context.Context, call domain.ToolCall) (string,
 
 // tellResult queues the outcome of an approved call for the responder.
 func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner string, res result) error {
-	notice := fmt.Sprintf("%s (call %s) was approved", callName(call.Tool, runner), call.ID)
+	notice := fmt.Sprintf("%s (call %s) was approved", call.ActionName(runner), call.ID)
 	switch res.status {
 	case domain.CallSucceeded:
 		notice += " and finished."

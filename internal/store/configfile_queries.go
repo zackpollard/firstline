@@ -117,6 +117,6 @@ func (s *Store) ConfigUser(ctx context.Context, u *domain.User) error {
 	if u.ID == "" {
 		return s.PutUser(ctx, u)
 	}
-	return s.execOne(ctx, `UPDATE users SET name=?,role=?,timezone=?,hours=?,disabled=?,managed=?,updated_at=? WHERE id=?`,
-		u.Name, u.Role, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed, ms(s.clock.Now()), u.ID)
+	return s.execOne(ctx, `UPDATE users SET name=?,role=?,timezone=?,hours=?,disabled=?,managed=?,managed_fields=?,updated_at=? WHERE id=?`,
+		u.Name, u.Role, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed, asJSON(u.ManagedFields), ms(s.clock.Now()), u.ID)
 }

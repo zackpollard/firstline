@@ -81,7 +81,9 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 - `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
 - Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
 - Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
-- `managed = true` marks rows that came from config files. The API refuses to edit them. Files that define nothing, or would leave no admin who can sign in, are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
+- `managed = true` marks rows that came from config files. The API refuses edits except for the account fields described in section 13. Files that define nothing or take away the last admin who can sign in are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
+
+**Watching configuration.** The server reads the directory at startup and every second after that. An edit must survive two consecutive reads. Every 30 seconds the watcher also checks for database changes behind the files and retries refused files, since a missing runner may have enrolled. Only a difference in managed values or ownership causes writes, events or an apply log. A failed apply leaves the last good configuration in place. Each distinct current problem is logged once and shown to admins in `getOverview.configProblem`. The field is empty for everyone else and clears on success.
 
 ## 4. Status
 
@@ -168,7 +170,7 @@ Pages are raised by:
 
 - the responder (`ask_human`, `page_human`, or an action that needs approval);
 - the responder being unavailable, failing or hitting a limit;
-- an incident whose severity is at or above `paging.onOpenSeverity` (default `critical`; `major` when no responder is ready), whether it opened, reopened or rose to that level;
+- an incident whose severity is at or above `paging.onOpenSeverity`, whether it opened, reopened or rose to that level. The default, `auto`, means `critical` with a ready responder and `major` otherwise. Explicit `minor`, `major`, `critical` and `never` choices apply regardless of readiness;
 - an incident still open `paging.unresolvedMinutes` (default 60, 0 turns it off) after `active_since`.
 
 The paging tick decides the last two from state, looking only at page reasons with `at >= active_since`: a `severity` page is due when none of them is a `severity` reason for the current severity or a higher one, and an `unresolved` page is due when none of them is `unresolved`.
@@ -188,11 +190,15 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - When the rounds run out the page is `exhausted`, which is logged and shown in the console. If it's still the incident's newest page 30 minutes after it ended, and the incident is open, the tick raises a new page. Whatever raises the next page, before or after that, it takes over the exhausted page's reasons and at least its urgency, because nobody has answered them.
 - With no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
+**Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement names the person and how they responded. Exhaustion says nobody answered.
+
 **Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
 
 Firstline doesn't need to be reachable from the internet for this. Pushover and Telegram are always polled, never sent a callback address. While an incident's newest page is held, active or exhausted and has sent, unacknowledged deliveries on such a channel, the paging tick runs at least every 10 seconds and asks Pushover for each receipt (`provider_ref`) and Telegram for `getUpdates`, once per bot token. A leader asks about any one receipt or bot no more than every 5 seconds, which is Pushover's limit, and one that hangs doesn't delay the rest. Seeing the same acknowledgement twice is harmless. Telegram numbers updates from a new random place after a week without any, so a cursor older than a day, which is as long as Telegram keeps an update, isn't used. Only Twilio uses callbacks, and its messages also carry the signed link. A key pressed for a page that has ended gets an answer saying it didn't count, and so does a button while Firstline is still asking that bot.
 
 The paging tick cancels repeats at providers that support it, for every delivery that has a `provider_ref` and is `acked` or belongs to a page that's acked, cancelled, or exhausted and replaced by a newer one, then clears `provider_ref`. It also clears it once the repeats have run out (an hour), after a last look if the page is still waiting, and when Pushover refuses a poll or a cancellation, because Pushover blocks callers that repeat what it refused. A sender always records `provider_ref`, and records the delivery as `acked` if the page was acknowledged while it was sending.
+
+A channel used by a held or active page, or the newest exhausted page still waiting for an answer, cannot be deleted or have its credentials replaced. This also applies to file changes and deletion of the owner. The conflict asks the person to acknowledge the page first. A Pushover receipt keeps its cancellation token sealed against the delivery ID until the receipt is cleared, so removing the channel after acknowledgement cannot strand a repeat. Deleting the owner waits for the receipt to clear because that deletion removes the delivery.
 
 An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), counted from the later of the acknowledgement and the last timeline entry by a user. After that the tick sets `reminded_at` on the acknowledged page, even if there's a newer one, and raises a new page if either is true:
 
@@ -201,7 +207,7 @@ An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), c
 
 When the incident's newest page with `created_at >= active_since` was acknowledged, the next page has a *lead*: the person who acknowledged it. It goes to them alone first, as step -1 with the first step's wait, then through the policy from step 0. Hours apply to the lead as to anyone. On a page with a lead, "the first step" is -1.
 
-**Delivery** failures retry 3 times with backoff and then count as sent for escalation timing. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, the timeline says so once per page, and the next round starts after 2 minutes.
+**Delivery.** A provider refusal fails the delivery immediately, just as if all retries had failed. This includes HTTP 4xx except 408, 425 and 429, an invalid token, an expired push subscription and a permanent SMTP refusal. Network failures, HTTP 5xx and the three temporary 4xx codes retry after 5, 10 and 20 seconds. On 429 a longer `Retry-After` (seconds or an HTTP date) extends that delay up to the step's wait. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, the timeline says so once per page, and the next round starts after 2 minutes.
 
 A message is cut to what its provider accepts, because a longer one is refused and nobody is told. Only the body is cut, so the links survive.
 
@@ -240,7 +246,7 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 
 `deny` is final at every step. An `operate`, `write` or `dangerous` call by a run or token without an open incident is denied, because there is nothing to count, page or grant against.
 
-**Approvals.** The core writes the approval text, in the console and in pages, from the stored row: tool, class, runner and every argument, with control and bidirectional characters escaped. The model's `reason` is shown separately, labelled as the responder's claim. An approval runs the exact stored call.
+**Approvals.** Only `domain.ToolCall` words an approval. `ApprovalAction` renders the stored tool, class, runner name and every argument. `ApprovalClaim` labels the caller's `reason` separately as an unchecked claim by the responder or API client. Both escape control and bidirectional characters. Tools and paging use that same text. The console displays `approvalAction` and `approvalClaim` on pending calls. An approval runs the exact stored call.
 
 - `Decide` records the answer and returns at once. It evaluates policy again and returns `ErrConflict` if the answer is now `deny` or the runner is revoked.
 - The approver may widen it to a **grant**: the same tool and runner, for this incident. `Decide` stores a pattern for every argument of the approved call. Arguments the approver gave no pattern get one that matches exactly the approved value. A call matches when it has the same set of arguments and each value matches its whole pattern, with non-strings compared as canonical JSON. A null `runner_id` matches only tools that have no runner. Grants never override `deny`.
@@ -332,7 +338,7 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 
 | Path | Who | Notes |
 | --- | --- | --- |
-| `/`, `/incidents/{number}`, `/history`, `/maintenance/{id}`, `/feed.rss`, `/feed.atom`, `/status.json`, `/subscribe` | public | no JavaScript needed, cacheable |
+| `/`, `/assets/`, `/incidents/{number}`, `/history`, `/history/{month}`, `/maintenance/{id}`, `/feed.rss`, `/feed.atom`, `/status.json`, `/subscribe` | public | no JavaScript needed, cacheable |
 | `/app/` | console | static files; the API authorises |
 | `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json` |
 | `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID` |
@@ -360,9 +366,13 @@ Replicas learn about each other's writes by polling `events` every second.
 
 ## 13. Accounts
 
-**Setup.** While no admin account exists, setup needs the setup token. That is `FIRSTLINE_SETUP_TOKEN` or, when it's empty, the generated secret `setup_token`, which every replica logs at start until setup is done. It's the only token that may be logged. An empty token never matches.
+**Setup.** Setup is needed while no enabled admin has a password or a sign-on link for the configured issuer. Every replica announces setup at startup while that is true. Setup requires `FIRSTLINE_SETUP_TOKEN` or, when unset, the generated secret `setup_token`. Only the generated token may be logged. An empty token never matches. Setup checks again inside the transaction that serializes account changes, so concurrent setups create exactly one admin.
 
-**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when `email_verified` is true and the account has neither a password nor a link. Any other account with that email refuses the sign-in: its owner links it from their profile while signed in. An admin can remove a link. With no account for that email, one is created with the role from the claim. The email and the role claim are read from the ID token, and from userinfo when the token leaves either out.
+**Managed accounts.** Passwords stay editable. Manual linking and unlinking of single sign-on are refused. The files own the email, role and enabled state. For `name`, `timezone` and `hours`, `users.managed_fields` records each key the file supplies, including an empty hours list. The API exposes these flags as `managedFields` and refuses changes to those fields. Omitted fields keep their current values and are editable in the console. A new account defaults to its email for its name, UTC and round-the-clock availability.
+
+**Password sign-in.** Each replica throttles failures by normalized email and client address together and separately by address across accounts. An IPv6 /64 counts as one address. Failures across addresses add a single wait of at most one second for that email. They cannot block a password check from another address.
+
+**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when it is enabled, has neither a password nor a link and the provider verifies the email. By default this requires `email_verified` to be true. `FIRSTLINE_OIDC_TRUST_EMAIL=true` treats the provider’s email as verified, including on the first sign-in to a passwordless account from a file. Other existing accounts with the same email refuse the sign-in. On unmanaged accounts, the owner can link from their profile while signed in and an admin can remove a link. With no account for that email, one is created with the role from the claim. The email and the role claim are read from the ID token, and from userinfo when the token leaves either out.
 
 **Tokens.** An `admin` token can't manage users, passwords, sessions or tokens. Those need a signed-in admin, because otherwise a token could create someone who can approve.
 
@@ -371,4 +381,5 @@ Replicas learn about each other's writes by polling `events` every second.
 Both read `events` after their row in `cursors`, so a new leader carries on where the last one stopped.
 
 - `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event. Operator webhooks marked internal get every event. Public webhooks don't get `incident.updated`, which every internal note causes. Emails also leave out edits, and a change that has its own update: people get one email for each piece of news.
-- `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed`, `settings.changed` or `publish.requested` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute. A directory is updated file by file and never swapped for another, because a web server's container may have it mounted.
+- `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due at least every 15 minutes, and sooner when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed`, `settings.changed` or `publish.requested` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute. A directory is updated file by file and never swapped for another, because a web server's container may have it mounted.
+- The front page, feeds and `status.json` get the time of each refresh. Other HTML pages keep their stamp while their rendered content is unchanged. `statuspage` remembers each path's digest and stamp in `static_page_stamps` across restarts. Each target's manifest limits uploads to changed files. Detail and history pages check `status.json` for the age of the whole copy so an unchanged page alone never triggers the 30-minute warning.

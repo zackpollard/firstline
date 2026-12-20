@@ -1,0 +1,75 @@
+package domain
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// Visible writes out characters a reader can't see, or that rearrange the text around
+// them, so what a person approves can't look like something else.
+func Visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		hidden := !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+		switch {
+		case !hidden:
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
+}
+
+func (c ToolCall) ActionName(runner string) string {
+	name := Visible(c.Tool)
+	if runner != "" {
+		name += " on " + Visible(runner)
+	}
+	return name
+}
+
+// ArgumentLines keeps the stored JSON spelling, including numbers too large for a float.
+func (c ToolCall) ArgumentLines() string {
+	var args map[string]json.RawMessage
+	if len(c.Args) > 0 && json.Unmarshal(c.Args, &args) != nil {
+		return "Arguments: " + Visible(string(c.Args))
+	}
+	if len(args) == 0 {
+		return "No arguments."
+	}
+	lines := make([]string, 0, len(args))
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		lines = append(lines, Visible(name)+": "+Visible(string(args[name])))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (c ToolCall) ApprovalAction(runner string) string {
+	return fmt.Sprintf("%s (%s)\n%s", c.ActionName(runner), Visible(string(c.Class)), c.ArgumentLines())
+}
+
+func (c ToolCall) ApprovalClaim() string {
+	if c.Reason == "" {
+		return ""
+	}
+	who := "The responder"
+	if c.Actor.Kind != ActorAgent {
+		who = "The API client"
+	}
+	return who + "'s claim, not checked: " + Visible(c.Reason)
+}
+
+func (c ToolCall) ApprovalText(runner string) string {
+	text := c.ApprovalAction(runner)
+	if claim := c.ApprovalClaim(); claim != "" {
+		text += "\n" + claim
+	}
+	return text
+}

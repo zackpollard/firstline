@@ -196,7 +196,8 @@ func (a *App) build(c *Core) {
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
-		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
+		ConfigProblem: a.files.Problem,
+		Config:        cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
 		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,
 		RunnerAdmin: a.hub, Responder: agent, MCP: external.Admin(), Vault: c.Vault, Publish: publisher, Subscribers: subscribers, Uptime: projector,
@@ -256,11 +257,7 @@ func (a *App) prepare(ctx context.Context) error {
 	if a.cfg.ConfigDir != "" {
 		// A mistake in a file, or a folder that isn't mounted yet, must not stop paging.
 		// The last good configuration is still in the database, and Watch tries again.
-		if plan, err := a.files.Apply(ctx, a.cfg.ConfigDir, false); err != nil {
-			a.log.Error("config files weren't applied; carrying on with what was there", "error", err)
-		} else {
-			a.log.Info("config files applied", "changes", len(plan.Lines()))
-		}
+		a.files.Load(ctx, a.cfg.ConfigDir)
 	}
 	return a.auth.AnnounceSetup(ctx)
 }

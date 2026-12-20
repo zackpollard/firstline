@@ -386,11 +386,11 @@ func (n *night) check() {
 		if someone || p.Urgency == domain.UrgencyUrgent {
 			n.fail("held while someone is in hours")
 		}
-		if len(n.notes("held")) == 0 {
+		if len(n.notes("Nobody is in hours")) == 0 {
 			n.fail("held without saying so")
 		}
 	case domain.PageExhausted:
-		if now.Sub(*p.EndedAt) >= 30*time.Minute || len(n.notes("Nobody acknowledged")) == 0 {
+		if now.Sub(*p.EndedAt) >= 30*time.Minute || len(n.notes("Nobody answered")) == 0 {
 			n.fail("exhausted and forgotten")
 		}
 		if quiet := p.EndedAt.Sub(n.heard); quiet > time.Duration(wait+4)*time.Minute && p.EndedAt.Equal(now) {

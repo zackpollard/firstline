@@ -60,3 +60,40 @@ func statusNames(statuses []domain.MaintenanceStatus) []string {
 	}
 	return names
 }
+
+type PageStamp struct {
+	Path   string
+	Digest string
+	At     time.Time
+}
+
+func (s *Store) PageStamps(ctx context.Context) (map[string]PageStamp, error) {
+	rows, err := all(ctx, s, func(r scanner) (v PageStamp, err error) {
+		err = r.Scan(&v.Path, &v.Digest, timeCol{&v.At})
+		return v, err
+	}, `SELECT path,digest,stamped_at FROM static_page_stamps`)
+	if err != nil {
+		return nil, err
+	}
+	stamps := make(map[string]PageStamp, len(rows))
+	for _, v := range rows {
+		stamps[v.Path] = v
+	}
+	return stamps, nil
+}
+
+func (s *Store) SavePageStamps(ctx context.Context, changed []PageStamp) error {
+	if len(changed) == 0 {
+		return nil
+	}
+	return s.Tx(ctx, func(ctx context.Context) error {
+		for _, v := range changed {
+			if _, err := s.exec(ctx, `INSERT INTO static_page_stamps(path,digest,stamped_at) VALUES(?,?,?)
+    ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,stamped_at=excluded.stamped_at
+    WHERE static_page_stamps.stamped_at <= excluded.stamped_at AND static_page_stamps.digest <> excluded.digest`, v.Path, v.Digest, ms(v.At)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

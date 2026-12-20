@@ -23,12 +23,20 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent, remoteA
 	if !ok {
 		addr = parseAddr(remoteAddr)
 	}
-	keys := [2]string{"email:" + id.Hash(email), "ip:" + network(addr)}
+	account, address := "email:"+id.Hash(email), "ip:"+network(addr)
+	keys := [2]string{account + "/" + address, address}
 	if err := s.limit.begin(ctx, keys, s.deps.Clock); err != nil {
 		return nil, nil, err
 	}
 	result := unchecked
-	defer func() { s.limit.finish(keys, s.deps.Clock.Now(), result) }()
+	defer func() { s.limit.finish(keys, account, s.deps.Clock.Now(), result) }()
+	if delay := s.limit.delay(account, s.deps.Clock.Now()); delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
 
 	u, err := s.store.UserByEmail(ctx, email)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -79,7 +87,7 @@ func network(addr netip.Addr) string {
 }
 
 // Limits are local to each replica. An attempt holds its keys while the password
-// is hashed, and others for the same account or address wait for the outcome, so
+// is hashed, and others for the same address wait for the outcome, so
 // a burst of guesses can't all pass before the first one counts.
 type loginLimit struct {
 	mu      sync.Mutex
@@ -150,11 +158,19 @@ func (l *loginLimit) reserve(keys [2]string, now time.Time) (<-chan struct{}, er
 	return nil, nil
 }
 
-func (l *loginLimit) finish(keys [2]string, now time.Time, result outcome) {
+// Wait once, without reserving the account. A stream of failures from other
+// addresses must never keep the owner from signing in.
+func (l *loginLimit) delay(account string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return min(time.Second, l.entries[account].next.Sub(now))
+}
+
+func (l *loginLimit) finish(keys [2]string, account string, now time.Time, result outcome) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	close(l.entries[keys[0]].busy) // both keys share it
-	for _, k := range keys {
+	for _, k := range []string{keys[0], keys[1], account} {
 		a := l.entries[k]
 		a.busy = nil
 		switch result {
@@ -162,6 +178,9 @@ func (l *loginLimit) finish(keys [2]string, now time.Time, result outcome) {
 			a = attempt{}
 		case wrong:
 			a.delay = min(max(250*time.Millisecond, 2*a.delay), 8*time.Second)
+			if k == account {
+				a.delay = min(a.delay, time.Second)
+			}
 			a.next = now.Add(a.delay)
 		case unchecked:
 		}

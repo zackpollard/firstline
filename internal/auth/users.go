@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"reflect"
 	"strings"
 	"time"
 	"unicode"
@@ -143,7 +144,9 @@ func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.U
 			u.RoleFromSSO = false // set here now, so signing in no longer changes it
 		}
 		privileged := old.Role != u.Role || old.Email != u.Email || old.Disabled != u.Disabled
-		if old.Managed && (privileged || old.Name != u.Name || !user.Managed) {
+		fields := old.ManagedFields
+		if old.Managed && (privileged || !user.Managed || fields.Name && old.Name != u.Name ||
+			fields.Timezone && old.Timezone != u.Timezone || fields.Hours && !reflect.DeepEqual(old.Hours, u.Hours)) {
 			return domain.ErrManaged
 		}
 		self := old.ID

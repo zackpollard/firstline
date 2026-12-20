@@ -26,6 +26,7 @@ CREATE TABLE users (
     role_from_sso BOOLEAN NOT NULL DEFAULT FALSE,
     timezone      TEXT NOT NULL DEFAULT 'UTC',
     hours         TEXT NOT NULL DEFAULT '[]',
+    managed_fields TEXT NOT NULL DEFAULT '{}',
     disabled      BOOLEAN NOT NULL DEFAULT FALSE,
     managed       BOOLEAN NOT NULL DEFAULT FALSE,
     created_at    BIGINT NOT NULL,
@@ -423,6 +424,7 @@ CREATE TABLE page_deliveries (
     attempts        INTEGER NOT NULL DEFAULT 0,
     next_attempt_at BIGINT,
     provider_ref    TEXT NOT NULL DEFAULT '',
+    cancel_token_enc TEXT NOT NULL DEFAULT '',
     ack_hash        TEXT NOT NULL UNIQUE,
     error           TEXT NOT NULL DEFAULT '',
     created_at      BIGINT NOT NULL,
@@ -430,6 +432,7 @@ CREATE TABLE page_deliveries (
     acked_at        BIGINT,
     UNIQUE (page_id, channel_id, step, round)
 );
+CREATE INDEX page_deliveries_channel ON page_deliveries(channel_id);
 CREATE INDEX page_deliveries_due ON page_deliveries(status, next_attempt_at);
 
 -- Runners --------------------------------------------------------------------
@@ -709,4 +712,10 @@ CREATE TABLE replicas (
     version      TEXT NOT NULL,
     started_at   BIGINT NOT NULL,
     last_seen_at BIGINT NOT NULL
+);
+
+CREATE TABLE static_page_stamps (
+    path       TEXT PRIMARY KEY,
+    digest     TEXT NOT NULL,
+    stamped_at BIGINT NOT NULL
 );

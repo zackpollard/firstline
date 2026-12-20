@@ -3,11 +3,9 @@ package paging
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -63,6 +61,11 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			return err
 		}
 		reason := domain.PageReason{Kind: req.Kind, Text: redact.Secrets(req.Text), RefID: req.RefID, At: now}
+		title := "Someone is needed"
+		if req.Urgent {
+			title = "Someone is needed urgently"
+		}
+		var decision string
 		switch req.Kind {
 		case domain.ReasonApproval:
 			call, err := s.d.Store.ToolCall(ctx, req.RefID)
@@ -72,7 +75,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			if call.IncidentID == nil || *call.IncidentID != i.ID {
 				return domain.ErrNotFound
 			}
-			runner := "none"
+			runner := ""
 			if call.RunnerID != nil {
 				v, err := s.d.Store.Runner(ctx, *call.RunnerID)
 				if err != nil {
@@ -80,43 +83,39 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 				}
 				runner = v.Name
 			}
-			reason.Text = approval(call, runner)
+			title += ": approval for " + call.ActionName(runner)
+			reason.Text = call.ApprovalText(runner)
+			decision = call.DecisionWhy
 		case domain.ReasonSeverity:
 			reason.Severity = i.Severity
 		case domain.ReasonQuestion, domain.ReasonRequested, domain.ReasonHandover, domain.ReasonUnavailable, domain.ReasonUnresolved:
 		default:
 			return domain.Invalid("kind", "choose a page reason")
 		}
-		page, err = s.raise(ctx, i, r, []domain.PageReason{reason}, urgent || req.Urgent, now)
+		var held bool
+		page, held, err = s.raise(ctx, i, r, []domain.PageReason{reason}, urgent || req.Urgent, now)
 		if err != nil {
 			return err
 		}
-		title := "A person was requested"
-		if req.Urgent {
-			title = "An urgent page was requested"
+		note := core.TimelineNote{Kind: domain.TimelinePage, Title: title, Body: reason.Text, Data: map[string]any{"pageId": page.ID}}
+		if req.Kind == domain.ReasonApproval {
+			note.Data["toolCallId"] = req.RefID
+			if decision != "" {
+				note.Body += "\n" + decision
+			}
 		}
-		return s.note(ctx, by, page, title, reason.Text)
+		if _, err = s.d.Incidents.Note(ctx, by, i.ID, note); err != nil {
+			return err
+		}
+		if held {
+			return s.heldNote(ctx, page, r)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &page, nil
-}
-
-func escape(text string) string {
-	var b strings.Builder
-	for _, c := range text {
-		if unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) || c == '\u2028' || c == '\u2029' {
-			fmt.Fprintf(&b, "\\u%04x", c)
-		} else {
-			b.WriteRune(c)
-		}
-	}
-	return b.String()
-}
-
-func approval(c domain.ToolCall, runner string) string {
-	return fmt.Sprintf("Approval needed\nTool: %s\nClass: %s\nRunner: %s\nArguments: %s\nResponder's claim: %s", escape(c.Tool), escape(string(c.Class)), escape(runner), escape(string(c.Args)), escape(c.Reason))
 }
 
 func pageText(reasons []domain.PageReason) string {
@@ -134,15 +133,15 @@ func pageText(reasons []domain.PageReason) string {
 
 // raise adds reasons to the live page or starts a new one. A new page takes over
 // what an exhausted one was for, since nobody has answered that yet. It runs under
-// the incident lock, including inside another service's Tx.
-func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent bool, now time.Time) (domain.Page, error) {
+// the incident lock. The second result reports a new hold.
+func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent bool, now time.Time) (domain.Page, bool, error) {
 	last, err := s.d.Store.LatestPage(ctx, i.ID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return domain.Page{}, err
+		return domain.Page{}, false, err
 	}
 	if last.Status.Live() && last.CreatedAt.Before(i.ActiveSince) {
 		if err = s.cancel(ctx, last, "The incident reopened"); err != nil {
-			return domain.Page{}, err
+			return domain.Page{}, false, err
 		}
 		last = domain.Page{}
 	}
@@ -151,9 +150,12 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 	if last.Status.Live() {
 		old = p
 		if urgent && p.Urgency != domain.UrgencyUrgent {
+			if err = s.sentNote(ctx, p); err != nil {
+				return p, false, err
+			}
 			restart(&p, r.policy(p.PolicyID))
 			if err = s.d.Store.StopPageDeliveries(ctx, p); err != nil {
-				return p, err
+				return p, false, err
 			}
 		}
 	} else {
@@ -183,18 +185,9 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 	p.Reasons = append(p.Reasons, reasons...)
 	p.Title, p.Body, p.UpdatedAt = i.Title, pageText(p.Reasons), now
 	if err = s.d.Store.SavePage(ctx, old, p); err != nil {
-		return p, err
+		return p, false, err
 	}
-	if p.Status == domain.PageHeld && old.Status != domain.PageHeld {
-		if err = s.heldNote(ctx, p); err != nil {
-			return p, err
-		}
-	}
-	return p, s.changed(ctx, p)
-}
-
-func (s *Service) heldNote(ctx context.Context, p domain.Page) error {
-	return s.note(ctx, domain.System, p, "Page held until working hours", "Nobody is in hours. The next window starts at "+p.NextAt.Format(time.RFC3339)+".")
+	return p, p.Status == domain.PageHeld && old.Status != domain.PageHeld, s.changed(ctx, p)
 }
 
 const unreachableTitle = "Nobody could be paged"
@@ -213,6 +206,9 @@ func (s *Service) unreachableNote(ctx context.Context, p domain.Page, tried bool
 }
 
 func (s *Service) cancel(ctx context.Context, p domain.Page, reason string) error {
+	if err := s.sentNote(ctx, p); err != nil {
+		return err
+	}
 	old := p
 	now := s.d.Clock.Now()
 	p.Status, p.NextAt, p.EndedAt, p.UpdatedAt = domain.PageCancelled, nil, &now, now

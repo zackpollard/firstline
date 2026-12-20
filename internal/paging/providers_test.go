@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -545,5 +546,108 @@ func TestTwilioVoiceStalePress(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "<Say>") || strings.Contains(w.Body.String(), "Acknowledged") {
 			t.Fatal(w.Code, w.Body)
 		}
+	})
+}
+
+func TestRefusalPagesNextPersonImmediately(t *testing.T) {
+	for _, status := range []int{400, 401, 410, 200} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			each(t, func(f *fixture) {
+				next := f.user("Bo", domain.RoleResponder)
+				f.policy(1, f.u, next)
+				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+				f.email(next)
+				f.route(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(status)
+					fmt.Fprint(w, `{"status":0,"errors":["invalid token secret"]}`)
+				})
+				f.request(false)
+				f.tick()
+				p := f.latest()
+				d := p.Deliveries[0]
+				if d.Status != domain.DeliveryFailed || d.Attempts != 1 || d.NextAttemptAt != nil || strings.Contains(d.Error, "secret") || p.Step != 1 || f.out.count() != 1 {
+					f.t.Fatal(p)
+				}
+			})
+		})
+	}
+}
+
+func TestTemporaryProviderFailures(t *testing.T) {
+	for _, tc := range []struct {
+		code    int
+		after   string
+		seconds int
+	}{
+		{408, "", 5}, {425, "", 5}, {503, "", 5}, {429, "bad", 5}, {429, "30", 30}, {429, "300", 60}, {429, "Sun, 20 Dec 2026 12:00:42 GMT", 42},
+	} {
+		t.Run(fmt.Sprint(tc), func(t *testing.T) {
+			each(t, func(f *fixture) {
+				f.policy(1, f.u)
+				f.channel(f.u, domain.ChannelNtfy, `{"topic":"pages"}`)
+				var calls atomic.Int32
+				f.route(func(w http.ResponseWriter, r *http.Request) {
+					if calls.Add(1) == 1 {
+						w.Header().Set("Retry-After", tc.after)
+						w.WriteHeader(tc.code)
+					}
+				})
+				f.request(false)
+				f.tick()
+				d := f.latest().Deliveries[0]
+				if d.Status != domain.DeliveryPending || !d.NextAttemptAt.Equal(f.clk.Now().Add(time.Duration(tc.seconds)*time.Second)) {
+					f.t.Fatal(d)
+				}
+				f.clk.Set(*d.NextAttemptAt)
+				f.tick()
+				if f.latest().Deliveries[0].Status != domain.DeliverySent {
+					f.t.Fatal("did not retry")
+				}
+			})
+		})
+	}
+}
+
+func TestLiveChannelProtectedUntilAcknowledged(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		c := f.channel(f.u, domain.ChannelPushover, `{"token":"original","user":"key"}`)
+		var cancelled atomic.Bool
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "cancel.json") && r.FormValue("token") == "original" {
+				cancelled.Store(true)
+			}
+			fmt.Fprint(w, `{"status":1,"receipt":"ref"}`)
+		})
+		p := f.request(false)
+		f.tick()
+		check := func(err error) {
+			t.Helper()
+			if !errors.Is(err, domain.ErrConflict) || !strings.Contains(strings.ToLower(err.Error()), "acknowledge") {
+				t.Fatalf("missing acknowledgement instruction: %v", err)
+			}
+		}
+		channels := f.s.Channels()
+		check(channels.Delete(f.ctx, domain.System, c.ID))
+		check(f.db.DeleteUser(f.ctx, f.u.ID))
+		replace := func() error {
+			_, err := channels.Update(f.ctx, domain.System, c, []byte(`{"token":"replacement","user":"key"}`))
+			return err
+		}
+		check(replace())
+		c.Name = "New phone"
+		_, err := channels.Update(f.ctx, domain.System, c, nil)
+		must(t, err)
+		f.ack(*p, f.u)
+		must(t, replace())
+		must(t, channels.Delete(f.ctx, domain.System, c.ID))
+		if err := f.db.DeleteUser(f.ctx, f.u.ID); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("deleted the pending receipt: %v", err)
+		}
+		f.tick()
+		if !cancelled.Load() || f.latest().Deliveries[0].CancelTokenEnc != "" {
+			t.Fatal("did not cancel with the original token and discard it")
+		}
+		must(t, f.db.DeleteUser(f.ctx, f.u.ID))
 	})
 }

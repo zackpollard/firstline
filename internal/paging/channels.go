@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -144,14 +145,22 @@ func (s *Service) vapid(ctx context.Context) (string, string, error) {
 	return private, base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }
 
-func (s *Service) provider(ctx context.Context, ch domain.Channel, token string) (channels.Channel, error) {
-	owner, err := s.d.Store.User(ctx, ch.UserID)
+func (s *Service) channelClient(ctx context.Context, userID string) (*http.Client, error) {
+	owner, err := s.d.Store.User(ctx, userID)
 	if err != nil {
 		return nil, errors.New("could not find the channel owner")
 	}
 	client := s.public
 	if owner.Role == domain.RoleAdmin && !owner.Disabled {
 		client = s.admin
+	}
+	return client, nil
+}
+
+func (s *Service) provider(ctx context.Context, ch domain.Channel, token string) (channels.Channel, error) {
+	client, err := s.channelClient(ctx, ch.UserID)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := s.d.Box.Open("channel/"+ch.ID, ch.ConfigEnc)
 	if err != nil {

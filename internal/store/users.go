@@ -9,10 +9,10 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-const userCols = `id, email, name, role, password_hash, oidc_subject, role_from_sso, timezone, hours, disabled, managed, created_at, updated_at, last_login_at`
+const userCols = `id, email, name, role, password_hash, oidc_subject, role_from_sso, timezone, hours, disabled, managed, managed_fields, created_at, updated_at, last_login_at`
 
 func scanUser(r scanner) (u domain.User, err error) {
-	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.RoleFromSSO, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed,
+	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.RoleFromSSO, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed, jsonCol{&u.ManagedFields},
 		timeCol{&u.CreatedAt}, timeCol{&u.UpdatedAt}, timePtrCol{&u.LastLoginAt})
 	u.HasPassword, u.SSOLinked = u.PasswordHash != "", u.OIDCSubject != nil
 	return u, err
@@ -53,11 +53,11 @@ func (s *Store) PutUser(ctx context.Context, u *domain.User) error {
 		u.Timezone = "UTC"
 	}
 	u.Email, u.UpdatedAt = strings.ToLower(u.Email), now
-	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, role = excluded.role, password_hash = excluded.password_hash,
 			oidc_subject = excluded.oidc_subject, role_from_sso = excluded.role_from_sso, timezone = excluded.timezone, hours = excluded.hours, disabled = excluded.disabled,
-			managed = excluded.managed, updated_at = excluded.updated_at`,
-		u.ID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.OIDCSubject, u.RoleFromSSO, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed,
+			managed = excluded.managed, managed_fields = excluded.managed_fields, updated_at = excluded.updated_at`,
+		u.ID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.OIDCSubject, u.RoleFromSSO, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed, asJSON(u.ManagedFields),
 		ms(u.CreatedAt), ms(u.UpdatedAt), msPtr(u.LastLoginAt))
 	return err
 }
@@ -67,5 +67,24 @@ func (s *Store) TouchUserLogin(ctx context.Context, userID string, at time.Time)
 }
 
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return s.execOne(ctx, `DELETE FROM users WHERE id = ?`, userID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if s.Replicated() {
+			if _, err := one(ctx, s, scanString, `SELECT id FROM users WHERE id=? FOR UPDATE`, userID); err != nil {
+				return err
+			}
+		}
+		if err := s.checkDeliveries(ctx, "user_id", userID); err != nil {
+			return err
+		}
+		// Deleting the owner also deletes the receipt needed for cancellation.
+		repeating, err := one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM page_deliveries
+ WHERE user_id=? AND cancel_token_enc<>'')`, userID)
+		if err != nil {
+			return err
+		}
+		if repeating {
+			return domain.Conflict("Firstline is still stopping repeated pages for this account. Try again shortly.")
+		}
+		return s.execOne(ctx, `DELETE FROM users WHERE id = ?`, userID)
+	})
 }

@@ -105,7 +105,7 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		}
 		switch decision.Effect {
 		case domain.EffectDeny:
-			return s.note(ctx, caller.Actor, call, domain.TimelineTool, callName(call.Tool, p.runnerName())+" was denied", decision.Why+"\n"+argLines(call.Args))
+			return s.note(ctx, caller.Actor, call, domain.TimelineTool, call.ActionName(p.runnerName())+" was denied", decision.Why+"\n"+call.ArgumentLines())
 		case domain.EffectAsk:
 			held, err = s.requestApproval(ctx, caller.Actor, call, p.runnerName())
 			return err

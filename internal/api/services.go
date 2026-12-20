@@ -15,7 +15,7 @@ import (
 // Accounts is auth.Service.
 type Accounts interface {
 	SetupNeeded(ctx context.Context) (bool, error)
-	// Setup creates the first admin. It needs the setup token and works once.
+	// Setup needs the setup token and works while no enabled admin can sign in.
 	Setup(ctx context.Context, setupToken string, user domain.User, password string) (*domain.User, error)
 	// Login checks a password and returns the session cookie to set.
 	Login(ctx context.Context, email, password, userAgent, remoteAddr string) (*domain.User, *http.Cookie, error)

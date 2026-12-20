@@ -23,13 +23,14 @@ import (
 // Deps is what the API needs. Reads go straight to the store. Writes go through
 // the service that owns the data.
 type Deps struct {
-	Config    *config.Config
-	Clock     clock.Clock
-	Log       *slog.Logger
-	Store     *store.Store
-	Publisher core.Publisher
-	Signals   core.SignalSink
-	Settings  core.SettingsReader
+	ConfigProblem func() string
+	Config        *config.Config
+	Clock         clock.Clock
+	Log           *slog.Logger
+	Store         *store.Store
+	Publisher     core.Publisher
+	Signals       core.SignalSink
+	Settings      core.SettingsReader
 
 	Incidents    core.Incidents
 	Projector    core.Projector

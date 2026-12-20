@@ -10,8 +10,11 @@ import (
 
 func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings, ready bool, now time.Time) ([]domain.PageReason, time.Time) {
 	threshold := domain.Severity(cfg.OnOpenSeverity)
-	if !ready && threshold == domain.SeverityCritical {
-		threshold = domain.SeverityMajor
+	if threshold == "auto" {
+		threshold = domain.SeverityCritical
+		if !ready {
+			threshold = domain.SeverityMajor
+		}
 	}
 	severity := threshold.Valid() && i.Severity.AtLeast(threshold)
 	unresolved := cfg.UnresolvedMinutes > 0

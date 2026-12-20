@@ -25,23 +25,31 @@ type HoursWindow struct {
 	End   string `json:"end" example:"22:00"`
 }
 
+// ManagedFields records which optional profile fields the file supplies.
+type ManagedFields struct {
+	Name     bool `json:"name"`
+	Timezone bool `json:"timezone"`
+	Hours    bool `json:"hours"`
+}
+
 type User struct {
-	ID           string        `json:"id"`
-	Email        string        `json:"email"`
-	Name         string        `json:"name"`
-	Role         Role          `json:"role" enum:"viewer,responder,admin"`
-	PasswordHash string        `json:"-"`
-	OIDCSubject  *string       `json:"-"`
-	HasPassword  bool          `json:"hasPassword"`
-	SSOLinked    bool          `json:"ssoLinked"`
-	RoleFromSSO  bool          `json:"roleFromSso" doc:"The role follows the sign-on provider until someone changes it here"`
-	Timezone     string        `json:"timezone"`
-	Hours        []HoursWindow `json:"hours" doc:"Empty means always available"`
-	Disabled     bool          `json:"disabled"`
-	Managed      bool          `json:"managed"`
-	CreatedAt    time.Time     `json:"createdAt"`
-	UpdatedAt    time.Time     `json:"updatedAt"`
-	LastLoginAt  *time.Time    `json:"lastLoginAt"`
+	ID            string        `json:"id"`
+	Email         string        `json:"email"`
+	Name          string        `json:"name"`
+	Role          Role          `json:"role" enum:"viewer,responder,admin"`
+	PasswordHash  string        `json:"-"`
+	OIDCSubject   *string       `json:"-"`
+	HasPassword   bool          `json:"hasPassword"`
+	SSOLinked     bool          `json:"ssoLinked"`
+	RoleFromSSO   bool          `json:"roleFromSso" doc:"The role follows the sign-on provider until someone changes it here"`
+	Timezone      string        `json:"timezone"`
+	Hours         []HoursWindow `json:"hours" doc:"Empty means always available"`
+	Disabled      bool          `json:"disabled"`
+	Managed       bool          `json:"managed"`
+	ManagedFields ManagedFields `json:"managedFields"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+	LastLoginAt   *time.Time    `json:"lastLoginAt"`
 }
 
 type Session struct {

@@ -93,7 +93,7 @@ type CorrelationSettings struct {
 }
 
 type PagingSettings struct {
-	OnOpenSeverity    string `json:"onOpenSeverity" enum:"minor,major,critical,never"`
+	OnOpenSeverity    string `json:"onOpenSeverity" enum:"auto,minor,major,critical,never"`
 	AlwaysSeverity    string `json:"alwaysSeverity" enum:"minor,major,critical,never"`
 	UnresolvedMinutes int64  `json:"unresolvedMinutes"`
 	RemindMinutes     int64  `json:"remindMinutes"`
@@ -144,7 +144,7 @@ func DefaultSettings() Settings {
 			ShowUptime: true, PrivateMatches: []string{},
 		},
 		Correlation: CorrelationSettings{GraceSeconds: 60, GroupSeconds: 300, ReopenSeconds: 900, ResolveSeconds: 300, Unmapped: "incident"},
-		Paging:      PagingSettings{OnOpenSeverity: "critical", AlwaysSeverity: "critical", UnresolvedMinutes: 60, RemindMinutes: 30},
+		Paging:      PagingSettings{OnOpenSeverity: "auto", AlwaysSeverity: "critical", UnresolvedMinutes: 60, RemindMinutes: 30},
 		Responder: ResponderSettings{
 			Engine: "claude-code", Model: "sonnet", Mode: ModeObserve, MinSeverity: SeverityMinor,
 			MaxConcurrent: 3, MaxMinutes: 60, MaxActions: 20,

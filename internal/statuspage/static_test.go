@@ -187,3 +187,42 @@ func TestLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticRefreshChangesOnlyFreshnessAndNewContent(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		photos := f.component("Photos", true, domain.StatusOperational)
+		incident := f.incident(domain.Incident{Public: true}, domain.ImpactOutage, photos)
+		f.window(domain.Maintenance{Title: "New disks", Public: true, Status: domain.MaintenanceScheduled, StartsAt: f.clock.Now().Add(time.Hour)}, photos)
+		snapshot := func() map[string]string {
+			tree, err := New(f.service.Deps).Render(ctx)
+			must(t, err)
+			out := map[string]string{}
+			must(t, fs.WalkDir(tree, ".", func(name string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				body, err := fs.ReadFile(tree, name)
+				out[name] = string(body)
+				return err
+			}))
+			return out
+		}
+		first := snapshot()
+		f.clock.Advance(15 * time.Minute)
+		second := snapshot()
+		for name, body := range first {
+			fresh := name == "index.html" || name == "status.json" || name == "feed.atom" || name == "feed.rss"
+			if (body != second[name]) != fresh {
+				t.Errorf("%s changed = %t", name, !fresh)
+			}
+		}
+		f.clock.Advance(time.Minute)
+		f.update(incident, domain.IncidentInvestigating, "Looking")
+		third := snapshot()
+		detail := third["incidents/1/index.html"]
+		if !strings.Contains(detail, `data-freshness="../../status.json"`) || !strings.Contains(detail, `id="as-of">As of <time datetime="2026-12-20T12:16:00Z"`) || third["history/index.html"] != first["history/index.html"] {
+			t.Fatal("wrong stamp after incident update")
+		}
+	})
+}

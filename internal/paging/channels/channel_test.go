@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"reflect"
 	"strconv"
 	"strings"
@@ -92,10 +93,13 @@ func TestWebhookBodies(t *testing.T) {
 	}
 }
 
-type mailbox struct{ mail core.Mail }
+type mailbox struct {
+	mail core.Mail
+	err  error
+}
 
 func (b *mailbox) Enabled() bool                             { return true }
-func (b *mailbox) Send(_ context.Context, m core.Mail) error { b.mail = m; return nil }
+func (b *mailbox) Send(_ context.Context, m core.Mail) error { b.mail = m; return b.err }
 func TestEmail(t *testing.T) {
 	box := &mailbox{}
 	m := message
@@ -126,5 +130,28 @@ func TestNoRedirectOrErrorLeak(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "credential") || path == "/credential" && !strings.Contains(err.Error(), "403") {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestProviderRefusals(t *testing.T) {
+	for _, code := range []int{450, 550} {
+		box := &mailbox{err: &textproto.Error{Code: code, Msg: "private"}}
+		_, err := (Email{box, "user@example.org"}).Send(t.Context(), message)
+		if err == nil || Refused(err) != (code == 550) || strings.Contains(err.Error(), "private") {
+			t.Fatal(code, err)
+		}
+	}
+	client := local(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"ok":false,"error_code":401}`)
+	})
+	if _, err := (Telegram{Client: client}).Send(t.Context(), message); !Refused(err) {
+		t.Fatal(err)
+	}
+	push := browser(t)
+	push.Client = local(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+	})
+	if _, err := push.Send(t.Context(), message); !Refused(err) {
+		t.Fatal(err)
 	}
 }

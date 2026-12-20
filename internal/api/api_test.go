@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,11 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
 // The web client is generated from web/openapi.json. Run with UPDATE_OPENAPI=1 to refresh it.
@@ -81,6 +86,54 @@ func TestTokenScopes(t *testing.T) {
 			if p.Can(role) != want[i] {
 				t.Errorf("a %s token acting as %s: %v", scope, role, p.Can(role))
 			}
+		}
+	}
+}
+
+type overviewResponder struct{ ResponderAdmin }
+
+func (overviewResponder) Status(context.Context) (core.ResponderStatus, error) {
+	return core.ResponderStatus{}, nil
+}
+
+func TestOverviewProblemAndApproval(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		r := domain.Runner{Name: "atlas", PublicKey: "key"}
+		if err := db.CreateRunner(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		c := domain.ToolCall{Actor: domain.AgentActor("run"), Tool: "docker_stop", Class: domain.ClassWrite, Args: json.RawMessage(`{"container":"photos"}`), Reason: "reason", Status: domain.CallPendingApproval, RunnerID: &r.ID}
+		if err := db.InsertToolCall(ctx, &c); err != nil {
+			t.Fatal(err)
+		}
+		a := New(http.NewServeMux(), Deps{Clock: clk, Store: db, Responder: overviewResponder{}, ConfigProblem: func() string { return "config.yaml:4: A name is required" }})
+		for _, role := range []domain.Role{domain.RoleViewer, domain.RoleResponder, domain.RoleAdmin} {
+			p := &auth.Principal{User: &domain.User{Role: role}}
+			o, err := a.overview(auth.WithPrincipal(ctx, p), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (o.ConfigProblem != "") != (role == domain.RoleAdmin) {
+				t.Fatal(role, o.ConfigProblem)
+			}
+			if len(o.Waiting.Approvals) != 1 || o.Waiting.Approvals[0].Action != c.ApprovalAction(r.Name) || o.Waiting.Approvals[0].Claim != c.ApprovalClaim() {
+				t.Fatal(o.Waiting)
+			}
+		}
+	})
+}
+
+func TestPublicRoutesDocumented(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/architecture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := bytes.Cut(doc, []byte("## 11."))
+	section, _, _ = bytes.Cut(section, []byte("## 12."))
+	for _, path := range []string{"/assets/", "/history/{month}"} {
+		if !bytes.Contains(section, []byte("`"+path+"`")) {
+			t.Errorf("section 11 does not list %s", path)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 // Render writes the whole public site as static files, with links that work from any
@@ -24,6 +25,10 @@ func (s *Service) Render(ctx context.Context) (fs.FS, error) {
 	b.site.CanSubscribe = false
 
 	files := newCopy()
+	files.stamps, err = s.Store.PageStamps(ctx)
+	if err != nil {
+		return nil, err
+	}
 	page := func(name string, build func(b base) (content, error)) error {
 		b := b
 		b.location = copyAt(name)
@@ -87,12 +92,21 @@ func (s *Service) Render(ctx context.Context) (fs.FS, error) {
 			return nil, err
 		}
 	}
-	return files.open()
+	tree, err := files.open()
+	if err != nil {
+		return nil, err
+	}
+	if err = s.Store.SavePageStamps(ctx, files.changed); err != nil {
+		return nil, err
+	}
+	return tree, nil
 }
 
 // staticCopy collects files in an uncompressed zip archive, because the standard
 // library can read one of those as an fs.FS.
 type staticCopy struct {
+	stamps  map[string]store.PageStamp
+	changed []store.PageStamp
 	buffer  bytes.Buffer
 	archive *zip.Writer
 }
@@ -104,11 +118,28 @@ func newCopy() *staticCopy {
 }
 
 func (c *staticCopy) add(name string, file content, b base) error {
-	body, err := file.write(&b.now)
+	// Try the previous stamp first. If the page still matches, the upload
+	// manifest can skip it, even after another replica takes over.
+	old, ok := c.stamps[name]
+	at := b.now
+	if ok {
+		at = old.At
+	}
+	body, err := file.write(&at)
 	if err != nil {
 		return err
 	}
-	w, err := c.archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: b.now})
+	if name != "index.html" && path.Ext(name) == ".html" && (!ok || hashOf(body) != old.Digest) {
+		at = b.now
+		if ok {
+			body, err = file.write(&at)
+			if err != nil {
+				return err
+			}
+		}
+		c.changed = append(c.changed, store.PageStamp{Path: name, Digest: hashOf(body), At: at})
+	}
+	w, err := c.archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: at})
 	if err != nil {
 		return err
 	}

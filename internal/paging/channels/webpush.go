@@ -40,7 +40,7 @@ func (w WebPush) Send(ctx context.Context, m Message) (Result, error) {
 	case res.StatusCode == 404 || res.StatusCode == 410:
 		return Result{}, ErrExpired
 	case res.StatusCode < 200 || res.StatusCode >= 300:
-		return Result{}, StatusError(res.StatusCode)
+		return Result{}, responseError(res)
 	}
 	return Result{}, nil
 }

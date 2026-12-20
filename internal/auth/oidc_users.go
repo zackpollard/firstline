@@ -57,6 +57,9 @@ func (s *Service) oidcLogin(ctx context.Context, f flow, sub string, claims map[
 			if err != nil {
 				return err
 			}
+			if u.Managed {
+				return domain.ErrManaged
+			}
 			if u.Disabled || u.OIDCSubject != nil {
 				return domain.ErrForbidden
 			}
@@ -119,7 +122,7 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 			return u, fmt.Errorf("%w: the account is disabled", domain.ErrForbidden)
 		case u.HasPassword || u.SSOLinked:
 			return u, fmt.Errorf("%w: an account with that email exists; its owner has to link it from their profile", domain.ErrForbidden)
-		case !verified:
+		case !verified && !s.deps.Config.OIDC.TrustEmail:
 			return u, fmt.Errorf("%w: an account with that email exists and the provider hasn't verified the address", domain.ErrForbidden)
 		}
 		u.OIDCSubject = &subject

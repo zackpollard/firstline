@@ -96,7 +96,8 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	urgentReminder := slices.ContainsFunc(remind, func(r domain.PageReason) bool { return r.Kind == domain.ReasonUnresolved })
 	urgent = urgent || urgentReminder
 	if len(reasons) > 0 || retry || urgent && p.Urgency != domain.UrgencyUrgent {
-		p, err = s.raise(ctx, i, r, reasons, urgent, now)
+		var held bool
+		p, held, err = s.raise(ctx, i, r, reasons, urgent, now)
 		if err != nil {
 			return next, err
 		}
@@ -104,7 +105,12 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 			reasons = p.Reasons
 		}
 		if len(reasons) > 0 {
-			if err = s.note(ctx, domain.System, p, "On-call help requested", pageText(reasons)); err != nil {
+			if err = s.note(ctx, domain.System, p, "Someone is needed", reasonText(reasons)); err != nil {
+				return next, err
+			}
+		}
+		if held {
+			if err = s.heldNote(ctx, p, r); err != nil {
 				return next, err
 			}
 		}
@@ -126,6 +132,11 @@ func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time
 	}
 	if len(queue) == 0 && updated.Status == p.Status && updated.Step == p.Step && updated.Round == p.Round && sameTime(p.NextAt, updated.NextAt) {
 		return due, nil
+	}
+	if p.Status == domain.PageActive && p.NextAt == nil && len(p.Deliveries) > 0 {
+		if err = s.sentNote(ctx, p); err != nil {
+			return due, err
+		}
 	}
 	updated.UpdatedAt = now
 	if err = s.d.Store.SavePage(ctx, p, updated); err != nil {
@@ -151,12 +162,12 @@ func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time
 	}
 	switch updated.Status {
 	case domain.PageHeld:
-		if err = s.heldNote(ctx, updated); err != nil {
+		if err = s.heldNote(ctx, updated, r); err != nil {
 			return due, err
 		}
 	case domain.PageExhausted:
 		due = now.Add(30 * time.Minute)
-		if err = s.note(ctx, domain.System, updated, "Nobody acknowledged the page", "On-call will be paged again in 30 minutes if the incident stays open."); err != nil {
+		if err = s.note(ctx, domain.System, updated, "Nobody answered", "Firstline will try again in 30 minutes if the incident stays open."); err != nil {
 			return due, err
 		}
 	}

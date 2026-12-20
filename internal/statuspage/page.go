@@ -40,11 +40,12 @@ type document struct {
 	Signal signalView
 	// AsOf is set on pages that aren't live: the static copy, and an old page served
 	// because a new one couldn't be built.
-	AsOf   *moment
-	Policy string
-	Script template.JS
-	Shapes []shape
-	Body   any
+	AsOf      *moment
+	Freshness string
+	Policy    string
+	Script    template.JS
+	Shapes    []shape
+	Body      any
 }
 
 // placed hands a shared template one value together with the page's location.
@@ -75,6 +76,9 @@ func (b base) page(name, title string, signal signalView, body any) content {
 		write: func(asOf *time.Time) ([]byte, error) {
 			doc := doc
 			doc.AsOf = b.momentPtr(asOf)
+			if b.static && name != pageFront {
+				doc.Freshness = b.File(jsonName)
+			}
 			var out bytes.Buffer
 			if err := templates[name].ExecuteTemplate(&out, "layout", doc); err != nil {
 				return nil, fmt.Errorf("render %s: %w", name, err)

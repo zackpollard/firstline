@@ -58,6 +58,11 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 		if user.Disabled {
 			return domain.ErrForbidden
 		}
+		if p.Status == domain.PageActive && p.NextAt == nil {
+			if err = s.sentNote(ctx, p); err != nil {
+				return err
+			}
+		}
 		old := p
 		now := s.d.Clock.Now()
 		p.Status, p.NextAt, p.AckedAt, p.AckedBy, p.EndedAt, p.UpdatedAt = domain.PageAcked, nil, &now, &userID, &now, now
@@ -67,7 +72,7 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 		if err = s.d.Store.StopPageDeliveries(ctx, p); err != nil {
 			return err
 		}
-		if err = s.note(ctx, domain.UserActor(userID), p, "Page acknowledged", "Acknowledged through "+via+"."); err != nil {
+		if err = s.note(ctx, domain.UserActor(userID), p, domain.Visible(nameOf(user))+" has it, "+ackSource(via), ""); err != nil {
 			return err
 		}
 		if err = s.d.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, Direction: domain.ToAgent, Kind: domain.MessageAck, AuthorID: userID, RefID: p.ID, Body: nameOf(user) + " acknowledged the page."}); err != nil {

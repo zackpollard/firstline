@@ -91,10 +91,16 @@ func (s Settings) Validate() error {
 		return nil
 	}
 	severityOrNever := func(field, v string) error {
-		if v != "never" && !Severity(v).Valid() {
-			return Invalid(field, "must be minor, major, critical or never")
+		if v == "never" || Severity(v).Valid() {
+			return nil
 		}
-		return nil
+		if field == "onOpenSeverity" {
+			if v == "auto" {
+				return nil
+			}
+			return Invalid(field, "must be auto, minor, major, critical or never")
+		}
+		return Invalid(field, "must be minor, major, critical or never")
 	}
 	if s.StatusPage.Title == "" {
 		return Invalid("title", "is required")

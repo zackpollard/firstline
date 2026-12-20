@@ -53,6 +53,9 @@ func TestAckLink(t *testing.T) {
 				t.Fatal(html)
 			}
 		}
+		if len(f.notes("Ada has it, from the link on their phone")) != 1 {
+			t.Fatal(f.notes(""))
+		}
 		if f.latest().Deliveries[0].Status != domain.DeliveryAcked {
 			t.Fatal(f.latest())
 		}
@@ -265,13 +268,4 @@ func TestSeverityAndReopen(t *testing.T) {
 			t.Fatal(v)
 		}
 	})
-}
-
-func TestApprovalText(t *testing.T) {
-	call := domain.ToolCall{Tool: "restart\nservice", Class: domain.ClassOperate, Args: []byte("{\"key\":\"one\u2067\",\"port\":9007199254740993}"), Reason: "safe\r\n\u200f"}
-	got := approval(call, "db\u202e01")
-	want := "Approval needed\nTool: restart\\u000aservice\nClass: operate\nRunner: db\\u202e01\nArguments: {\"key\":\"one\\u2067\",\"port\":9007199254740993}\nResponder's claim: safe\\u000d\\u000a\\u200f"
-	if got != want {
-		t.Fatalf("%q", got)
-	}
 }

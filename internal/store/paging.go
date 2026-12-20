@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -35,6 +36,17 @@ func (s *Store) ChannelByHookHash(ctx context.Context, hash string) (domain.Chan
 // PutChannel inserts or updates a channel. Set the ID beforehand when the sealed
 // configuration is bound to it.
 func (s *Store) PutChannel(ctx context.Context, c *domain.Channel) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if c.ID != "" {
+			if err := s.checkChannelChange(ctx, c.ID, &c.ConfigEnc); err != nil {
+				return err
+			}
+		}
+		return s.putChannel(ctx, c)
+	})
+}
+
+func (s *Store) putChannel(ctx context.Context, c *domain.Channel) error {
 	now := s.clock.Now()
 	if c.ID == "" {
 		c.ID = id.New("chn")
@@ -58,7 +70,41 @@ func (s *Store) NoteChannelResult(ctx context.Context, channelID, lastError stri
 }
 
 func (s *Store) DeleteChannel(ctx context.Context, channelID string) error {
-	return s.execOne(ctx, `DELETE FROM channels WHERE id = ?`, channelID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.checkChannelChange(ctx, channelID, nil); err != nil {
+			return err
+		}
+		return s.execOne(ctx, `DELETE FROM channels WHERE id = ?`, channelID)
+	})
+}
+
+// FOR UPDATE also waits for a delivery being queued through the foreign key.
+// Check for the delivery in a fresh statement after taking the lock.
+func (s *Store) checkChannelChange(ctx context.Context, id string, replacement *string) error {
+	query := `SELECT config_enc FROM channels WHERE id=?`
+	if s.Replicated() {
+		query += " FOR UPDATE"
+	}
+	old, err := one(ctx, s, scanString, query, id)
+	if errors.Is(err, domain.ErrNotFound) && replacement != nil {
+		return nil
+	}
+	if err != nil || replacement != nil && old == *replacement {
+		return err
+	}
+	return s.checkDeliveries(ctx, "channel_id", id)
+}
+
+func (s *Store) checkDeliveries(ctx context.Context, column, id string) error {
+	used, err := one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM page_deliveries d JOIN pages p ON p.id=d.page_id
+ WHERE d.`+column+`=? AND `+pageWaiting+`)`, id)
+	if err != nil {
+		return err
+	}
+	if used {
+		return domain.Conflict("A live page uses this channel. Acknowledge the page first.")
+	}
+	return nil
 }
 
 // Rotas -----------------------------------------------------------------------
@@ -197,11 +243,11 @@ func (s *Store) LivePages(ctx context.Context) ([]domain.Page, error) {
 	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE status IN ('held', 'active') ORDER BY created_at, id`)
 }
 
-const deliveryCols = `id, page_id, user_id, channel_id, channel_kind, step, round, status, attempts, next_attempt_at, provider_ref, ack_hash, error, created_at, sent_at, acked_at`
+const deliveryCols = `id, page_id, user_id, channel_id, channel_kind, step, round, status, attempts, next_attempt_at, provider_ref, cancel_token_enc, ack_hash, error, created_at, sent_at, acked_at`
 
 func scanDelivery(r scanner) (d domain.PageDelivery, err error) {
 	err = r.Scan(&d.ID, &d.PageID, &d.UserID, &d.ChannelID, &d.ChannelKind, &d.Step, &d.Round, &d.Status, &d.Attempts, timePtrCol{&d.NextAttemptAt},
-		&d.ProviderRef, &d.AckHash, &d.Error, timeCol{&d.CreatedAt}, timePtrCol{&d.SentAt}, timePtrCol{&d.AckedAt})
+		&d.ProviderRef, &d.CancelTokenEnc, &d.AckHash, &d.Error, timeCol{&d.CreatedAt}, timePtrCol{&d.SentAt}, timePtrCol{&d.AckedAt})
 	return d, err
 }
 

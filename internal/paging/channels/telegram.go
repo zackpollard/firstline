@@ -30,11 +30,15 @@ type Update struct {
 
 func (t Telegram) call(ctx context.Context, method string, data, result any) error {
 	var reply struct {
-		OK     bool
-		Result json.RawMessage
+		OK        bool
+		ErrorCode int `json:"error_code"`
+		Result    json.RawMessage
 	}
 	if err := post(ctx, t.Client, "https://api.telegram.org/bot"+t.Token+"/"+method, data, &reply); err != nil {
 		return err
+	}
+	if !reply.OK && reply.ErrorCode >= 400 {
+		return StatusError(reply.ErrorCode)
 	}
 	if !reply.OK || result != nil && json.Unmarshal(reply.Result, result) != nil {
 		return errInvalidReply

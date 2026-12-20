@@ -46,8 +46,8 @@ func (s *Store) ClaimPageDelivery(ctx context.Context, d domain.PageDelivery, no
 }
 
 func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) error {
-	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,error=?,sent_at=?,acked_at=?
- WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.Error, msPtr(d.SentAt), msPtr(d.AckedAt), d.ID, d.Attempts)
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,cancel_token_enc=?,error=?,sent_at=?,acked_at=?
+ WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.CancelTokenEnc, d.Error, msPtr(d.SentAt), msPtr(d.AckedAt), d.ID, d.Attempts)
 	return err
 }
 
@@ -71,7 +71,7 @@ func (s *Store) PageRepeats(ctx context.Context) ([]domain.PageDelivery, error) 
 }
 
 func (s *Store) ClearPageRef(ctx context.Context, d domain.PageDelivery) error {
-	_, err := s.exec(ctx, `UPDATE page_deliveries SET provider_ref='' WHERE id=? AND provider_ref=?`, d.ID, d.ProviderRef)
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET provider_ref='',cancel_token_enc='' WHERE id=? AND provider_ref=?`, d.ID, d.ProviderRef)
 	return err
 }
 
@@ -104,4 +104,18 @@ func (s *Store) PagingWake(ctx context.Context, nextPoll time.Time) (time.Time, 
 // a provider is offline.
 func (s *Store) PagingRound(ctx context.Context, p domain.Page) ([]domain.PageDelivery, error) {
 	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE page_id=? AND round=?`, p.ID, p.Round)
+}
+
+type PageRecipient struct{ UserID, Name, Channel string }
+
+// PageRecipients lists the successful sends unless this step already has a timeline entry.
+func (s *Store) PageRecipients(ctx context.Context, p domain.Page, data map[string]any) ([]PageRecipient, error) {
+	return all(ctx, s, func(r scanner) (v PageRecipient, err error) {
+		err = r.Scan(&v.UserID, &v.Name, &v.Channel)
+		return v, err
+	}, `SELECT u.id,COALESCE(NULLIF(u.name,''),u.email),c.name
+ FROM page_deliveries d JOIN users u ON u.id=d.user_id JOIN channels c ON c.id=d.channel_id
+ WHERE d.page_id=? AND d.round=? AND d.step=? AND d.sent_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM timeline WHERE incident_id=? AND kind=? AND data=?)
+ ORDER BY u.name,u.id,c.position,c.id`, p.ID, p.Round, p.Step, p.IncidentID, domain.TimelinePage, asJSON(data))
 }

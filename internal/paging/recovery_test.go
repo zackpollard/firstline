@@ -30,7 +30,9 @@ func TestAutomatic(t *testing.T) {
 		{"not due", "critical", true, 61, nil, nil},
 		{"already higher", "major", true, 60, []domain.PageReason{{At: i.ActiveSince, Kind: domain.ReasonSeverity, Severity: domain.SeverityCritical}, {At: now, Kind: domain.ReasonUnresolved}}, nil},
 		{"lower", "major", true, 0, []domain.PageReason{{At: now, Kind: domain.ReasonSeverity, Severity: domain.SeverityMinor}}, []domain.PageReasonKind{domain.ReasonSeverity}},
-		{"before reopen", "critical", false, 60, []domain.PageReason{{At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonSeverity, Severity: domain.SeverityMajor}, {At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonUnresolved}}, []domain.PageReasonKind{domain.ReasonSeverity, domain.ReasonUnresolved}},
+		{"explicit critical", "critical", false, 0, nil, nil},
+		{"auto ready", "auto", true, 0, nil, nil},
+		{"before reopen", "auto", false, 60, []domain.PageReason{{At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonSeverity, Severity: domain.SeverityMajor}, {At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonUnresolved}}, []domain.PageReasonKind{domain.ReasonSeverity, domain.ReasonUnresolved}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reasons, due := automatic(i, []domain.Page{{Reasons: tc.history}}, domain.PagingSettings{OnOpenSeverity: tc.threshold, UnresolvedMinutes: tc.minutes}, tc.ready, now)

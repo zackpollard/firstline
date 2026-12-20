@@ -91,6 +91,7 @@ type rssFeed struct {
 }
 
 type rssChannel struct {
+	Built       string    `xml:"lastBuildDate,omitempty"`
 	Title       string    `xml:"title"`
 	Link        string    `xml:"link"`
 	Self        atomLink  `xml:"atom:link"`
@@ -116,6 +117,9 @@ func (s *Service) rssContent(ctx context.Context, b base) (content, error) {
 		Title: b.site.Title, Link: s.absolute(""), Description: feedDescription(b.site), Language: "en",
 		Self: atomLink{Rel: "self", Type: "application/rss+xml", Href: s.absolute(rssName)},
 	}}
+	if b.static {
+		feed.Channel.Built = b.now.UTC().Format(http.TimeFormat)
+	}
 	for _, i := range items {
 		feed.Channel.Items = append(feed.Channel.Items, rssItem{
 			Title: i.Title, Link: i.Link, GUID: i.Link, Published: i.At.UTC().Format(http.TimeFormat), Description: i.HTML,
@@ -186,6 +190,9 @@ func (s *Service) atomContent(ctx context.Context, b base) (content, error) {
 			changed = i.Changed
 		}
 		feed.Entries = append(feed.Entries, e)
+	}
+	if b.static {
+		changed = b.now
 	}
 	feed.Updated = changed.UTC().Format(time.RFC3339)
 	return xmlContent("application/atom+xml; charset=utf-8", feed)

@@ -124,6 +124,19 @@ func TestPublishCursor(t *testing.T) {
 		if calls != before+2 {
 			t.Fatal("failed to reclaim interrupted upload")
 		}
+		refresh := clk.Now().Add(15 * time.Minute)
+		clk.Set(refresh.Add(-time.Millisecond))
+		due, err := New(d).Tick(ctx)
+		must(t, err)
+		if !due.Equal(refresh) || calls != before+2 {
+			t.Fatal(due, calls)
+		}
+		clk.Set(refresh)
+		tick()
+		tick()
+		if calls != before+3 {
+			t.Fatal("idle refresh count", calls)
+		}
 	})
 }
 

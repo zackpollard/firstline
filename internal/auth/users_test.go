@@ -11,13 +11,13 @@ import (
 
 func TestSetup(t *testing.T) {
 	each(t, func(t *testing.T, f *fixture) {
-		u := f.seed(t, "managed", domain.RoleResponder, false)
+		u := f.seed(t, "managed", domain.RoleAdmin, false)
 		u.Managed = true
 		must(t, f.store.PutUser(f.ctx, &u))
 		needed, err := f.SetupNeeded(f.ctx)
 		must(t, err)
 		if !needed {
-			t.Fatal("non-admin prevented setup")
+			t.Fatal("passwordless admin prevented setup")
 		}
 		must(t, f.AnnounceSetup(f.ctx))
 		token, err := f.deps.Secrets.Secret(f.ctx, core.SecretSetupToken)
@@ -158,6 +158,7 @@ func TestProfileAndManaged(t *testing.T) {
 			wantError(t, err, domain.ErrForbidden)
 		}
 		u.Managed = true
+		u.ManagedFields.Name = true
 		must(t, f.store.PutUser(f.ctx, u))
 		u.Name = "Forbidden"
 		_, err = f.UpdateUser(f.ctx, by, *u)
@@ -300,5 +301,54 @@ func TestConfiguredSetupTokenIsNotLogged(t *testing.T) {
 		if logs := f.logs.String(); strings.Contains(logs, f.cfg.SetupToken) || !strings.Contains(logs, "FIRSTLINE_SETUP_TOKEN") {
 			t.Fatal(logs)
 		}
+	})
+}
+
+func TestSetupNeedsUsableAdmin(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "admin", domain.RoleAdmin, true)
+		u.Disabled = true
+		check := func(want bool) {
+			t.Helper()
+			must(t, f.store.PutUser(f.ctx, &u))
+			got, err := f.SetupNeeded(f.ctx)
+			must(t, err)
+			if got != want {
+				t.Fatalf("setup needed = %v, want %v", got, want)
+			}
+		}
+		check(true)
+		subject := "https://sso#admin"
+		u.Disabled, u.PasswordHash, u.OIDCSubject = false, "", &subject
+		check(true)
+		f.cfg.OIDC.Issuer = "https://sso"
+		check(false)
+	})
+}
+
+func TestManagedFieldsComeFromStoredUser(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "ada", domain.RoleViewer, true)
+		u.Managed = true
+		u.ManagedFields = domain.ManagedFields{Timezone: true, Hours: true}
+		must(t, f.store.PutUser(f.ctx, &u))
+		self := domain.UserActor(u.ID)
+		for _, edit := range []func(*domain.User){
+			func(v *domain.User) { v.Timezone = "Europe/London" },
+			func(v *domain.User) { v.Hours = []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "17:00"}} },
+		} {
+			v := u
+			v.ManagedFields = domain.ManagedFields{}
+			edit(&v)
+			_, err := f.UpdateUser(f.ctx, self, v)
+			wantError(t, err, domain.ErrManaged)
+		}
+		v, err := f.store.User(f.ctx, u.ID)
+		must(t, err)
+		v.Name = "Ada"
+		_, err = f.UpdateUser(f.ctx, self, v)
+		must(t, err)
+		c := f.login(t, u)
+		must(t, f.SetPassword(WithPrincipal(f.ctx, f.who(c)), u.ID, password, "new long test password"))
 	})
 }

@@ -42,6 +42,7 @@ type Config struct {
 }
 
 type OIDC struct {
+	TrustEmail    bool
 	Issuer        string
 	ClientID      string
 	ClientSecret  string
@@ -96,6 +97,7 @@ func Load(lookup Lookup) (*Config, error) {
 		ClaudeBin:       r.str("CLAUDE_BIN", ""),
 		ClaudeVersion:   r.str("CLAUDE_VERSION", DefaultClaudeVersion),
 		OIDC: OIDC{
+			TrustEmail:    r.flag("OIDC_TRUST_EMAIL"),
 			Issuer:        r.str("OIDC_ISSUER", ""),
 			ClientID:      r.str("OIDC_CLIENT_ID", ""),
 			ClientSecret:  r.str("OIDC_CLIENT_SECRET", ""),

@@ -1,6 +1,6 @@
 # Managing Firstline from files
 
-Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. A dry run lists changes and rolls them back. The server looks at the files every second and applies a change once they've stayed the same for a second. If it can't use them, it logs why and changes nothing.
+Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. A dry run lists changes and rolls them back. The server looks at the files every second and applies a change once they've stayed the same for a second. Every 30 seconds it also checks for changes made directly in the database. If it can't use the files, it logs the problem once, shows it to admins in the overview and changes nothing.
 
 Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens and channel config expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
@@ -77,7 +77,7 @@ users:
     name: On call
     role: responder
     timezone: Europe/London
-    # Sunday is day 0. Omit hours for round-the-clock coverage.
+    # Sunday is day 0. Set hours to [] for round-the-clock coverage.
     hours:
       - days: [1, 2, 3, 4, 5]
         start: "09:00"
@@ -159,6 +159,8 @@ A matching console object keeps its ID and is adopted. Taking an adopted object 
 To rename a source or heartbeat, change its name and keep its token. It stays the same object. Other monitors are told apart by name only.
 
 Files that define nothing are refused, because a failed mount looks the same. To remove everything the files created, leave one file that says `components: []`.
+
+Omit `name`, `timezone` or `hours` to let the person change that field in the console. Applying the files preserves their choice. For new users the defaults are their email address, UTC and round-the-clock coverage. An explicit `hours: []` keeps round-the-clock coverage under file control.
 
 Files can't set passwords. An admin who comes from a file signs in through single sign-on, or with a password set by `firstline reset-password <email>`. Files that would take away the last admin who has a password or has signed in through single sign-on are refused.
 

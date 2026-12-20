@@ -16,7 +16,7 @@ Any variable can be given as `NAME_FILE` instead, naming a file that holds the v
 | `FIRSTLINE_DATABASE_URL` | `sqlite://<data>/firstline.db` | `sqlite:///path/file.db` or `postgres://user:password@host/db`. |
 | `FIRSTLINE_SECRET_KEY` | generated in the data directory | Seals stored credentials. At least 32 characters. Required with Postgres. If you lose it, stored credentials have to be entered again. |
 | `FIRSTLINE_CONFIG_DIR` | | Directory of [config files](config-files.md), applied at start and when they change. |
-| `FIRSTLINE_SETUP_TOKEN` | generated and logged | Needed once, to create the first admin. |
+| `FIRSTLINE_SETUP_TOKEN` | generated and logged | Needed to set up an admin while no enabled admin can sign in. Only generated tokens are logged. |
 | `FIRSTLINE_WATCH_TOKEN` | | Lets the watchdog read `/watch`. Without it, that's off. |
 | `FIRSTLINE_METRICS_TOKEN` | | Bearer token for Prometheus at `/metrics`. |
 | `FIRSTLINE_METRICS_PUBLIC` | `false` | Serve `/metrics` without a token. |
@@ -41,6 +41,7 @@ Works with any OpenID Connect provider. Register `<public URL>/api/v1/auth/oidc/
 | --- | --- | --- |
 | `FIRSTLINE_OIDC_ISSUER` | | The provider's issuer URL. Setting it turns single sign-on on. |
 | `FIRSTLINE_OIDC_CLIENT_ID`, `FIRSTLINE_OIDC_CLIENT_SECRET` | | From the provider. |
+| `FIRSTLINE_OIDC_TRUST_EMAIL` | `false` | Treat the provider's email as verified. Use only with a provider that checks ownership of addresses but omits `email_verified`, such as some Authentik installations. An enabled account from a config file with no password or existing link then links at first sign-in. |
 | `FIRSTLINE_OIDC_NAME` | `single sign-on` | Text on the sign-in button. |
 | `FIRSTLINE_OIDC_SCOPES` | `openid profile email` | Add `groups` if your provider needs it. |
 | `FIRSTLINE_OIDC_ROLE_CLAIM` | `groups` | The claim that lists a person's groups or roles. Dots reach into nested claims. |

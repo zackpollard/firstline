@@ -138,3 +138,23 @@ func TestCheckRules(t *testing.T) {
 		t.Error("matched another source")
 	}
 }
+
+func TestAutomaticPagingDefault(t *testing.T) {
+	s := DefaultSettings()
+	if s.Paging.OnOpenSeverity != "auto" || s.Validate() != nil {
+		t.Fatal(s.Paging)
+	}
+	s.Paging.AlwaysSeverity = "auto"
+	if s.Validate() == nil {
+		t.Fatal("auto accepted for alwaysSeverity")
+	}
+}
+
+func TestApprovalEscapesStoredCall(t *testing.T) {
+	c := ToolCall{Tool: "restart\nservice", Class: ClassOperate, Actor: AgentActor("run"), Args: []byte("{\"key\":\"one\u2067\",\"port\":9007199254740993}"), Reason: "safe\r\n\u200f"}
+	action := "restart\\u000aservice on db\\u202e01 (operate)\nkey: \"one\\u2067\"\nport: 9007199254740993"
+	claim := "The responder's claim, not checked: safe\\u000d\\u000a\\u200f"
+	if c.ApprovalAction("db\u202e01") != action || c.ApprovalClaim() != claim || c.ApprovalText("db\u202e01") != action+"\n"+claim {
+		t.Fatal(c.ApprovalText("db\u202e01"))
+	}
+}

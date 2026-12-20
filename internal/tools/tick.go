@@ -130,7 +130,7 @@ func (s *Service) drop(ctx context.Context, call domain.ToolCall, status domain.
 	if err != nil {
 		return "", err
 	}
-	name = callName(call.Tool, runner)
+	name = call.ActionName(runner)
 	return name, s.note(ctx, domain.System, call, domain.TimelineApproval, "Approval for "+name+" "+string(status), why)
 }
 

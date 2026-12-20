@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Service) SetupNeeded(ctx context.Context) (bool, error) {
-	exists, err := s.store.HasAdmin(ctx)
+	exists, err := s.store.HasOtherAdmin(ctx, "", s.deps.Config.OIDC.Issuer)
 	return !exists, err
 }
 
@@ -33,7 +33,7 @@ func (s *Service) AnnounceSetup(ctx context.Context) error {
 			return err
 		}
 	}
-	s.deps.Log.InfoContext(ctx, "Create the first admin", "url", s.deps.Config.PublicURL.JoinPath("app/setup").String(), "token", token)
+	s.deps.Log.InfoContext(ctx, "No enabled admin can sign in. Set up an admin account", "url", s.deps.Config.PublicURL.JoinPath("app/setup").String(), "token", token)
 	return nil
 }
 
@@ -73,7 +73,7 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 			return err
 		}
 		if !needed {
-			return fmt.Errorf("%w: an admin already exists", domain.ErrConflict)
+			return fmt.Errorf("%w: an enabled admin can already sign in", domain.ErrConflict)
 		}
 		if err := s.store.PutUser(ctx, &u); err != nil {
 			return err

@@ -2261,6 +2261,26 @@
         ],
         "type": "object"
       },
+      "ManagedFields": {
+        "additionalProperties": false,
+        "properties": {
+          "hours": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "boolean"
+          },
+          "timezone": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "timezone",
+          "hours"
+        ],
+        "type": "object"
+      },
       "McpBody": {
         "additionalProperties": false,
         "properties": {
@@ -2813,6 +2833,10 @@
             },
             "type": "array"
           },
+          "configProblem": {
+            "description": "The current configuration file problem, empty when healthy or for non-admins",
+            "type": "string"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/ComponentGroup"
@@ -2862,6 +2886,7 @@
           }
         },
         "required": [
+          "configProblem",
           "status",
           "components",
           "groups",
@@ -3225,6 +3250,7 @@
           },
           "onOpenSeverity": {
             "enum": [
+              "auto",
               "minor",
               "major",
               "critical",
@@ -4541,7 +4567,7 @@
             "type": "boolean"
           },
           "setupNeeded": {
-            "description": "No account exists yet",
+            "description": "No enabled admin can sign in",
             "type": "boolean"
           }
         },
@@ -4909,6 +4935,14 @@
           "actor": {
             "$ref": "#/components/schemas/Actor"
           },
+          "approvalAction": {
+            "description": "The action to approve, rendered by Firstline",
+            "type": "string"
+          },
+          "approvalClaim": {
+            "description": "The caller's labelled claim, when supplied",
+            "type": "string"
+          },
           "args": {},
           "class": {
             "enum": [
@@ -5203,6 +5237,9 @@
           "managed": {
             "type": "boolean"
           },
+          "managedFields": {
+            "$ref": "#/components/schemas/ManagedFields"
+          },
           "name": {
             "type": "string"
           },
@@ -5241,6 +5278,7 @@
           "hours",
           "disabled",
           "managed",
+          "managedFields",
           "createdAt",
           "updatedAt",
           "lastLoginAt"
@@ -5629,7 +5667,7 @@
             "description": "Error"
           }
         },
-        "summary": "Create the first admin",
+        "summary": "Set up an admin account",
         "tags": [
           "Sign-in"
         ]

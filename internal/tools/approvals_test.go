@@ -34,7 +34,7 @@ func TestAskingForApproval(t *testing.T) {
 		if len(e.pager.requests) != 1 || e.pager.requests[0] != (core.PageRequest{IncidentID: e.incident.ID, Kind: domain.ReasonApproval, Text: want, RefID: out.CallID}) {
 			t.Fatalf("%+v", e.pager.requests)
 		}
-		e.wantTimeline(out.CallID, "Approval needed for docker_stop on web-1")
+		e.wantTimeline(out.CallID)
 
 		again := e.call(e.agent(), "docker_stop", `{"reason":"other words","container":"photos","runner":"web-1"}`, domain.CallPendingApproval)
 		if again.CallID != out.CallID || len(e.calls()) != 1 || len(e.pager.requests) != 1 {
@@ -81,7 +81,7 @@ func TestApprovedCallRunsExactlyWhatWasStored(t *testing.T) {
 		if done.StartedAt == nil || done.FinishedAt == nil {
 			t.Fatalf("%+v", done)
 		}
-		e.wantTimeline(out.CallID, "Approval needed for docker_stop on web-1", "Approved docker_stop on web-1", "docker_stop on web-1 finished")
+		e.wantTimeline(out.CallID, "Approved docker_stop on web-1", "docker_stop on web-1 finished")
 		msgs := e.messages()
 		if len(msgs) != 1 || msgs[0].Kind != domain.MessageApproval || msgs[0].Direction != domain.ToAgent || msgs[0].RefID != out.CallID {
 			t.Fatalf("%+v", msgs)
@@ -140,7 +140,7 @@ func TestRejecting(t *testing.T) {
 			strings.Contains(notice, "Zack") || !strings.Contains(quoted, "Rejected by: Zack") {
 			t.Fatal(msgs[0].Body)
 		}
-		e.wantTimeline(out.CallID, "Approval needed for docker_stop on web-1", "Rejected docker_stop on web-1")
+		e.wantTimeline(out.CallID, "Rejected docker_stop on web-1")
 		for _, approve := range []bool{true, false} {
 			if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: approve}); !errors.Is(err, domain.ErrConflict) {
 				t.Errorf("decided twice: %v", err)

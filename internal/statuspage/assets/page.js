@@ -9,8 +9,22 @@
   function part(id, from) { return (from || doc).getElementById(id); }
   parts.forEach(function (id) { shown[id] = part(id).innerHTML; });
 
-  // Pages that aren't live carry the time they were made.
+  // A detail page keeps the time its content changed. Check the age of
+  // the whole copy before warning that publication has stopped.
+  var freshness = doc.body.dataset.freshness, checked;
+  function checkCopy() {
+    if (!freshness) return Promise.resolve();
+    return fetch(freshness, { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw r.status;
+      return r.json();
+    }).then(function (status) {
+      var at = Date.parse(status.asOf);
+      if (Number.isFinite(at)) checked = at;
+    }).catch(function () {});
+  }
+
   function age(page) {
+    if (checked) return Date.now() - checked;
     var made = page.querySelector('#as-of time');
     return Date.now() - (made ? Date.parse(made.dateTime) : fetched);
   }
@@ -55,7 +69,7 @@
   function refresh() {
     if (doc.hidden) return;
     var turn = ++asked;
-    fetch(location.href, { cache: 'no-cache' }).then(function (r) {
+    checkCopy().then(function () { return fetch(location.href, { cache: 'no-cache' }); }).then(function (r) {
       if (!r.ok) throw r.status;
       return r.text();
     }).then(function (html) {
@@ -72,7 +86,7 @@
     }).catch(function () {}).then(tick);
   }
 
-  tick();
+  checkCopy().then(tick);
   setInterval(refresh, minute);
   doc.addEventListener('visibilitychange', refresh);
 })();

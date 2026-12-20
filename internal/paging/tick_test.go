@@ -46,7 +46,7 @@ func TestHeldUntilNine(t *testing.T) {
 				}
 				notes, err := f.db.Timeline(f.ctx, f.i.ID, 0, 100)
 				must(t, err)
-				if !strings.Contains(notes[0].Title, "held") {
+				if len(f.notes("Nobody is in hours")) != 1 || notes[0].Title != "Someone is needed" || notes[1].Title != "Nobody is in hours until 09:00 Europe/London, so this waits" {
 					t.Fatal(notes)
 				}
 				f.clk.Set(end)
@@ -314,6 +314,55 @@ func TestAtomicRequestsAndAck(t *testing.T) {
 		must(t, err)
 		if len(messages) != 1 || messages[0].AuthorID != f.u.ID || messages[0].Kind != domain.MessageAck || messages[0].Body != "Ada acknowledged the page." {
 			t.Fatal(messages)
+		}
+	})
+}
+
+func TestPageTimeline(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		runner := domain.Runner{Name: "atlas", PublicKey: "key"}
+		must(t, f.db.CreateRunner(f.ctx, &runner))
+		c := domain.ToolCall{Actor: domain.AgentActor("run"), Tool: "docker_stop", Class: domain.ClassWrite, RunnerID: &runner.ID, IncidentID: &f.i.ID, Status: domain.CallPendingApproval, Args: []byte(`{"container":"photos"}`), Reason: "a claim"}
+		must(t, f.db.InsertToolCall(f.ctx, &c))
+		f.policy(1, f.u)
+		f.email(f.u)
+		other := f.email(f.u)
+		other.Name = "Email"
+		other.Position = 1
+		_, err := f.s.Channels().Update(f.ctx, domain.System, other, nil)
+		must(t, err)
+		p, err := f.s.Page(f.ctx, c.Actor, core.PageRequest{IncidentID: f.i.ID, RefID: c.ID, Kind: domain.ReasonApproval, Text: "invented"})
+		must(t, err)
+		f.tick()
+		f.restart()
+		f.tick()
+		f.clk.Advance(time.Minute)
+		f.tick()
+		f.tick()
+		f.ack(f.latest(), f.u)
+		notes := f.notes("")
+		if len(notes) != 4 || notes[3].Title != "Ada has it, from the console" || notes[0].Title != "Someone is needed: approval for docker_stop on atlas" || notes[0].Body != c.ApprovalText("atlas") || notes[1].Title != "Paged Ada (Phone, Email)" || notes[2].Title != "Nobody answered" || p.Reasons[0].Text != notes[0].Body {
+			t.Fatal(notes)
+		}
+	})
+}
+
+func TestPageTimelineWithRetry(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.email(f.u)
+		f.channel(f.u, domain.ChannelEmail, `{"to":"broken@example.org"}`)
+		f.out.refuse = func(m core.Mail) bool { return m.To == "broken@example.org" }
+		p := f.request(false)
+		f.tick()
+		if notes := f.notes("Paged"); len(notes) != 1 || notes[0].Title != "Paged Ada (Phone)" {
+			f.t.Fatal(notes)
+		}
+		f.clk.Advance(5 * time.Second)
+		f.tick()
+		f.ack(*p, f.u)
+		if notes := f.notes("Paged"); len(notes) != 1 {
+			f.t.Fatal(notes)
 		}
 	})
 }

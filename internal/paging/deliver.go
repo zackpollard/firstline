@@ -178,6 +178,10 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 		send, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		result, err = provider.Send(send, channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent})
+		// The owner may remove the channel between acknowledgement and cancellation.
+		if push, ok := provider.(channels.Pushover); ok && result.Ref != "" {
+			d.CancelTokenEnc = s.d.Box.Seal("cancel/"+d.ID, push.Token)
+		}
 	}
 	if ctx.Err() != nil && err != nil {
 		return ctx.Err()
@@ -215,10 +219,18 @@ func (s *Service) record(ctx context.Context, original domain.Page, d domain.Pag
 			}
 		case !current(p, d):
 			d.Status = domain.DeliveryDropped
-		case d.Attempts >= 4 || disabled || expired:
+		case d.Attempts >= 4 || disabled || channels.Refused(sendErr):
 			d.Status = domain.DeliveryFailed
 		default:
-			retry := now.Add(time.Duration(1<<(d.Attempts-1)) * 5 * time.Second)
+			delay := time.Duration(1<<(d.Attempts-1)) * 5 * time.Second
+			if after := channels.RetryAfter(sendErr, now); after > delay {
+				wait, err := s.stepWait(ctx, p)
+				if err != nil {
+					return err
+				}
+				delay = min(after, wait)
+			}
+			retry := now.Add(delay)
 			d.Status, d.NextAttemptAt = domain.DeliveryPending, &retry
 		}
 		if err = s.d.Store.RecordPageDelivery(ctx, d); err != nil {
@@ -231,4 +243,18 @@ func (s *Service) record(ctx context.Context, original domain.Page, d domain.Pag
 		}
 		return s.changed(ctx, p)
 	})
+}
+
+func (s *Service) stepWait(ctx context.Context, p domain.Page) (time.Duration, error) {
+	if p.PolicyID == nil {
+		return 5 * time.Minute, nil
+	}
+	policy, err := s.d.Store.EscalationPolicy(ctx, *p.PolicyID)
+	if err != nil {
+		return 0, err
+	}
+	if p.Step >= len(policy.Steps) {
+		return 5 * time.Minute, nil
+	}
+	return time.Duration(policy.Steps[max(0, p.Step)].WaitMinutes) * time.Minute, nil
 }

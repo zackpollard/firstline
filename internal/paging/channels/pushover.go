@@ -19,7 +19,7 @@ const pushoverAPI = "https://api.pushover.net/1/"
 const PushoverRepeats = time.Hour
 
 type receipt struct {
-	Status       int
+	Status       *int
 	Receipt      string
 	Acknowledged int
 }
@@ -42,7 +42,10 @@ func (p Pushover) Send(ctx context.Context, m Message) (Result, error) {
 	if err := request(ctx, p.Client, http.MethodPost, pushoverAPI+"messages.json", form, []byte(data.Encode()), nil, &out); err != nil {
 		return Result{}, err
 	}
-	if out.Status != 1 || (m.Urgent || !m.Final) && out.Receipt == "" {
+	if err := out.check(); err != nil {
+		return Result{}, err
+	}
+	if (m.Urgent || !m.Final) && out.Receipt == "" {
 		return Result{}, errInvalidReply
 	}
 	return Result{Ref: out.Receipt}, nil
@@ -54,10 +57,7 @@ func (p Pushover) Poll(ctx context.Context, ref string) (bool, error) {
 	if err := request(ctx, p.Client, http.MethodGet, endpoint, "", nil, nil, &out); err != nil {
 		return false, err
 	}
-	if out.Status != 1 {
-		return false, errInvalidReply
-	}
-	return out.Acknowledged == 1, nil
+	return out.Acknowledged == 1, out.check()
 }
 
 func (p Pushover) Cancel(ctx context.Context, ref string) error {
@@ -66,8 +66,15 @@ func (p Pushover) Cancel(ctx context.Context, ref string) error {
 	if err := request(ctx, p.Client, http.MethodPost, endpoint, form, []byte("token="+url.QueryEscape(p.Token)), nil, &out); err != nil {
 		return err
 	}
-	if out.Status != 1 {
+	return out.check()
+}
+
+func (out receipt) check() error {
+	if out.Status == nil {
 		return errInvalidReply
+	}
+	if *out.Status != 1 {
+		return errRefused
 	}
 	return nil
 }

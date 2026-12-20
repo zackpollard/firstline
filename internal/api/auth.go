@@ -12,7 +12,7 @@ import (
 )
 
 type SignInOptions struct {
-	SetupNeeded bool   `json:"setupNeeded" doc:"No account exists yet"`
+	SetupNeeded bool   `json:"setupNeeded" doc:"No enabled admin can sign in"`
 	Password    bool   `json:"password"`
 	OIDC        bool   `json:"oidc"`
 	OIDCName    string `json:"oidcName"`
@@ -109,7 +109,7 @@ func (a *API) registerAuth() {
 	cookieOp := func(id, path, summary string) huma.Operation {
 		return huma.Operation{OperationID: id, Method: http.MethodPost, Path: "/api/v1" + path, Summary: summary, Tags: []string{tagAuth}, MaxBodyBytes: 16 << 10}
 	}
-	huma.Register(a.huma, cookieOp("setup", "/auth/setup", "Create the first admin"), func(ctx context.Context, in *setupInput) (*signedIn, error) {
+	huma.Register(a.huma, cookieOp("setup", "/auth/setup", "Set up an admin account"), func(ctx context.Context, in *setupInput) (*signedIn, error) {
 		b := in.Body
 		if _, err := a.Accounts.Setup(ctx, b.Token, domain.User{Name: b.Name, Email: b.Email, Timezone: b.Timezone, Role: domain.RoleAdmin}, b.Password); err != nil {
 			return nil, a.httpError(ctx, "setup", err)

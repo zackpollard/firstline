@@ -14,7 +14,7 @@
 <link rel="alternate" type="application/rss+xml" title="RSS" href="{{.File "feed.rss"}}">
 <link rel="alternate" type="application/atom+xml" title="Atom" href="{{.File "feed.atom"}}">
 </head>
-<body>
+<body{{with .Freshness}} data-freshness="{{.}}"{{end}}>
 <svg class="away" aria-hidden="true">{{range .Shapes}}<symbol id="{{.Name}}" viewBox="0 0 24 24"><path fill-rule="evenodd" d="{{.Path}}"/></symbol>{{end}}</svg>
 <p id="news" class="away" aria-live="polite"></p>
 <header class="top wrap">

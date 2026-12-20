@@ -18,10 +18,6 @@ func (s *Store) AuthTx(ctx context.Context, fn func(context.Context) error) erro
 	})
 }
 
-func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
-	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`)
-}
-
 func (s *Store) HasOtherAdmin(ctx context.Context, except, issuer string) (bool, error) {
 	prefix := issuer + "#"
 	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM users

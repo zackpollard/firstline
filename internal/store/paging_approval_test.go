@@ -63,7 +63,7 @@ func TestPagingApproval(t *testing.T) {
 		}))
 		p, err := db.LatestPage(ctx, i.ID)
 		must(t, err)
-		if strings.Contains(p.Body, "invented") || !strings.Contains(p.Body, "Runner: db01\n") || !strings.Contains(p.Body, `Arguments: {"host":"photos","n":2}`) || !strings.Contains(p.Body, `Responder's claim: It may help.\u202e`) {
+		if strings.Contains(p.Body, "invented") || !strings.Contains(p.Body, "restart on db01 (operate)\nhost: \"photos\"\nn: 2\nThe responder's claim, not checked: It may help.\\u202e") {
 			t.Fatal(p.Body)
 		}
 		_, err = svc.Ack(ctx, p.ID, u.ID, "console")

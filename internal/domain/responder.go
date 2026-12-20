@@ -173,6 +173,8 @@ const (
 
 // ToolCall is the audit record of one tool call, whoever made it.
 type ToolCall struct {
+	Action      string          `json:"approvalAction,omitempty" doc:"The action to approve, rendered by Firstline"`
+	Claim       string          `json:"approvalClaim,omitempty" doc:"The caller's labelled claim, when supplied"`
 	ID          string          `json:"id"`
 	IncidentID  *string         `json:"incidentId"`
 	RunID       *string         `json:"runId"`

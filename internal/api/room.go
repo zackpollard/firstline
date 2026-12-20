@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/store"
@@ -55,16 +56,17 @@ type Waiting struct {
 }
 
 type Overview struct {
-	Status      domain.ComponentStatus  `json:"status"`
-	Components  []domain.Component      `json:"components"`
-	Groups      []domain.ComponentGroup `json:"groups"`
-	Incidents   []domain.Incident       `json:"incidents" doc:"Open ones"`
-	Recent      []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
-	Maintenance []domain.Maintenance    `json:"maintenance" doc:"Active and upcoming"`
-	LiveRuns    []domain.Run            `json:"liveRuns"`
-	Waiting     Waiting                 `json:"waiting"`
-	Unmapped    int                     `json:"unmapped" doc:"Checks that belong to no component"`
-	Responder   core.ResponderStatus    `json:"responder"`
+	ConfigProblem string                  `json:"configProblem" doc:"The current configuration file problem, empty when healthy or for non-admins"`
+	Status        domain.ComponentStatus  `json:"status"`
+	Components    []domain.Component      `json:"components"`
+	Groups        []domain.ComponentGroup `json:"groups"`
+	Incidents     []domain.Incident       `json:"incidents" doc:"Open ones"`
+	Recent        []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
+	Maintenance   []domain.Maintenance    `json:"maintenance" doc:"Active and upcoming"`
+	LiveRuns      []domain.Run            `json:"liveRuns"`
+	Waiting       Waiting                 `json:"waiting"`
+	Unmapped      int                     `json:"unmapped" doc:"Checks that belong to no component"`
+	Responder     core.ResponderStatus    `json:"responder"`
 }
 
 func (a *API) registerRoom() {
@@ -76,6 +78,9 @@ func (a *API) registerRoom() {
 			return r, err
 		}
 		if r.ToolCalls, err = a.Store.IncidentToolCalls(ctx, in.ID); err != nil {
+			return r, err
+		}
+		if err = a.approvalText(ctx, r.ToolCalls); err != nil {
 			return r, err
 		}
 		if r.Questions, err = a.Store.IncidentQuestions(ctx, in.ID); err != nil {
@@ -153,6 +158,9 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 	if w.Approvals, err = a.Store.ToolCallsByStatus(ctx, domain.CallPendingApproval); err != nil {
 		return w, err
 	}
+	if err = a.approvalText(ctx, w.Approvals); err != nil {
+		return w, err
+	}
 	if w.Questions, err = a.Store.OpenQuestions(ctx); err != nil {
 		return w, err
 	}
@@ -161,6 +169,9 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 }
 
 func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
+	if p := auth.From(ctx); p != nil && p.Can(domain.RoleAdmin) && a.ConfigProblem != nil {
+		o.ConfigProblem = a.ConfigProblem()
+	}
 	if o.Components, err = a.Store.Components(ctx); err != nil {
 		return o, err
 	}
@@ -193,4 +204,28 @@ func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
 	o.Unmapped = len(unmapped)
 	o.Responder, err = a.Responder.Status(ctx)
 	return o, err
+}
+
+func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
+	names := map[string]string{}
+	for i := range calls {
+		c := &calls[i]
+		if c.Status != domain.CallPendingApproval {
+			continue
+		}
+		name := ""
+		if c.RunnerID != nil {
+			id := *c.RunnerID
+			if _, ok := names[id]; !ok {
+				r, err := a.Store.Runner(ctx, id)
+				if err != nil {
+					return err
+				}
+				names[id] = r.Name
+			}
+			name = names[id]
+		}
+		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
+	}
+	return nil
 }

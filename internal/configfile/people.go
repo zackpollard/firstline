@@ -30,11 +30,7 @@ func (a *apply) setUsers(ctx context.Context) error {
 		if before {
 			return errors.New("these files would leave no admin who can sign in. Keep one admin who has a password or has signed in through single sign-on")
 		}
-		exists, err := a.Store.HasAdmin(ctx)
-		if exists && a.OIDCIssuer == "" {
-			a.Log.Warn("No admin can sign in yet. Set a password with: firstline reset-password <email>")
-		}
-		return err
+		return nil
 	})
 }
 
@@ -48,8 +44,19 @@ func (a *apply) saveUsers(ctx context.Context) error {
 		v := x.v
 		old := existing[v.Email]
 		u := old
-		u.Email, u.Name, u.Role, u.Timezone, u.Disabled, u.Managed = v.Email, v.Name, v.Role, v.Timezone, false, true
-		u.Hours = append([]domain.HoursWindow{}, v.Hours...)
+		u.Email, u.Role, u.Disabled, u.Managed = v.Email, v.Role, false, true
+		_, u.ManagedFields.Name = x.fields["name"]
+		_, u.ManagedFields.Timezone = x.fields["timezone"]
+		_, u.ManagedFields.Hours = x.fields["hours"]
+		if u.ID == "" || u.ManagedFields.Name {
+			u.Name = v.Name
+		}
+		if u.ID == "" || u.ManagedFields.Timezone {
+			u.Timezone = v.Timezone
+		}
+		if u.ManagedFields.Hours {
+			u.Hours = append([]domain.HoursWindow{}, v.Hours...)
+		}
 		if a.change("user "+u.Email, u.ID, old.Managed, !reflect.DeepEqual(old, u)) {
 			if err := a.Store.ConfigUser(ctx, &u); err != nil {
 				return err
@@ -78,6 +85,7 @@ func (a *apply) saveUsers(ctx context.Context) error {
 			}
 		}
 		u.Managed = false
+		u.ManagedFields = domain.ManagedFields{}
 		if err := a.Store.ConfigUser(ctx, &u); err != nil {
 			return err
 		}

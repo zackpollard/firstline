@@ -233,11 +233,7 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 	var jobs []func() error
 	for _, d := range list {
 		jobs = append(jobs, func() error {
-			switch {
-			case repeatsOver(d, s.d.Clock.Now()):
-			case d.ChannelID == nil:
-				s.d.Log.Warn("Cannot stop Pushover repeats after channel deletion", "delivery", d.ID)
-			default:
+			if !repeatsOver(d, s.d.Clock.Now()) {
 				err := s.cancelReceipt(ctx, d)
 				if channels.Refused(err) {
 					s.d.Log.Warn("Pushover refused to stop repeating a page. It stops by itself within the hour", "delivery", d.ID, "error", err)
@@ -253,9 +249,13 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 }
 
 func (s *Service) cancelReceipt(ctx context.Context, d domain.PageDelivery) error {
-	provider, err := s.channel(ctx, *d.ChannelID)
+	token, err := s.d.Box.Open("cancel/"+d.ID, d.CancelTokenEnc)
 	if err != nil {
 		return err
 	}
-	return provider.(channels.Pushover).Cancel(ctx, d.ProviderRef)
+	client, err := s.channelClient(ctx, d.UserID)
+	if err != nil {
+		return err
+	}
+	return (channels.Pushover{Client: client, Token: token}).Cancel(ctx, d.ProviderRef)
 }

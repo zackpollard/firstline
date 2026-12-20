@@ -65,7 +65,7 @@ func TestLoginLimits(t *testing.T) {
 		}
 		reject("unknown@example.org", password, "192.0.2.2", false)
 		reject(u.Email, "wrong", "192.0.2.1:3", false)
-		reject(strings.ToUpper(u.Email), password, "192.0.2.3", true)
+		reject(strings.ToUpper(u.Email), password, "192.0.2.1", true)
 		reject(v.Email, password, "192.0.2.1:7", true)
 		f.clk.Advance(250 * time.Millisecond)
 		reject(u.Email, "wrong", "192.0.2.1", false)
@@ -374,5 +374,27 @@ func TestLoginTakesAnyText(t *testing.T) {
 		if f.who(c) == nil || len(sessions) != 1 || len(sessions[0].UserAgent) > 600 {
 			t.Fatal("bad session")
 		}
+	})
+}
+
+func TestLoginFromAnotherAddressStillWorks(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		u := f.seed(t, "a", domain.RoleViewer, true)
+		for n := range 5 {
+			_, _, err := f.Login(f.ctx, u.Email, "wrong", "", "192.0.2.1")
+			if err == nil || err.Error() != badLogin().Error() {
+				t.Fatal(err)
+			}
+			if n < 4 {
+				f.clk.Advance(2 * time.Second)
+			}
+		}
+		if delay := f.limit.delay("email:"+id.Hash(u.Email), f.clk.Now()); delay != time.Second {
+			t.Fatal(delay)
+		}
+		_, _, err := f.Login(f.ctx, u.Email, password, "", "192.0.2.2")
+		must(t, err)
+		_, _, err = f.Login(f.ctx, u.Email, password, "", "192.0.2.1")
+		invalid(t, err, "password")
 	})
 }

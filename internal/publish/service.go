@@ -106,7 +106,16 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			return next, err
 		}
 		if exists && c.Seq >= relevant && c.LastError == "" {
-			continue
+			due := c.UpdatedAt.Add(15 * time.Minute)
+			if c.AttemptedAt != nil {
+				due = c.AttemptedAt.Add(15 * time.Minute)
+			}
+			if now.Before(due) {
+				if next.IsZero() || due.Before(next) {
+					next = due
+				}
+				continue
+			}
 		}
 		if c.AttemptedAt != nil {
 			delay := 10 * time.Second
