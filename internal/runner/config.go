@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -24,6 +25,8 @@ import (
 type script struct {
 	Command []string         `yaml:"command"`
 	Class   domain.ToolClass `yaml:"class"`
+	Timeout *string          `yaml:"timeout"`
+	limit   time.Duration
 }
 
 type config struct {
@@ -107,6 +110,15 @@ func (c *config) check() error {
 		return fmt.Errorf("scripts: there are %d, and %d is the most", len(c.Scripts), runnerproto.MaxScripts)
 	}
 	for name, s := range c.Scripts {
+		s.limit = runnerproto.DefaultScriptTimeout
+		if s.Timeout != nil {
+			limit, err := time.ParseDuration(*s.Timeout)
+			if err != nil || limit < time.Millisecond || limit > runnerproto.MaxScriptTimeout || limit%time.Millisecond != 0 {
+				return fmt.Errorf("scripts.%s.timeout must be a duration from 1ms to 15m in whole milliseconds", name)
+			}
+			s.limit = limit
+		}
+		c.Scripts[name] = s
 		if len(s.Command) == 0 || s.Command[0] == "" {
 			return fmt.Errorf("scripts: %s needs a command", name)
 		}

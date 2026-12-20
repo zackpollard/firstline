@@ -390,9 +390,9 @@ func TestTimeLimits(t *testing.T) {
 		want  time.Duration
 	}{
 		{"set_status", domain.ClassPlatform, platformLimit}, {"grafana__query", domain.ClassDangerous, externalLimit}, {"docker_logs", domain.ClassRead, readLimit},
-		{"docker_restart", domain.ClassOperate, actLimit}, {"script_a__b", domain.ClassRead, scriptLimit},
+		{"docker_restart", domain.ClassOperate, actLimit}, {"script_a__b", domain.ClassRead, 5*time.Minute + resultMargin},
 	} {
-		if got := timeLimit(tc.tool, tc.class); got != tc.want || got <= resultMargin {
+		if got := timeLimit(domain.ToolSpec{Name: tc.tool, Class: tc.class}); got != tc.want || got <= resultMargin {
 			t.Errorf("%s: %s", tc.tool, got)
 		}
 	}
@@ -552,6 +552,40 @@ func TestACallFromAnEarlierAttemptIsRefused(t *testing.T) {
 		}
 		if calls := e.runners.seen(); len(calls) != 0 {
 			t.Errorf("it ran %v", calls)
+		}
+	})
+}
+
+func TestScriptDeadlinesFollowTheChosenRunner(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode = domain.ModeObserve
+		set := func(r *domain.Runner, d time.Duration) {
+			for i, spec := range r.Tools {
+				if spec.Name == "script_tidy" {
+					r.Tools[i].ScriptTimeoutMS = d.Milliseconds()
+				}
+			}
+			_, err := e.s.ConnectRunner(bg, "rep_1", *r)
+			must(t, err)
+		}
+		set(e.web1, 90*time.Second)
+		set(e.web2, 10*time.Minute)
+		read := e.call(e.agent(), "script_tidy", `{"runner":"web-1"}`, domain.CallSucceeded)
+		if c := e.row(read.CallID); c.DeadlineAt.Sub(*c.StartedAt) != 90*time.Second+resultMargin {
+			t.Fatal(c)
+		}
+		act := e.call(e.agent(), "script_tidy", `{"runner":"web-2","reason":"clean up"}`, domain.CallPendingApproval)
+		e.decide(act.CallID, core.ApprovalDecision{Approve: true})
+		set(e.web2, 15*time.Minute)
+		_, err := e.fresh().Tick(bg)
+		must(t, err)
+		c := e.settled(act.CallID, domain.CallSucceeded)
+		if c.DeadlineAt.Sub(*c.StartedAt) != 15*time.Minute+resultMargin {
+			t.Fatal(c)
+		}
+		e.tick()
+		if len(e.runners.seen()) != 2 {
+			t.Fatal("replayed an approved script")
 		}
 	})
 }

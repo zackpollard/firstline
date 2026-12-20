@@ -50,7 +50,7 @@ func TestAutomatic(t *testing.T) {
 func TestFailedStepImmediate(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bo", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.policy(1, f.u, b)
 		f.email(f.u)
 		f.email(b)
@@ -103,7 +103,7 @@ func TestDeletedAndOffDutyLead(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
-				b := f.user("Bo", domain.RoleResponder)
+				b := f.user("Grace", domain.RoleResponder)
 				f.email(f.u)
 				f.email(b)
 				p := f.request(false)
@@ -180,7 +180,7 @@ func TestUrgentRequestAndManagedPolicy(t *testing.T) {
 func TestRotaHandoverDuringHold(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bo", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.u.Hours = []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "17:00"}}
 		must(t, f.db.PutUser(f.ctx, &f.u))
 		f.email(f.u)

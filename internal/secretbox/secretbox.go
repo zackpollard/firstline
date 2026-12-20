@@ -46,25 +46,33 @@ func New(secret string) (*Box, error) {
 	return &Box{aead: aead, root: []byte(secret)}, nil
 }
 
-// LoadOrCreate reads the key in path, creating it on first use.
-func LoadOrCreate(path string) (*Box, error) {
+// Load reads the key in path.
+func Load(path string) (*Box, error) {
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		raw := make([]byte, 32)
-		if _, err := rand.Read(raw); err != nil {
-			return nil, err
-		}
-		data = []byte(base64.RawStdEncoding.EncodeToString(raw))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			return nil, fmt.Errorf("save secret key: %w", err)
-		}
-	} else if err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("read secret key: %w", err)
 	}
 	return New(strings.TrimSpace(string(data)))
+}
+
+// LoadOrCreate reads the key in path, creating it on first use.
+func LoadOrCreate(path string) (*Box, error) {
+	box, err := Load(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		return box, err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	key := base64.RawStdEncoding.EncodeToString(raw)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, []byte(key), 0o600); err != nil {
+		return nil, fmt.Errorf("save secret key: %w", err)
+	}
+	return New(key)
 }
 
 // Derive returns a separate 32-byte key for another purpose.

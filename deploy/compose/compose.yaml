@@ -3,14 +3,15 @@
 name: firstline
 services:
   firstline:
-    image: ghcr.io/zackpollard/firstline:latest
+    image: ghcr.io/zackpollard/firstline:edge
     restart: unless-stopped
-    ports: ["8080:8080"]
+    # Only this host can connect, such as a reverse proxy on it.
+    ports: ["127.0.0.1:8080:8080"]
     environment:
       # The address people use in a browser. Links in pages and emails start with it.
       FIRSTLINE_PUBLIC_URL: ${FIRSTLINE_PUBLIC_URL:-http://localhost:8080}
-      # Set these two if a reverse proxy is in front:
-      # FIRSTLINE_TRUSTED_PROXIES: 172.16.0.0/12
+      # Trust only the proxy address Firstline sees. Replace this example.
+      # FIRSTLINE_TRUSTED_PROXIES: 172.18.0.1/32
       # FIRSTLINE_STATUS_HOST: status.example.com
     volumes: ["data:/data"]
 volumes:

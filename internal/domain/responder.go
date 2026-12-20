@@ -229,7 +229,8 @@ type ToolSpec struct {
 	Class       ToolClass       `json:"class" enum:"platform,read,operate,write,dangerous"`
 	Schema      json.RawMessage `json:"schema"`
 	// TargetArg names the argument saying what the call acts on. Rate limits count per target.
-	TargetArg string `json:"targetArg,omitempty"`
+	TargetArg       string `json:"targetArg,omitempty"`
+	ScriptTimeoutMS int64  `json:"scriptTimeoutMs,omitempty"`
 }
 
 type Runner struct {

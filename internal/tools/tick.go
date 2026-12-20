@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -149,8 +150,21 @@ func (s *Service) drop(ctx context.Context, call domain.ToolCall, status domain.
 func (s *Service) start(ctx context.Context, call domain.ToolCall) (time.Time, error) {
 	var deadline time.Time
 	err := s.Store.Tx(ctx, func(ctx context.Context) error {
+		spec := domain.ToolSpec{Name: call.Tool, Class: call.Class}
+		if strings.HasPrefix(call.Tool, scriptPrefix) && call.RunnerID != nil {
+			runner, err := s.Store.Runner(ctx, *call.RunnerID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+			for _, offer := range runner.Tools {
+				if offer.Name == call.Tool {
+					spec.ScriptTimeoutMS = offer.ScriptTimeoutMS
+					break
+				}
+			}
+		}
 		now := s.Clock.Now()
-		deadline = now.Add(timeLimit(call.Tool, call.Class))
+		deadline = now.Add(timeLimit(spec))
 		if err := s.Store.StartToolCall(ctx, call.ID, now, deadline); err != nil {
 			return err
 		}

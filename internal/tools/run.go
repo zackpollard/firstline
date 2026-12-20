@@ -11,6 +11,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 const (
@@ -18,7 +19,6 @@ const (
 	externalLimit = 2 * time.Minute
 	readLimit     = time.Minute
 	actLimit      = 5 * time.Minute
-	scriptLimit   = 15 * time.Minute
 
 	// resultMargin is left at the end of a call's time for its result to travel back,
 	// so a slow tool is reported as slow rather than as lost.
@@ -33,14 +33,19 @@ const (
 )
 
 // timeLimit is how long a call may take before it's given up as lost.
-func timeLimit(name string, class domain.ToolClass) time.Duration {
+func timeLimit(spec domain.ToolSpec) time.Duration {
+	name, class := spec.Name, spec.Class
 	switch {
 	case class == domain.ClassPlatform:
 		return platformLimit
 	case isExternal(name):
 		return externalLimit
 	case strings.HasPrefix(name, scriptPrefix):
-		return scriptLimit
+		ms := spec.ScriptTimeoutMS
+		if ms <= 0 {
+			return runnerproto.DefaultScriptTimeout + resultMargin
+		}
+		return time.Duration(min(ms, runnerproto.MaxScriptTimeout.Milliseconds()))*time.Millisecond + resultMargin
 	case class == domain.ClassRead:
 		return readLimit
 	default:

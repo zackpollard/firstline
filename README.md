@@ -17,11 +17,11 @@ Firstline listens to the monitoring you already have. When something breaks, it 
 ## Try it
 
 ```sh
-docker run -d --name firstline -p 8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:edge
-docker logs firstline
+docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:edge
+docker logs -f firstline
 ```
 
-Open <http://localhost:8080/app/> and use the setup token from the log. [Getting started](docs/getting-started.md) goes on from there.
+When the setup message appears, press Ctrl+C to stop following the log. Open <http://localhost:8080/app/setup> and enter the separate `token` value from that message. [Getting started](docs/getting-started.md) goes on from there.
 
 It's one container with SQLite. For more, there's [Compose](deploy/compose), [Docker Swarm](deploy/swarm) and [Kubernetes](deploy/helm/firstline), with Postgres when you want several replicas.
 
@@ -47,7 +47,8 @@ You need Go, Node and Docker. With [mise](https://mise.jdx.dev):
 ```sh
 mise run build      # the console, then the binary
 mise run postgres   # a throwaway database for the tests
-mise run test
+until docker exec firstline-test-pg pg_isready -U postgres -h 127.0.0.1; do sleep 1; done
+FIRSTLINE_TEST_POSTGRES_DSN='postgres://postgres:test@127.0.0.1:55432/postgres?sslmode=disable' mise run test
 ```
 
 `internal/e2e` plays out whole incidents against a real server with a stand-in for the model.

@@ -87,7 +87,7 @@ func newNight(f *fixture, seed uint64) *night {
 		}
 		return false
 	}
-	n.users = []domain.User{f.u, f.user("Bob", domain.RoleResponder), f.user("Cam", domain.RoleResponder)}
+	n.users = []domain.User{f.u, f.user("Grace", domain.RoleResponder), f.user("Linus", domain.RoleResponder)}
 	for at := range n.users {
 		u := &n.users[at]
 		switch n.rng.IntN(4) {

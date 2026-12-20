@@ -120,8 +120,8 @@ func TestDefaultPolicyAndExhaustion(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
 		f.email(f.u)
-		f.email(f.user("Bob", domain.RoleAdmin))
-		f.email(f.user("Cam", domain.RoleResponder))
+		f.email(f.user("Grace", domain.RoleAdmin))
+		f.email(f.user("Linus", domain.RoleResponder))
 		f.request(false)
 		f.tick()
 		first := f.latest()
@@ -198,13 +198,13 @@ func TestAllChannelsFail(t *testing.T) {
 func TestUnreachablePolicy(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		bob := f.user("Bob", domain.RoleResponder)
+		grace := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
-		f.email(bob)
-		f.policy(1, f.u, bob)
+		f.email(grace)
+		f.policy(1, f.u, grace)
 		f.u.Disabled = true
 		must(t, f.db.PutUser(f.ctx, &f.u))
-		must(t, f.db.DeleteUser(f.ctx, bob.ID))
+		must(t, f.db.DeleteUser(f.ctx, grace.ID))
 		f.request(false)
 		f.tick()
 		f.tick()

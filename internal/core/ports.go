@@ -220,7 +220,8 @@ type RunnerResult struct {
 
 // Runners reaches tools on hosts, wherever the runner is connected.
 type Runners interface {
-	// Call runs a tool on a runner and waits. On error it may have run unless NotSent is set.
+	// Call runs a tool on a runner, which stops it after timeout, and waits for the result
+	// until ctx ends. On error it may have run unless NotSent is set.
 	// A tool that failed, or a call that never reached the runner, has IsError set.
 	Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (RunnerResult, error)
 }

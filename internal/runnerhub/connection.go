@@ -33,7 +33,7 @@ func (c *connection) wake() {
 }
 
 func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
-	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(strings.ReplaceAll(v.Version, "+", "-")) {
+	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || len(v.ScriptTimeoutsMS) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(strings.ReplaceAll(v.Version, "+", "-")) {
 		return nil, errors.New("invalid runner capabilities")
 	}
 	seen := map[string]bool{}
@@ -49,6 +49,13 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 	}
 	for name, class := range v.Scripts {
 		if t, ok := runnerproto.Script(name, class); ok {
+			t.ScriptTimeoutMS = t.Timeout.Milliseconds()
+			if ms, set := v.ScriptTimeoutsMS[name]; set {
+				if ms <= 0 || ms > runnerproto.MaxScriptTimeout.Milliseconds() {
+					return nil, errors.New("invalid runner script timeout")
+				}
+				t.ScriptTimeoutMS = ms
+			}
 			specs = append(specs, t.ToolSpec)
 		}
 	}

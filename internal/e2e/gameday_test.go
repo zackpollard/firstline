@@ -289,7 +289,7 @@ func TestStreamResumes(t *testing.T) {
 	}
 	// Someone else's change to a list of settings reaches open consoles too.
 	_, last = read(last, 2)
-	w.call("POST", "/users", map[string]any{"email": "bob@example.com", "name": "Bob", "role": "viewer"}, nil)
+	w.call("POST", "/users", map[string]any{"email": "grace@example.com", "name": "Grace", "role": "viewer"}, nil)
 	read(last, 1)
 	if status, _ := w.get("/api/v1/stream"); status != http.StatusUnauthorized {
 		t.Fatalf("a stranger got %d", status)

@@ -81,7 +81,7 @@ func TestIncidentOpensDuringTick(t *testing.T) {
 func TestUntriedChannelIsNotSkipped(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
 		f.channel(f.u, domain.ChannelEmail, `{"to":"second@example.org"}`)
 		f.email(b)
@@ -95,7 +95,7 @@ func TestUntriedChannelIsNotSkipped(t *testing.T) {
 		f.clk.Advance(2 * time.Minute)
 		f.tick()
 		if f.out.count() != 3 || f.out.mail[1].To != "second@example.org" || f.out.mail[2].To != b.Email {
-			t.Fatal("want Ada's second channel, then Bob", f.out.mail)
+			t.Fatal("want Ada's second channel, then Grace", f.out.mail)
 		}
 	})
 }

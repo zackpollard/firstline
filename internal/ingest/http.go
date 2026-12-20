@@ -41,6 +41,7 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var dropped bool
 	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		// The token or mapping may have changed while the body was arriving.
 		current, err := s.Store.LockSourceByHash(ctx, hash)
@@ -54,10 +55,15 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, current, string(body), signals)
+		dropped, err = s.record(ctx, current, string(body), signals)
+		return err
 	})
 	if err != nil {
 		s.failure(w, r, src.ID, err)
+		return
+	}
+	if dropped {
+		http.Error(w, checkLimitMessage, http.StatusUnprocessableEntity)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

@@ -71,7 +71,7 @@ func TestAckLink(t *testing.T) {
 func TestAckRacesStep(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
 		f.email(b)
 		f.policy(1, f.u, b)
@@ -113,7 +113,7 @@ func TestAckRacesStep(t *testing.T) {
 func TestLeadAndActivity(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.policy(1, f.u)
 		f.email(f.u)
 		f.email(b)

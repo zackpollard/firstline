@@ -29,11 +29,7 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 	}
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
-	until := deadline.Add(2 * time.Second)
-	timer := time.NewTimer(until.Sub(h.d.Clock.Now()))
-	defer timer.Stop()
 	for {
-		expired := false
 		select {
 		case <-ctx.Done():
 			return h.giveUp(ctx, callID, ctx.Err())
@@ -44,8 +40,6 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 				continue
 			}
 		case <-poll.C:
-		case <-timer.C:
-			expired = true
 		}
 		r, err := h.d.Store.RunnerDispatch(ctx, callID)
 		if err != nil {
@@ -54,8 +48,8 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 		if r.Status == domain.RunnerCallDone {
 			return result(r), nil
 		}
-		if expired || !h.d.Clock.Now().Before(until) {
-			return h.giveUp(ctx, callID, context.DeadlineExceeded)
+		if r.Status == domain.RunnerCallQueued && !h.d.Clock.Now().Before(deadline) {
+			return h.giveUp(ctx, callID, context.DeadlineExceeded) // it's too late to send it
 		}
 	}
 }

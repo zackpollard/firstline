@@ -3,7 +3,7 @@
 name: firstline-watchdog
 services:
   watchdog:
-    image: ghcr.io/zackpollard/firstline:latest
+    image: ghcr.io/zackpollard/firstline:edge
     command: [watchdog]
     restart: unless-stopped
     environment:

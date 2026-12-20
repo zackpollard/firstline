@@ -190,8 +190,14 @@ func (s *Store) SuppressCheck(ctx context.Context, checkID string, maintenanceID
 	return s.execOne(ctx, `UPDATE checks SET suppressed_by = ?, suppressed_until = ? WHERE id = ?`, maintenanceID, msPtr(until), checkID)
 }
 
+// DeleteCheck also makes room for another, so a source that was full no longer is.
 func (s *Store) DeleteCheck(ctx context.Context, checkID string) error {
-	return s.execOne(ctx, `DELETE FROM checks WHERE id = ?`, checkID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.exec(ctx, `UPDATE sources SET last_error = '' WHERE last_error <> '' AND id = (SELECT source_id FROM checks WHERE id = ?)`, checkID); err != nil {
+			return err
+		}
+		return s.execOne(ctx, `DELETE FROM checks WHERE id = ?`, checkID)
+	})
 }
 
 // Check rules -----------------------------------------------------------------

@@ -312,3 +312,25 @@ func TestRecoveryAndDuplicateResults(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptBudgets(t *testing.T) {
+	v := &runnerproto.Capabilities{OS: "linux", Arch: "amd64", Version: "dev", Scripts: map[string]domain.ToolClass{"backup": domain.ClassOperate}, Tools: []string{"host_info"}}
+	for _, tc := range []struct{ ms, want int64 }{
+		{0, 300000}, {900000, 900000}, {1234, 1234}, {-1, 0}, {900001, 0},
+	} {
+		v.ScriptTimeoutsMS = map[string]int64{"host_info": 900000}
+		if tc.ms != 0 {
+			v.ScriptTimeoutsMS["backup"] = tc.ms
+		}
+		specs, err := capabilities(v)
+		if tc.want == 0 {
+			if err == nil {
+				t.Fatal("accepted invalid timeout", tc)
+			}
+			continue
+		}
+		if err != nil || len(specs) != 2 || specs[0].ScriptTimeoutMS != 0 || specs[1].ScriptTimeoutMS != tc.want {
+			t.Fatal(specs, err)
+		}
+	}
+}

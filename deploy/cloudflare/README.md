@@ -11,7 +11,7 @@ Firstline publishes a copy of the status page to an R2 bucket each time somethin
 3. In the Cloudflare dashboard, under **R2 > Manage API tokens**, create a token with **Object Read & Write** on that bucket only.
 4. In Firstline, under **Settings > Publishing**, add an S3 target: the bucket's name, the endpoint `https://<account id>.r2.cloudflarestorage.com`, the region `auto`, and the token's two keys.
 
-If Firstline also answers at that address, give it another one first. Set `FIRSTLINE_STATUS_URL`, so links in emails and feeds lead to the copy.
+If Firstline also answers at that address, give it another one first. Set `FIRSTLINE_STATUS_HOST` to the page's host name, so links in the feeds lead to the copy. The copy can't take email sign-ups or answer the links in those emails, so leave subscriptions off under **Settings > Status page**.
 
 ## Watchdog
 

@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/config"
@@ -17,7 +18,7 @@ import (
 )
 
 // server accepts one message and returns it.
-func server(t *testing.T) (port int, received <-chan string) {
+func server(t *testing.T, reply, goodbye string) (port int, received <-chan string) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -50,9 +51,11 @@ func server(t *testing.T) (port int, received <-chan string) {
 					msg.WriteString(l)
 				}
 				out <- msg.String()
-				io.WriteString(conn, "250 ok\r\n")
+				io.WriteString(conn, reply+"\r\n")
 			case "QUIT":
-				io.WriteString(conn, "221 bye\r\n")
+				if goodbye != "" {
+					io.WriteString(conn, goodbye+"\r\n")
+				}
 				return
 			default:
 				io.WriteString(conn, "250 ok\r\n")
@@ -63,7 +66,7 @@ func server(t *testing.T) (port int, received <-chan string) {
 }
 
 func TestSend(t *testing.T) {
-	port, received := server(t)
+	port, received := server(t, "250 ok", "221 bye")
 	s := New(config.SMTP{Host: "127.0.0.1", Port: port, From: "Firstline <page@example.com>", TLS: "none"}, clock.System)
 	err := s.Send(context.Background(), core.Mail{
 		To: "ada@example.com", Subject: "Photos is down — café\r\nBcc: everyone@example.com", Text: "Line one\nacknowledge: https://example.com/ack/abc",
@@ -102,5 +105,24 @@ func TestSend(t *testing.T) {
 func TestNotSetUp(t *testing.T) {
 	if err := New(config.SMTP{}, clock.System).Send(context.Background(), core.Mail{To: "a@b.c"}); err == nil {
 		t.Fatal("no error without a server")
+	}
+}
+
+func TestDeliveryDependsOnDataReply(t *testing.T) {
+	for _, tc := range []struct {
+		reply, goodbye string
+		sent           bool
+	}{
+		{"250 accepted", "", true},
+		{"250 accepted", "421 closing", true},
+		{"550 rejected", "221 bye", false},
+	} {
+		t.Run(tc.reply+tc.goodbye, func(t *testing.T) {
+			port, _ := server(t, tc.reply, tc.goodbye)
+			s := New(config.SMTP{Host: "127.0.0.1", Port: port, From: "page@example.com", TLS: "none"}, clock.NewFake(time.Unix(1000, 0)))
+			if err := s.Send(t.Context(), core.Mail{To: "ada@example.com", Text: "Update"}); (err == nil) != tc.sent {
+				t.Fatalf("sent = %v, error = %v", tc.sent, err)
+			}
+		})
 	}
 }

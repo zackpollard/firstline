@@ -29,7 +29,7 @@ func (h *harness) setScene() domain.Incident {
 
 	now := h.clock.Now()
 	for _, c := range []domain.Change{
-		{Kind: "deploy", Title: "Upgrade photos to 2.4", Components: []string{"photos"}, Author: "sam", OccurredAt: now.Add(-10 * time.Minute)},
+		{Kind: "deploy", Title: "Upgrade photos to 2.4", Components: []string{"photos"}, Author: "grace", OccurredAt: now.Add(-10 * time.Minute)},
 		{Kind: "deploy", Title: "Upgrade mail", Components: []string{"mail"}, OccurredAt: now.Add(-3 * time.Hour)},
 		{Kind: "deploy", Title: "Too old to matter", OccurredAt: now.Add(-25 * time.Hour)},
 	} {
@@ -77,9 +77,9 @@ func TestBrief(t *testing.T) {
 		wantContains(t, inside,
 			"- web 2: firing since 27 Dec 12:00 UTC, means outage of Photos. HTTP 502", "[photos] down: connect ECONNREFUSED",
 			"- Photos (slug photos): outage, critical", "runner nas, which is NOT connected", "Needs: Photos database (operational)", "Needed by: Albums (operational)",
-			"10 minutes before it started: deploy: Upgrade photos to 2.4 [photos] <- an affected component, by sam", "Upgrade mail",
+			"10 minutes before it started: deploy: Upgrade photos to 2.4 [photos] <- an affected component, by grace", "Upgrade mail",
 			"#1, 20 Dec 12:00 UTC: Photos broke last week", "The disk was full.",
-			"Sam Field, outside working hours until",
+			"Grace Field, outside working hours until",
 		)
 		for _, unwanted := range []string{"Too old to matter", "Nothing to do with this", "What happened before"} {
 			if strings.Contains(brief, unwanted) {

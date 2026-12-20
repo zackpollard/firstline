@@ -232,6 +232,7 @@ CREATE TABLE sources (
     enabled      BOOLEAN NOT NULL DEFAULT TRUE,
     managed      BOOLEAN NOT NULL DEFAULT FALSE,
     last_seen_at BIGINT,
+    last_error   TEXT NOT NULL DEFAULT '',
     created_at   BIGINT NOT NULL,
     updated_at   BIGINT NOT NULL
 );
@@ -652,6 +653,15 @@ CREATE TABLE subscriptions (
     created_at   BIGINT NOT NULL,
     UNIQUE (kind, target)
 );
+
+-- Other choices made for an address that's already there. Each has a link of its own,
+-- and replaces the subscription's components once it's confirmed.
+CREATE TABLE subscription_confirmations (
+    token_hash      TEXT PRIMARY KEY,
+    subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    components      TEXT NOT NULL
+);
+CREATE INDEX subscription_confirmations_subscription ON subscription_confirmations (subscription_id);
 
 CREATE TABLE notifications (
     id              TEXT PRIMARY KEY,

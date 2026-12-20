@@ -11,9 +11,9 @@ const policy = {
 const now = {
 	...{ policyId: 'esc_1', heldUntil: null },
 	steps: [
-		{ people: [person('jonah', false)] },
-		{ people: [person('priya', true), person('sam', true, 0)] },
-		{ people: [person('tom', true)] }
+		{ people: [person('linus', false)] },
+		{ people: [person('grace', true), person('no-channels', true, 0)] },
+		{ people: [person('ada', true)] }
 	]
 };
 

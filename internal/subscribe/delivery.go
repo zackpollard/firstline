@@ -123,16 +123,8 @@ func (s *Service) send(ctx context.Context, n domain.Notification) error {
 		if s.Mailer == nil || !s.Mailer.Enabled() {
 			return errors.New("email is unavailable")
 		}
-		if n.EventKey == "confirm" {
-			if sub.ConfirmedAt != nil {
-				return domain.ErrNotFound
-			}
-			link := s.StatusURL.JoinPath("subscribe", s.token(sub.ID, false)).String()
-			return s.mail(ctx, core.Mail{
-				To:      sub.Target,
-				Subject: "Confirm your status subscription",
-				Text:    "Confirm your subscription to status updates here.\n\n" + link,
-			})
+		if n.EventKey == "confirm" || strings.HasPrefix(n.EventKey, "confirm:") {
+			return s.sendConfirmation(ctx, sub, n.EventKey)
 		}
 	}
 	var event domain.Event

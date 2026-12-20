@@ -375,11 +375,14 @@ func TestGettingStartedFindsTheSetupToken(t *testing.T) {
 	each(t, func(t *testing.T, f *fixture) {
 		doc, err := os.ReadFile("../../docs/getting-started.md")
 		must(t, err)
-		_, rest, _ := strings.Cut(string(doc), `docker compose logs firstline | grep -i "`)
-		words, _, found := strings.Cut(rest, `"`)
+		_, rest, _ := strings.Cut(string(doc), `docker compose logs firstline | grep -F '`)
+		words, _, found := strings.Cut(rest, "'")
 		must(t, f.AnnounceSetup(f.ctx))
-		if !found || !strings.Contains(strings.ToLower(f.logs.String()), words) {
-			t.Fatalf("%q isn't in %s", words, f.logs)
+		if !found || words == "" || !strings.Contains(f.logs.String(), words) {
+			t.Fatalf("the documented grep for %q missed the setup message", words)
+		}
+		if !strings.Contains(f.logs.String(), "url="+f.cfg.PublicURL.JoinPath("app/setup").String()+" token=fls_") {
+			t.Fatal("expected separate setup URL and token fields")
 		}
 	})
 }

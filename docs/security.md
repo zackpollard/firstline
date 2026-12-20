@@ -41,10 +41,18 @@ See [runners](runners.md). Runners dial out, each has its own key, every call is
 - Session, API, runner and link tokens are stored only as hashes.
 - People who aren't admins can't point their paging channels at private addresses unless you list them in `FIRSTLINE_OUTBOUND_ALLOW`. Admins can: monitors and tool servers are often on private networks.
 
+A token stops working if its creator is disabled, deleted or loses the admin role. The token list shows why. Restoring the account and its admin role restores an unexpired, unrevoked token.
+
+### Monitor and tool server credentials
+
+Every signed-in viewer can read monitor and tool server URLs and literal monitor headers. Keep credentials out of URLs, including query strings. For a monitor, store the credential as a secret and reference it in a header, for example `Authorization: Bearer {{secret.name}}`. Firstline substitutes the value when it runs the check.
+
+Tool server headers work differently. Enter the credential in the server's header settings. Firstline encrypts those headers and omits them from API responses. It does not expand monitor secret references there.
+
 ## Watching the watcher
 
 An incident tool that's down during an incident is worse than none. Run the [watchdog](../deploy/compose/watchdog.yaml) on another machine. It pages through its own channels when Firstline stops answering, stops working, or can't get its pages out.
 
 ## Reporting a problem
 
-Please report vulnerabilities through [GitHub's private reporting](https://github.com/zackpollard/firstline/security/advisories/new), not in a public issue.
+Report vulnerabilities through [GitHub's private reporting](https://github.com/zackpollard/firstline/security/advisories/new), not in a public issue.

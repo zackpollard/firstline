@@ -2,7 +2,7 @@
 
 Firstline has two kinds of settings. What the process needs to start comes from environment variables, listed here. Everything else (components, people, hours, policy, the responder, the status page) is set in the console, or in [config files](config-files.md) if you prefer it in git.
 
-Any variable can be given as `NAME_FILE` instead, naming a file that holds the value. That's how Docker and Kubernetes secrets work. Setting both is an error.
+Any server variable can be given as `NAME_FILE` instead, naming a file that holds the value. That's how Docker and Kubernetes secrets work. Setting both is an error.
 
 ## Server
 
@@ -24,6 +24,12 @@ Any variable can be given as `NAME_FILE` instead, naming a file that holds the v
 | `FIRSTLINE_REPLICA_ID` | host name | Names the machine an agent's session files are on. Keep it stable across restarts. |
 | `FIRSTLINE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FIRSTLINE_LOG_FORMAT` | `text` | `text` or `json`. |
+
+### Reverse proxies
+
+With a proxy on the Docker host, publish `127.0.0.1:8080:8080` and forward requests to that port. Set `FIRSTLINE_TRUSTED_PROXIES` to the proxy's address as Firstline sees it. In Docker that may be the bridge gateway. Have the public-facing proxy overwrite `X-Forwarded-For` with the visitor's address. For a chain of proxies, trust each proxy in the chain and restrict direct access to Firstline.
+
+Without that trust, visitors behind a proxy share one address and can lock each other out. Trusting an entire private network lets any client on it that can reach the port forge a visitor's address. A client can then evade sign-in and subscription limits or exhaust someone else's allowance.
 
 ## Responder
 
@@ -75,7 +81,7 @@ Used for email paging and status page subscribers.
 
 ## Runner
 
-Set on each host that runs `firstline runner`. See [runners](runners.md).
+Set on each host that runs `firstline runner`. Only the enrolment token also accepts a file, via `FIRSTLINE_RUNNER_TOKEN_FILE`. See [runners](runners.md).
 
 | Variable | Default | What it does |
 | --- | --- | --- |

@@ -119,3 +119,79 @@ func TestClientIP(t *testing.T) {
 		}
 	}
 }
+
+func TestTokensFollowTheirCreator(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		maker := f.seed(t, "Ada", domain.RoleAdmin, true)
+		other := f.seed(t, "Grace", domain.RoleAdmin, true)
+		_, secret, err := f.CreateToken(f.ctx, domain.UserActor(maker.ID), "automation", domain.ScopeAgent, nil)
+		must(t, err)
+		cookie := f.login(t, other)
+		for _, tc := range []struct {
+			disabled bool
+			role     domain.Role
+			problem  string
+		}{
+			{true, domain.RoleAdmin, "disabled"},
+			{false, domain.RoleAdmin, ""},
+			{false, domain.RoleResponder, "no longer an admin"},
+			{false, domain.RoleViewer, "no longer an admin"},
+			{false, domain.RoleAdmin, ""},
+			{false, "", "deleted"},
+		} {
+			if tc.role == "" {
+				must(t, f.store.DeleteUser(f.ctx, maker.ID))
+			} else {
+				maker.Disabled, maker.Role = tc.disabled, tc.role
+				must(t, f.store.PutUser(f.ctx, &maker))
+			}
+			f.Service = New(f.deps)
+			tokens, err := f.Tokens(f.ctx)
+			must(t, err)
+			if len(tokens) != 1 || !strings.Contains(tokens[0].Blocked, tc.problem) || (tokens[0].Blocked == "") != (tc.problem == "") {
+				t.Fatal(tc, tokens)
+			}
+			for _, path := range []string{"/mcp", "/api/v1/overview"} {
+				r := httptest.NewRequest("GET", path, nil)
+				r.AddCookie(cookie)
+				r.Header.Set("Authorization", "Bearer "+secret)
+				p, w := f.request(r)
+				if tc.problem == "" {
+					if w.Code != 204 || p == nil || p.Token == nil {
+						t.Fatal(tc, w.Code, p)
+					}
+				} else if w.Code != 401 || p != nil || !strings.Contains(w.Body.String(), tokens[0].Blocked) || strings.Contains(w.Body.String(), secret) {
+					t.Fatal(tc, w.Code, w.Body)
+				}
+			}
+			if tc.disabled {
+				tokens, err = f.Tokens(f.ctx)
+				must(t, err)
+				if tokens[0].LastUsedAt != nil {
+					t.Fatal("blocked token counted as used")
+				}
+			}
+			f.clk.Advance(time.Minute)
+		}
+	})
+}
+
+// An alert source may send a token it doesn't need. Its alerts matter more than who made it.
+func TestABlockedTokenOnlyMattersWhereTokensCount(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		maker := f.seed(t, "Ada", domain.RoleAdmin, true)
+		_, secret, err := f.CreateToken(f.ctx, domain.UserActor(maker.ID), "automation", domain.ScopeAdmin, nil)
+		must(t, err)
+		must(t, f.store.DeleteUser(f.ctx, maker.ID))
+		for path, want := range map[string]int{
+			"/ingest/source": 204, "/hb/heartbeat": 204, "/ack/page": 204, "/status.json": 204,
+			"/api/v1/stream": 401, "/api/v1/changes": 401, "/mcp": 401,
+		} {
+			r := httptest.NewRequest("POST", path, nil)
+			r.Header.Set("Authorization", "Bearer "+secret)
+			if p, w := f.request(r); w.Code != want || p != nil {
+				t.Errorf("%s: %d, %v", path, w.Code, p)
+			}
+		}
+	})
+}

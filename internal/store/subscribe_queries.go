@@ -89,12 +89,13 @@ func (s *Store) FinishNotification(ctx context.Context, n domain.Notification) e
 	return err
 }
 
-// Retry a lost confirmation only for a still-pending address. Concurrent forms
-// cannot replace its component choices or requeue a send already in progress.
-func (s *Store) ResendConfirmation(ctx context.Context, address string) error {
-	_, err := s.exec(ctx, `UPDATE notifications SET status='pending',attempts=0,error='',sent_at=NULL,next_attempt_at=?
- WHERE subscription_id IN (SELECT id FROM subscriptions WHERE target=? AND kind='email' AND confirmed_at IS NULL)
- AND event_key='confirm' AND status IN ('sent','failed','dropped')`, ms(s.clock.Now()), address)
+// QueueConfirmation sends a confirmation, or sends it again in case it got lost. One
+// that's being sent already is left alone.
+func (s *Store) QueueConfirmation(ctx context.Context, sub, key string) error {
+	now := ms(s.clock.Now())
+	_, err := s.exec(ctx, `INSERT INTO notifications (id,subscription_id,event_key,payload,status,next_attempt_at,created_at) VALUES (?,?,?,'{}','pending',?,?)
+ ON CONFLICT (subscription_id,event_key) DO UPDATE SET status='pending',attempts=0,error='',sent_at=NULL,next_attempt_at=excluded.next_attempt_at
+ WHERE notifications.status IN ('sent','failed','dropped')`, id.New("ntf"), sub, key, now, now)
 	return err
 }
 

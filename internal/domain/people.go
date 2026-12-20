@@ -77,6 +77,7 @@ func (s TokenScope) Valid() bool {
 }
 
 type APIToken struct {
+	Blocked    string     `json:"blocked,omitempty" doc:"Why this token cannot be used"`
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	TokenHash  string     `json:"-"`

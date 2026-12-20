@@ -32,9 +32,13 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 		}
 	}
 	slices.Sort(v.Tools)
+	v.ScriptTimeoutsMS = make(map[string]int64)
 	for name, s := range c.Scripts {
 		if h.available(c, "script_"+name) {
 			v.Scripts[name] = s.Class
+			if s.limit != runnerproto.DefaultScriptTimeout {
+				v.ScriptTimeoutsMS[name] = s.limit.Milliseconds()
+			}
 		}
 	}
 	return v, nil
@@ -125,7 +129,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 			return true, context.Cause(ctx)
 		case <-reload.C:
 			next, err := c.host.capabilities()
-			if err != nil || !slices.Equal(next.Tools, host.Tools) || !maps.Equal(next.Scripts, host.Scripts) {
+			if err != nil || !slices.Equal(next.Tools, host.Tools) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
 				return true, errConfigChanged
 			}
 		case <-c.ready:

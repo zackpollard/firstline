@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -21,10 +22,27 @@ func (s *Service) Tokens(ctx context.Context) ([]domain.APIToken, error) {
 		}
 	}
 	tokens, err := s.store.APITokens(ctx)
-	for i := range tokens {
-		tokens[i].TokenHash = ""
+	if err != nil {
+		return nil, err
 	}
-	return tokens, err
+	reasons := make(map[string]string)
+	for i := range tokens {
+		token := &tokens[i]
+		token.TokenHash = ""
+		if token.CreatedBy == nil {
+			token.Blocked = creatorDeleted
+			continue
+		}
+		key := *token.CreatedBy
+		if _, ok := reasons[key]; !ok {
+			reasons[key], err = s.creatorProblem(ctx, key)
+			if err != nil {
+				return nil, err
+			}
+		}
+		token.Blocked = reasons[key]
+	}
+	return tokens, nil
 }
 
 func (s *Service) CreateToken(ctx context.Context, by domain.Actor, name string, scope domain.TokenScope, expiresAt *time.Time) (*domain.APIToken, string, error) {
@@ -82,6 +100,16 @@ func (s *Service) bearer(ctx context.Context, secret string) (*Principal, error)
 	if !token.Scope.Valid() || token.ExpiresAt != nil && !now.Before(*token.ExpiresAt) {
 		return nil, nil
 	}
+	if token.CreatedBy == nil {
+		return nil, blockedToken(creatorDeleted)
+	}
+	reason, err := s.creatorProblem(ctx, *token.CreatedBy)
+	if err != nil {
+		return nil, err
+	}
+	if reason != "" {
+		return nil, blockedToken(reason)
+	}
 	if token.LastUsedAt == nil || now.Sub(*token.LastUsedAt) >= time.Minute {
 		if err := s.store.TouchAPIToken(ctx, token.ID, now); err != nil {
 			return nil, err
@@ -90,4 +118,27 @@ func (s *Service) bearer(ctx context.Context, secret string) (*Principal, error)
 	}
 	token.TokenHash = ""
 	return &Principal{Token: &token}, nil
+}
+
+// Deleting the creator sets created_by to NULL. Config files don't create API tokens.
+const creatorDeleted = "The account that created this token was deleted."
+
+type blockedToken string
+
+func (e blockedToken) Error() string { return string(e) }
+
+func (s *Service) creatorProblem(ctx context.Context, userID string) (string, error) {
+	u, err := s.store.User(ctx, userID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return creatorDeleted, nil
+	case err != nil:
+		return "", err
+	case u.Disabled:
+		return "The account that created this token is disabled.", nil
+	case u.Role != domain.RoleAdmin:
+		return "The account that created this token is no longer an admin.", nil
+	default:
+		return "", nil
+	}
 }

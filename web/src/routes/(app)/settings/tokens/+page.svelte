@@ -42,6 +42,7 @@
 {#snippet name(t: ApiToken)}
 	<div>
 		<span class="font-semibold">{t.name}</span>
+		{#if t.blocked}<p class="text-sm text-bad-text">{t.blocked}</p>{/if}
 		<span class="block text-sm font-normal text-ink-2">ends in <span class="font-mono">{t.hint}</span></span>
 	</div>
 {/snippet}

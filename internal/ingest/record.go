@@ -54,25 +54,30 @@ func (s *Service) Record(ctx context.Context, sourceID, payload string, signals 
 		if !src.Enabled {
 			return domain.ErrNotFound
 		}
-		return s.record(ctx, src, payload, signals)
+		_, err = s.record(ctx, src, payload, signals)
+		return err
 	})
 }
 
-func (s *Service) record(ctx context.Context, src domain.Source, payload string, signals []domain.Signal) error {
+func (s *Service) record(ctx context.Context, src domain.Source, payload string, signals []domain.Signal) (droppedAll bool, err error) {
 	if err := s.touch(ctx, src); err != nil {
-		return err
+		return false, err
 	}
 	signals = slices.DeleteFunc(slices.Clone(signals), func(sig domain.Signal) bool { return sig.Heartbeat })
 	keys := make([]string, len(signals))
 	for i, sig := range signals {
 		if sig.ExternalKey == "" || (sig.State != domain.CheckOK && sig.State != domain.CheckFiring && sig.State != domain.CheckUnknown) {
-			return domain.Invalid("signal", "needs a key and a valid state")
+			return false, domain.Invalid("signal", "needs a key and a valid state")
 		}
 		keys[i] = sig.ExternalKey
 	}
 	checks, err := s.Store.LockChecksByKey(ctx, src.ID, keys)
 	if err != nil {
-		return err
+		return false, err
+	}
+	signals, droppedAll, err = s.limitChecks(ctx, src, checks, signals)
+	if err != nil || droppedAll {
+		return droppedAll, err
 	}
 	var components []string
 	var rules []domain.CheckRule
@@ -81,35 +86,35 @@ func (s *Service) record(ctx context.Context, src domain.Source, payload string,
 		if !known {
 			if rules == nil {
 				if rules, err = s.Store.CheckRules(ctx); err != nil {
-					return err
+					return false, err
 				}
 			}
 			c = domain.Check{SourceID: src.ID, ExternalKey: sig.ExternalKey, Name: cmp.Or(sig.Name, sig.ExternalKey), Labels: sig.Labels}
 			applyRule(&c, rules)
 			if err := s.Store.CreateCheck(ctx, &c); err != nil {
-				return err
+				return false, err
 			}
 		}
 		before := c
 		if err := s.observe(ctx, &c, sig, payload); err != nil {
-			return err
+			return false, err
 		}
 		checks[sig.ExternalKey] = c
 		if known && same(before, c) {
 			continue
 		}
 		if err := s.changed(ctx, c); err != nil {
-			return err
+			return false, err
 		}
 		if c.ComponentID != nil {
 			components = append(components, *c.ComponentID)
 		}
 	}
 	if len(components) == 0 {
-		return nil
+		return false, nil
 	}
 	slices.Sort(components)
-	return s.Projector.Recompute(ctx, slices.Compact(components)...)
+	return false, s.Projector.Recompute(ctx, slices.Compact(components)...)
 }
 
 // same reports whether an observation left a check as it was. Sources and monitors

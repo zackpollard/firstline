@@ -194,3 +194,45 @@ func TestCallStoppedAtAnyMomentIsWithdrawn(t *testing.T) {
 		}
 	})
 }
+
+// The runner was reconnecting when the tool's time ran out.
+func TestALateResultIsStillTheResult(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		h := testHub(t, s, clk, "one")
+		key, _, _ := ed25519.GenerateKey(rand.Reader)
+		identity := enroll(t, h, issue(t, h, "db"), key, 200)
+		r, err := s.Runner(t.Context(), identity.RunnerID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &connection{runner: r}
+		if c.at, err = s.ConnectRunner(t.Context(), "one", r); err != nil {
+			t.Fatal(err)
+		}
+		type answer struct {
+			core.RunnerResult
+			err error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			out, err := h.Call(t.Context(), r.ID, "call", "host_info", []byte("{}"), time.Minute)
+			done <- answer{out, err}
+		}()
+		eventually(t, func() bool {
+			ok, err := s.ClaimRunnerCall(t.Context(), "call", "one", c.at)
+			return err == nil && ok
+		})
+		clk.Advance(time.Minute + 5*time.Second)
+		select {
+		case got := <-done:
+			t.Fatalf("gave up on a live call: %+v", got)
+		case <-time.After(1500 * time.Millisecond): // it looks at the row every second
+		}
+		if err := h.acceptResult(t.Context(), c, runnerproto.Result{ID: "call", Output: "restarted"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-done; got.err != nil || got.Output != "restarted" {
+			t.Fatalf("%+v", got)
+		}
+	})
+}

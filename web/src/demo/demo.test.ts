@@ -88,8 +88,9 @@ describe('the demo API', () => {
 			await vi.advanceTimersByTimeAsync(500);
 			return (await promise).status;
 		};
-		expect(await answer(send('POST', '/auth/login', { email: 'tom@harbourlane.example', password: 'wrong' }))).toBe(422);
-		expect(await answer(send('POST', '/auth/login', { email: 'tom@harbourlane.example', password: PASSWORD }))).toBe(200);
+		const { email } = demo.world.db.users.find((user) => user.id === 'usr_tom')!;
+		expect(await answer(send('POST', '/auth/login', { email, password: 'wrong' }))).toBe(422);
+		expect(await answer(send('POST', '/auth/login', { email, password: PASSWORD }))).toBe(200);
 
 		await demo.fetch(new Request('http://localhost/api/demo/setup', { method: 'POST' }));
 		expect((await demo.fetch(new Request(url('/me')))).status).toBe(401);

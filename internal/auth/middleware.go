@@ -14,12 +14,16 @@ import (
 )
 
 // Middleware finds out who is behind a request and leaves what they may do to
-// the handler. It answers by itself only when a write comes from another site,
-// or when the database can't say who this is.
+// the handler. It rejects blocked tokens, cross-site writes and requests
+// whose identity could not be checked.
 func (s *Service) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), clientKey{}, ClientIP(r, s.deps.Config.TrustedProxies))
 		p, session, err := s.authenticate(r)
+		if reason, ok := errors.AsType[blockedToken](err); ok {
+			refuse(w, http.StatusUnauthorized, reason.Error())
+			return
+		}
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			s.logError(ctx, "couldn't check who is signed in", err)
 			// Carrying on as nobody would answer 401, which signs out every open console.
@@ -53,6 +57,13 @@ func refuse(w http.ResponseWriter, status int, detail string) {
 }
 
 func (s *Service) authenticate(r *http.Request) (*Principal, *domain.Session, error) {
+	// Everything else is public or carries a token of its own. A session there would
+	// put its cookie in pages that shared caches keep, and refuse the buttons on pages
+	// that send no Origin, such as /ack/. A blocked token would lose an alert.
+	console := strings.HasPrefix(r.URL.Path, "/api/")
+	if !console && r.URL.Path != "/mcp" {
+		return nil, nil, nil
+	}
 	// A bearer token never falls back to the browser's session. Other schemes
 	// are for a proxy in front, and say nothing about who this is.
 	headers := r.Header.Values("Authorization")
@@ -64,10 +75,7 @@ func (s *Service) authenticate(r *http.Request) (*Principal, *domain.Session, er
 		p, err := s.bearer(r.Context(), parts[1])
 		return p, nil, err
 	}
-	// Everything outside the API is public or carries a token of its own. A
-	// session there would put its cookie in pages that shared caches keep, and
-	// refuse the buttons on pages that send no Origin, such as /ack/.
-	if !strings.HasPrefix(r.URL.Path, "/api/") {
+	if !console {
 		return nil, nil, nil
 	}
 	c, err := r.Cookie(s.cookieName(sessionName))

@@ -63,11 +63,11 @@ Each incident has a limit on the agent's working time, its actions and its cost.
 
 ## More tools
 
-Connect any [MCP](https://modelcontextprotocol.io) server under **Responder > Tool servers**, and say how risky its tools are. They go through the same policy, approvals and audit log as everything else.
+Connect any [MCP](https://modelcontextprotocol.io) server under **Responder > Connected tools**, and say how risky its tools are. They go through the same policy, approvals and audit log as everything else.
 
 ## Other agents
 
-Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can't approve anything.
+Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can't approve anything. If your scripts can run for longer than five minutes, raise that agent's own limit on silent tools too. In Claude Code it's the server's `timeout`, in milliseconds.
 
 ## Engines
 
@@ -75,8 +75,8 @@ Firstline is an MCP server as well, at `/mcp`. Give another agent an API token w
 
 ## Check it for yourself
 
-`internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. Run it after changing the prompt, the tools or the model:
+`internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. It uses your signed-in Claude Code installation and consumes model usage. Run it after changing the prompt, the tools or the model.
 
 ```sh
-FIRSTLINE_EVAL_CLAUDE=$(which claude) go test -run Eval -v -timeout 15m ./internal/e2e
+FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m ./internal/e2e
 ```

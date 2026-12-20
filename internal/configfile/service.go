@@ -171,6 +171,12 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err := s.Store.LockConfigApply(ctx); err != nil {
 			return err
 		}
+		// A preview may run before the first server has created the monitor source.
+		if dry {
+			if err := s.Store.EnsureBuiltinSource(ctx); err != nil {
+				return err
+			}
+		}
 		runners, err := s.Store.Runners(ctx)
 		if err != nil {
 			return err

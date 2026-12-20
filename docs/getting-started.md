@@ -6,13 +6,13 @@ You need Docker, and about fifteen minutes.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/zackpollard/firstline/main/deploy/compose/compose.yaml
-FIRSTLINE_PUBLIC_URL=https://firstline.example.com docker compose up -d
-docker compose logs firstline | grep -i "admin account"
+docker compose up -d --wait
+docker compose logs firstline | grep -F 'No enabled admin can sign in. Set up an admin account'
 ```
 
-Open the address from the log. It has a setup token in it, which works until an admin can sign in.
+Open the `url` from the log, normally <http://localhost:8080/app/setup> on the Docker host. Copy the separate `token` value into the form. If you set `FIRSTLINE_SETUP_TOKEN`, use that value instead. To open it from another computer, run `ssh -L 8080:localhost:8080 <docker host>` there first. Setup closes when an enabled admin can sign in.
 
-Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser need HTTPS too. If the proxy is on another address, list it in `FIRSTLINE_TRUSTED_PROXIES`. [Configuration](configuration.md) has every setting.
+Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser need HTTPS too. The Compose file listens on loopback. For a proxy on the same host, set `FIRSTLINE_PUBLIC_URL` to the HTTPS address and trust only the proxy's address in `FIRSTLINE_TRUSTED_PROXIES` before starting the server. [Configuration](configuration.md) has every setting.
 
 Other ways to run it: [Docker Swarm](../deploy/swarm/stack.yaml), [Kubernetes](../deploy/helm/firstline), or [Postgres instead of SQLite](../deploy/compose/postgres.yaml).
 
@@ -27,6 +27,8 @@ Add the things *those* depend on as well, such as the host or the database, and 
 Under **Signals**, connect what already watches your services: Uptime Kuma, Healthchecks, Alertmanager, Grafana, Netdata, or anything that can send a webhook. Firstline shows the address to paste and exactly where it goes.
 
 Checks appear as they report in. Map them to components, or write rules that do it by name, so a check you add next year is mapped before it ever fires.
+
+Each source can have 5,000 checks. At the limit, the checks it has keep working, and Firstline drops alerts for new ones and says so under **Signals**. A request gets HTTP 422 if every alert in it was dropped.
 
 A monitoring system that dies goes quiet, and quiet looks like good news. For each one, add a **heartbeat** under **Signals > Monitors**, have the monitoring system call it every minute or so, and map it to an internal component marked critical. In Uptime Kuma, that's an HTTP monitor pointed at the heartbeat's address. In Alertmanager, it's a webhook for an alert that always fires, such as `Watchdog`.
 
@@ -45,7 +47,7 @@ Under **Responder**:
 1. **Install Claude Code.** One button runs Anthropic's installer inside Firstline's own storage.
 2. **Sign it in**, with an API key, or with your Claude account:
    ```sh
-   docker compose exec -it firstline firstline claude login
+   docker compose exec firstline firstline claude login
    ```
    For a busy installation use an API key. Subscription limits assume one person's ordinary use.
 3. **Test it**, then turn it on. It starts in observe mode, where it investigates and proposes, and every action waits for you.

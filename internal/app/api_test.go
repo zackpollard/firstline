@@ -109,12 +109,12 @@ func TestAnswersAreNotKept(t *testing.T) {
 
 func TestAdminsEditEverythingAboutAPerson(t *testing.T) {
 	servers(t, func(s *server) {
-		ben, _ := s.person("ben@example.com", domain.RoleViewer)
+		grace, _ := s.person("grace@example.com", domain.RoleViewer)
 		var got domain.User
-		s.call("PATCH", "/api/v1/users/"+ben.ID, map[string]any{
-			"name": "Ben", "timezone": "Europe/Berlin", "hours": []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "17:00"}}, "role": "responder",
+		s.call("PATCH", "/api/v1/users/"+grace.ID, map[string]any{
+			"name": "Grace", "timezone": "Europe/Berlin", "hours": []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "17:00"}}, "role": "responder",
 		}, &got)
-		if got.Name != "Ben" || got.Timezone != "Europe/Berlin" || len(got.Hours) != 1 || got.Role != domain.RoleResponder {
+		if got.Name != "Grace" || got.Timezone != "Europe/Berlin" || len(got.Hours) != 1 || got.Role != domain.RoleResponder {
 			s.t.Fatalf("%+v", got)
 		}
 	})
@@ -125,7 +125,7 @@ func TestAdminsEditEverythingAboutAPerson(t *testing.T) {
 func TestAccountEditWithAPassword(t *testing.T) {
 	servers(t, func(s *server) {
 		ctx := s.t.Context()
-		s.person("ben@example.com", domain.RoleAdmin)
+		s.person("grace@example.com", domain.RoleAdmin)
 		var got domain.User
 		s.call("PATCH", "/api/v1/users/"+s.admin.ID, map[string]any{"role": "viewer", "password": "correct horse battery"}, &got)
 		after, err := s.app.store.User(ctx, s.admin.ID)
@@ -302,5 +302,47 @@ func TestEditsWaitForConfigFiles(t *testing.T) {
 		close(written)
 		must(s.t, <-applied)
 		wg.Wait()
+	})
+}
+
+func TestBlockedTokenReasonOnTheWire(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx := s.t.Context()
+		maker, _ := s.person("grace@example.com", domain.RoleAdmin)
+		_, secret, err := s.app.auth.CreateToken(ctx, domain.UserActor(maker.ID), "deploys", domain.ScopeChanges, nil)
+		must(s.t, err)
+		maker.Disabled = true
+		must(s.t, s.app.store.PutUser(ctx, &maker))
+		var tokens []domain.APIToken
+		s.call("GET", "/api/v1/tokens", nil, &tokens)
+		if len(tokens) != 1 || !strings.Contains(tokens[0].Blocked, "disabled") {
+			s.t.Fatal(tokens)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/changes", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		s.app.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), tokens[0].Blocked) {
+			s.t.Fatal(w.Code, w.Body)
+		}
+	})
+}
+
+func TestSourceStatusOnTheWire(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx := s.t.Context()
+		src, _, err := s.app.sources.Create(ctx, domain.UserActor(s.admin.ID), domain.SourceWebhook, "alerts", nil)
+		must(s.t, err)
+		const reason = "The source reached its limit."
+		_, err = s.app.store.SetSourceProblem(ctx, src.ID, reason)
+		must(s.t, err)
+		var sources []domain.Source
+		s.call("GET", "/api/v1/sources", nil, &sources)
+		for _, row := range sources {
+			if row.ID == src.ID && row.LastError == reason {
+				return
+			}
+		}
+		s.t.Fatal(sources)
 	})
 }

@@ -31,7 +31,7 @@ func TestChannelPrivacy(t *testing.T) {
 			http.Error(w, "supersecret", http.StatusBadGateway)
 		}))
 		defer server.Close()
-		u := f.user("Bob", domain.RoleResponder)
+		u := f.user("Grace", domain.RoleResponder)
 		raw := `{"url":"` + server.URL + `/supersecret","secret":"supersecret"}`
 		ch := f.channel(u, domain.ChannelWebhook, raw)
 		if ch.ConfigEnc != "" || ch.HookHash != nil {
@@ -168,7 +168,7 @@ func TestWebPush(t *testing.T) {
 func TestRotaManagement(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.email(b)
 		r, err := f.s.PutRota(f.ctx, domain.System, domain.Rota{Name: "Team", Slug: "team", Timezone: "Europe/London", Members: []string{f.u.ID, b.ID}, ShiftDays: 1, StartsAt: f.clk.Now()})
 		must(t, err)

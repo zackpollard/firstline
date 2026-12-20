@@ -2,7 +2,7 @@
 
 `GET /status.json` says the same thing as the front page of the status page, for scripts, badges and other dashboards. It needs no sign-in, and any website may read it (`Access-Control-Allow-Origin: *`). The static copy includes it too.
 
-It holds only what visitors can see. Internal components and incidents aren't in it, and nothing hints that they exist.
+Internal components and incidents are omitted. Public and internal incidents share a numbering sequence, so gaps in public numbers can hint at incidents visitors cannot see.
 
 ## Reading it
 

@@ -26,7 +26,7 @@ describe('the audit log', () => {
 		expect(said('component.override', 'component', 'cmp_1', 'Photos')).toBe('set the status of Photos by hand');
 		expect(said('user.update', 'user', 'usr_1')).toBe('changed the account of someone who left');
 		const self = { kind: 'user' as const, id: 'usr_1' };
-		expect(auditAction({ action: 'user.password', objectKind: 'user', objectId: 'usr_1', actor: self }, 'Priya')).toEqual({
+		expect(auditAction({ action: 'user.password', objectKind: 'user', objectId: 'usr_1', actor: self }, 'Grace')).toEqual({
 			before: 'changed their password'
 		});
 		expect(said('new_thing.poke', 'new_thing', 'x')).toBe('new thing: poke');

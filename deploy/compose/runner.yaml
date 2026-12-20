@@ -5,7 +5,7 @@
 name: firstline-runner
 services:
   runner:
-    image: ghcr.io/zackpollard/firstline:latest
+    image: ghcr.io/zackpollard/firstline:edge
     command: [runner]
     restart: unless-stopped
     hostname: ${HOSTNAME:-runner}

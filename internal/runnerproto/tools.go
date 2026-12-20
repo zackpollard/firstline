@@ -115,18 +115,23 @@ func UnitName(name string) string {
 	return name + ".service"
 }
 
+const (
+	DefaultScriptTimeout = 5 * time.Minute
+	MaxScriptTimeout     = 15 * time.Minute
+)
+
 var scriptName = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 
 func Script(name string, class domain.ToolClass) (Tool, bool) {
 	if !scriptName.MatchString(name) || !class.Valid() || class == domain.ClassPlatform {
 		return Tool{}, false
 	}
-	return tool("script_"+name, class, 60, "Run the host owner's fixed script "+name+" and return combined output. Takes no arguments.", "", nil), true
+	return tool("script_"+name, class, int(DefaultScriptTimeout/time.Second), "Run the host owner's fixed script "+name+" and return combined output. Takes no arguments.", "", nil), true
 }
 
 func Timeout(name string) time.Duration {
 	if strings.HasPrefix(name, "script_") {
-		return time.Minute
+		return MaxScriptTimeout
 	}
 	return Builtins[name].Timeout
 }

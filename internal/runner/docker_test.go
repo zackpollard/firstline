@@ -164,3 +164,81 @@ func TestDockerPointsToTheAllowedName(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDockerLostAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		uncertain bool
+	}{
+		{"disconnect", 0, true}, {"server error", 500, true}, {"refused", 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := engineHost(t, "containers: [web]\ntools: {enable: ['docker_*']}", webEngine(false, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status == 0 {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			for _, tool := range []string{"docker_restart", "docker_stop", "docker_start", "docker_stats"} {
+				out := execute(t, h, tool, `{"container":"web"}`, true)
+				uncertain := tc.uncertain && tool != "docker_stats"
+				if strings.Contains(out, "may have taken effect") != uncertain || strings.Contains(out, "docker_inspect") != uncertain {
+					t.Errorf("%s: %s", tool, out)
+				}
+			}
+		})
+	}
+}
+
+func TestDockerConnectionRefused(t *testing.T) {
+	dir, err := os.MkdirTemp("", "e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	h := host{socket: filepath.Join(dir, "docker.sock")}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: h.socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.engine(t.Context(), http.MethodPost, "/containers/web/start"); err == nil || !strings.Contains(err.Error(), "didn't run") || strings.Contains(err.Error(), "may have") {
+		t.Fatal(err)
+	}
+}
+
+func TestDockerStopsAnswering(t *testing.T) {
+	hang := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("stream") { // only the headers and the start of the answer arrive
+			fmt.Fprint(w, "{")
+			_ = http.NewResponseController(w).Flush()
+		}
+		<-r.Context().Done()
+	}
+	for _, tc := range []struct {
+		name, tool string
+		engine     http.HandlerFunc
+		want       string
+	}{
+		{"while finding the container", "docker_restart", func(w http.ResponseWriter, r *http.Request) { r.URL.RawQuery = "stream"; hang(w, r) }, "didn't run"},
+		{"before it starts to answer a look", "docker_inspect", hang, "took too long"},
+		{"halfway through a look", "docker_stats", webEngine(false, hang), "took too long"},
+		{"during a restart", "docker_restart", webEngine(false, hang), "may still take effect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := engineHost(t, "containers: [web]\ntools: {enable: ['docker_*']}", tc.engine)
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			call := runnerproto.Call{ID: "one", Tool: tc.tool, Class: runnerproto.Builtins[tc.tool].Class, Args: []byte(`{"container":"web"}`)}
+			out := h.execute(ctx, call, time.Unix(1000, 0)).Output
+			if !strings.Contains(out, tc.want) || strings.Contains(out, "context deadline") ||
+				strings.Contains(out, "may still take effect") != (tc.want == "may still take effect") {
+				t.Fatal(out)
+			}
+		})
+	}
+}

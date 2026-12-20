@@ -37,6 +37,9 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	}
 	data, err := h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json")
 	if err != nil {
+		if runnerproto.Builtins[name].Class.Acts() {
+			return "", fmt.Errorf("the action didn't run, because the runner couldn't identify the container: %w", err)
+		}
 		return "", err
 	}
 	var found struct {
@@ -79,7 +82,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		defer resp.Body.Close()
 		out, err := dockerLogs(resp.Body, found.Config.Tty, a.String("grep"))
 		if err != nil && ctx.Err() != nil {
-			return out, interrupted(ctx)
+			return out, cutShort(ctx)
 		}
 		return out, err
 	case "docker_restart", "docker_start", "docker_stop":
@@ -109,10 +112,7 @@ func (h host) engine(ctx context.Context, method, endpoint string) (*http.Respon
 	}}
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, interrupted(ctx)
-		}
-		return nil, fmt.Errorf("cannot reach the Docker Engine: %w", err)
+		return nil, requestFailure(req, "the Docker Engine", "docker_inspect", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
 		defer resp.Body.Close()
@@ -121,7 +121,7 @@ func (h host) engine(ctx context.Context, method, endpoint string) (*http.Respon
 		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 		_ = json.Unmarshal(data, &problem)
-		return nil, fmt.Errorf("the Docker Engine returned HTTP %d: %s", resp.StatusCode, cmp.Or(problem.Message, "no reason given"))
+		return nil, fmt.Errorf("the Docker Engine returned HTTP %d: %s%s", resp.StatusCode, cmp.Or(problem.Message, "no reason given"), checkOutcome(method, resp.StatusCode, "docker_inspect"))
 	}
 	return resp, nil
 }
@@ -135,7 +135,7 @@ func (h host) engineJSON(ctx context.Context, endpoint string) ([]byte, error) {
 	const maxJSON = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSON+1))
 	if err != nil && ctx.Err() != nil {
-		return nil, interrupted(ctx)
+		return nil, cutShort(ctx)
 	}
 	if err != nil || len(data) > maxJSON || !json.Valid(data) {
 		return nil, errors.New("invalid or oversized Docker response")

@@ -553,7 +553,7 @@ func TestRefusalPagesNextPersonImmediately(t *testing.T) {
 	for _, status := range []int{400, 401, 410, 200} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			each(t, func(f *fixture) {
-				next := f.user("Bo", domain.RoleResponder)
+				next := f.user("Grace", domain.RoleResponder)
 				f.policy(1, f.u, next)
 				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
 				f.email(next)
@@ -610,7 +610,7 @@ func TestTemporaryProviderFailures(t *testing.T) {
 
 func TestRateLimitDoesNotHoldBackTheNextPerson(t *testing.T) {
 	each(t, func(f *fixture) {
-		next := f.user("Bo", domain.RoleResponder)
+		next := f.user("Grace", domain.RoleResponder)
 		f.policy(1, f.u, next)
 		f.channel(f.u, domain.ChannelNtfy, `{"topic":"pages"}`)
 		f.email(next)

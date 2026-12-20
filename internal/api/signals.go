@@ -103,7 +103,7 @@ type CreatedMonitor struct {
 
 func (a *API) registerSignals() {
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/sources", "listSources", "Where alerts come from", func(ctx context.Context, _ *None) ([]domain.Source, error) {
-		return a.Store.Sources(ctx)
+		return a.Store.SourcesWithStatus(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/sources", "createSource", "Connect an alert source", func(ctx context.Context, in *Sent[sourceCreate]) (CreatedSource, error) {
 		s, url, err := a.Sources.Create(ctx, actor(ctx), in.Body.Kind, in.Body.Name, in.Body.Config)

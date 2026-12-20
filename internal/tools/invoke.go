@@ -150,7 +150,7 @@ func (s *Service) newCall(caller core.ToolCaller, p prepared, d core.PolicyDecis
 	now := s.Clock.Now()
 	switch d.Effect {
 	case domain.EffectAllow:
-		deadline := now.Add(timeLimit(p.spec.Name, p.spec.Class))
+		deadline := now.Add(timeLimit(p.spec))
 		call.Status, call.StartedAt, call.DeadlineAt = domain.CallRunning, &now, &deadline
 	case domain.EffectAsk:
 		call.Status = domain.CallPendingApproval

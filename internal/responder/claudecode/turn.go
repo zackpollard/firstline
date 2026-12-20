@@ -21,6 +21,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 // server is what our MCP server is called in the tool's names, mcp__firstline__*.
@@ -29,6 +30,10 @@ const server = "firstline"
 const (
 	exitLimit  = 10 * time.Second
 	drainLimit = 2 * time.Second
+
+	// toolLimit is how long it waits for one of our tools, each of which has a limit of its
+	// own. Unless told, it gives up after 5 minutes and leaves a script running.
+	toolLimit = runnerproto.MaxScriptTimeout + time.Minute
 )
 
 // errNoSession means the tool can't find the session it was asked to resume.
@@ -179,7 +184,7 @@ func (t *turn) prepare() (string, error) {
 		return dir, nil
 	}
 	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{server: map[string]any{
-		"type": "http", "url": t.s.MCPURL, "headers": map[string]string{"Authorization": "Bearer " + t.s.Token},
+		"type": "http", "url": t.s.MCPURL, "headers": map[string]string{"Authorization": "Bearer " + t.s.Token}, "timeout": toolLimit.Milliseconds(),
 	}}})
 	if err != nil {
 		return "", err

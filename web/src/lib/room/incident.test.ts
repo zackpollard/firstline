@@ -177,7 +177,7 @@ describe('resolvesWhen', () => {
 	});
 
 	it('says why it never ends by itself', () => {
-		expect(resolvesWhen({ ...base, ownerKind: 'user', owner: 'Tom has' })).toMatch(/because Tom has it/);
+		expect(resolvesWhen({ ...base, ownerKind: 'user', owner: 'Ada has' })).toMatch(/because Ada has it/);
 		expect(resolvesWhen({ ...base, automatic: false })).toMatch(/opened by hand/);
 		expect(resolvesWhen({ ...base, holdResolve: true, ownerKind: 'user' })).toMatch(/asked for here/);
 	});

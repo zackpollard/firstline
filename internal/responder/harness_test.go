@@ -84,7 +84,7 @@ func newHarness(t *testing.T, url, driver, dsn string) *harness {
 	h.restart()
 	t.Cleanup(func() { h.lose(); h.service.Wait() })
 
-	h.user = domain.User{Email: "sam@example.com", Name: "Sam Field", Role: domain.RoleResponder}
+	h.user = domain.User{Email: "grace@example.com", Name: "Grace Field", Role: domain.RoleResponder}
 	must(t, s.PutUser(h.ctx, &h.user))
 	h.source = domain.Source{Kind: domain.SourceKuma, Name: "kuma", Enabled: true}
 	must(t, s.CreateSource(h.ctx, &h.source, "hash"))

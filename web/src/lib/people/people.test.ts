@@ -149,9 +149,10 @@ describe('hours and people', () => {
 		(await screen.findByRole('button', { name: 'Tue' })).click();
 		await fireEvent.input(await screen.findByLabelText('Until'), { target: { value: '00:00' } });
 
-		await screen.findByText('Tom Okafor');
+		const memberName = (id: string) => demo.world.db.users.find((user) => user.id === id)!.name;
+		await screen.findByText(memberName('usr_tom'));
 		await fireEvent.change(screen.getByLabelText('Add a person'), { target: { value: 'usr_priya' } });
-		(await screen.findByRole('button', { name: 'Move Priya Raman up' })).click();
+		(await screen.findByRole('button', { name: `Move ${memberName('usr_priya')} up` })).click();
 		screen.getByRole('button', { name: 'Save' }).click();
 		await waitFor(() =>
 			expect(send).toHaveBeenCalledWith({

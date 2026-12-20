@@ -110,7 +110,9 @@ func (s *Sender) deliver(ctx context.Context, from, to string, body []byte) erro
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server accepted DATA. A failed goodbye mustn't cause another delivery.
+	_ = c.Quit()
+	return nil
 }
 
 func (s *Sender) compose(from, to *mail.Address, m core.Mail) ([]byte, error) {

@@ -32,15 +32,17 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 	if *dir == "" {
 		return errors.New("say where the files are with --dir or FIRSTLINE_CONFIG_DIR")
 	}
-	c, err := Open(ctx, cfg, log)
+	c, err := openCore(ctx, cfg, log, *dryRun)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = c.Store.Close() }()
 	projector := status.New(status.Deps{Store: c.Store, Publisher: c.Bus, Settings: c.Vault, Clock: c.Clock, Log: log})
 	signals := ingest.New(ingest.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log, PublicURL: cfg.PublicURL})
-	if err := signals.EnsureBuiltin(ctx); err != nil {
-		return err
+	if !*dryRun {
+		if err := signals.EnsureBuiltin(ctx); err != nil {
+			return err
+		}
 	}
 	incidents := incident.New(incident.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log})
 	plan, err := configFiles(c, projector, signals, incidents).Apply(ctx, *dir, *dryRun)

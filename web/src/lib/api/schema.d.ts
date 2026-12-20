@@ -2070,6 +2070,8 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         APIToken: {
+            /** @description Why this token cannot be used */
+            blocked?: string;
             /** Format: date-time */
             createdAt: string;
             createdBy: string | null;
@@ -3426,6 +3428,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "kuma" | "healthchecks" | "alertmanager" | "grafana" | "netdata" | "webhook" | "builtin";
+            lastError?: string;
             /** Format: date-time */
             lastSeenAt: string | null;
             managed: boolean;
@@ -3561,6 +3564,8 @@ export interface components {
             description: string;
             name: string;
             schema: unknown;
+            /** Format: int64 */
+            scriptTimeoutMs?: number;
             targetArg?: string;
         };
         Update: {

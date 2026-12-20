@@ -4,6 +4,10 @@
       "APIToken": {
         "additionalProperties": false,
         "properties": {
+          "blocked": {
+            "description": "Why this token cannot be used",
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -4786,6 +4790,9 @@
             ],
             "type": "string"
           },
+          "lastError": {
+            "type": "string"
+          },
           "lastSeenAt": {
             "format": "date-time",
             "type": [
@@ -5304,6 +5311,10 @@
             "type": "string"
           },
           "schema": {},
+          "scriptTimeoutMs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "targetArg": {
             "type": "string"
           }

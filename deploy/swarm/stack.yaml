@@ -6,9 +6,13 @@
 # over within about 15 seconds if it goes.
 services:
   firstline:
-    image: ghcr.io/zackpollard/firstline:latest
+    image: ghcr.io/zackpollard/firstline:edge
     ports:
-      - {target: 8080, published: 8080, protocol: tcp, mode: ingress}
+      # Only nodes running a replica listen here. Have the load balancer check
+      # /readyz on each node and send traffic only to healthy replicas. Preserve
+      # client addresses or set FIRSTLINE_TRUSTED_PROXIES to the balancer address
+      # and have it overwrite X-Forwarded-For.
+      - {target: 8080, published: 8080, protocol: tcp, mode: host}
     environment:
       FIRSTLINE_PUBLIC_URL: ${FIRSTLINE_PUBLIC_URL:?}
       FIRSTLINE_DATABASE_URL_FILE: /run/secrets/firstline_database_url

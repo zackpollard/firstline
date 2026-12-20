@@ -25,6 +25,7 @@ type Source struct {
 	ID         string          `json:"id"`
 	Kind       SourceKind      `json:"kind" enum:"kuma,healthchecks,alertmanager,grafana,netdata,webhook,builtin"`
 	Name       string          `json:"name"`
+	LastError  string          `json:"lastError,omitempty"`
 	TokenHint  string          `json:"tokenHint" doc:"Last characters of the URL token"`
 	Config     json.RawMessage `json:"config"`
 	Enabled    bool            `json:"enabled"`

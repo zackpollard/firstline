@@ -291,3 +291,51 @@ func TestGrepBeforeTruncation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestScriptTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		setting string
+		want    time.Duration
+	}{
+		{"", 5 * time.Minute}, {", timeout: 1m30s", 90 * time.Second}, {", timeout: 15m", 15 * time.Minute},
+		{", timeout: -1s", 0}, {", timeout: 0s", 0}, {", timeout: 15m1ms", 0}, {", timeout: forever", 0}, {", timeout: 1ns", 0},
+	} {
+		t.Run(tc.setting, func(t *testing.T) {
+			h := testHost(t, "scripts: {backup: {command: [/bin/echo], class: operate"+tc.setting+"}}")
+			c, err := loadConfig(h.configFile)
+			if tc.want == 0 {
+				if err == nil || !strings.Contains(err.Error(), "backup.timeout") {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil || c.Scripts["backup"].limit != tc.want {
+				t.Fatal(c, err)
+			}
+			caps, err := h.capabilities()
+			if err != nil || caps.Scripts["backup"] != domain.ClassOperate {
+				t.Fatal(caps, err)
+			}
+			if ms := caps.ScriptTimeoutsMS["backup"]; tc.want != 5*time.Minute && ms != tc.want.Milliseconds() {
+				t.Fatal(ms)
+			}
+		})
+	}
+}
+
+func TestLocalScriptTimeoutAndEarlierDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		setting  string
+		deadline time.Duration
+	}{
+		{"30ms", time.Minute}, {"2m", 30 * time.Millisecond},
+	} {
+		e := enrolledClient(t)
+		put(t, e.host.configFile, "scripts: {fixed: {class: operate, command: [/bin/sleep, '2'], timeout: "+tc.setting+"}}")
+		e.start(t.Context(), e.call("work", tc.deadline))
+		e.workers.Wait()
+		if got := e.state.pending(); len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Output, "too long") {
+			t.Fatal(got)
+		}
+	}
+}

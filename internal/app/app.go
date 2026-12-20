@@ -96,12 +96,26 @@ type Core struct {
 
 // Open connects to the database, brings its schema up to date and loads the key.
 func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Core, error) {
+	return openCore(ctx, cfg, log, false)
+}
+
+// openCore creates and migrates nothing when readOnly is set, and fails if that's needed.
+func openCore(ctx context.Context, cfg *config.Config, log *slog.Logger, readOnly bool) (*Core, error) {
 	clk := clock.System
+	schema, key := (*store.Store).Migrate, secretbox.LoadOrCreate
+	if readOnly {
+		schema, key = (*store.Store).CheckSchema, secretbox.Load
+		if path, ok := isSQLite(cfg.DatabaseURL); ok {
+			if _, err := os.Stat(path); err != nil {
+				return nil, fmt.Errorf("there's no database to compare with: %w", err)
+			}
+		}
+	}
 	s, err := store.Open(ctx, cfg.DatabaseURL, clk)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Migrate(ctx); err != nil {
+	if err := schema(s, ctx); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
@@ -109,7 +123,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Core, err
 	if cfg.SecretKey != "" {
 		box, err = secretbox.New(cfg.SecretKey)
 	} else {
-		box, err = secretbox.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
+		box, err = key(filepath.Join(cfg.DataDir, "secret.key"))
 	}
 	if err != nil {
 		_ = s.Close()

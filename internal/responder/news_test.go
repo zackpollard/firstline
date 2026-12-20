@@ -187,7 +187,7 @@ func TestOwnershipChangesAreTold(t *testing.T) {
 		if len(said) != 1 {
 			t.Fatalf("heard %q, want one message", said)
 		}
-		wantContains(t, said[0], "A person has taken over this incident", "needs approval first", "Sam Field")
+		wantContains(t, said[0], "A person has taken over this incident", "needs approval first", "Grace Field")
 
 		h.own(inc.ID, domain.OwnerAgent, "")
 		h.restart()
@@ -197,7 +197,7 @@ func TestOwnershipChangesAreTold(t *testing.T) {
 		if len(said) != 1 {
 			t.Fatalf("heard %q, want one message", said)
 		}
-		wantContains(t, said[0], "handed it back to you. You're in assist mode again.", "Sam Field")
+		wantContains(t, said[0], "handed it back to you. You're in assist mode again.", "Grace Field")
 	})
 }
 
@@ -210,7 +210,7 @@ func TestABriefCoversWhoOwnsTheIncident(t *testing.T) {
 		if len(said) != 1 {
 			t.Fatalf("heard %q, want only the brief", said)
 		}
-		wantContains(t, said[0], "Owner: a person is leading.", "Sam Field")
+		wantContains(t, said[0], "Owner: a person is leading.", "Grace Field")
 		if run := h.run(inc.ID); run.Mode != domain.ModeObserve {
 			t.Errorf("started in %s, want observe", run.Mode)
 		}

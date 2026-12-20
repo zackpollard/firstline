@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -54,6 +56,8 @@ func (s *Service) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	components := append(r.PostForm["components"], r.PostForm["component"]...)
+	slices.Sort(components)
+	components = slices.Compact(components)
 	ctx := r.Context()
 	err = s.Store.Tx(ctx, func(ctx context.Context) error {
 		ok, err := s.Store.AllowSignup(ctx, "client:"+s.Client(r), 20)
@@ -67,16 +71,7 @@ func (s *Service) signup(w http.ResponseWriter, r *http.Request) {
 		if err := s.validateComponents(ctx, components, false); err != nil {
 			return err
 		}
-		sub := domain.Subscription{ID: id.New("sub"), Kind: domain.SubscribeEmail, Target: address, Components: components, CreatedAt: s.Clock.Now()}
-		sub.TokenHash = id.Hash(s.token(sub.ID, false))
-		ok, err = s.Store.CreateSubscription(ctx, sub)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return s.Store.ResendConfirmation(ctx, address)
-		}
-		return s.Store.QueueNotification(ctx, sub.ID, "confirm", []byte("{}"))
+		return s.requestConfirmation(ctx, address, components)
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*domain.InvalidError](err); ok {
@@ -93,6 +88,10 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	hash := id.Hash(r.PathValue("token"))
 	sub, err := s.Store.SubscriptionByToken(ctx, hash)
+	change := errors.Is(err, domain.ErrNotFound)
+	if change {
+		sub, err = s.Store.SubscriptionChange(ctx, hash)
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -102,25 +101,45 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Unsubscribing works even while signing up is switched off.
-	if sub.ConfirmedAt == nil && !s.open(w, r) {
+	confirm := change || sub.ConfirmedAt == nil
+	if confirm && !s.open(w, r) {
 		return
 	}
 	action := "Confirm subscription"
-	if sub.ConfirmedAt != nil {
+	description := ""
+	if confirm {
+		description, err = s.describeChoice(ctx, sub.Components)
+		if errors.Is(err, domain.ErrNotFound) {
+			http.Error(w, "A selected component is no longer public. Sign up again to choose other components.", http.StatusGone)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Could not read the components", 500)
+			return
+		}
+	} else {
 		action = "Unsubscribe"
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><title>%s</title><h1>%s</h1><form method="post"><button>%s</button></form></html>`, action, action, action)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><title>%s</title><h1>%s</h1><p>%s</p><form method="post"><button>%s</button></form></html>`, action, action, html.EscapeString(description), action)
 		return
 	}
 	message := "You have unsubscribed."
-	if sub.ConfirmedAt == nil {
-		err = s.Store.ConfirmSubscription(ctx, sub.ID, hash, id.Hash(s.token(sub.ID, true)))
+	if confirm {
+		accept := s.Store.ConfirmSubscription
+		if change {
+			accept = s.Store.AcceptSubscriptionChange
+		}
+		err = accept(ctx, sub.ID, hash, id.Hash(s.token(sub.ID, true)))
 		message = "Your subscription is confirmed."
 	} else {
 		err = s.Store.DeleteSubscription(ctx, sub.ID)
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		http.NotFound(w, r)
+		return
 	}
 	if err != nil {
 		http.Error(w, "Could not change the subscription", 500)

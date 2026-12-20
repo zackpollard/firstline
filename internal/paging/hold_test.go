@@ -20,7 +20,7 @@ func (f *fixture) notes(title string) []domain.TimelineEntry {
 	return slices.DeleteFunc(list, func(e domain.TimelineEntry) bool { return !strings.Contains(e.Title, title) })
 }
 
-// Ada hears at 17:58 and her day ends before Bob's turn, which is never in hours
+// Ada hears at 17:58 and her day ends before Grace's turn, which is never in hours
 // on a Monday. Someone has to hear when the hold ends at nine.
 func TestHoldMidRoundTellsWhoeverIsInFirst(t *testing.T) {
 	each(t, func(f *fixture) {
@@ -28,7 +28,7 @@ func TestHoldMidRoundTellsWhoeverIsInFirst(t *testing.T) {
 		f.clk.Set(instant(t, "2026-12-20T17:58:00Z"))
 		f.u.Hours = []domain.HoursWindow{{Days: []int{0, 1}, Start: "09:00", End: "18:00"}}
 		must(t, f.db.PutUser(f.ctx, &f.u))
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		b.Hours = []domain.HoursWindow{{Days: []int{3}, Start: "09:00", End: "18:00"}}
 		must(t, f.db.PutUser(f.ctx, &b))
 		f.email(f.u)
@@ -94,7 +94,7 @@ func TestHoldIgnoresHoursAfterShiftEnds(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
 		f.clk.Set(instant(t, "2026-12-21T03:00:00Z"))
-		b := f.user("Bo", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.u.Hours = []domain.HoursWindow{{Days: []int{1}, Start: "09:00", End: "17:00"}}
 		b.Hours = []domain.HoursWindow{{Days: []int{1}, Start: "12:00", End: "17:00"}}
 		must(t, f.db.PutUser(f.ctx, &f.u))
@@ -112,11 +112,11 @@ func TestHoldIgnoresHoursAfterShiftEnds(t *testing.T) {
 }
 
 // Ada's first channel gets through at once. Her second is stuck, claimed by a
-// leader that died. Bob still hears after Ada's minute.
+// leader that died. Grace still hears after Ada's minute.
 func TestStuckChannelDoesNotDelayNextStep(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		b := f.user("Bob", domain.RoleResponder)
+		b := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
 		f.channel(f.u, domain.ChannelEmail, `{"to":"stuck@example.org"}`)
 		f.email(b)
@@ -156,7 +156,7 @@ func TestLastPersonGetsTheirRetries(t *testing.T) {
 				f.channel(f.u, domain.ChannelEmail, `{"to":"stuck@example.org"}`)
 				people := []domain.User{f.u}
 				if rest != "last step" {
-					people = append(people, f.user("Bob", domain.RoleResponder))
+					people = append(people, f.user("Grace", domain.RoleResponder))
 				}
 				f.policy(1, people...)
 				if rest == "nobody in hours" {

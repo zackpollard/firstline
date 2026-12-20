@@ -15,6 +15,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 // The recording is of a turn in which two more messages arrived while the agent was
@@ -73,9 +74,13 @@ func TestTheCommandLine(t *testing.T) {
 		MCPServers map[string]struct {
 			Type, URL string
 			Headers   map[string]string
+			Timeout   int64
 		}
 	}
 	must(t, json.Unmarshal([]byte(config.Text), &parsed))
+	if ms := parsed.MCPServers["firstline"].Timeout; ms <= runnerproto.MaxScriptTimeout.Milliseconds() {
+		t.Errorf("it gives up on a tool after %d ms, while a script may still be running", ms)
+	}
 	if s := parsed.MCPServers["firstline"]; s.Type != "http" || s.URL != f.session.MCPURL || s.Headers["Authorization"] != "Bearer flr_secret" {
 		t.Errorf("got MCP config %s", config.Text)
 	}

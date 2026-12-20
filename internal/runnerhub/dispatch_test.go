@@ -41,8 +41,9 @@ func TestEventRollbackAndTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.d.Publisher = failingPublisher{}
+		waiting, stop := context.WithCancel(ctx)
 		call := func(wantNotSent bool) error {
-			result, err := h.Call(ctx, r.ID, "call", "host_info", []byte("{}"), time.Minute)
+			result, err := h.Call(waiting, r.ID, "call", "host_info", []byte("{}"), time.Minute)
 			if result.NotSent != wantNotSent {
 				t.Errorf("wrong delivery status: %+v, %v", result, err)
 			}
@@ -72,7 +73,8 @@ func TestEventRollbackAndTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		clk.Advance(time.Minute + 2*time.Second)
-		if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		stop()
+		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		if ok, err := s.ClaimRunnerCall(ctx, "expired", "r", at); err != nil || ok {

@@ -151,6 +151,7 @@
 	{:else if firing}<Status group="checkState" value="firing" label="{firing} firing" />
 	{:else if own(source.id).length}Nothing firing
 	{:else if checks.data}No checks yet{/if}
+	{#if source.lastError}<p class="text-sm text-bad-text">{source.lastError}</p>{/if}
 {/snippet}
 {#snippet connect()}
 	{#if session.can('admin')}<Button look="primary" icon={Plus} onclick={() => void (adding = true)}>Connect a source</Button>{/if}

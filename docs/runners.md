@@ -6,7 +6,7 @@ Two things decide what can happen on a host. Firstline's [policy](responder.md#p
 
 ## Add a host
 
-In the console, go to **Responder > Runners** and choose **Add a host**. It shows a command with a token that works once. Run it on the host. [`deploy/compose/runner.yaml`](../deploy/compose/runner.yaml) does the same with Compose.
+In the console, go to **Responder > Runners** and choose **Enrol a host**. It shows a command with a token that works once. Run it on the host. [`deploy/compose/runner.yaml`](../deploy/compose/runner.yaml) does the same with Compose.
 
 The runner needs the Docker socket for the Docker tools, and the host's filesystem mounted read-only for files, the journal and disk use. Leave out what you don't want it to have: tools whose needs aren't met aren't offered.
 
@@ -14,10 +14,10 @@ Access to the Docker socket is as good as root on the host. The runner only uses
 
 ## What's allowed
 
-Without a file, a runner reports load, memory and disks, and nothing about your services. Say which containers, units and files it may look at, and which tools may act.
+Without a file, a runner can report host information, disk usage and busy processes. It can also report ZFS pool health if `zpool` is installed. Say which containers, units and files it may look at, and which tools may act.
 
 ```yaml
-# /etc/firstline/runner.yaml. Changes are picked up without a restart.
+# Set FIRSTLINE_RUNNER_CONFIG=/etc/firstline/runner.yaml. The runner checks for changes every two seconds.
 tools:
   enable: [docker_restart, systemd_restart]
   disable: [processes]
@@ -41,18 +41,21 @@ scripts:
   rerun-backup:
     command: [/usr/local/bin/backup, --now]
     class: operate
+    timeout: 8m
 ```
 
-Scripts are the best way to allow something unusual. You write exactly what runs, and the responder can only decide whether to run it. The class tells the policy how careful to be: `read`, `operate` (safe to repeat, easily undone), `write` (changes data or settings) or `dangerous`.
+The executable must be installed where the runner runs, inside its container if you use one. You write exactly what runs, and the responder can only decide whether to run it. The class tells the policy how careful to be: `read`, `operate` (safe to repeat, easily undone), `write` (changes data or settings) or `dangerous`.
+
+Each script gets five minutes by default. Set `timeout` to a duration such as `90s` or `8m30s`, in whole milliseconds from `1ms` to `15m`. The runner advertises this limit to Firstline, which allows that much execution time plus ten seconds for the result to arrive. The runner stops at the earlier of the signed deadline and its local limit. Built-in tools keep their own limits. Upgrade the server before using custom timeouts on runners.
 
 There's also a `shell` tool for running any command. It's off unless the file enables it, runs only commands that match a pattern you list, and the default policy refuses it as well.
 
 ## Kubernetes
 
-A runner in a pod talks to its own cluster's API. The Helm chart adds one when you set `runner.enabled=true` and put its token in a Secret:
+A runner in a pod talks to its own cluster's API. For an existing Helm release named `firstline` in the current namespace, set `FIRSTLINE_RUNNER_TOKEN` to the enrolment token from the console. Run these commands from the repository root.
 
 ```sh
-kubectl create secret generic firstline-runner --from-literal=token=<token from the console>
+kubectl create secret generic firstline-runner --from-literal=token="$FIRSTLINE_RUNNER_TOKEN"
 helm upgrade firstline deploy/helm/firstline --reuse-values --set runner.enabled=true
 ```
 
@@ -60,4 +63,4 @@ It can list and describe workloads and read their logs, in the namespaces under 
 
 ## If a host is compromised
 
-Choose **Revoke** on the runner in the console. Its connection is cut at once and its key never works again. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.
+Choose **Cut off** on the runner in the console. Its connection is cut at once and its key never works again. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.

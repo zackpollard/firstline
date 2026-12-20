@@ -52,7 +52,11 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return "", err
 	}
 	if isScript {
-		return command(ctx, "", c.Scripts[scriptName].Command...)
+		// The file may have changed since the core learned this script's timeout.
+		script := c.Scripts[scriptName]
+		ctx, cancel := context.WithTimeout(ctx, script.limit)
+		defer cancel()
+		return command(ctx, "", script.Command...)
 	}
 	if strings.HasPrefix(call.Tool, "kube_") {
 		return h.cluster.run(ctx, c.Namespaces, call.Tool, a, now)
@@ -175,12 +179,17 @@ func denied(setting string, listed []string) error {
 	return fmt.Errorf("%w. Its runner configuration lists these %s: %s", errDenied, setting, strings.Join(listed, ", "))
 }
 
-// interrupted explains a tool that was cut short. What it started may carry on.
-func interrupted(ctx context.Context) error {
+// cutShort says why a tool didn't get to finish.
+func cutShort(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.New("it took too long, so the runner stopped waiting. What it started may still take effect, so check before repeating it")
+		return errors.New("it took too long, so the runner stopped waiting")
 	}
-	return errors.New("the runner was shut down while this was running. It may have taken effect, so check before repeating it")
+	return errors.New("the runner was shut down while this was running")
+}
+
+// interrupted explains a tool that was cut short after it may have started something.
+func interrupted(ctx context.Context) error {
+	return fmt.Errorf("%w. What it started may still take effect, so check before repeating it", cutShort(ctx))
 }
 
 func since(s string, now time.Time) (string, error) {

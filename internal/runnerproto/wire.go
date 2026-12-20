@@ -41,11 +41,12 @@ type Identity struct {
 }
 
 type Capabilities struct {
-	OS      string                      `json:"os"`
-	Arch    string                      `json:"arch"`
-	Version string                      `json:"version"`
-	Tools   []string                    `json:"tools"`
-	Scripts map[string]domain.ToolClass `json:"scripts"`
+	OS               string                      `json:"os"`
+	Arch             string                      `json:"arch"`
+	Version          string                      `json:"version"`
+	Tools            []string                    `json:"tools"`
+	Scripts          map[string]domain.ToolClass `json:"scripts"`
+	ScriptTimeoutsMS map[string]int64            `json:"scriptTimeoutsMs,omitempty"`
 }
 
 type Message struct {

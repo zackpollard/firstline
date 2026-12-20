@@ -99,3 +99,10 @@ func TestSanitize(t *testing.T) {
 		t.Fatal("not idempotent")
 	}
 }
+
+func TestOnlyScriptsUseTheLongDeadline(t *testing.T) {
+	script, ok := Script("job", domain.ClassRead)
+	if !ok || script.Timeout != 5*time.Minute || Timeout(script.Name) != 15*time.Minute || Timeout("docker_restart") != time.Minute || Timeout("host_info") != 5*time.Second {
+		t.Fatal(script)
+	}
+}

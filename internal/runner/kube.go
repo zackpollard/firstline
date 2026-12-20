@@ -62,23 +62,13 @@ func (k *kubeClient) request(ctx context.Context, method, path, body string) (*h
 	if method == http.MethodPatch {
 		req.Header.Set("Content-Type", "application/merge-patch+json")
 	}
-	unsure := ""
-	if method != http.MethodGet {
-		unsure = ". It may have taken effect, so check before repeating it"
-	}
 	resp, err := k.transport.RoundTrip(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, interrupted(ctx)
-		}
-		return nil, fmt.Errorf("no answer from the Kubernetes API: %w%s", err, unsure)
+		return nil, requestFailure(req, "the Kubernetes API", "kube_get", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		if resp.StatusCode < 500 {
-			unsure = "" // it was refused
-		}
-		return nil, fmt.Errorf("the Kubernetes API answered %s to %s %s%s", resp.Status, method, path, unsure)
+		return nil, fmt.Errorf("the Kubernetes API answered %s to %s %s%s", resp.Status, method, path, checkOutcome(method, resp.StatusCode, "kube_get"))
 	}
 	return resp, nil
 }
