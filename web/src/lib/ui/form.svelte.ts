@@ -1,0 +1,149 @@
+import { getContext, setContext } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
+import { ApiError, explain } from '#lib/api/index.ts';
+
+/** What the kit's components need of a form, whatever its values are. */
+export interface FormView {
+	readonly errors: Readonly<Record<string, string>>;
+	readonly problem: (field: string) => string | undefined;
+	readonly message: string | undefined;
+	readonly busy: boolean;
+	readonly dirty: boolean;
+	readonly shown: SvelteSet<string>;
+	readonly unplaced: string[];
+	readonly submit: () => Promise<boolean>;
+}
+
+/**
+ * The state of one form. `values` is bound to the inputs; `submit` sends it and sorts the server's
+ * answer onto the fields. Give it to `<Form of={...}>`.
+ *
+ *     const rota = form({ name: '', shiftDays: 7 }, async (values) => {
+ *       await call(api.POST('/api/v1/rotas', { body: values }));
+ *       toast.ok('Rota added.');
+ *     });
+ */
+export class FormState<V extends object> implements FormView {
+	values = $state() as V;
+	/** What's wrong with each field, by its path in the request body. */
+	errors = $state.raw<Readonly<Record<string, string>>>({});
+	/** What's wrong with the whole form. */
+	message = $state<string>();
+	busy = $state(false);
+
+	/** Fields that show their own errors. The form shows the errors of any others. */
+	readonly shown = new SvelteSet<string>();
+
+	/** What was sent last, to tell which fields have changed since. */
+	#sent: V | undefined;
+	#saved = $state.raw('');
+	#send: (values: V) => Promise<unknown>;
+
+	constructor(initial: V, send: (values: V) => Promise<unknown>) {
+		this.values = copyOf(initial);
+		this.#saved = JSON.stringify(initial);
+		this.#send = send;
+	}
+
+	get dirty(): boolean {
+		return JSON.stringify(this.values) !== this.#saved;
+	}
+
+	/** What's wrong with one field. It goes away once the field changes, because it's about what was sent. */
+	problem = (field: string): string | undefined => {
+		const text = this.errors[field];
+		if (!text || !this.#sent) return text;
+		return JSON.stringify(valueAt(this.values, field)) === JSON.stringify(valueAt(this.#sent, field)) ? text : undefined;
+	};
+
+	/** Errors that no field on screen is showing. */
+	get unplaced(): string[] {
+		return Object.entries(this.errors).flatMap(([field, text]) => (this.shown.has(field) ? [] : [`${field}: ${text}`]));
+	}
+
+	/** Sends the values. Returns whether it worked. */
+	submit = async (): Promise<boolean> => {
+		if (this.busy) return false;
+		this.busy = true;
+		this.errors = {};
+		this.message = undefined;
+		try {
+			const values = $state.snapshot(this.values) as V;
+			this.#sent = values;
+			await this.#send(values);
+			this.#saved = JSON.stringify(values);
+			return true;
+		} catch (error) {
+			if (error instanceof ApiError) this.errors = error.fields;
+			this.message = explain(error);
+			return false;
+		} finally {
+			this.busy = false;
+		}
+	};
+
+	/** Starts over, with new values when something else was loaded. */
+	reset(values: V) {
+		this.values = copyOf(values);
+		this.#saved = JSON.stringify(values);
+		this.errors = {};
+		this.message = undefined;
+	}
+}
+
+/** A copy that's the form's own. What it's given may be reactive state, which structuredClone refuses. */
+const copyOf = <V>(values: V) => $state.snapshot(values) as V;
+
+/** The value at a path such as `steps[0].waitMinutes`. */
+function valueAt(values: unknown, path: string): unknown {
+	let at = values;
+	for (const step of path.split(/[.[\]]+/).filter(Boolean)) at = (at as Record<string, unknown> | null | undefined)?.[step];
+	return at;
+}
+
+export function form<V extends object>(initial: V, send: (values: V) => Promise<unknown>): FormState<V> {
+	return new FormState(initial, send);
+}
+
+/**
+ * Throw this from a form's send function for checks the server can't make. Most forms don't need
+ * it, because the server checks everything and its messages land on the right field.
+ */
+export function invalid(field: string, message: string): ApiError {
+	return new ApiError(422, message, { [field]: message });
+}
+
+const FORM = Symbol('form');
+const FIELD = Symbol('field');
+
+export function provideForm(form: FormView | undefined) {
+	setContext(FORM, form);
+}
+export function currentForm(): FormView | undefined {
+	return getContext(FORM);
+}
+
+/** What a control needs from the `Field` around it. Every control in the kit spreads `attributes`. */
+export interface FieldContext {
+	readonly attributes: {
+		id: string;
+		'aria-describedby': string | undefined;
+		'aria-invalid': true | undefined;
+		'aria-required': true | undefined;
+	};
+}
+/** Undefined shields controls that label themselves from the field around them. */
+export function provideField(field: FieldContext | undefined) {
+	setContext(FIELD, field);
+}
+export function currentField(): FieldContext | undefined {
+	return getContext(FIELD);
+}
+
+export const controlStyle = [
+	'w-full rounded-md border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3',
+	'min-h-9.5 pointer-coarse:min-h-11 pointer-coarse:text-base',
+	'hover:border-ink-3 focus:border-ink focus:outline-3 focus:outline-offset-0 focus:outline-call/45',
+	'aria-invalid:border-bad aria-invalid:bg-bad-soft',
+	'disabled:bg-sunken disabled:text-ink-3 disabled:cursor-not-allowed [&:is(input,textarea):read-only]:bg-sunken'
+].join(' ');

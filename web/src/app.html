@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="color-scheme" content="light dark" />
+		<meta name="theme-color" content="#f1f3f3" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#111517" media="(prefers-color-scheme: dark)" />
+		<meta name="robots" content="noindex" />
+		<link rel="icon" href="%sveltekit.assets%/icon.svg" type="image/svg+xml" />
+		<link rel="icon" href="%sveltekit.assets%/icon-192.png" sizes="192x192" type="image/png" />
+		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
+		<link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
+		<!-- Sets the theme before the first paint. A file and not inline, so the content policy stays simple. -->
+		<script src="%sveltekit.assets%/theme.js"></script>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="false">
+		<div style="display: contents">%sveltekit.body%</div>
+		<noscript>The Firstline console needs JavaScript. The public status page doesn't.</noscript>
+	</body>
+</html>

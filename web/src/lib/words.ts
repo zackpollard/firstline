@@ -1,0 +1,280 @@
+import type {
+	Actor,
+	ApiToken,
+	Channel,
+	Check,
+	Component,
+	Incident,
+	IncidentComponent,
+	Maintenance,
+	Page,
+	PageDelivery,
+	PageReason,
+	PolicyRule,
+	Question,
+	Run,
+	Source,
+	TimelineEntry,
+	ToolCall,
+	User
+} from './api/index.ts';
+
+/** Colour families. They never stand alone: every one comes with a shape or a word. */
+export type Tone = 'ok' | 'warn' | 'bad' | 'work' | 'idle' | 'call';
+
+/**
+ * Status shapes. The first four borrow from road signs, so they differ in outline as well as
+ * colour: a disc, a triangle, an octagon and a diamond. The `step` shapes fill up like a dial.
+ */
+export type Shape =
+	| 'ok'
+	| 'warn'
+	| 'stop'
+	| 'works'
+	| 'unknown'
+	| 'step0'
+	| 'step1'
+	| 'step2'
+	| 'step3'
+	| 'bars1'
+	| 'bars2'
+	| 'bars3'
+	| 'live'
+	| 'hold'
+	| 'cross'
+	| 'dash'
+	| 'flag';
+
+export interface Word {
+	label: string;
+	tone: Tone;
+	shape: Shape;
+	/** One sentence for tooltips, legends and the options of a select. */
+	means: string;
+}
+
+/**
+ * The words for every status in the API. The types come from the API too, so a status added
+ * there fails the type check here until someone has decided what to call it.
+ */
+export const words = {
+	componentStatus: {
+		operational: { label: 'Operational', tone: 'ok', shape: 'ok', means: 'Working as it should.' },
+		degraded: { label: 'Degraded', tone: 'warn', shape: 'warn', means: 'Up, but slow or partly broken.' },
+		outage: { label: 'Outage', tone: 'bad', shape: 'stop', means: "Down. People can't use it." },
+		maintenance: { label: 'Maintenance', tone: 'work', shape: 'works', means: 'Planned work is under way.' }
+	} satisfies Record<Component['status'], Word>,
+
+	impact: {
+		none: { label: 'No impact', tone: 'idle', shape: 'dash', means: "Doesn't change the component's status." },
+		degraded: { label: 'Degraded', tone: 'warn', shape: 'warn', means: 'Makes the component degraded.' },
+		outage: { label: 'Outage', tone: 'bad', shape: 'stop', means: 'Takes the component down.' }
+	} satisfies Record<IncidentComponent['impact'], Word>,
+
+	severity: {
+		minor: { label: 'Minor', tone: 'idle', shape: 'bars1', means: 'Worth fixing, but it can wait for the morning.' },
+		major: { label: 'Major', tone: 'warn', shape: 'bars2', means: 'Something people use is down.' },
+		critical: { label: 'Critical', tone: 'bad', shape: 'bars3', means: 'Something that matters most is down, or a lot is.' }
+	} satisfies Record<Incident['severity'], Word>,
+
+	incidentStatus: {
+		triggered: { label: 'Triggered', tone: 'warn', shape: 'step0', means: 'It just opened and nobody has looked yet.' },
+		investigating: { label: 'Investigating', tone: 'work', shape: 'step1', means: 'Someone is finding out what is wrong.' },
+		identified: { label: 'Identified', tone: 'work', shape: 'step2', means: 'The cause is known and a fix is on the way.' },
+		monitoring: { label: 'Monitoring', tone: 'work', shape: 'step3', means: 'It looks fixed. Watching that it stays that way.' },
+		resolved: { label: 'Resolved', tone: 'ok', shape: 'ok', means: 'Over.' }
+	} satisfies Record<Incident['status'], Word>,
+
+	runStatus: {
+		queued: { label: 'Queued', tone: 'idle', shape: 'step0', means: 'Waiting for another incident to finish.' },
+		working: { label: 'Working', tone: 'work', shape: 'live', means: 'The responder is on it now.' },
+		waiting: { label: 'Waiting', tone: 'idle', shape: 'hold', means: 'Nothing to do until something changes.' },
+		handed_over: { label: 'Handed over', tone: 'warn', shape: 'flag', means: 'The responder stopped and paged a person.' },
+		done: { label: 'Done', tone: 'ok', shape: 'ok', means: 'The responder finished.' },
+		stopped: { label: 'Stopped', tone: 'idle', shape: 'cross', means: 'A person took the responder off it.' }
+	} satisfies Record<Run['status'], Word>,
+
+	callStatus: {
+		pending_approval: { label: 'Needs approval', tone: 'call', shape: 'flag', means: 'It runs only if a person approves it.' },
+		approved: { label: 'Approved', tone: 'work', shape: 'step1', means: 'About to run.' },
+		running: { label: 'Running', tone: 'work', shape: 'live', means: 'Running now.' },
+		succeeded: { label: 'Succeeded', tone: 'ok', shape: 'ok', means: 'It ran without an error.' },
+		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: 'It ran and failed, or nobody knows how it ended.' },
+		denied: { label: 'Denied by policy', tone: 'warn', shape: 'stop', means: 'A policy rule forbids it.' },
+		rejected: { label: 'Rejected', tone: 'warn', shape: 'cross', means: 'A person said no.' },
+		expired: { label: 'Expired', tone: 'idle', shape: 'dash', means: 'Nobody decided in time.' },
+		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: 'No longer needed.' }
+	} satisfies Record<ToolCall['status'], Word>,
+
+	toolClass: {
+		platform: { label: 'Bookkeeping', tone: 'idle', shape: 'dash', means: 'Changes the incident in Firstline and nothing else.' },
+		read: { label: 'Read', tone: 'ok', shape: 'ok', means: 'Looks, and changes nothing.' },
+		operate: { label: 'Operate', tone: 'work', shape: 'works', means: 'A reversible nudge, such as a restart.' },
+		write: { label: 'Write', tone: 'warn', shape: 'warn', means: 'Changes data or configuration.' },
+		dangerous: { label: 'Dangerous', tone: 'bad', shape: 'stop', means: 'Can run anything.' }
+	} satisfies Record<ToolCall['class'], Word>,
+
+	effect: {
+		allow: { label: 'Allow', tone: 'ok', shape: 'ok', means: 'Runs straight away.' },
+		ask: { label: 'Ask', tone: 'warn', shape: 'flag', means: 'A person has to approve it first.' },
+		deny: { label: 'Deny', tone: 'bad', shape: 'stop', means: 'Never runs.' }
+	} satisfies Record<PolicyRule['effect'], Word>,
+
+	mode: {
+		observe: { label: 'Observe', tone: 'idle', shape: 'bars1', means: 'Looks and suggests. Every action asks first.' },
+		assist: { label: 'Assist', tone: 'work', shape: 'bars2', means: 'Does what policy allows, and asks about the rest.' },
+		autonomous: { label: 'Autonomous', tone: 'warn', shape: 'bars3', means: 'Also does what policy allows only in this mode.' }
+	} satisfies Record<Run['mode'], Word>,
+
+	questionStatus: {
+		open: { label: 'Needs an answer', tone: 'call', shape: 'flag', means: 'The responder is waiting for an answer.' },
+		answered: { label: 'Answered', tone: 'ok', shape: 'ok', means: 'Someone answered.' },
+		withdrawn: { label: 'Withdrawn', tone: 'idle', shape: 'dash', means: 'No longer needed.' }
+	} satisfies Record<Question['status'], Word>,
+
+	pageStatus: {
+		held: { label: 'Held', tone: 'idle', shape: 'hold', means: 'Nobody is in hours, so it waits until someone is.' },
+		active: { label: 'Paging', tone: 'call', shape: 'live', means: 'Someone is being paged now.' },
+		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'A person has it.' },
+		exhausted: { label: 'Nobody answered', tone: 'bad', shape: 'stop', means: 'Everyone was tried. It pages again later.' },
+		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: 'No longer needed.' }
+	} satisfies Record<Page['status'], Word>,
+
+	urgency: {
+		normal: { label: 'Normal', tone: 'idle', shape: 'bars1', means: 'Waits for working hours.' },
+		urgent: { label: 'Urgent', tone: 'bad', shape: 'bars3', means: 'Ignores working hours.' }
+	} satisfies Record<Page['urgency'], Word>,
+
+	pageReason: {
+		question: { label: 'A question', tone: 'call', shape: 'flag', means: 'The responder asked something.' },
+		approval: {
+			label: 'An approval',
+			tone: 'call',
+			shape: 'flag',
+			means: 'The responder wants to do something that needs a yes.'
+		},
+		requested: { label: 'Asked for', tone: 'call', shape: 'flag', means: 'The responder or a person asked for someone.' },
+		severity: { label: 'Severity', tone: 'bad', shape: 'bars3', means: 'The incident is severe enough to page for.' },
+		responder_unavailable: {
+			label: 'No responder',
+			tone: 'warn',
+			shape: 'warn',
+			means: "The responder can't work, so a person has to."
+		},
+		handover: { label: 'Handed over', tone: 'warn', shape: 'flag', means: 'The responder stopped and passed it on.' },
+		unresolved: { label: 'Still open', tone: 'warn', shape: 'hold', means: 'It has been open too long.' }
+	} satisfies Record<PageReason['kind'], Word>,
+
+	deliveryStatus: {
+		pending: { label: 'Pending', tone: 'idle', shape: 'step0', means: 'Waiting to be sent.' },
+		sending: { label: 'Sending', tone: 'work', shape: 'live', means: 'Being sent now.' },
+		sent: { label: 'Sent', tone: 'work', shape: 'step3', means: 'Sent. Not acknowledged yet.' },
+		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: "It couldn't be sent." },
+		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'Acknowledged through this channel.' },
+		dropped: { label: 'Not needed', tone: 'idle', shape: 'dash', means: 'Someone acknowledged before it was sent.' }
+	} satisfies Record<PageDelivery['status'], Word>,
+
+	maintenanceStatus: {
+		scheduled: { label: 'Scheduled', tone: 'idle', shape: 'step0', means: 'It starts by itself at the start time.' },
+		active: { label: 'Under way', tone: 'work', shape: 'works', means: "Its components don't open incidents." },
+		completed: { label: 'Completed', tone: 'ok', shape: 'ok', means: 'Finished.' },
+		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'cross', means: "It didn't happen." }
+	} satisfies Record<Maintenance['status'], Word>,
+
+	checkState: {
+		ok: { label: 'OK', tone: 'ok', shape: 'ok', means: 'The last signal said it was fine.' },
+		firing: { label: 'Firing', tone: 'bad', shape: 'stop', means: 'The source says something is wrong.' },
+		unknown: { label: 'Unknown', tone: 'idle', shape: 'unknown', means: 'Nothing heard yet, or its state was cleared.' }
+	} satisfies Record<Check['state'], Word>,
+
+	// The API says this with three fields.
+	runnerState: {
+		online: { label: 'Connected', tone: 'ok', shape: 'ok', means: 'The responder can work on this host.' },
+		offline: {
+			label: 'Offline',
+			tone: 'warn',
+			shape: 'warn',
+			means: "Its runner isn't connected, so nothing can be done there."
+		},
+		revoked: { label: 'Cut off', tone: 'idle', shape: 'cross', means: "Its runner was cut off and can't come back." }
+	}
+};
+
+export type WordGroup = keyof typeof words;
+
+/** The word for one value: `word('severity', incident.severity).label`. */
+export function word<G extends WordGroup>(group: G, value: keyof (typeof words)[G]): Word {
+	return words[group][value] as Word;
+}
+
+/** Options for a `Select` from a group of words, in the order above. */
+export function options<G extends WordGroup>(
+	group: G
+): { value: keyof (typeof words)[G] & string; label: string; help: string }[] {
+	return (Object.entries(words[group]) as [keyof (typeof words)[G] & string, Word][]).map(([value, w]) => ({
+		value,
+		label: w.label,
+		help: w.means
+	}));
+}
+
+/** Plain names for the enums that aren't statuses. */
+export const labels = {
+	role: { viewer: 'Viewer', responder: 'Responder', admin: 'Admin' } satisfies Record<User['role'], string>,
+	actor: {
+		system: 'Firstline',
+		agent: 'Responder',
+		user: 'A person',
+		token: 'An API token',
+		provider: 'A paging provider'
+	} satisfies Record<Actor['kind'], string>,
+	source: {
+		kuma: 'Uptime Kuma',
+		healthchecks: 'Healthchecks',
+		alertmanager: 'Alertmanager',
+		grafana: 'Grafana',
+		netdata: 'Netdata',
+		webhook: 'Webhook',
+		builtin: 'Built in'
+	} satisfies Record<Source['kind'], string>,
+	channel: {
+		pushover: 'Pushover',
+		ntfy: 'ntfy',
+		telegram: 'Telegram',
+		email: 'Email',
+		webpush: 'This browser',
+		twilio_sms: 'Text message',
+		twilio_voice: 'Phone call',
+		discord: 'Discord',
+		slack: 'Slack',
+		webhook: 'Webhook'
+	} satisfies Record<Channel['kind'], string>,
+	tokenScope: {
+		read: 'Read everything',
+		changes: 'Record changes',
+		agent: 'Work incidents over MCP',
+		admin: 'Administer'
+	} satisfies Record<ApiToken['scope'], string>,
+	timeline: {
+		opened: 'Opened',
+		reopened: 'Reopened',
+		status: 'Status',
+		severity: 'Severity',
+		owner: 'Owner',
+		component: 'Component',
+		alert: 'Alert',
+		recovery: 'Recovery',
+		update: 'Public update',
+		note: 'Note',
+		message: 'Message',
+		tool: 'Action',
+		approval: 'Approval',
+		question: 'Question',
+		answer: 'Answer',
+		page: 'Page',
+		responder: 'Responder',
+		resolved: 'Resolved',
+		postmortem: 'Postmortem',
+		settings: 'Setting'
+	} satisfies Record<TimelineEntry['kind'], string>
+};

@@ -1,0 +1,65 @@
+<!-- One host: how it's doing, and what the responder can do there. -->
+<script lang="ts">
+	import type { Runner, ToolSpec } from '#lib/api/index.ts';
+	import { visible } from '#lib/format.ts';
+	import RunnerState from '#lib/people/RunnerState.svelte';
+	import { session } from '#lib/session.svelte.ts';
+	import { Empty, Facts, Status, Time } from '#lib/ui/index.ts';
+	import { words } from '#lib/words.ts';
+
+	let { runner }: { runner: Runner } = $props();
+
+	const kinds = Object.keys(words.toolClass) as ToolSpec['class'][];
+	const groups = $derived(
+		kinds.flatMap((kind) => {
+			const tools = runner.tools.filter((t) => t.class === kind);
+			return tools.length ? [{ kind, tools }] : [];
+		})
+	);
+	const labels = $derived(Object.entries(runner.labels).map(([name, value]) => `${name}: ${value}`));
+</script>
+
+{#snippet state()}<RunnerState {runner} />{/snippet}
+{#snippet seen()}{#if runner.lastSeenAt}<Time at={runner.lastSeenAt} />{:else}Never{/if}{/snippet}
+{#snippet since()}<Time at={runner.connectedAt!} />{/snippet}
+{#snippet cut()}<Time at={runner.revokedAt!} />{/snippet}
+{#snippet enrolled()}<Time at={runner.createdAt} />{/snippet}
+{#snippet version()}
+	{runner.version}{#if session.me.version !== runner.version && session.me.version !== 'demo'}<span class="text-ink-2">
+			, the server is {session.me.version}
+		</span>{/if}
+{/snippet}
+
+<Facts
+	facts={[
+		{ label: 'State', value: state },
+		runner.online && !!runner.connectedAt && { label: 'Connected', value: since },
+		!runner.online && { label: 'Last seen', value: seen },
+		!!runner.revokedAt && { label: 'Cut off', value: cut },
+		{ label: 'System', value: `${runner.os}, ${runner.arch}` },
+		{ label: 'Runner version', value: version },
+		{ label: 'Labels', value: labels.map(visible).join(', ') },
+		{ label: 'Enrolled', value: enrolled }
+	]}
+/>
+<h3 class="mt-8 text-lg">What the responder can do here</h3>
+{#if groups.length}
+	{#each groups as { kind, tools } (kind)}
+		<div class="mt-4 border-t border-line pt-3">
+			<Status group="toolClass" value={kind} />
+			<dl class="mt-2 space-y-2.5">
+				{#each tools as tool (tool.name)}
+					<div>
+						<dt class="font-mono text-sm font-semibold">{visible(tool.name)}</dt>
+						<dd class="text-sm text-ink-2">{visible(tool.description)}</dd>
+					</div>
+				{/each}
+			</dl>
+		</div>
+	{/each}
+	<p class="mt-5 text-sm text-ink-2">
+		The file on the host decides what's on this list. Your rules decide which of them it may use without asking.
+	</p>
+{:else}
+	<Empty title="Nothing">Its own file on the host has every tool switched off, or it was cut off.</Empty>
+{/if}

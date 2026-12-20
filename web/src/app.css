@@ -1,0 +1,311 @@
+@import 'tailwindcss';
+@import './fonts.css';
+
+/*
+ * Only these tokens exist. Tailwind's own palette, radii and shadows are switched off, so a
+ * colour that isn't here can't be used by accident. Both themes are defined side by side below.
+ *
+ * The one rule that matters: `call` (hi-vis orange) means "this needs you". Nothing else is orange.
+ */
+@theme {
+	--color-*: initial;
+	--radius-*: initial;
+	--shadow-*: initial;
+	--font-*: initial;
+	--text-*: initial;
+	--tracking-*: initial;
+	--breakpoint-*: initial;
+	--ease-*: initial;
+
+	--breakpoint-sm: 40rem;
+	--breakpoint-md: 48rem;
+	--breakpoint-lg: 64rem;
+	--breakpoint-xl: 80rem;
+
+	--font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, sans-serif;
+	--font-mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+	--font-sign: 'Barlow Condensed', 'Atkinson Hyperlegible Next Variable', ui-sans-serif, sans-serif;
+
+	--text-xs: 0.75rem;
+	--text-xs--line-height: 1.35;
+	--text-sm: 0.875rem;
+	--text-sm--line-height: 1.45;
+	--text-base: 1rem;
+	--text-base--line-height: 1.5;
+	--text-lg: 1.125rem;
+	--text-lg--line-height: 1.4;
+	--text-xl: 1.375rem;
+	--text-xl--line-height: 1.2;
+	--text-2xl: 1.75rem;
+	--text-2xl--line-height: 1.1;
+	--text-3xl: 2.375rem;
+	--text-3xl--line-height: 1;
+	--text-4xl: 3.25rem;
+	--text-4xl--line-height: 0.95;
+
+	--radius-sm: 2px;
+	--radius-md: 4px;
+	--radius-full: 999px;
+
+	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@theme inline {
+	--color-ground: var(--ground);
+	--color-surface: var(--surface);
+	--color-sunken: var(--sunken);
+	--color-hover: var(--hover);
+	--color-line: var(--line);
+	--color-line-strong: var(--line-strong);
+	--color-ink: var(--ink);
+	--color-ink-2: var(--ink-2);
+	--color-ink-3: var(--ink-3);
+
+	--color-call: var(--call);
+	--color-call-hover: var(--call-hover);
+	--color-on-call: var(--on-call);
+	--color-call-text: var(--call-text);
+	--color-call-soft: var(--call-soft);
+
+	--color-ok: var(--ok);
+	--color-ok-text: var(--ok-text);
+	--color-ok-soft: var(--ok-soft);
+	--color-warn: var(--warn);
+	--color-warn-text: var(--warn-text);
+	--color-warn-soft: var(--warn-soft);
+	--color-bad: var(--bad);
+	--color-on-bad: var(--on-bad);
+	--color-bad-text: var(--bad-text);
+	--color-bad-soft: var(--bad-soft);
+	--color-work: var(--work);
+	--color-work-text: var(--work-text);
+	--color-work-soft: var(--work-soft);
+	--color-idle: var(--idle);
+	--color-idle-text: var(--ink-2);
+	--color-idle-soft: var(--idle-soft);
+
+	--shadow-over: 0 0 0 1px var(--line-strong), 0 12px 32px -8px var(--shade);
+}
+
+:root {
+	color-scheme: light;
+
+	--ground: #f1f3f3;
+	--surface: #ffffff;
+	--sunken: #e5e9e9;
+	--hover: #e2e7e7;
+	--line: #d0d7d8;
+	--line-strong: #818d91;
+	--ink: #12181a;
+	--ink-2: #414c50;
+	--ink-3: #576367;
+	--shade: rgb(18 24 26 / 0.35);
+
+	/* #d9480f is the brand orange. White text on it falls just short of 4.5:1, so fills are a shade deeper. */
+	--call: #cf430d;
+	--call-hover: #b63a0a;
+	--on-call: #ffffff;
+	--call-text: #b03a0c;
+	--call-soft: #fbe3d7;
+
+	--ok: #0e8474;
+	--ok-text: #0a6557;
+	--ok-soft: #d2eae5;
+	--warn: #dd9d00;
+	--warn-text: #6f4c00;
+	--warn-soft: #f7e6b8;
+	--bad: #b90f42;
+	--on-bad: #ffffff;
+	--bad-text: #a30c39;
+	--bad-soft: #f7d9e1;
+	--work: #3a5fc8;
+	--work-text: #2d4da8;
+	--work-soft: #dbe4f8;
+	--idle: #7a868a;
+	--idle-soft: #dfe4e5;
+}
+
+:root[data-theme='dark'] {
+	color-scheme: dark;
+
+	--ground: #111517;
+	--surface: #1a2023;
+	--sunken: #0b0e0f;
+	--hover: #232b2e;
+	--line: #2b3438;
+	--line-strong: #5f6d72;
+	--ink: #ebefef;
+	--ink-2: #b4bfc1;
+	--ink-3: #93a0a4;
+	--shade: rgb(0 0 0 / 0.7);
+
+	--call: #f4611c;
+	--call-hover: #ff7a3c;
+	--on-call: #190a02;
+	--call-text: #ff8a50;
+	--call-soft: #3a1c0d;
+
+	--ok: #35ab98;
+	--ok-text: #67cdbb;
+	--ok-soft: #12322d;
+	--warn: #ebb020;
+	--warn-text: #f2c658;
+	--warn-soft: #382c0b;
+	--bad: #ea3f68;
+	--on-bad: #1d0209;
+	--bad-text: #ff90a8;
+	--bad-soft: #431626;
+	--work: #7796f0;
+	--work-text: #a5bbfa;
+	--work-soft: #1b274a;
+	--idle: #7f8c91;
+	--idle-soft: #263034;
+}
+
+@layer base {
+	html {
+		background: var(--ground);
+		color: var(--ink);
+		font-family: var(--font-sans);
+		font-size: 93.75%;
+		line-height: 1.5;
+		-webkit-text-size-adjust: 100%;
+		scrollbar-color: var(--line-strong) transparent;
+	}
+
+	/* Phones are read at arm's length and typed on with thumbs; 16px also stops iOS zooming into inputs. */
+	@media (pointer: coarse) {
+		html {
+			font-size: 100%;
+		}
+	}
+
+	/* The height of the phone navigation, for what has to sit above it. */
+	:root {
+		--bottom-bar: calc(4rem + 1px + env(safe-area-inset-bottom));
+	}
+
+	body {
+		min-height: 100dvh;
+		overflow-wrap: break-word;
+	}
+
+	h1,
+	h2,
+	h3 {
+		font-family: var(--font-sign);
+		font-weight: 600;
+		text-wrap: balance;
+	}
+
+	:focus-visible {
+		outline: 3px solid var(--call);
+		outline-offset: 2px;
+	}
+
+	/* Headings take focus after navigation so screen readers start there; that isn't worth a ring. */
+	h1:focus,
+	main:focus {
+		outline: none;
+	}
+
+	::selection {
+		background: var(--ink);
+		color: var(--ground);
+	}
+
+	button:not(:disabled):not([aria-disabled='true']),
+	[role='menuitem'],
+	[role='option'],
+	summary,
+	label:has(input) {
+		cursor: pointer;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+		}
+	}
+}
+
+/* Condensed sign lettering, for headings, big figures and labels that work like signs. */
+@utility sign {
+	font-family: var(--font-sign);
+	font-weight: 600;
+	letter-spacing: 0.005em;
+}
+
+/* Anything in the text that can be pressed. The line is all that says so on a touch screen. */
+@utility link {
+	text-decoration: underline 1px var(--line-strong);
+	text-underline-offset: 4px;
+	&:hover {
+		text-decoration-color: currentColor;
+	}
+}
+
+/* Digits that keep their place while a number counts. */
+@utility figures {
+	font-variant-numeric: tabular-nums;
+}
+
+/* The 45-degree cut of the Firstline mark, on the trailing edge of a strip. Set --cut to its height. */
+@utility cut-end {
+	clip-path: polygon(0 0, 100% 0, calc(100% - var(--cut, 1.25rem)) 100%, 0 100%);
+}
+
+/* Fades the ends of a sideways scrolling row that has more there. See more-beside.ts. */
+@utility fade-more {
+	--fade-start: 0rem;
+	--fade-end: 0rem;
+	mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+	&[data-more='start'],
+	&[data-more='both'] {
+		--fade-start: 2rem;
+	}
+	&[data-more='end'],
+	&[data-more='both'] {
+		--fade-end: 2.5rem;
+	}
+}
+
+@keyframes sheet-up {
+	from {
+		transform: translateY(100%);
+	}
+}
+@keyframes sheet-side {
+	from {
+		transform: translateX(100%);
+	}
+}
+@keyframes fade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@keyframes drop {
+	from {
+		transform: translateY(-100%);
+	}
+}
+@keyframes beat {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}

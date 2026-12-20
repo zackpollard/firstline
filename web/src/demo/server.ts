@@ -1,0 +1,186 @@
+import openapi from '../../openapi.json' with { type: 'json' };
+import type { User } from './db.ts';
+import { handlers, type Operation } from './operations.ts';
+import { forgetResponder } from './people.ts';
+import { tellStory } from './story.ts';
+import { inServerWords, problems } from './validate.ts';
+import { Refusal, World } from './world.ts';
+
+const COOKIE = 'firstline_demo';
+const ranks = { viewer: 1, responder: 2, admin: 3 };
+
+interface Route {
+	operation: Operation;
+	method: string;
+	pattern: RegExp;
+	params: string[];
+	needs: keyof typeof ranks | undefined;
+	bodySchema: string | undefined;
+	empty: boolean;
+}
+
+/** The routing table comes from openapi.json, like everything else about the API's shape. */
+export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, methods]) =>
+	Object.entries(
+		methods as Record<string, { operationId: string; description?: string; requestBody?: object; responses: object }>
+	).map(([method, operation]) => {
+		const params = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
+		const escaped = path.replaceAll('/', '~1').replaceAll('{', '%7B').replaceAll('}', '%7D');
+		return {
+			operation: operation.operationId as Operation,
+			method: method.toUpperCase(),
+			pattern: new RegExp(`^${path.replace(/\{\w+\}/g, '([^/]+)')}$`),
+			params,
+			needs: /Needs the (\w+) role/.exec(operation.description ?? '')?.[1] as Route['needs'],
+			bodySchema: operation.requestBody ? `/paths/${escaped}/${method}/requestBody/content/application~1json/schema` : undefined,
+			empty: '204' in operation.responses
+		};
+	})
+);
+
+/**
+ * The API in memory. `fetch` takes standard requests, so tests use it directly and Vite serves it.
+ * Everyone shares one world; a cookie says who each browser is. Without one it's the admin.
+ */
+export function createDemo({ lively = false } = {}) {
+	const world = new World();
+	let story = tellStory(world, lively);
+	const act = handlers(world, {
+		approved: (id) => story.approved(id),
+		rejected: (id, comment) => story.rejected(id, comment),
+		answered: (id) => story.answered(id),
+		spokenTo: (id) => story.spokenTo(id),
+		opened: (id) => story.opened(id)
+	});
+	const expiring = setInterval(() => world.expireApprovals(), 2_000);
+	let cutUntil = 0;
+	const streams = new Set<() => void>();
+
+	async function fetch(request: globalThis.Request): Promise<Response> {
+		const url = new URL(request.url);
+		if (url.pathname.startsWith('/api/demo/')) return control(url);
+		if (Date.now() < cutUntil) return new Response('Bad gateway', { status: 502, headers: { 'content-type': 'text/plain' } });
+		world.expireApprovals();
+		const user = signedIn(request);
+		if (url.pathname === '/api/v1/stream') return user ? stream(request) : problem(new Refusal(401, 'sign in first'));
+		try {
+			return await answer(request, url, user);
+		} catch (error) {
+			if (error instanceof Refusal) return problem(error);
+			console.error(error);
+			return problem(new Refusal(500, 'something went wrong; the server log has the details'));
+		}
+	}
+
+	async function answer(request: globalThis.Request, url: URL, user: User | undefined): Promise<Response> {
+		const route = routes.find((r) => r.method === request.method && r.pattern.test(url.pathname));
+		if (!route) throw new Refusal(404, 'not found');
+		if (route.needs) {
+			if (!user) throw new Refusal(401, 'sign in first');
+			if (ranks[user.role] < ranks[route.needs]) throw new Refusal(403, `this needs the ${route.needs} role`);
+		}
+
+		const text = await request.text();
+		const body: unknown = text ? JSON.parse(text) : undefined;
+		if (route.bodySchema) {
+			const errors = problems(route.bodySchema, body).map(inServerWords);
+			if (errors.length)
+				return Response.json(
+					{ title: 'Unprocessable Entity', status: 422, detail: 'validation failed', errors },
+					{ status: 422, headers: { 'content-type': 'application/problem+json' } }
+				);
+		}
+
+		const found = route.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
+		const path = Object.fromEntries(route.params.map((name, i) => [name, found[i]]));
+		const query = Object.fromEntries(
+			[...url.searchParams].map(([name, value]) => [
+				name,
+				value === 'true' ? true : /^\d+$/.test(value) && name !== 'search' ? Number(value) : value
+			])
+		);
+		const result = await (act[route.operation] as (request: object) => unknown)({ path, query, body, user });
+
+		const headers = new Headers();
+		if (route.operation === 'login' || route.operation === 'setup')
+			headers.set('set-cookie', `${COOKIE}=${(result as User).id}; Path=/; SameSite=Lax`);
+		if (route.operation === 'logout') headers.set('set-cookie', `${COOKIE}=out; Path=/; SameSite=Lax`);
+		return route.empty ? new Response(null, { status: 204, headers }) : Response.json(result, { headers });
+	}
+
+	function signedIn(request: globalThis.Request): User | undefined {
+		if (world.db.setupNeeded) return undefined;
+		const id = new RegExp(`${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? 'usr_priya';
+		return world.db.users.find((u) => u.id === id && !u.disabled);
+	}
+
+	function stream(request: globalThis.Request): Response {
+		const lastSeen = request.headers.get('last-event-id');
+		const text = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				const send = (chunk: string) => controller.enqueue(text.encode(chunk));
+				send('retry: 1000\n\n');
+				const unsubscribe = world.subscribe(lastSeen ? Number(lastSeen) : undefined, (event) =>
+					send(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+				);
+				const alive = setInterval(() => send(': still here\n\n'), 15_000);
+				const end = () => {
+					if (!streams.delete(end)) return;
+					clearInterval(alive);
+					unsubscribe();
+					controller.close();
+				};
+				streams.add(end);
+				request.signal.addEventListener('abort', end);
+			}
+		});
+		return new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+	}
+
+	function stop() {
+		clearInterval(expiring);
+		story.stop();
+	}
+
+	/** Switches for developers, used by the demo menu: who to be, and what to break. */
+	function control(url: URL): Response {
+		const [, , , action, value] = url.pathname.split('/');
+		const headers = new Headers();
+		switch (action) {
+			case 'as':
+				headers.set('set-cookie', `${COOKIE}=${value}; Path=/; SameSite=Lax`);
+				break;
+			case 'setup':
+				story.stop();
+				world.startFresh();
+				break;
+			case 'cut':
+				cutUntil = Date.now() + Number(value) * 1000;
+				for (const end of [...streams]) end();
+				break;
+			case 'new-responder':
+				forgetResponder(world);
+				break;
+			case 'reset':
+				story.stop();
+				world.reset();
+				story = tellStory(world, lively);
+				break;
+			default:
+				return new Response(null, { status: 404 });
+		}
+		return new Response(null, { status: 204, headers });
+	}
+
+	return { fetch, world, stop };
+}
+
+function problem({ status, message, field }: Refusal): Response {
+	const detail = field ? `${field}: ${message}` : message;
+	const errors = field ? [{ location: `body.${field}`, message }] : undefined;
+	return Response.json(
+		{ status, title: 'Error', detail, errors },
+		{ status, headers: { 'content-type': 'application/problem+json' } }
+	);
+}

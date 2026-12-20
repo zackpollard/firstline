@@ -1,0 +1,21 @@
+{
+	"id": "/app/",
+	"name": "Firstline",
+	"short_name": "Firstline",
+	"description": "Incidents, what the responder is doing about them, and what it needs from you.",
+	"start_url": "/app/",
+	"scope": "/app/",
+	"display": "standalone",
+	"background_color": "#111517",
+	"theme_color": "#111517",
+	"icons": [
+		{ "src": "icon.svg", "type": "image/svg+xml", "sizes": "any" },
+		{ "src": "icon-192.png", "type": "image/png", "sizes": "192x192" },
+		{ "src": "icon-512.png", "type": "image/png", "sizes": "512x512" },
+		{ "src": "icon-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+	],
+	"shortcuts": [
+		{ "name": "Incidents", "url": "/app/incidents" },
+		{ "name": "On call", "url": "/app/on-call" }
+	]
+}

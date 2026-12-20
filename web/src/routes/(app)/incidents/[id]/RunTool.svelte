@@ -1,0 +1,192 @@
+<!-- Runs one of the responder's tools by hand, through the same rules and into the same story. -->
+<script lang="ts">
+	import { api, ApiError, call as request, type ToolCall, type ToolSpec } from '#lib/api/index.ts';
+	import { resource, shared } from '#lib/data/index.ts';
+	import { visible } from '#lib/format.ts';
+	import {
+		Button,
+		Checkbox,
+		Dialog,
+		Empty,
+		Field,
+		Form,
+		form,
+		Input,
+		Loadable,
+		LogBlock,
+		Notice,
+		Picker,
+		Select,
+		Status,
+		Textarea
+	} from '#lib/ui/index.ts';
+	import { word } from '#lib/words.ts';
+	import { named, useRoom } from './room.svelte.ts';
+	import { addedArguments, emptyValues, fieldsOf, runnersFor, toArguments, type ToolValues } from './toolform.ts';
+
+	let { onclose }: { onclose: () => void } = $props();
+	const room = useRoom();
+	const tools = resource((signal) => request(api.GET('/api/v1/tools', { signal })));
+
+	let result = $state.raw<ToolCall>();
+	const run = form({ tool: null as string | null, runner: '', reason: '', args: {} as ToolValues }, async (values) => {
+		const tool = tools.data?.find((t) => t.name === values.tool);
+		if (!tool) throw new ApiError(422, 'Choose a tool.', { tool: 'Choose a tool.' });
+		const { args, problems } = toArguments(fieldsOf(tool), values.args);
+		const added = addedArguments(tool);
+		const wrong = {
+			...Object.fromEntries(Object.entries(problems).map(([name, text]) => [`args.${name}`, text])),
+			...(hosts && !values.runner && { runner: 'Choose where it runs.' }),
+			...(added.reason && !values.reason.trim() && { reason: 'Say why, for whoever reads the story later.' })
+		};
+		const count = Object.keys(wrong).length;
+		if (count) throw new ApiError(422, count === 1 ? Object.values(wrong)[0]! : `${count} things need fixing first.`, wrong);
+		try {
+			result = await request(
+				api.POST('/api/v1/incidents/{id}/tools/{tool}', {
+					params: { path: { id: room.id, tool: tool.name } },
+					body: {
+						args: {
+							...args,
+							...(added.runner && { [added.runner]: values.runner }),
+							...(added.reason && { [added.reason]: values.reason })
+						}
+					}
+				})
+			);
+		} catch (error) {
+			throw error instanceof ApiError ? onFields(error) : error;
+		}
+		await room.refresh();
+	});
+
+	const tool = $derived(tools.data?.find((t) => t.name === run.values.tool));
+	const fields = $derived(tool ? fieldsOf(tool) : []);
+	const hosts = $derived(tool && runnersFor(tool, shared.runners.data ?? []));
+
+	function choose(name: string | null | undefined) {
+		run.values.tool = name ?? null;
+		const next = tools.data?.find((t) => t.name === name);
+		const offered = next && runnersFor(next, shared.runners.data ?? []);
+		run.values.args = next ? emptyValues(fieldsOf(next)) : {};
+		run.values.runner = offered?.length === 1 ? offered[0]!.name : '';
+		result = undefined;
+	}
+
+	/** The server names an argument by itself. In this form the arguments are together under `args`. */
+	function onFields(error: ApiError) {
+		const known = new Set(fields.map((f) => f.name));
+		return new ApiError(
+			error.status,
+			error.message,
+			Object.fromEntries(Object.entries(error.fields).map(([name, text]) => [known.has(name) ? `args.${name}` : name, text]))
+		);
+	}
+
+	// Bookkeeping tools do what this page has its own controls for.
+	const offered = (list: ToolSpec[]) => list.filter((t) => t.class !== 'platform');
+	const ran = $derived(result && named(result.tool, result.runnerId));
+</script>
+
+<Dialog
+	open
+	title="Run a tool"
+	description="The same tools, rules and records as the responder's. The result goes in the story for everyone here to see."
+	{onclose}
+>
+	<Loadable from={tools} rows={3}>
+		{#snippet children(list)}
+			{#if offered(list).length}
+				<Form of={run} submit={tool ? `Run ${tool.name}` : 'Run it'} ondone={() => {}} oncancel={result ? undefined : onclose}>
+					<Field name="tool" label="Tool">
+						<Picker
+							bind:value={() => run.values.tool, choose}
+							options={offered(list).map((t) => ({
+								value: t.name,
+								label: t.name,
+								help: `${word('toolClass', t.class).label}. ${visible(t.description).slice(0, 160)}`
+							}))}
+						/>
+					</Field>
+					{#if tool}
+						<p class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+							<Status group="toolClass" value={tool.class} />
+							<span class="text-ink-2">{word('toolClass', tool.class).means}</span>
+						</p>
+						{#if hosts}
+							{#if hosts.length}
+								<Field name="runner" label="On which host">
+									<Select
+										bind:value={run.values.runner}
+										options={[
+											...(hosts.length > 1 ? [{ value: '', label: 'Choose one', disabled: true }] : []),
+											...hosts.map((r) => ({ value: r.name, label: r.name }))
+										]}
+									/>
+								</Field>
+							{:else}
+								<Notice tone="warn">No runner that has this tool is connected right now.</Notice>
+							{/if}
+						{/if}
+						{#each fields as field (field.name)}
+							{#if field.type === 'boolean'}
+								<Checkbox
+									bind:checked={() => run.values.args[field.name] === true, (on) => (run.values.args[field.name] = on)}
+									label={visible(field.name)}
+									help={visible(field.help)}
+								/>
+							{:else}
+								{const value = {
+									get: () => String(run.values.args[field.name] ?? ''),
+									set: (text: string | number | null | undefined) => void (run.values.args[field.name] = String(text ?? ''))
+								}}
+								<Field
+									name="args.{field.name}"
+									label={visible(field.name)}
+									optional={!field.required}
+									help={[visible(field.help), field.type === 'list' && 'One on each line.', field.type === 'json' && 'As JSON.']
+										.filter(Boolean)
+										.join(' ')}
+								>
+									{#if field.type === 'choice'}
+										<Select
+											bind:value={value.get, value.set}
+											options={[{ value: '', label: 'Choose one' }, ...field.choices.map((c) => ({ value: c, label: c }))]}
+										/>
+									{:else if field.type === 'list' || field.type === 'json'}
+										<Textarea mono rows={2} bind:value={value.get, value.set} />
+									{:else}
+										<Input mono inputmode={field.type === 'number' ? 'decimal' : undefined} bind:value={value.get, value.set} />
+									{/if}
+								</Field>
+							{/if}
+						{/each}
+						{#if tool.class !== 'read'}
+							<Field name="reason" label="Why" help="One sentence for the story.">
+								<Input bind:value={run.values.reason} maxlength={1000} />
+							</Field>
+						{/if}
+					{/if}
+				</Form>
+				{#if result && ran}
+					<div
+						{@attach (node) => node.scrollIntoView({ block: 'nearest' })}
+						class="mt-6 border-t-2 border-ink pt-4"
+						aria-live="polite"
+					>
+						<p class="mb-2.5 flex flex-wrap items-baseline gap-x-3">
+							<Status group="callStatus" value={result.status} /><span class="font-mono text-sm">{visible(ran)}</span>
+						</p>
+						{#if result.status === 'denied'}<p>{visible(result.decisionWhy)}</p>
+						{:else}<LogBlock text={result.output} label="Output of {ran}" error={result.isError} />{/if}
+						<div class="mt-4"><Button onclick={onclose}>Done</Button></div>
+					</div>
+				{/if}
+			{:else}
+				<Empty title="No tools to run">
+					Tools come from runners on your hosts and from tool servers you connect. None is connected now.
+				</Empty>
+			{/if}
+		{/snippet}
+	</Loadable>
+</Dialog>

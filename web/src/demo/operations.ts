@@ -1,0 +1,195 @@
+import { configOperations } from './configOperations.ts';
+import type { operations, User } from './db.ts';
+import { pause, refuse, secret } from './helpers.ts';
+import { people } from './people.ts';
+import { room } from './room.ts';
+import { changeSettings } from './settings.ts';
+import { uptimeOf } from './uptime.ts';
+import { Refusal, type World } from './world.ts';
+
+export type Operation = keyof operations;
+
+type Result<O extends Operation> = operations[O]['responses'] extends { 200: { content: { 'application/json': infer B } } }
+	? B
+	: void;
+type BodyOf<O extends Operation> = operations[O] extends { requestBody: { content: { 'application/json': infer B } } }
+	? B
+	: undefined;
+type PathOf<O extends Operation> = operations[O]['parameters'] extends { path: infer P } ? P : Record<string, never>;
+type QueryOf<O extends Operation> = NonNullable<operations[O]['parameters']['query']>;
+
+export interface Request<O extends Operation> {
+	path: PathOf<O>;
+	query: QueryOf<O>;
+	body: BodyOf<O>;
+	/** Who is signed in. Operations that need nobody don't look at it. */
+	user: User;
+}
+
+/** One handler for every operation in the API, so the type check fails when the API grows. */
+export type Handlers = { [O in Operation]: (request: Request<O>) => Result<O> | Promise<Result<O>> };
+
+/** What the world can't do by itself: carry on the story after someone decides something. */
+export interface Story {
+	approved(callId: string): void;
+	rejected(callId: string, comment: string): void;
+	answered(questionId: string): void;
+	spokenTo(incidentId: string): void;
+	opened(incidentId: string): void;
+}
+
+export const SETUP_TOKEN = 'firstline-demo';
+export const PASSWORD = 'firstline-demo';
+
+export function handlers(world: World, story: Story): Handlers {
+	const me = (user: User) => ({ kind: 'user' as const, id: user.id });
+	const stamp = () => ({ createdAt: world.now(), updatedAt: world.now() });
+	const settingsChanged = (user: User, action: string, kind: string, id: string) => {
+		world.audit(me(user), action, kind, id);
+		world.publish('settings.changed', null, id, { kind });
+	};
+
+	const paging = people(world);
+	const nothing = { path: undefined as never, query: undefined as never, body: undefined };
+
+	return {
+		// Components, signals, maintenance and runbooks
+		...configOperations(world),
+
+		...paging,
+
+		// The overview, incidents and their rooms
+		...room(world, story, (user) => paging.getOnCall({ ...nothing, user })),
+
+		// Sign-in ---------------------------------------------------------------
+		signInOptions: () => ({ setupNeeded: world.db.setupNeeded, password: true, oidc: true, oidcName: 'Harbour Lane' }),
+		login: async ({ body }) => {
+			await pause(300);
+			const user = world.db.users.find((u) => u.email === body.email.trim().toLowerCase() && u.hasPassword && !u.disabled);
+			if (!user || body.password !== PASSWORD) throw refuse('password', "that email and password don't match an account");
+			return world.patch(world.db.users, user.id, { lastLoginAt: world.now() });
+		},
+		logout: () => {},
+		setup: async ({ body }) => {
+			await pause(300);
+			if (body.token !== SETUP_TOKEN) throw refuse('token', "isn't the setup token");
+			world.db.setupNeeded = false;
+			return world.patch(world.db.users, 'usr_priya', { name: body.name, email: body.email, timezone: body.timezone ?? 'UTC' });
+		},
+		getMe: ({ user }) => ({
+			user,
+			version: 'demo',
+			statusTitle: world.db.settings.statusPage.title,
+			statusUrl: 'http://localhost:8080/'
+		}),
+		changePassword: ({ body }) => {
+			if (body.current !== PASSWORD) throw refuse('current', "isn't your password");
+		},
+		listSessions: ({ user }) => world.db.sessions.filter((s) => s.userId === user.id),
+		endSession: ({ path }) => world.remove(world.db.sessions, path.id),
+
+		listUsers: () => world.db.users,
+		createUser: ({ body, user }) => {
+			if (world.db.users.some((u) => u.email === body.email)) throw refuse('email', 'already has an account');
+			const made: User = {
+				id: world.id('usr'),
+				name: body.name,
+				email: body.email,
+				role: body.role,
+				hasPassword: !!body.password,
+				ssoLinked: false,
+				timezone: body.timezone ?? 'UTC',
+				hours: [],
+				disabled: false,
+				managed: false,
+				lastLoginAt: null,
+				...stamp()
+			};
+			world.db.users.push(made);
+			settingsChanged(user, 'user.create', 'user', made.id);
+			return made;
+		},
+		updateUser: ({ path, body, user }) => {
+			world.editable(world.db.users, path.id);
+			if (path.id === 'usr_priya' && (body.disabled || (body.role && body.role !== 'admin')))
+				throw new Refusal(409, 'this is the last admin who can sign in');
+			const { password: _, ...rest } = body;
+			const next = world.patch(world.db.users, path.id, rest);
+			settingsChanged(user, 'user.update', 'user', path.id);
+			return next;
+		},
+		deleteUser: ({ path, user }) => {
+			if (path.id === 'usr_priya') throw new Refusal(409, 'this is the last admin who can sign in');
+			world.editable(world.db.users, path.id);
+			world.remove(world.db.users, path.id);
+			settingsChanged(user, 'user.delete', 'user', path.id);
+		},
+		unlinkSso: ({ path }) => world.patch(world.db.users, path.id, { ssoLinked: false }),
+		listTokens: () => world.db.tokens,
+		createToken: ({ body, user }) => {
+			const value = secret('flt');
+			const token = {
+				id: world.id('tok'),
+				name: body.name,
+				scope: body.scope,
+				hint: value.slice(-3),
+				createdBy: user.id,
+				createdAt: world.now(),
+				expiresAt: body.expiresAt ?? null,
+				lastUsedAt: null
+			};
+			world.db.tokens.unshift(token);
+			settingsChanged(user, 'token.create', 'token', token.id);
+			return { token, secret: value };
+		},
+		revokeToken: ({ path }) => world.remove(world.db.tokens, path.id),
+
+		listUptime: ({ query }) => world.db.components.map((c) => uptimeOf(world.db, c, query.days ?? 90, Date.now())),
+
+		// Runners, policy and the responder --------------------------------------------------
+		listRunners: () => world.db.runners,
+		revokeRunner: ({ path, user }) => {
+			world.patch(world.db.runners, path.id, { revokedAt: world.now(), online: false });
+			world.audit(me(user), 'runner.revoke', 'runner', path.id);
+			world.publish('runner.changed', null, path.id);
+		},
+		deleteRunner: ({ path, user }) => {
+			world.remove(world.db.runners, path.id);
+			world.audit(me(user), 'runner.delete', 'runner', path.id);
+			world.publish('runner.changed', null, path.id);
+		},
+		listRunnerTokens: () => world.db.runnerTokens,
+		listPolicyRules: () => world.db.policyRules,
+		listMcpServers: () => world.db.mcpServers,
+		deleteMcpServer: ({ path }) => {
+			world.editable(world.db.mcpServers, path.id);
+			world.remove(world.db.mcpServers, path.id);
+			world.publish('settings.changed');
+		},
+		// Administration ------------------------------------------------------------------------
+		getSettings: () => world.db.settings,
+		updateSettings: ({ path, body, user }) => {
+			world.db.settings = changeSettings(world.db.settings, path.section, body as object);
+			settingsChanged(user, 'settings.update', 'settings', path.section);
+			return world.db.settings;
+		},
+		listSecrets: () => world.db.secrets.toSorted(),
+		getPublishStatus: () => world.db.publishStatus,
+		listSubscriptions: () => world.db.subscriptions,
+		deleteSubscription: ({ path }) => world.remove(world.db.subscriptions, path.id),
+		createWebhook: ({ body }) => {
+			const subscription = {
+				id: world.id('sub'),
+				kind: 'webhook' as const,
+				target: body.url,
+				components: body.components ?? [],
+				internal: body.internal ?? false,
+				confirmedAt: world.now(),
+				createdAt: world.now()
+			};
+			world.db.subscriptions.unshift(subscription);
+			return { subscription, secret: secret('whs') };
+		},
+		listAudit: ({ query }) => world.db.audit.filter((e) => !query.before || e.seq < query.before).slice(0, query.limit ?? 100)
+	};
+}

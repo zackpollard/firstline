@@ -1,0 +1,56 @@
+<!-- What people do most. The rest is in the details, next to what it changes. -->
+<script lang="ts">
+	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import Link from '@lucide/svelte/icons/link';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import { Button, Menu, toast } from '#lib/ui/index.ts';
+	import EditDialog from './EditDialog.svelte';
+	import PageSomeone from './PageSomeone.svelte';
+	import Postmortem from './Postmortem.svelte';
+	import ReopenDialog from './ReopenDialog.svelte';
+	import { useRoom } from './room.svelte.ts';
+	import RunTool from './RunTool.svelte';
+	import StatusDialog from './StatusDialog.svelte';
+
+	const room = useRoom();
+	let doing = $state<'page' | 'tool' | 'resolve' | 'reopen' | 'edit' | 'postmortem'>();
+	const close = () => (doing = undefined);
+
+	async function copyLink() {
+		await navigator.clipboard.writeText(location.href.split('#')[0]!);
+		toast.ok('The link is copied.');
+	}
+</script>
+
+<div class="mt-6 flex flex-wrap items-center gap-2">
+	{#if room.resolved}
+		<Button needs="responder" onclick={() => void (doing = 'reopen')}>Reopen</Button>
+		<Button needs="responder" onclick={() => void (doing = 'postmortem')}>
+			{room.incident.postmortem ? 'Edit the postmortem' : 'Write the postmortem'}
+		</Button>
+	{:else}
+		{#if room.mine}
+			<Button needs="responder" onclick={() => room.setOwner('agent')}>Give it back</Button>
+		{:else}
+			<Button needs="responder" onclick={() => room.setOwner('me')}>Take it</Button>
+		{/if}
+		<Button needs="responder" onclick={() => void (doing = 'resolve')}>Resolve</Button>
+		<Button needs="responder" onclick={() => void (doing = 'page')}>Page someone</Button>
+		<Button needs="responder" onclick={() => void (doing = 'tool')}>Run a tool</Button>
+	{/if}
+	<Menu
+		label="More for #{room.incident.number}"
+		items={[
+			{ label: 'Change the title or summary', icon: Pencil, needs: 'responder', run: () => void (doing = 'edit') },
+			...(room.publicUrl ? [{ label: 'See it on the status page', icon: ExternalLink, href: room.publicUrl }] : []),
+			{ label: 'Copy the link to this room', icon: Link, run: copyLink }
+		]}
+	/>
+</div>
+
+{#if doing === 'page'}<PageSomeone onclose={close} />
+{:else if doing === 'tool'}<RunTool onclose={close} />
+{:else if doing === 'resolve'}<StatusDialog to="resolved" onclose={close} />
+{:else if doing === 'reopen'}<ReopenDialog onclose={close} />
+{:else if doing === 'edit'}<EditDialog onclose={close} />
+{:else if doing === 'postmortem'}<Postmortem onclose={close} />{/if}

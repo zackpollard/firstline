@@ -1,0 +1,169 @@
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/index.ts';
+import { session } from '#lib/session.svelte.ts';
+import Button from './Button.svelte';
+import { confirm } from './confirm.svelte.ts';
+import ConfirmHost from './ConfirmHost.svelte';
+import { toast } from './toast.svelte.ts';
+import UiTestForm from './UiTestForm.svelte';
+import UiTestTable from './UiTestTable.svelte';
+
+const text = (content: string) => createRawSnippet(() => ({ render: () => `<span>${content}</span>` }));
+
+afterEach(() => {
+	cleanup();
+	toast.list = [];
+});
+
+describe('Button', () => {
+	it('works on a promise once, and turns a failure into a toast', async () => {
+		let fail = (_: unknown) => {};
+		const onclick = vi.fn(() => new Promise((_, reject) => (fail = reject)));
+		render(Button, { onclick, children: text('Run') });
+		const button = screen.getByRole('button', { name: 'Run' });
+		button.click();
+		await waitFor(() => expect(button).toHaveProperty('ariaBusy', 'true'));
+		button.click();
+		expect(onclick).toHaveBeenCalledOnce();
+
+		fail(new ApiError(409, 'It changed since you loaded it.'));
+		await waitFor(() => expect(toast.list.map((t) => t.text)).toEqual(['It changed since you loaded it.']));
+		await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('false'));
+	});
+
+	it('says why it is off, and stays reachable by keyboard', () => {
+		const onclick = vi.fn();
+		vi.spyOn(session, 'can').mockReturnValue(false);
+		render(Button, { onclick, needs: 'admin', children: text('Delete') });
+		const button = screen.getByRole('button', { name: 'Delete (This needs the admin role)' });
+		expect(button.hasAttribute('disabled')).toBe(false);
+		button.click();
+		expect(onclick).not.toHaveBeenCalled();
+		expect(toast.list.map((t) => t.text)).toEqual(['This needs the admin role.']);
+	});
+
+	it('is no link while it is off', () => {
+		render(Button, { href: '/app/', blocked: 'Not yet', children: text('Go') });
+		expect(screen.queryByRole('link')).toBeNull();
+	});
+});
+
+describe('Form', () => {
+	it('puts errors on their fields, lists the others, and moves to the first', async () => {
+		const send = vi
+			.fn()
+			.mockRejectedValueOnce(
+				new ApiError(422, '2 things need fixing first.', { name: 'Fill this in.', members: 'Add at least one.' })
+			);
+		render(UiTestForm, { send });
+		screen.getByRole('button', { name: 'Add rota' }).click();
+
+		const name = screen.getByRole('textbox', { name: 'Name' });
+		await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
+		expect(document.getElementById(name.getAttribute('aria-describedby')!.split(' ').at(-1)!)?.textContent).toContain(
+			'Fill this in.'
+		);
+		expect(document.activeElement).toBe(name);
+		const alert = screen.getByRole('alert');
+		expect(alert.textContent).toContain('members: Add at least one.');
+		expect(alert.textContent).not.toContain('name:');
+	});
+
+	it('drops an error once its field changes', async () => {
+		const send = vi.fn().mockRejectedValue(new ApiError(422, 'Fill this in.', { name: 'Fill this in.' }));
+		render(UiTestForm, { send });
+		screen.getByRole('button', { name: 'Add rota' }).click();
+		await screen.findByText('Fill this in.');
+		const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+		name.value = 'Primary';
+		name.dispatchEvent(new InputEvent('input', { bubbles: true }));
+		await waitFor(() => expect(screen.queryByText('Fill this in.')).toBeNull());
+		expect(name.getAttribute('aria-invalid')).toBeNull();
+	});
+
+	it('says nothing twice when one field is wrong', async () => {
+		render(UiTestForm, { send: vi.fn().mockRejectedValueOnce(new ApiError(422, 'Fill this in.', { name: 'Fill this in.' })) });
+		screen.getByRole('button', { name: 'Add rota' }).click();
+		await screen.findByText('Fill this in.');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('reports success once, with a copy of the values', async () => {
+		const send = vi.fn().mockResolvedValue(undefined);
+		const ondone = vi.fn();
+		render(UiTestForm, { send, ondone });
+		screen.getByRole('button', { name: 'Add rota' }).click();
+		screen.getByRole('button', { name: 'Add rota' }).click();
+		await waitFor(() => expect(ondone).toHaveBeenCalledOnce());
+		expect(send.mock.calls).toEqual([[{ name: '' }]]);
+	});
+});
+
+describe('confirm', () => {
+	it('stays open with the reason when the work fails, and can be tried again', async () => {
+		render(ConfirmHost);
+		const run = vi
+			.fn()
+			.mockRejectedValueOnce(new ApiError(409, 'An escalation policy still uses this rota.'))
+			.mockResolvedValueOnce(undefined);
+		const answer = confirm({ title: 'Delete the rota Primary?', action: 'Delete rota', run });
+		const dialog = await screen.findByRole('alertdialog', { name: 'Delete the rota Primary?' });
+		within(dialog).getByRole('button', { name: 'Delete rota' }).click();
+		await within(dialog).findByText('An escalation policy still uses this rota.');
+		await waitFor(() =>
+			expect(within(dialog).getByRole('button', { name: 'Delete rota' }).getAttribute('aria-busy')).toBe('false')
+		);
+		within(dialog).getByRole('button', { name: 'Delete rota' }).click();
+		expect(await answer).toBe(true);
+	});
+
+	it('answers only the question that was asked', async () => {
+		render(ConfirmHost);
+		let finish = () => {};
+		const question = { title: 'Publish?', action: 'Publish', run: () => new Promise<void>((resolve) => (finish = resolve)) };
+		const first = confirm(question);
+		(await screen.findByRole('button', { name: 'Publish' })).click();
+		const second = confirm(question);
+		expect(await first).toBe(false);
+		finish();
+		const settled = vi.fn();
+		void second.then(settled);
+		await screen.findByRole('button', { name: 'Publish' });
+		expect(settled).not.toHaveBeenCalled();
+	});
+
+	it('does nothing when it is cancelled', async () => {
+		render(ConfirmHost);
+		const run = vi.fn();
+		const answer = confirm({ title: 'Delete it?', action: 'Delete', run });
+		(await screen.findByRole('button', { name: 'Cancel' })).click();
+		expect(await answer).toBe(false);
+		expect(run).not.toHaveBeenCalled();
+	});
+});
+
+describe('Table', () => {
+	const names = () =>
+		screen
+			.getAllByRole('row')
+			.slice(1)
+			.map((row) => within(row).getAllByRole('cell')[0]!.textContent?.trim());
+
+	it('sorts by a column, then the other way round', async () => {
+		render(UiTestTable, {
+			rows: [
+				{ name: 'b', size: 10 },
+				{ name: 'a', size: 9 },
+				{ name: 'c', size: 100 }
+			]
+		});
+		expect(names()).toEqual(['b', 'a', 'c']);
+		screen.getByRole('button', { name: 'Size' }).click();
+		await waitFor(() => expect(names()).toEqual(['a', 'b', 'c']));
+		expect(screen.getByRole('columnheader', { name: 'Size' }).getAttribute('aria-sort')).toBe('ascending');
+		screen.getByRole('button', { name: 'Size' }).click();
+		await waitFor(() => expect(names()).toEqual(['c', 'b', 'a']));
+	});
+});

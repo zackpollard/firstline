@@ -1,0 +1,418 @@
+import { reachOfAll } from '../lib/config/graph.ts';
+import type { EventType, LiveEvent } from '../lib/data/events.ts';
+import type { Actor, Check, Component, Db, Incident, Message, TimelineEntry, ToolCall, Update } from './db.ts';
+import { fresh } from './fresh.ts';
+import { withPeople } from './people-seed.ts';
+import { withRooms } from './room-seed.ts';
+import { seed } from './seed.ts';
+import { tool } from './tools.ts';
+
+/** An error the API would answer with. `field` puts it on a form field. */
+export class Refusal extends Error {
+	constructor(
+		readonly status: number,
+		message: string,
+		readonly field?: string
+	) {
+		super(message);
+	}
+}
+
+const system: Actor = { kind: 'system' };
+const severityRank = { minor: 1, major: 2, critical: 3 };
+const statusRank = { operational: 0, maintenance: 1, degraded: 2, outage: 3 };
+const impactRank = { none: 0, degraded: 2, outage: 3 };
+
+const makeDb = (now: number) => withRooms(withPeople(seed(now), now), now);
+
+/** The demo's data and the few rules that keep it consistent. Every change goes through here and publishes events, like the server. */
+export class World {
+	db: Db;
+	#listeners = new Set<(event: LiveEvent) => void>();
+	#log: LiveEvent[] = [];
+	#seq = 1000;
+	#id = 0;
+
+	constructor() {
+		this.db = makeDb(Date.now());
+	}
+
+	reset() {
+		this.db = makeDb(Date.now());
+		this.publish('settings.changed');
+		this.publish('incident.updated');
+	}
+
+	/** As it is after Firstline was installed and before anyone set it up. */
+	startFresh() {
+		this.db = fresh(makeDb(Date.now()));
+	}
+
+	now = () => new Date().toISOString();
+	id = (prefix: string) => `${prefix}_new${++this.#id}`;
+
+	// Events ------------------------------------------------------------------
+
+	publish(type: EventType, incidentId?: string | null, objectId?: string, data: unknown = {}) {
+		const event: LiveEvent = { seq: ++this.#seq, type, ...(incidentId && { incidentId }), ...(objectId && { objectId }), data };
+		this.#log = [...this.#log, event].slice(-500);
+		for (const listener of this.#listeners) listener(event);
+	}
+
+	subscribe(after: number | undefined, listener: (event: LiveEvent) => void): () => void {
+		if (after !== undefined) for (const event of this.#log.filter((e) => e.seq > after)) listener(event);
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	// Looking things up -------------------------------------------------------
+
+	find<T extends { id: string }>(list: T[], id: string | null | undefined): T {
+		const found = list.find((item) => item.id === id);
+		if (!found) throw new Refusal(404, 'not found');
+		return found;
+	}
+
+	incident = (id: string): Incident => {
+		const found = this.db.incidents.find((i) => i.id === id || String(i.number) === id);
+		if (!found) throw new Refusal(404, 'not found');
+		return found;
+	};
+
+	/** Merges changes into an object, replacing it, and stamps `updatedAt`. */
+	patch<T extends { id: string }>(list: T[], id: string, changes: Partial<T>): T {
+		const old = this.find(list, id);
+		const next = {
+			...old,
+			...Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined)),
+			...('updatedAt' in old && { updatedAt: this.now() })
+		};
+		list[list.indexOf(old)] = next;
+		return next;
+	}
+
+	editable<T extends { id: string; managed: boolean }>(list: T[], id: string): T {
+		const found = this.find(list, id);
+		if (found.managed) throw new Refusal(409, 'this comes from your config files, so change it there');
+		return found;
+	}
+
+	remove<T extends { id: string }>(list: T[], id: string) {
+		list.splice(list.indexOf(this.find(list, id)), 1);
+	}
+
+	audit(by: Actor, action: string, objectKind: string, objectId: string, data: unknown = {}) {
+		const seq = (this.db.audit[0]?.seq ?? 0) + 1;
+		this.db.audit.unshift({ seq, id: `aud_${seq}`, actor: by, action, objectKind, objectId, data, createdAt: this.now() });
+	}
+
+	// Incidents ---------------------------------------------------------------
+
+	note(
+		incidentId: string,
+		kind: TimelineEntry['kind'],
+		actor: Actor,
+		title: string,
+		body = '',
+		data: unknown = {}
+	): TimelineEntry {
+		const seq = Math.max(0, ...this.db.timeline.map((e) => e.seq)) + 1;
+		const entry: TimelineEntry = { seq, id: `tml_${seq}`, incidentId, kind, actor, title, body, data, createdAt: this.now() };
+		this.db.timeline.push(entry);
+		this.publish('timeline.appended', incidentId, entry.id, entry);
+		return entry;
+	}
+
+	touch(incident: Incident, changes: Partial<Incident>): Incident {
+		const next = this.patch(this.db.incidents, incident.id, { ...changes, version: incident.version + 1 });
+		this.publish('incident.updated', incident.id, incident.id);
+		return next;
+	}
+
+	openIncident(
+		by: Actor,
+		input: {
+			title: string;
+			publicTitle?: string;
+			severity: Incident['severity'];
+			public?: boolean | undefined;
+			parts: [string, 'none' | 'degraded' | 'outage'][];
+			checks?: Check[];
+			automatic?: boolean;
+		}
+	): Incident {
+		const number = Math.max(...this.db.incidents.map((i) => i.number)) + 1;
+		const now = this.now();
+		const incident: Incident = {
+			id: `inc_${number}`,
+			number,
+			title: input.title,
+			publicTitle: input.publicTitle ?? '',
+			status: 'triggered',
+			severity: input.severity,
+			severityLocked: !input.automatic,
+			public: input.public ?? input.parts.some(([id]) => this.find(this.db.components, id).public),
+			publicLocked: input.public !== undefined,
+			automatic: !!input.automatic,
+			holdResolve: false,
+			ownerKind: 'none',
+			ownerId: '',
+			summary: '',
+			postmortem: '',
+			postmortemPublic: false,
+			components: input.parts.map(([componentId, impact], i) => ({
+				componentId,
+				impact,
+				manual: !input.automatic,
+				root: i === 0,
+				addedAt: now,
+				recoveredAt: null
+			})),
+			openedAt: now,
+			activeSince: now,
+			acknowledgedAt: null,
+			stableSince: null,
+			resolvedAt: null,
+			updatedAt: now,
+			version: 1
+		};
+		this.db.incidents.unshift(incident);
+		for (const check of input.checks ?? []) {
+			this.db.checkLinks.push({ incidentId: incident.id, checkId: check.id, joinedAt: now, clearedAt: null });
+			this.patch(this.db.checks, check.id, { incidentId: incident.id, lastIncidentId: incident.id });
+		}
+		this.note(incident.id, 'opened', by, `Opened: ${incident.title}`);
+		this.publish('incident.opened', incident.id, incident.id);
+		this.recompute();
+		return incident;
+	}
+
+	setStatus(by: Actor, incident: Incident, to: Incident['status'], reason = ''): Incident {
+		if (to === incident.status) return incident;
+		if (to === 'resolved') return this.#resolve(by, incident, reason);
+		this.note(incident.id, 'status', by, `Status: ${to}`, reason, { from: incident.status, to });
+		return this.touch(incident, { status: to });
+	}
+
+	#resolve(by: Actor, incident: Incident, reason: string): Incident {
+		const now = this.now();
+		for (const link of this.db.checkLinks) if (link.incidentId === incident.id) link.clearedAt ??= now;
+		for (const check of this.db.checks)
+			if (check.incidentId === incident.id)
+				this.patch(this.db.checks, check.id, {
+					incidentId: null,
+					...(check.state === 'firing' && { state: 'unknown', stateSince: now })
+				});
+		for (const call of this.db.toolCalls)
+			if (call.incidentId === incident.id && call.status === 'pending_approval')
+				this.setCall(call.id, { status: 'cancelled', finishedAt: now });
+		for (const question of this.db.questions) {
+			if (question.incidentId !== incident.id || question.status !== 'open') continue;
+			this.patch(this.db.questions, question.id, { status: 'withdrawn' });
+			this.publish('question.changed', incident.id, question.id);
+		}
+		for (const page of this.db.pages) {
+			if (page.incidentId !== incident.id || (page.status !== 'active' && page.status !== 'held')) continue;
+			this.patch(this.db.pages, page.id, { status: 'cancelled', endedAt: now, nextAt: null });
+			this.publish('page.changed', incident.id, page.id);
+		}
+		for (const run of this.db.runs) {
+			if (run.incidentId !== incident.id || run.endedAt) continue;
+			this.patch(this.db.runs, run.id, { status: 'done', endedAt: now });
+			this.publish('run.changed', incident.id, run.id);
+		}
+		this.note(incident.id, 'resolved', by, 'Resolved', reason);
+		const next = this.touch(incident, {
+			status: 'resolved',
+			resolvedAt: now,
+			components: incident.components.map((c) => ({ ...c, recoveredAt: c.recoveredAt ?? now }))
+		});
+		this.publish('incident.resolved', incident.id, incident.id);
+		this.recompute();
+		return next;
+	}
+
+	postUpdate(by: Actor, incident: Incident, body: string): Update {
+		if (!incident.public) throw new Refusal(409, "this incident isn't public, so it can't have public updates");
+		const update: Update = {
+			id: this.id('upd'),
+			incidentId: incident.id,
+			maintenanceId: null,
+			status: incident.status === 'triggered' ? 'investigating' : incident.status,
+			body,
+			actor: by,
+			createdAt: this.now(),
+			editedAt: null
+		};
+		this.db.updates.push(update);
+		this.note(incident.id, 'update', by, 'Public update posted', body, { updateId: update.id });
+		this.publish('update.posted', incident.id, update.id);
+		return update;
+	}
+
+	say(incidentId: string, direction: Message['direction'], kind: Message['kind'], body: string, authorId = ''): Message {
+		const seq = Math.max(0, ...this.db.messages.map((m) => m.seq)) + 1;
+		const run = this.db.runs.find((r) => r.incidentId === incidentId && !r.endedAt);
+		const now = this.now();
+		const message: Message = {
+			seq,
+			id: `msg_${seq}`,
+			incidentId,
+			runId: run?.id ?? null,
+			direction,
+			kind,
+			authorId,
+			body,
+			refId: '',
+			createdAt: now,
+			deliverAfter: now,
+			deliveredAt: run ? now : null
+		};
+		this.db.messages.push(message);
+		this.publish('message.added', incidentId, message.id, message);
+		return message;
+	}
+
+	setRun(incidentId: string, changes: Partial<Db['runs'][number]>) {
+		const run = this.db.runs.find((r) => r.incidentId === incidentId && !r.endedAt);
+		if (!run) return;
+		this.patch(this.db.runs, run.id, changes);
+		this.publish('run.changed', incidentId, run.id);
+	}
+
+	addCall(
+		incidentId: string | null,
+		actor: Actor,
+		name: string,
+		runnerId: string | null,
+		args: unknown,
+		extra: Partial<ToolCall> = {}
+	): ToolCall {
+		const now = this.now();
+		const made: ToolCall = {
+			id: this.id('tcl'),
+			incidentId,
+			runId: actor.kind === 'agent' ? (actor.id ?? null) : null,
+			actor,
+			tool: name,
+			class: tool(name).class,
+			args,
+			reason: '',
+			runnerId,
+			decision: 'allow',
+			decisionWhy: 'Reading is allowed.',
+			ruleId: 'pol_read',
+			grantId: '',
+			status: 'running',
+			output: '',
+			isError: false,
+			requestedAt: now,
+			expiresAt: null,
+			decidedAt: null,
+			decidedBy: '',
+			startedAt: now,
+			deadlineAt: new Date(Date.now() + 30_000).toISOString(),
+			finishedAt: null,
+			...extra
+		};
+		this.db.toolCalls.push(made);
+		if (incidentId) {
+			const on = runnerId ? ` on ${this.find(this.db.runners, runnerId).name}` : '';
+			const asked = made.status === 'pending_approval';
+			this.note(
+				incidentId,
+				asked ? 'approval' : 'tool',
+				actor,
+				asked ? `Asked to run ${name}${on}` : `Ran ${name}${on}`,
+				made.reason,
+				{ toolCallId: made.id }
+			);
+		}
+		this.publish('toolcall.changed', incidentId, made.id);
+		return made;
+	}
+
+	setCall(id: string, changes: Partial<ToolCall>): ToolCall {
+		const call = this.patch(this.db.toolCalls, id, changes);
+		this.publish('toolcall.changed', call.incidentId, id);
+		return call;
+	}
+
+	/** Ends the approvals that nobody decided on in time. */
+	expireApprovals() {
+		for (const call of this.db.toolCalls) {
+			if (call.status !== 'pending_approval' || !call.expiresAt || call.expiresAt > this.now()) continue;
+			this.setCall(call.id, { status: 'expired', finishedAt: this.now() });
+			if (call.incidentId)
+				this.note(call.incidentId, 'approval', system, `Nobody decided on ${call.tool} in time`, '', { toolCallId: call.id });
+		}
+	}
+
+	setCheck(id: string, state: Check['state'], summary: string): Check {
+		const now = this.now();
+		const check = this.patch(this.db.checks, id, {
+			state,
+			summary,
+			stateSince: now,
+			lastSeenAt: now,
+			badSince: state === 'firing' ? now : null
+		});
+		this.db.alerts.unshift({
+			id: this.id('alr'),
+			sourceId: check.sourceId,
+			checkId: id,
+			state,
+			title: check.name,
+			summary,
+			payload: JSON.stringify({ monitor: check.name, msg: summary }),
+			occurredAt: now,
+			receivedAt: now
+		});
+		if (state !== 'firing') for (const link of this.db.checkLinks) if (link.checkId === id) link.clearedAt ??= now;
+		this.publish('check.changed', check.incidentId, id);
+		this.recompute();
+		return check;
+	}
+
+	/** Works out every component's status the way the projector does, and publishes the changes. */
+	recompute() {
+		const { components, checks, incidents, maintenance } = this.db;
+		const planned = maintenance.filter((m) => m.status === 'active').flatMap((m) => m.componentIds);
+		const inMaintenance = new Set([...planned, ...reachOfAll(components, planned, 'breaks').map((c) => c.id)]);
+		for (const component of components) {
+			const status =
+				component.overrideStatus ?? (inMaintenance.has(component.id) ? 'maintenance' : worst(component, checks, incidents));
+			if (status === component.status) continue;
+			this.patch(components, component.id, { status, statusSince: this.now() });
+			this.publish('component.status', null, component.id, { status });
+		}
+	}
+
+	overallStatus(): Component['status'] {
+		return this.db.components.reduce<Component['status']>(
+			(found, c) => (statusRank[c.status] > statusRank[found] ? c.status : found),
+			'operational'
+		);
+	}
+
+	atLeast(severity: Incident['severity'], other: Incident['severity']) {
+		return severityRank[severity] >= severityRank[other];
+	}
+
+	system = system;
+}
+
+function worst(component: Component, checks: Check[], incidents: Incident[]): Component['status'] {
+	const impacts = [
+		...checks
+			.filter((c) => c.componentId === component.id && c.state === 'firing' && !c.muted && !c.suppressedBy)
+			.map((c) => c.impact ?? c.reportedImpact),
+		...incidents
+			.filter((i) => i.status !== 'resolved')
+			.flatMap((i) =>
+				i.components.filter((c) => c.componentId === component.id && c.manual && !c.recoveredAt).map((c) => c.impact)
+			)
+	];
+	const level = Math.max(0, ...impacts.map((impact) => impactRank[impact]));
+	return level === 3 ? 'outage' : level === 2 ? 'degraded' : 'operational';
+}

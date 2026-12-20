@@ -1,0 +1,181 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { live } from '#lib/data/index.ts';
+import { signInToDemo } from '../../../../test-helpers.ts';
+import RoomTest from './RoomTest.svelte';
+
+// jsdom lays nothing out, so it has neither of these.
+beforeAll(() => {
+	const nothing = class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+	vi.stubGlobal('IntersectionObserver', nothing);
+	vi.stubGlobal('ResizeObserver', nothing);
+	Element.prototype.scrollTo ??= () => {};
+});
+
+type Demo = Awaited<ReturnType<typeof signInToDemo>>;
+
+describe('the incident room', () => {
+	let demo: Demo;
+	const enter = async (user?: string, number = '142') => {
+		demo = await signInToDemo(user);
+		render(RoomTest, { number });
+		await screen.findByRole('log');
+	};
+	afterEach(() => {
+		cleanup();
+		live.stop();
+		demo.stop();
+		document.body.innerHTML = '';
+	});
+	const button = (name: string | RegExp) => screen.findByRole('button', { name });
+	const type = (label: string | RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
+
+	it('shows what is wrong, who has it, and what it needs', async () => {
+		await enter();
+		expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Photos is down');
+		expect(await screen.findByRole('heading', { name: '3 things need you' })).toBeTruthy();
+		expect(screen.getByText('Working, and waiting for you')).toBeTruthy();
+		expect(screen.getByRole('article', { name: 'Approve storage__set_quota' })).toBeTruthy();
+	});
+
+	it('approves similar calls with the patterns on screen', async () => {
+		await enter('usr_tom');
+		(await button('Approve similar')).click();
+		const quota = await screen.findByLabelText('How far quota may vary');
+		await fireEvent.change(quota, { target: { value: '[0-9]+G' } });
+		(await button('Approve and allow similar')).click();
+		await waitFor(() => expect(demo.world.db.grants).toHaveLength(1));
+		expect(demo.world.db.grants[0]).toMatchObject({
+			tool: 'storage__set_quota',
+			createdBy: 'usr_tom',
+			args: { dataset: 'tank/apps/photos-db', quota: '[0-9]+G' }
+		});
+	});
+
+	it('keeps what is written to the responder, to people and to the public apart', async () => {
+		await enter();
+		await type('Message to the responder', 'the password is on the fridge');
+		(await button('Note')).click();
+		const note = (await screen.findByLabelText('Note for people signed in here')) as HTMLTextAreaElement;
+		expect(note.value).toBe('');
+
+		(await button('Public update')).click();
+		const outside = (await screen.findByLabelText('What people should know')) as HTMLTextAreaElement;
+		expect(outside.value).toBe('');
+		const before = demo.world.db.updates.length;
+		const said = demo.world.db.messages.length;
+		await type('What people should know', 'We are restarting atlas.');
+		const dialog = screen.getByRole('dialog', { name: 'Post a public update' });
+		expect(within(dialog).getByRole('figure').textContent).toContain('We are restarting atlas.');
+		expect(dialog.textContent).toContain('the internal name atlas');
+		expect(demo.world.db.updates).toHaveLength(before);
+		(await button('Publish it anyway')).click();
+		await waitFor(() => expect(demo.world.db.updates).toHaveLength(before + 1));
+		expect(demo.world.db.messages).toHaveLength(said);
+	});
+
+	it('takes the refusal to resolve, and then that the checks are wrong', async () => {
+		await enter();
+		(await button('Resolve')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Resolve #142?' });
+		expect(dialog.textContent).toContain('photos-db port');
+		(await button('Resolve incident')).click();
+		await waitFor(() =>
+			expect(dialog.textContent).toMatch(/can't be resolved while checks are firing: Photos website, photos-db port/)
+		);
+		expect(demo.world.incident('142').status).toBe('identified');
+
+		within(dialog).getByRole('checkbox', { name: 'The checks are wrong. Resolve it anyway' }).click();
+		(await button('Resolve incident')).click();
+		await waitFor(() => expect(demo.world.incident('142').status).toBe('resolved'));
+		expect(demo.world.find(demo.world.db.checks, 'chk_photos-website').state).toBe('unknown');
+		expect(await button('Reopen')).toBeTruthy();
+		expect(screen.queryByRole('heading', { name: /need/ })).toBeNull();
+	});
+
+	it('still asks for someone when everybody was paged and nobody answered', async () => {
+		demo = await signInToDemo();
+		const { db } = demo.world;
+		db.questions = [];
+		db.toolCalls = db.toolCalls.filter((c) => c.status !== 'pending_approval');
+		demo.world.patch(db.pages, 'pag_142', { status: 'exhausted', reasons: db.pages[0]!.reasons.slice(0, 1) });
+		render(RoomTest, { number: '142' });
+		expect(await screen.findByRole('heading', { name: '1 thing needs you' })).toBeTruthy();
+		(await button("I've got it")).click();
+		await waitFor(() => expect(demo.world.find(db.pages, 'pag_142').status).toBe('acked'));
+		await waitFor(() => expect(screen.queryByRole('heading', { name: '1 thing needs you' })).toBeNull());
+	});
+
+	it('asks again when other checks fail than the ones someone called wrong', async () => {
+		await enter();
+		demo.world.setCheck('chk_photos-website', 'ok', '200 OK');
+		(await button('Resolve')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Resolve #142?' });
+		const wrong = () => within(dialog).getByRole('checkbox', { name: /The checks are wrong/ }) as HTMLInputElement;
+		await waitFor(() => expect(dialog.textContent).not.toContain('Photos website'));
+		wrong().click();
+		await waitFor(() => expect(wrong().checked).toBe(true));
+		const { incidentId } = demo.world.find(demo.world.db.checks, 'chk_photos-db-port');
+		demo.world.patch(demo.world.db.checks, 'chk_photos-website', { incidentId });
+		for (const link of demo.world.db.checkLinks) if (link.checkId === 'chk_photos-website') link.clearedAt = null;
+		demo.world.setCheck('chk_photos-website', 'firing', 'Down again');
+		await waitFor(() => expect(dialog.textContent).toContain('Photos website'));
+		await waitFor(() => expect(wrong().checked).toBe(false));
+	});
+
+	it("only saves what was changed, so the responder's newer summary stays", async () => {
+		await enter();
+		(await button('More for #142')).click();
+		await fireEvent.keyDown(await button('More for #142'), { key: 'Enter' });
+		(await screen.findByRole('menuitem', { name: 'Change the title or summary' })).click();
+		const title = await screen.findByLabelText('Title');
+		demo.world.touch(demo.world.incident('142'), { summary: 'The quota is raised.' });
+		await fireEvent.input(title, { target: { value: 'Photos is out of space' } });
+		(await button('Save')).click();
+		await waitFor(() => expect(demo.world.incident('142').title).toBe('Photos is out of space'));
+		expect(demo.world.incident('142').summary).toBe('The quota is raised.');
+	});
+
+	it('says so when the story cannot be loaded, and offers to try again', async () => {
+		demo = await signInToDemo();
+		const answer = globalThis.fetch;
+		let broken = true;
+		vi.stubGlobal('fetch', (request: Request) =>
+			broken && request.url.endsWith('/room') ? Promise.resolve(new Response('', { status: 500 })) : answer(request)
+		);
+		render(RoomTest, { number: '142' });
+		expect(await screen.findByText("This didn't load")).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Photos is down');
+		broken = false;
+		(await button('Try again')).click();
+		expect(await screen.findByRole('log')).toBeTruthy();
+	});
+
+	it('lets viewers read everything and change nothing', async () => {
+		await enter('usr_mette');
+		expect(await screen.findByRole('heading', { name: 'Waiting for a responder' })).toBeTruthy();
+		expect(screen.getByText('Working, and waiting for a person')).toBeTruthy();
+		expect(screen.queryByLabelText('Message to the responder')).toBeNull();
+		expect(screen.queryByRole('button', { name: /Change the severity/ })).toBeNull();
+		for (const name of [/^Take it/, /^Resolve/, /^Approve \(/, /^I've got it/])
+			expect((await button(name)).getAttribute('aria-disabled'), String(name)).toBe('true');
+	});
+
+	it('tells a long incident once, with the output of a tool on demand', async () => {
+		await enter('usr_priya', '139');
+		const story = screen.getByRole('log');
+		expect(within(story).getAllByText(/Last night’s copy is too old/)).toHaveLength(1);
+		expect(story.textContent).not.toContain('on line power');
+		within(story)
+			.getByRole('button', { name: /journal/ })
+			.click();
+		await waitFor(() => expect(story.textContent).toContain('on line power'));
+		(await button('Public')).click();
+		await waitFor(() => expect(within(story).queryByText('journal')).toBeNull());
+		expect(within(story).getAllByRole('article')).toHaveLength(3);
+	});
+});
