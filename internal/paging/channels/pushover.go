@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
+	"time"
 )
 
 type Pushover struct {
@@ -13,6 +15,9 @@ type Pushover struct {
 
 const pushoverAPI = "https://api.pushover.net/1/"
 
+// PushoverRepeats is how long Pushover repeats an unacknowledged page by itself.
+const PushoverRepeats = time.Hour
+
 type receipt struct {
 	Status       int
 	Receipt      string
@@ -20,12 +25,9 @@ type receipt struct {
 }
 
 func (p Pushover) Send(ctx context.Context, m Message) (Result, error) {
-	data := url.Values{"token": {p.Token}, "user": {p.User}, "title": {m.Title}, "message": {m.Body}}
+	data := url.Values{"token": {p.Token}, "user": {p.User}, "title": {headline(m.Title)}, "message": {m.fit(1024, characters, Message.details)}}
 	if p.Device != "" {
 		data.Set("device", p.Device)
-	}
-	if m.URL != "" {
-		data.Set("message", m.Body+"\n"+m.URL)
 	}
 	if m.AckURL != "" {
 		data.Set("url", m.AckURL)
@@ -34,7 +36,7 @@ func (p Pushover) Send(ctx context.Context, m Message) (Result, error) {
 	if m.Urgent || !m.Final {
 		data.Set("priority", "2")
 		data.Set("retry", "60")
-		data.Set("expire", "3600")
+		data.Set("expire", strconv.Itoa(int(PushoverRepeats.Seconds())))
 	}
 	var out receipt
 	if err := request(ctx, p.Client, http.MethodPost, pushoverAPI+"messages.json", form, []byte(data.Encode()), nil, &out); err != nil {

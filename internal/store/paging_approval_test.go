@@ -46,9 +46,11 @@ func TestPagingApproval(t *testing.T) {
 		room := approvalRoom{db: db}
 		deps := paging.Deps{Store: db, Clock: clk, Publisher: bus.New(db, slog.Default()), Incidents: room, Conversation: room, Settings: v, Secrets: v, Box: box, PublicURL: &url.URL{Scheme: "https", Host: "firstline.example"}}
 		svc := paging.New(deps)
+		runner := domain.Runner{Name: "db01", PublicKey: "key"}
+		must(t, db.CreateRunner(ctx, &runner))
 		must(t, db.Tx(ctx, func(ctx context.Context) error {
 			for _, status := range []domain.ToolCallStatus{domain.CallPendingApproval, domain.CallRejected} {
-				c := domain.ToolCall{ID: string(status), IncidentID: &i.ID, Tool: "restart", Class: domain.ClassOperate, Args: []byte(`{"host":"photos","n":2}`), Reason: "It may help.\u202e", Status: status}
+				c := domain.ToolCall{ID: string(status), IncidentID: &i.ID, RunnerID: &runner.ID, Tool: "restart", Class: domain.ClassOperate, Args: []byte(`{"host":"photos","n":2}`), Reason: "It may help.\u202e", Status: status}
 				if err := db.SeedPagingApproval(ctx, c); err != nil {
 					return err
 				}
@@ -61,7 +63,7 @@ func TestPagingApproval(t *testing.T) {
 		}))
 		p, err := db.LatestPage(ctx, i.ID)
 		must(t, err)
-		if strings.Contains(p.Body, "invented") || !strings.Contains(p.Body, `Arguments: {"host":"photos","n":2}`) || !strings.Contains(p.Body, `Responder's claim: It may help.\u202e`) {
+		if strings.Contains(p.Body, "invented") || !strings.Contains(p.Body, "Runner: db01\n") || !strings.Contains(p.Body, `Arguments: {"host":"photos","n":2}`) || !strings.Contains(p.Body, `Responder's claim: It may help.\u202e`) {
 			t.Fatal(p.Body)
 		}
 		_, err = svc.Ack(ctx, p.ID, u.ID, "console")

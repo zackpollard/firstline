@@ -17,7 +17,7 @@ func basic(user, password string) string {
 }
 
 func (n Ntfy) Send(ctx context.Context, m Message) (Result, error) {
-	headers := map[string]string{"Title": strings.NewReplacer("\r", " ", "\n", " ").Replace(m.Title), "Priority": "5"}
+	headers := map[string]string{"Title": headline(m.Title), "Priority": "5"}
 	if m.URL != "" {
 		headers["Click"] = m.URL
 	}
@@ -29,9 +29,7 @@ func (n Ntfy) Send(ctx context.Context, m Message) (Result, error) {
 	} else if n.Username != "" {
 		headers["Authorization"] = basic(n.Username, n.Password)
 	}
-	body := m.Body
-	if m.URL != "" {
-		body += "\n" + m.URL
-	}
+	// ntfy turns a longer message into an attachment, which no phone shows.
+	body := m.fit(4096, octets, Message.details)
 	return Result{}, request(ctx, n.Client, http.MethodPost, strings.TrimRight(n.Server, "/")+"/"+n.Topic, "text/plain; charset=utf-8", []byte(body), headers, nil)
 }

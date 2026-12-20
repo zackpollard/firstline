@@ -5,11 +5,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // Twilio requires HMAC-SHA1.
 	"encoding/base64"
-	"html"
+	"encoding/xml"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 type Twilio struct {
@@ -18,19 +19,25 @@ type Twilio struct {
 	Voice                          bool
 }
 
+func xmlText(text string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(text)) // a Builder never fails
+	return b.String()
+}
+
 func (t Twilio) Send(ctx context.Context, m Message) (Result, error) {
 	data := url.Values{"From": {t.From}, "To": {t.To}}
 	resource := "Messages"
 	if t.Voice {
 		resource = "Calls"
-		title := html.EscapeString(m.Title)
+		title := xmlText(headline(m.Title))
 		say := "<Say>" + title + ". " + title + ".</Say>"
 		if m.AckURL != "" {
-			say = `<Gather numDigits="1" method="POST" action="` + html.EscapeString(t.Hook) + `">` + say + "<Say>Press 1 to acknowledge.</Say></Gather>"
+			say = `<Gather numDigits="1" method="POST" action="` + xmlText(t.Hook) + `">` + say + "<Say>Press 1 to acknowledge.</Say></Gather>"
 		}
 		data.Set("Twiml", "<Response>"+say+"</Response>")
 	} else {
-		data.Set("Body", m.linked())
+		data.Set("Body", m.fit(1600, characters, Message.linked))
 	}
 	endpoint := "https://api.twilio.com/2010-04-01/Accounts/" + url.PathEscape(t.Account) + "/" + resource + ".json"
 	var reply struct{ SID string }

@@ -277,3 +277,273 @@ func TestTwilio(t *testing.T) {
 		})
 	}
 }
+
+// Pushover asks for no more than one look at a receipt every five seconds, and
+// every timeline entry wakes the tick.
+func TestPollingKeepsPace(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		var polls []time.Time
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/1/receipts/rcpt.json" {
+				polls = append(polls, f.clk.Now())
+			}
+			fmt.Fprint(w, `{"status":1,"receipt":"rcpt"}`)
+		})
+		f.request(false)
+		next := f.tick()
+		for n := range 120 {
+			now := f.clk.Advance(500 * time.Millisecond)
+			if n%3 == 0 || !now.Before(next) {
+				next = f.tick()
+			}
+		}
+		for n := 1; n < len(polls); n++ {
+			if gap := polls[n].Sub(polls[n-1]); gap < 5*time.Second || gap > 10*time.Second {
+				t.Fatalf("looked %s after the last time (%d looks in a minute)", gap, len(polls))
+			}
+		}
+		if len(polls) < 6 {
+			t.Fatal("looked only", len(polls), "times in a minute")
+		}
+	})
+}
+
+// Pushover blocks an address that keeps sending requests it refuses, and then
+// nobody's page gets through.
+func TestRefusedCancelIsNotRepeated(t *testing.T) {
+	for _, mode := range []string{"refused", "expired"} {
+		t.Run(mode, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				t := f.t
+				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+				var cancels atomic.Int32
+				f.route(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/cancel.json") {
+						cancels.Add(1)
+						w.WriteHeader(map[string]int{"refused": 400, "expired": 503}[mode])
+						return
+					}
+					fmt.Fprint(w, `{"status":1,"receipt":"rcpt"}`)
+				})
+				p := f.request(false)
+				f.tick()
+				f.ack(*p, f.u)
+				f.tick()
+				ref := func() string {
+					q, err := f.db.Page(f.ctx, p.ID)
+					must(t, err)
+					return q.Deliveries[0].ProviderRef
+				}
+				if mode == "expired" {
+					if ref() == "" {
+						t.Fatal("gave up after one outage")
+					}
+					f.clk.Advance(time.Hour)
+					f.tick()
+				}
+				before := cancels.Load()
+				for range 5 {
+					f.clk.Advance(10 * time.Second)
+					f.tick()
+				}
+				if cancels.Load() != before || ref() != "" {
+					t.Fatalf("still asking after %d tries", cancels.Load())
+				}
+			})
+		})
+	}
+}
+
+// After the token is replaced, Pushover refuses to say anything about old receipts.
+func TestRefusedReceiptIsNotPolled(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		var polls atomic.Int32
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/1/receipts/") {
+				polls.Add(1)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, `{"status":1,"receipt":"rcpt"}`)
+		})
+		f.request(false)
+		f.tick()
+		for range 6 {
+			f.clk.Advance(10 * time.Second)
+			f.tick()
+		}
+		if polls.Load() != 1 {
+			t.Fatal("repeated a refused request", polls.Load(), "times")
+		}
+	})
+}
+
+// Ada acknowledges the second page. Her phone must stop repeating the first.
+func TestReplacedPageStopsRepeating(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.policy(1, f.u)
+		var sends int
+		live := map[string]bool{}
+		polled := map[string]int{}
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			ref := strings.TrimSuffix(strings.Split(strings.TrimPrefix(r.URL.Path, "/1/receipts/"), "/")[0], ".json")
+			switch {
+			case r.URL.Path == "/1/messages.json":
+				sends++
+				ref = fmt.Sprint("rcpt", sends)
+				live[ref] = true
+			case strings.HasSuffix(r.URL.Path, "/cancel.json"):
+				delete(live, ref)
+			default:
+				polled[ref]++
+			}
+			fmt.Fprintf(w, `{"status":1,"receipt":%q}`, ref)
+		})
+		f.request(false)
+		f.tick()
+		f.clk.Advance(time.Minute)
+		f.tick()
+		f.clk.Advance(30 * time.Minute)
+		f.tick()
+		if sends != 2 {
+			t.Fatal(sends)
+		}
+		before := polled["rcpt1"]
+		f.clk.Advance(10 * time.Second)
+		f.tick()
+		if polled["rcpt1"] != before || polled["rcpt2"] == 0 {
+			t.Fatal("still polling a page that was replaced", polled)
+		}
+		f.ack(f.latest(), f.u)
+		f.tick()
+		if len(live) != 0 {
+			t.Fatal("still repeating after the acknowledgement", live)
+		}
+	})
+}
+
+type telegramBot struct {
+	updates []string // "id token"
+	answers []string
+	sent    []string
+}
+
+// serve behaves as Telegram documents: an update below the offset is forgotten.
+func (b *telegramBot) serve(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		switch r.URL.Path {
+		case "/bot123:bot/getUpdates":
+			var out []string
+			for _, u := range b.updates {
+				var id int
+				var data string
+				fmt.Sscan(u, &id, &data)
+				if id >= int(body["offset"].(float64)) {
+					out = append(out, fmt.Sprintf(`{"update_id":%d,"callback_query":{"id":"press%d","data":%q,"message":{"message_id":7,"text":"Photos","chat":{"id":12}}}}`, id, id, data))
+				}
+			}
+			b.updates = slices.DeleteFunc(b.updates, func(u string) bool {
+				var id int
+				fmt.Sscan(u, &id)
+				return id < int(body["offset"].(float64))
+			})
+			fmt.Fprintf(w, `{"ok":true,"result":[%s]}`, strings.Join(out, ","))
+		case "/bot123:bot/answerCallbackQuery":
+			b.answers = append(b.answers, body["callback_query_id"].(string)+" "+body["text"].(string))
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		case "/bot123:bot/sendMessage":
+			b.sent = append(b.sent, body["text"].(string))
+			fmt.Fprint(w, `{"ok":true,"result":{"message_id":7}}`)
+		default:
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		}
+	}
+}
+
+// Telegram numbers updates from a new random place after a week without any,
+// which for a pager is every quiet week.
+func TestTelegramPressAfterQuietWeek(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		bot := &telegramBot{}
+		f.route(bot.serve(t))
+		for n, updates := range [][]int{{900}, {5, 6}} {
+			f.clk.Advance(time.Duration(n*8*24) * time.Hour)
+			bot.updates = nil // none is kept for more than a day
+			f.i.ActiveSince = f.clk.Now()
+			must(t, f.db.UpdateIncident(f.ctx, &f.i))
+			p := f.request(false)
+			f.tick()
+			for m, update := range updates {
+				token := f.s.token(f.latest().Deliveries[0].ID)
+				if m < len(updates)-1 {
+					token = "someone-elses-button"
+				}
+				bot.updates = append(bot.updates, fmt.Sprint(update, " ", token))
+				f.clk.Advance(10 * time.Second)
+				f.tick()
+			}
+			if q := f.latest(); q.ID != p.ID || q.Status != domain.PageAcked {
+				t.Fatalf("lost the button press of page %d: %+v", n+1, q)
+			}
+		}
+	})
+}
+
+// A press that doesn't count must say so, or the person goes back to sleep.
+func TestTelegramAnswersStalePress(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		f.policy(1, f.u)
+		bot := &telegramBot{}
+		f.route(bot.serve(t))
+		f.request(false)
+		f.tick()
+		stale := f.s.token(f.latest().Deliveries[0].ID)
+		f.clk.Advance(time.Minute)
+		f.tick()
+		f.clk.Advance(30 * time.Minute)
+		f.tick()
+		bot.updates = append(bot.updates, "41 "+stale)
+		f.clk.Advance(10 * time.Second)
+		f.tick()
+		if q := f.latest(); q.Status != domain.PageActive || len(bot.answers) != 1 || !strings.HasPrefix(bot.answers[0], "press41 ") || strings.Contains(bot.answers[0], "Acknowledged") {
+			t.Fatal(q.Status, bot.answers)
+		}
+	})
+}
+
+func TestTwilioVoiceStalePress(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, domain.ChannelTwilioVoice, `{"accountSid":"ACtest","authToken":"secret","from":"+12025550001","to":"+12025550002"}`)
+		f.route(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"sid":"sid"}`) })
+		f.request(false)
+		f.tick()
+		path := "/hooks/twilio_voice/" + f.s.token(f.latest().Deliveries[0].ID)
+		must(t, f.s.CancelForIncident(f.ctx, f.i.ID, "No longer needed"))
+		h := hmac.New(sha1.New, []byte("secret"))
+		h.Write([]byte("https://firstline.example" + path + "Digits1"))
+		req := httptest.NewRequest("POST", path, strings.NewReader("Digits=1"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Twilio-Signature", base64.StdEncoding.EncodeToString(h.Sum(nil)))
+		w := httptest.NewRecorder()
+		f.s.HookHandler().ServeHTTP(w, req)
+		// Twilio reads anything but TwiML out as "an application error has occurred".
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "<Say>") || strings.Contains(w.Body.String(), "Acknowledged") {
+			t.Fatal(w.Code, w.Body)
+		}
+	})
+}

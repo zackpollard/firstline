@@ -268,9 +268,8 @@ func TestSeverityAndReopen(t *testing.T) {
 }
 
 func TestApprovalText(t *testing.T) {
-	runner := "db\u202e01"
-	call := domain.ToolCall{Tool: "restart\nservice", Class: domain.ClassOperate, RunnerID: &runner, Args: []byte("{\"key\":\"one\u2067\",\"port\":9007199254740993}"), Reason: "safe\r\n\u200f"}
-	got := approval(call)
+	call := domain.ToolCall{Tool: "restart\nservice", Class: domain.ClassOperate, Args: []byte("{\"key\":\"one\u2067\",\"port\":9007199254740993}"), Reason: "safe\r\n\u200f"}
+	got := approval(call, "db\u202e01")
 	want := "Approval needed\nTool: restart\\u000aservice\nClass: operate\nRunner: db\\u202e01\nArguments: {\"key\":\"one\\u2067\",\"port\":9007199254740993}\nResponder's claim: safe\\u000d\\u000a\\u200f"
 	if got != want {
 		t.Fatalf("%q", got)

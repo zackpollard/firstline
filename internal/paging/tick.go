@@ -33,7 +33,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			if err != nil {
 				return err
 			}
-			due, err := s.reconcile(ctx, i, r, cfg.Paging, ready, now)
+			due, err := s.reconcile(ctx, i, r, cfg.Paging, ready, s.moment(i))
 			next = earlier(next, due)
 			return err
 		})
@@ -50,23 +50,20 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	if err != nil {
 		return time.Time{}, err
 	}
-	for n, p := range pages {
-		if !p.Status.Live() && p.Status != domain.PageExhausted {
-			continue
-		}
-		if !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
-			if err = s.cancel(ctx, p, "The incident was resolved."); err != nil {
-				return time.Time{}, err
-			}
-			pages[n].Status = domain.PageCancelled
-		}
-	}
-	if !i.Status.Open() {
-		return time.Time{}, nil
-	}
+	// Only the newest page can be waiting for an answer.
 	var p domain.Page
 	if len(pages) > 0 {
 		p = pages[0]
+	}
+	waiting := p.Status.Live() || p.Status == domain.PageExhausted
+	if waiting && (!i.Status.Open() || p.CreatedAt.Before(i.ActiveSince)) {
+		if err = s.cancel(ctx, p, "The incident was resolved."); err != nil {
+			return time.Time{}, err
+		}
+		p.Status = domain.PageCancelled
+	}
+	if !i.Status.Open() {
+		return time.Time{}, nil
 	}
 	reasons, next := automatic(i, pages, cfg, ready, now)
 	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
@@ -87,10 +84,9 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 			next = earlier(next, due)
 		} else {
 			retry = true
-			reasons = append(slices.Clone(p.Reasons), reasons...)
 		}
 	}
-	if !p.Status.Live() && len(reasons) == 0 {
+	if !p.Status.Live() && len(reasons) == 0 && !retry {
 		return next, nil
 	}
 	urgent, err := s.urgent(ctx, i, cfg)
@@ -98,11 +94,14 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 		return next, err
 	}
 	urgentReminder := slices.ContainsFunc(remind, func(r domain.PageReason) bool { return r.Kind == domain.ReasonUnresolved })
-	urgent = urgent || urgentReminder || retry && p.Urgency == domain.UrgencyUrgent
-	if len(reasons) > 0 || urgent && p.Urgency != domain.UrgencyUrgent {
+	urgent = urgent || urgentReminder
+	if len(reasons) > 0 || retry || urgent && p.Urgency != domain.UrgencyUrgent {
 		p, err = s.raise(ctx, i, r, reasons, urgent, now)
 		if err != nil {
 			return next, err
+		}
+		if retry {
+			reasons = p.Reasons
 		}
 		if len(reasons) > 0 {
 			if err = s.note(ctx, domain.System, p, "On-call help requested", pageText(reasons)); err != nil {
@@ -132,10 +131,21 @@ func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time
 	if err = s.d.Store.SavePage(ctx, p, updated); err != nil {
 		return due, err
 	}
+	if updated.Step != p.Step || updated.Round != p.Round {
+		// Whatever the step left behind is still being retried, and can't be claimed now.
+		if err = s.d.Store.StopPageDeliveries(ctx, updated); err != nil {
+			return due, err
+		}
+	}
 	for _, d := range queue {
 		d.ID = id.New("dlv")
 		d.AckHash = id.Hash(s.token(d.ID))
 		if err = s.d.Store.QueuePageDelivery(ctx, d); err != nil {
+			return due, err
+		}
+	}
+	if updated.Status == domain.PageActive && updated.Round != p.Round && len(queue) == 0 {
+		if err = s.unreachableNote(ctx, updated, len(p.Deliveries) > 0); err != nil {
 			return due, err
 		}
 	}

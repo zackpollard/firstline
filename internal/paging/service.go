@@ -34,9 +34,12 @@ type Deps struct {
 }
 
 type Service struct {
-	d                   Deps
-	admin, public       *http.Client
-	polling, cancelling atomic.Bool
+	d             Deps
+	admin, public *http.Client
+	cancelling    atomic.Bool
+	polls         pace
+	// patience is how long a tick waits for providers before leaving them to finish.
+	patience time.Duration
 }
 
 var (
@@ -48,7 +51,7 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
+	return &Service{d: d, patience: 2 * time.Second, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
 		public: outbound.Client(outbound.Options{Timeout: 10 * time.Second, PublicOnly: true, Allow: d.OutboundAllow})}
 }
 

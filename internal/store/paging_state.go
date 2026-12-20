@@ -20,7 +20,7 @@ func (s *Store) LockPagingIncident(ctx context.Context, id string) (domain.Incid
 
 func (s *Store) PagingIncidents(ctx context.Context) ([]string, error) {
 	return all(ctx, s, scanString, `SELECT id FROM incidents WHERE status <> 'resolved'
- OR id IN (SELECT incident_id FROM pages WHERE status IN ('held','active','exhausted')) ORDER BY number`)
+ OR id IN (SELECT p.incident_id FROM pages p WHERE `+pageWaiting+`) ORDER BY number`)
 }
 
 func (s *Store) PagingAlways(ctx context.Context, id string) (bool, error) {
@@ -35,14 +35,21 @@ func (s *Store) PagingFailing(ctx context.Context) (bool, error) {
 	return n > 0, err
 }
 
+// PageNoted reports whether the timeline already has a note with this title about the page.
+func (s *Store) PageNoted(ctx context.Context, p domain.Page, title string) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM timeline WHERE incident_id=? AND kind=? AND title=? AND created_at>=?`,
+		p.IncidentID, domain.TimelinePage, title, ms(p.CreatedAt))
+	return n > 0, err
+}
+
 func (s *Store) LastPagingActivity(ctx context.Context, id string) (time.Time, error) {
 	return one(ctx, s, func(r scanner) (v time.Time, err error) { err = r.Scan(timeCol{&v}); return },
 		`SELECT COALESCE(MAX(created_at),0) FROM timeline WHERE incident_id=? AND actor_kind='user'`, id)
 }
 
 func (s *Store) PagingHistory(ctx context.Context, id string, since time.Time) ([]domain.Page, error) {
-	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE incident_id=? AND
- (created_at>=? OR status IN ('held','active','exhausted')) ORDER BY created_at DESC,id DESC`, id, ms(since))
+	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages p WHERE incident_id=? AND
+ (created_at>=? OR `+pageWaiting+`) ORDER BY created_at DESC,id DESC`, id, ms(since))
 }
 
 func (s *Store) LatestPage(ctx context.Context, id string) (domain.Page, error) {
@@ -68,6 +75,14 @@ func (s *Store) SavePage(ctx context.Context, old, p domain.Page) error {
 		return domain.ErrConflict
 	}
 	return nil
+}
+
+// SetCursor moves a reader to seq, even backwards, for a provider that can start
+// numbering again from a lower place.
+func (s *Store) SetCursor(ctx context.Context, name string, seq int64) error {
+	_, err := s.exec(ctx, `INSERT INTO cursors (name,seq,updated_at) VALUES (?,?,?)
+ ON CONFLICT (name) DO UPDATE SET seq=excluded.seq,updated_at=excluded.updated_at`, name, seq, ms(s.clock.Now()))
+	return err
 }
 
 func (s *Store) PagingOverride(ctx context.Context, id string) (string, error) {

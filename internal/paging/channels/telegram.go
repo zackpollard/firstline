@@ -13,6 +13,9 @@ type Telegram struct {
 	Token, ChatID string
 }
 
+// confirmed is added to a message once its button has been pressed.
+const confirmed = "\nAcknowledged"
+
 type Update struct {
 	ID       int64 `json:"update_id"`
 	Callback struct {
@@ -40,7 +43,7 @@ func (t Telegram) call(ctx context.Context, method string, data, result any) err
 }
 
 func (t Telegram) Send(ctx context.Context, m Message) (Result, error) {
-	data := map[string]any{"chat_id": t.ChatID, "text": m.text(), "link_preview_options": map[string]bool{"is_disabled": true}}
+	data := map[string]any{"chat_id": t.ChatID, "text": m.fit(4096-len(confirmed), characters, Message.text), "link_preview_options": map[string]bool{"is_disabled": true}}
 	if m.AckURL != "" {
 		button := map[string]string{"text": "Acknowledge", "callback_data": path.Base(m.AckURL)}
 		data["reply_markup"] = map[string]any{"inline_keyboard": [][]map[string]string{{button}}}
@@ -63,10 +66,15 @@ func (t Telegram) Updates(ctx context.Context, offset int64) ([]Update, error) {
 	return updates, err
 }
 
+// Answer tells whoever pressed a button what came of it.
+func (t Telegram) Answer(ctx context.Context, u Update, text string) error {
+	return t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": u.Callback.ID, "text": text}, nil)
+}
+
 func (t Telegram) Confirm(ctx context.Context, u Update) error {
-	cb := u.Callback
-	answer := t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": cb.ID, "text": "Acknowledged"}, nil)
-	err := t.call(ctx, "editMessageText", map[string]any{"chat_id": t.ChatID, "message_id": cb.Message.ID, "text": cb.Message.Text + "\nAcknowledged", "link_preview_options": map[string]bool{"is_disabled": true}}, nil)
+	answer := t.Answer(ctx, u, "Acknowledged")
+	msg := u.Callback.Message
+	err := t.call(ctx, "editMessageText", map[string]any{"chat_id": t.ChatID, "message_id": msg.ID, "text": msg.Text + confirmed, "link_preview_options": map[string]bool{"is_disabled": true}}, nil)
 	if err != nil {
 		return err
 	}

@@ -54,6 +54,8 @@ type inbox struct {
 	mu   sync.Mutex
 	mail []core.Mail
 	fail bool
+	// refuse picks the mail that fails while the rest gets through.
+	refuse func(core.Mail) bool
 }
 
 func (b *inbox) Enabled() bool { return true }
@@ -61,7 +63,7 @@ func (b *inbox) Send(_ context.Context, m core.Mail) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.mail = append(b.mail, m)
-	if b.fail {
+	if b.fail || b.refuse != nil && b.refuse(m) {
 		return errors.New("SMTP transcript containing credentials")
 	}
 	return nil

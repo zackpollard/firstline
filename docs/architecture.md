@@ -152,7 +152,7 @@ Resolving ends whatever was waiting on the incident. Each owner closes its own r
 
 ## 7. Paging
 
-A **page** is one attempt to get a human for one incident. An incident has at most one live page: a second request adds its reason to the live one, and raises its urgency if higher.
+A **page** is one attempt to get a human for one incident. An incident has at most one live page: a second request adds its reason to the live one, and raises its urgency if higher. The live page is always the newest, so a page's time is read under the incident's lock and is never before `active_since` or the page before it.
 
 Pages are raised by:
 
@@ -168,29 +168,32 @@ The paging tick decides the last two from state, looking only at page reasons wi
 **Hours.** Each user has a time zone and weekly windows. No windows means always in hours. For a normal page:
 
 - targets in hours are paged; targets out of hours are skipped;
-- if nobody in any step is in hours, the page is held until the first of them is, and the timeline says so.
+- if nobody in any step is in hours, the page is held until the first of them is, and the timeline says so. For a rota that means whoever is on call by then.
+- a page held partway through a round carries on from that step. If only people from earlier steps are in hours by then, the round starts again as `round + 1`, without spending one.
 
-**Escalation.** A policy is steps of targets (users or rotas) with a wait, repeated `repeat` times. Rotas are resolved when a step starts. At each step every enabled channel of every target is sent to. No acknowledgement within the wait moves to the next step.
+**Escalation.** A policy is steps of targets (users or rotas) with a wait, repeated `repeat` times. Rotas are resolved when a step starts. At each step every enabled channel of every target is sent to. No acknowledgement within the wait moves to the next step. Every channel gets at least one try, but a delivery still being retried doesn't hold the next step back: it's dropped when the next message is queued. While nobody else is left to tell, because the page would end or be held, the retries go on.
 
 - `round` only ever grows, so a delivery key is never reused. A page starts with `rounds_left = repeat`. Finishing a round takes one off and, unless that was the last, starts again at the first step with `round + 1`.
 - Raising urgency drops unsent deliveries, makes the page `active`, sets `rounds_left` back to `repeat`, and starts at the first step with `round + 1` straight away.
-- When the rounds run out the page is `exhausted`, which is logged and shown in the console. If it's still the incident's newest page 30 minutes after it ended, and the incident is open, the tick raises a new page with the same urgency and reasons.
+- When the rounds run out the page is `exhausted`, which is logged and shown in the console. If it's still the incident's newest page 30 minutes after it ended, and the incident is open, the tick raises a new page. Whatever raises the next page, before or after that, it takes over the exhausted page's reasons and at least its urgency, because nobody has answered them.
 - With no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
 **Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
 
-Firstline doesn't need to be reachable from the internet for this. Pushover and Telegram are always polled, never sent a callback address. While an active or exhausted page has sent, unacknowledged deliveries on such a channel, the paging tick runs at least every 10 seconds and asks Pushover for each receipt (`provider_ref`) and Telegram for `getUpdates`, once per bot token. Seeing the same acknowledgement twice is harmless. Only Twilio uses callbacks, and its messages also carry the signed link.
+Firstline doesn't need to be reachable from the internet for this. Pushover and Telegram are always polled, never sent a callback address. While an incident's newest page is held, active or exhausted and has sent, unacknowledged deliveries on such a channel, the paging tick runs at least every 10 seconds and asks Pushover for each receipt (`provider_ref`) and Telegram for `getUpdates`, once per bot token. A leader asks about any one receipt or bot no more than every 5 seconds, which is Pushover's limit, and one that hangs doesn't delay the rest. Seeing the same acknowledgement twice is harmless. Telegram numbers updates from a new random place after a week without any, so a cursor older than a day, which is as long as Telegram keeps an update, isn't used. Only Twilio uses callbacks, and its messages also carry the signed link. A key pressed for a page that has ended gets an answer saying it didn't count, and so does a button while Firstline is still asking that bot.
 
-The paging tick cancels repeats at providers that support it, for every delivery that has a `provider_ref` and is `acked` or belongs to a page that's acked or cancelled, then clears `provider_ref`. A sender always records `provider_ref`, and records the delivery as `acked` if the page was acknowledged while it was sending.
+The paging tick cancels repeats at providers that support it, for every delivery that has a `provider_ref` and is `acked` or belongs to a page that's acked, cancelled, or exhausted and replaced by a newer one, then clears `provider_ref`. It also clears it once the repeats have run out (an hour), after a last look if the page is still waiting, and when Pushover refuses a poll or a cancellation, because Pushover blocks callers that repeat what it refused. A sender always records `provider_ref`, and records the delivery as `acked` if the page was acknowledged while it was sending.
 
-An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), counted from the later of the acknowledgement and the last timeline entry by a user. After that the tick sets `reminded_at` on the acknowledged page and raises a new page if either is true:
+An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), counted from the later of the acknowledgement and the last timeline entry by a user. After that the tick sets `reminded_at` on the acknowledged page, even if there's a newer one, and raises a new page if either is true:
 
 - the page was urgent, and the incident is open and not `monitoring` (reason `unresolved`; the new page can be acknowledged and lapse in the same way);
 - a question or approval it carried is still open (same reason and `refId`, once per question or approval).
 
 When the incident's newest page with `created_at >= active_since` was acknowledged, the next page has a *lead*: the person who acknowledged it. It goes to them alone first, as step -1 with the first step's wait, then through the policy from step 0. Hours apply to the lead as to anyone. On a page with a lead, "the first step" is -1.
 
-**Delivery** failures retry 3 times with backoff and then count as sent for escalation timing. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, and the next round starts after 2 minutes.
+**Delivery** failures retry 3 times with backoff and then count as sent for escalation timing. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, the timeline says so once per page, and the next round starts after 2 minutes.
+
+A message is cut to what its provider accepts, because a longer one is refused and nobody is told. Only the body is cut, so the links survive.
 
 ## 8. Tools, policy and approvals
 

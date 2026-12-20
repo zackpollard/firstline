@@ -158,48 +158,59 @@ func (r roster) onCall(p domain.EscalationPolicy, lead *string, at time.Time) co
 	if lead != nil {
 		steps = append([]domain.EscalationStep{{Targets: []domain.PageTarget{{Kind: "user", ID: *lead}}}}, steps...)
 	}
-	var next time.Time
-	available := false
+	available, resting := false, false
 	for _, step := range steps {
 		people := r.people(step.Targets, at)
 		v.Steps = append(v.Steps, core.OnCallStep{People: people})
 		for _, p := range people {
 			available = available || p.InHours
-			if p.NextHours != nil {
-				next = earlier(next, *p.NextHours)
-			}
+			resting = resting || p.NextHours != nil
 		}
 	}
-	if !available && !next.IsZero() {
-		// A handover may bring someone in hours before today's targets return.
-		for _, step := range steps {
-			for _, t := range step.Targets {
-				if t.Kind != "rota" {
-					continue
-				}
-				for when := at; when.Before(next); {
-					uid, change := shift(r.rotas[t.ID], r.overrides, when)
-					if user, ok := r.users[uid]; ok {
-						in, opens := hours(user, when)
-						if in {
-							next = when.UTC()
-							break
-						}
-						if opens != nil && (change.IsZero() || opens.Before(change)) {
-							next = earlier(next, *opens)
-							break
-						}
-					}
-					if !change.After(when) {
-						break
-					}
-					when = change
-				}
-			}
+	if available || !resting {
+		return v
+	}
+	var next time.Time
+	for _, step := range steps {
+		for _, t := range step.Targets {
+			next = earlier(next, r.back(t, at))
 		}
+	}
+	if !next.IsZero() {
 		v.HeldUntil = &next
 	}
 	return v
+}
+
+// back is when a target next has someone in hours. For a rota that's whoever is on
+// call by then, not whoever is on call now.
+func (r roster) back(t domain.PageTarget, at time.Time) time.Time {
+	if t.Kind != "rota" {
+		if user, ok := r.users[t.ID]; ok {
+			if _, opens := hours(user, at); opens != nil {
+				return *opens
+			}
+		}
+		return time.Time{}
+	}
+	// The longest shift is 90 days, so this always looks past a handover.
+	for when := at; when.Before(at.AddDate(0, 0, 100)); {
+		uid, change := shift(r.rotas[t.ID], r.overrides, when)
+		if user, ok := r.users[uid]; ok {
+			in, opens := hours(user, when)
+			if in {
+				return when.UTC()
+			}
+			if opens != nil && (change.IsZero() || opens.Before(change)) {
+				return *opens
+			}
+		}
+		if !change.After(when) {
+			break
+		}
+		when = change
+	}
+	return time.Time{}
 }
 
 func (s *Service) Now(ctx context.Context) ([]core.OnCallNow, error) {

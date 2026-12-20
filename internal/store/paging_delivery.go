@@ -51,15 +51,23 @@ func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) e
 	return err
 }
 
+// Only the newest page of an incident can still be acknowledged. An exhausted one
+// keeps its status when another takes over.
+const (
+	newerPage   = `EXISTS (SELECT 1 FROM pages n WHERE n.incident_id=p.incident_id AND (n.created_at,n.id)>(p.created_at,p.id))`
+	pageWaiting = `(p.status IN ('held','active') OR p.status='exhausted' AND NOT ` + newerPage + `)`
+	canPoll     = `(d.status='sent' AND d.channel_id IS NOT NULL AND (d.channel_kind='telegram' OR d.channel_kind='pushover' AND d.provider_ref<>''))`
+	pageOver    = `(p.status IN ('acked','cancelled') OR p.status='exhausted' AND ` + newerPage + `)`
+)
+
 func (s *Store) PollPageDeliveries(ctx context.Context) ([]domain.PageDelivery, error) {
-	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE status='sent'
- AND channel_kind IN ('pushover','telegram') AND channel_id IS NOT NULL
- AND page_id IN (SELECT id FROM pages WHERE status IN ('active','exhausted')) ORDER BY id`)
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries d WHERE `+canPoll+`
+ AND page_id IN (SELECT p.id FROM pages p WHERE `+pageWaiting+`) ORDER BY id`)
 }
 
 func (s *Store) PageRepeats(ctx context.Context) ([]domain.PageDelivery, error) {
 	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE channel_kind='pushover' AND provider_ref<>'' AND
- (status='acked' OR page_id IN (SELECT id FROM pages WHERE status IN ('acked','cancelled')))`)
+ (status='acked' OR page_id IN (SELECT p.id FROM pages p WHERE `+pageOver+`))`)
 }
 
 func (s *Store) ClearPageRef(ctx context.Context, d domain.PageDelivery) error {
@@ -74,17 +82,18 @@ func (s *Store) PagingChannelResult(ctx context.Context, c domain.Channel, probl
 	return err
 }
 
-// PagingWake includes waits that began when a sender reported success.
-func (s *Store) PagingWake(ctx context.Context, now time.Time) (time.Time, error) {
+// PagingWake is when the next send, step or hold is due, and nextPoll at the latest
+// while a provider has to be asked about an acknowledgement or a repeat.
+func (s *Store) PagingWake(ctx context.Context, nextPoll time.Time) (time.Time, error) {
 	var at *time.Time
 	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`SELECT MIN(due) FROM (
  SELECT MIN(next_attempt_at) AS due FROM page_deliveries WHERE status IN ('pending','sending')
  UNION ALL SELECT MIN(next_at) FROM pages WHERE status IN ('held','active')
  UNION ALL SELECT CAST(? AS BIGINT) WHERE EXISTS (
  SELECT 1 FROM page_deliveries d JOIN pages p ON d.page_id=p.id
- WHERE (d.channel_kind IN ('pushover','telegram') AND d.status='sent' AND p.status IN ('active','exhausted'))
- OR (d.channel_kind='pushover' AND d.provider_ref<>'' AND p.status IN ('acked','cancelled')))
- ) AS wake`), ms(now.Add(10*time.Second))).Scan(timePtrCol{&at})
+ WHERE (`+canPoll+` AND `+pageWaiting+`)
+ OR (d.channel_kind='pushover' AND d.provider_ref<>'' AND `+pageOver+`))
+ ) AS wake`), ms(nextPoll)).Scan(timePtrCol{&at})
 	if at == nil {
 		return time.Time{}, err
 	}

@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
+	"strings"
+	"unicode"
 
 	"github.com/zackpollard/firstline/internal/outbound"
 )
@@ -19,23 +22,72 @@ type Message struct {
 	URL    string `json:"url"`
 	AckURL string `json:"ackUrl,omitempty"`
 	Urgent bool   `json:"urgent"`
-	Final  bool   `json:"final"`
+	// Final means nobody has to respond, as with a test message.
+	Final bool `json:"final"`
 }
 
-func (m Message) text() string {
-	text := m.Title + "\n" + m.Body
-	if m.URL != "" {
-		text += "\n" + m.URL
+func (m Message) details() string {
+	if m.URL == "" {
+		return m.Body
 	}
-	return text
+	return m.Body + "\n" + m.URL
 }
+
+func (m Message) text() string { return m.Title + "\n" + m.details() }
 
 func (m Message) linked() string {
-	text := m.text()
-	if m.AckURL != "" {
-		text += "\nAcknowledge: " + m.AckURL
+	if m.AckURL == "" {
+		return m.text()
 	}
-	return text
+	return m.text() + "\nAcknowledge: " + m.AckURL
+}
+
+const (
+	// Pushover takes 250 characters, and a phone call says the title twice.
+	longestTitle = 200
+	shortened    = "…\n(Shortened. The incident room has the rest.)"
+)
+
+// headline makes a title one short line without control characters, which an
+// alert's name can hold and which neither a header nor TwiML allows.
+func headline(title string) string {
+	words := strings.FieldsFunc(strings.ToValidUTF8(title, "?"), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	line := []rune(strings.Join(words, " "))
+	if len(line) > longestTitle {
+		return string(line[:longestTitle-1]) + "…"
+	}
+	return string(line)
+}
+
+// characters counts the way JavaScript does, which is never less than a provider counts.
+func characters(text string) int {
+	n := 0
+	for _, r := range text {
+		n++
+		if r > 0xffff {
+			n++
+		}
+	}
+	return n
+}
+
+func octets(text string) int { return len(text) }
+
+// fit renders the message within the size a provider accepts, because one that's
+// too long is refused and nobody is told. Only the body is cut, so the links stay.
+func (m Message) fit(limit int, size func(string) int, render func(Message) string) string {
+	m.Title = headline(m.Title)
+	text := render(m)
+	if size(text) <= limit {
+		return text
+	}
+	body := []rune(m.Body)
+	tooLong := sort.Search(len(body), func(n int) bool {
+		m.Body = string(body[:n]) + shortened
+		return size(render(m)) > limit
+	})
+	m.Body = string(body[:max(tooLong-1, 0)]) + shortened
+	return render(m)
 }
 
 type Result struct{ Ref string }
@@ -49,6 +101,13 @@ var errTransport = errors.New("could not reach the provider")
 type StatusError int
 
 func (e StatusError) Error() string { return fmt.Sprintf("the provider returned HTTP %d", e) }
+
+// Refused reports whether asking again can't help. Pushover blocks callers that keep
+// repeating what it refused.
+func Refused(err error) bool {
+	var code StatusError
+	return errors.As(err, &code) && code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
+}
 
 func transport(err error) error {
 	switch {

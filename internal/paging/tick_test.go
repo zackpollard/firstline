@@ -312,7 +312,7 @@ func TestAtomicRequestsAndAck(t *testing.T) {
 		f.ack(p, f.u)
 		messages, err := f.db.Messages(f.ctx, f.i.ID, 0, 100)
 		must(t, err)
-		if len(messages) != 1 || messages[0].AuthorID != f.u.ID || messages[0].Kind != domain.MessageAck {
+		if len(messages) != 1 || messages[0].AuthorID != f.u.ID || messages[0].Kind != domain.MessageAck || messages[0].Body != "Ada acknowledged the page." {
 			t.Fatal(messages)
 		}
 	})

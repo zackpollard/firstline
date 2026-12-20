@@ -23,6 +23,13 @@ func (s *Service) token(deliveryID string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func nameOf(u domain.User) string {
+	if u.Name == "" {
+		return u.Email
+	}
+	return u.Name
+}
+
 func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.Page, error) {
 	original, err := s.d.Store.PageState(ctx, pageID)
 	if err != nil {
@@ -63,7 +70,7 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 		if err = s.note(ctx, domain.UserActor(userID), p, "Page acknowledged", "Acknowledged through "+via+"."); err != nil {
 			return err
 		}
-		if err = s.d.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, Direction: domain.ToAgent, Kind: domain.MessageAck, AuthorID: userID, RefID: p.ID, Body: "User " + userID + " acknowledged the page."}); err != nil {
+		if err = s.d.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, Direction: domain.ToAgent, Kind: domain.MessageAck, AuthorID: userID, RefID: p.ID, Body: nameOf(user) + " acknowledged the page."}); err != nil {
 			return err
 		}
 		return s.changed(ctx, p)
@@ -134,10 +141,7 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 			ackError(w, err)
 			return
 		}
-		name = u.Name
-		if name == "" {
-			name = u.Email
-		}
+		name = nameOf(u)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ackTemplate.Execute(w, struct {
@@ -150,8 +154,10 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 
 func ackError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrForbidden):
-		http.Error(w, "This page is no longer available.", http.StatusNotFound)
+	case errors.Is(err, domain.ErrConflict):
+		http.Error(w, "This page has ended, so nothing was acknowledged: the incident was resolved, or a newer page replaced it. Open Firstline to see where it stands.", http.StatusNotFound)
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
+		http.Error(w, "This acknowledgement link isn't valid. Sign in to Firstline to acknowledge the page.", http.StatusNotFound)
 	default:
 		http.Error(w, "Could not load the page. Try again.", http.StatusInternalServerError)
 	}
@@ -198,12 +204,15 @@ func (s *Service) twilio(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := "<Response/>"
 	if ack {
-		if _, err = s.Ack(ctx, d.PageID, d.UserID, "Twilio"); err != nil {
+		said := "Acknowledged."
+		if _, err = s.Ack(ctx, d.PageID, d.UserID, "Twilio"); obsolete(err) {
+			said = "This did not count. The page has ended. Check the incident room."
+		} else if err != nil {
 			ackError(w, err)
 			return
 		}
 		if tw.Voice {
-			reply = "<Response><Say>Acknowledged.</Say></Response>"
+			reply = "<Response><Say>" + said + "</Say></Response>"
 		}
 	}
 	w.Header().Set("Content-Type", "application/xml")

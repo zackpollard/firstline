@@ -4,80 +4,161 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
+const (
+	// Pushover allows one look at a receipt every 5 seconds. Events wake the tick far
+	// more often than that during an incident.
+	pollAtMost  = 5 * time.Second
+	pollAtLeast = 10 * time.Second
+)
+
+// pace spaces out requests about each receipt and bot, and keeps overlapping ticks
+// from asking about the same one. One that hangs doesn't hold up the rest.
+type pace struct {
+	mu    sync.Mutex
+	asked map[string]time.Time
+	busy  map[string]bool
+}
+
+// start reports whether to ask now. The caller then calls done when it has.
+func (p *pace) start(key string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.busy[key] || now.Sub(p.asked[key]) < pollAtMost {
+		return false
+	}
+	if p.asked == nil {
+		p.asked, p.busy = map[string]time.Time{}, map[string]bool{}
+	}
+	p.asked[key], p.busy[key] = now, true
+	return true
+}
+
+func (p *pace) done(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.busy, key)
+}
+
+// next is when to look again if anything is still waiting for an answer.
+func (p *pace) next(now time.Time) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := now.Add(pollAtLeast)
+	for key, at := range p.asked {
+		if due := at.Add(pollAtLeast); due.After(now) {
+			next = earlier(next, due)
+		} else {
+			delete(p.asked, key)
+		}
+	}
+	return next
+}
+
 func (s *Service) poll(ctx context.Context, list []domain.PageDelivery) error {
 	var jobs []func() error
-	bots := map[string]channels.Telegram{}
-	var problems []error
+	looked := map[string]bool{}
 	for _, d := range list {
-		ch, err := s.d.Store.Channel(ctx, *d.ChannelID)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		provider, err := s.provider(ctx, ch, "")
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		switch v := provider.(type) {
-		case channels.Telegram:
-			bots[id.Hash(v.Token)] = v
-		case channels.Pushover:
-			if d.ProviderRef == "" {
-				continue
-			}
-			jobs = append(jobs, func() error {
-				ack, err := v.Poll(ctx, d.ProviderRef)
-				if err != nil {
-					s.d.Log.Warn("Could not check a Pushover receipt", "channel", ch.ID, "error", err)
-					return nil
-				}
-				if !ack {
-					return nil
-				}
-				_, err = s.Ack(ctx, d.PageID, d.UserID, "Pushover")
-				if obsolete(err) {
-					return nil
-				}
-				return err
-			})
+		switch {
+		case d.ChannelKind == domain.ChannelPushover:
+			jobs = append(jobs, func() error { return s.askPushover(ctx, d) })
+		case !looked[*d.ChannelID]:
+			looked[*d.ChannelID] = true
+			jobs = append(jobs, func() error { return s.askTelegram(ctx, *d.ChannelID) })
 		}
 	}
-	for key, bot := range bots {
-		jobs = append(jobs, func() error { return s.telegram(ctx, "telegram:"+key, bot) })
+	return parallel(jobs)
+}
+
+func (s *Service) channel(ctx context.Context, channelID string) (channels.Channel, error) {
+	ch, err := s.d.Store.Channel(ctx, channelID)
+	if err != nil {
+		return nil, err
 	}
-	return errors.Join(append(problems, parallel(jobs))...)
+	return s.provider(ctx, ch, "")
+}
+
+func (s *Service) askPushover(ctx context.Context, d domain.PageDelivery) error {
+	now := s.d.Clock.Now()
+	if !s.polls.start(d.ID, now) {
+		return nil
+	}
+	defer s.polls.done(d.ID)
+	provider, err := s.channel(ctx, *d.ChannelID)
+	if err != nil {
+		return err
+	}
+	ack, err := provider.(channels.Pushover).Poll(ctx, d.ProviderRef)
+	switch {
+	case channels.Refused(err):
+		s.d.Log.Warn("Pushover won't say whether a page was acknowledged. Its link still works", "delivery", d.ID, "error", err)
+		return s.d.Store.ClearPageRef(ctx, d)
+	case err != nil:
+		s.d.Log.Warn("Could not check a Pushover receipt", "delivery", d.ID, "error", err)
+		return nil
+	case ack:
+		if _, err = s.Ack(ctx, d.PageID, d.UserID, "Pushover"); !obsolete(err) {
+			return err
+		}
+	case repeatsOver(d, now):
+		// The phone no longer offers to acknowledge it, so that was the last look.
+		return s.d.Store.ClearPageRef(ctx, d)
+	}
+	return nil
+}
+
+// repeatsOver reports whether Pushover has stopped repeating a page by itself.
+func repeatsOver(d domain.PageDelivery, now time.Time) bool {
+	return d.SentAt != nil && now.Sub(*d.SentAt) >= channels.PushoverRepeats
 }
 
 func obsolete(err error) bool {
 	return errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrForbidden)
 }
 
-func (s *Service) telegram(ctx context.Context, key string, bot channels.Telegram) error {
+// askTelegram fetches the button presses of a channel's bot. Channels that share a
+// bot share its updates, so only the first of them asks.
+func (s *Service) askTelegram(ctx context.Context, channelID string) error {
+	provider, err := s.channel(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	bot := provider.(channels.Telegram)
+	key := "telegram:" + id.Hash(bot.Token)
+	if !s.polls.start(key, s.d.Clock.Now()) {
+		return nil
+	}
+	defer s.polls.done(key)
 	cursor, _, err := s.d.Store.Cursor(ctx, key)
 	if err != nil {
 		return err
 	}
-	updates, err := bot.Updates(ctx, cursor.Seq)
+	offset := cursor.Seq
+	if s.d.Clock.Now().Sub(cursor.UpdatedAt) > 24*time.Hour {
+		// After a week without updates Telegram numbers the next from a random place,
+		// and drops any below the offset. It keeps none for longer than a day.
+		offset = 0
+	}
+	updates, err := bot.Updates(ctx, offset)
 	if err != nil {
 		s.d.Log.Warn("Could not check Telegram acknowledgements", "error", err)
 		return nil
 	}
 	for _, u := range updates {
-		if u.ID < cursor.Seq {
+		if u.ID < offset {
 			continue
 		}
-		err = s.consumeUpdate(ctx, key, bot, u)
-		if err != nil {
+		if err = s.consumeUpdate(ctx, key, bot, u); err != nil {
 			return err
 		}
-		cursor.Seq = u.ID + 1
+		offset = u.ID + 1
 	}
 	return nil
 }
@@ -99,10 +180,16 @@ func (s *Service) consumeUpdate(ctx context.Context, key string, bot channels.Te
 				confirmed = &t
 			}
 		}
-		return s.d.Store.AdvanceCursor(ctx, key, u.ID+1)
+		return s.d.Store.SetCursor(ctx, key, u.ID+1)
 	})
 	if obsolete(err) {
-		return s.d.Store.AdvanceCursor(ctx, key, u.ID+1)
+		if err = s.d.Store.SetCursor(ctx, key, u.ID+1); err != nil {
+			return err
+		}
+		if err = bot.Answer(ctx, u, "This didn't count. The page may have ended, so check the incident room."); err != nil {
+			s.d.Log.Warn("Could not answer a late Telegram button press", "error", err)
+		}
+		return nil
 	}
 	if err != nil {
 		return err
@@ -146,11 +233,18 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 	var jobs []func() error
 	for _, d := range list {
 		jobs = append(jobs, func() error {
-			if d.ChannelID == nil {
+			switch {
+			case repeatsOver(d, s.d.Clock.Now()):
+			case d.ChannelID == nil:
 				s.d.Log.Warn("Cannot stop Pushover repeats after channel deletion", "delivery", d.ID)
-			} else if err := s.cancelReceipt(ctx, d); err != nil {
-				s.d.Log.Warn("Could not stop Pushover repeats", "delivery", d.ID, "error", err)
-				return nil
+			default:
+				err := s.cancelReceipt(ctx, d)
+				if channels.Refused(err) {
+					s.d.Log.Warn("Pushover refused to stop repeating a page. It stops by itself within the hour", "delivery", d.ID, "error", err)
+				} else if err != nil {
+					s.d.Log.Warn("Could not stop Pushover repeats", "delivery", d.ID, "error", err)
+					return nil
+				}
 			}
 			return s.d.Store.ClearPageRef(ctx, d)
 		})
@@ -159,11 +253,7 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 }
 
 func (s *Service) cancelReceipt(ctx context.Context, d domain.PageDelivery) error {
-	ch, err := s.d.Store.Channel(ctx, *d.ChannelID)
-	if err != nil {
-		return err
-	}
-	provider, err := s.provider(ctx, ch, "")
+	provider, err := s.channel(ctx, *d.ChannelID)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,8 @@ package paging
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -16,7 +18,7 @@ func (s *Service) effects(ctx context.Context) (time.Time, error) {
 	now := s.d.Clock.Now()
 	done := make(chan error, 1)
 	go func() {
-		err := s.runEffects(ctx)
+		err := guard(func() error { return s.runEffects(ctx) })
 		if err != nil && ctx.Err() == nil {
 			s.d.Log.Error("Could not finish paging work", "error", err)
 		}
@@ -24,9 +26,9 @@ func (s *Service) effects(ctx context.Context) (time.Time, error) {
 	}()
 	select {
 	case err := <-done:
-		next, e := s.d.Store.PagingWake(ctx, now)
+		next, e := s.d.Store.PagingWake(ctx, s.polls.next(now))
 		return next, errors.Join(err, e)
-	case <-time.After(2 * time.Second):
+	case <-time.After(s.patience):
 		return now.Add(5 * time.Second), nil
 	case <-ctx.Done():
 		return time.Time{}, ctx.Err()
@@ -34,19 +36,11 @@ func (s *Service) effects(ctx context.Context) (time.Time, error) {
 }
 
 func (s *Service) runEffects(ctx context.Context) error {
-	// Poll the snapshot from before these sends. A slow provider must not
-	// hold up unrelated pages or launch overlapping long polls.
+	// Poll the snapshot from before these sends, so a slow provider doesn't hold up
+	// unrelated pages.
 	list, scanErr := s.d.Store.PollPageDeliveries(ctx)
 	polled := make(chan error, 1)
-	if len(list) > 0 && s.polling.CompareAndSwap(false, true) {
-		go func() {
-			err := s.poll(ctx, list)
-			s.polling.Store(false)
-			polled <- err
-		}()
-	} else {
-		polled <- nil
-	}
+	go func() { polled <- guard(func() error { return s.poll(ctx, list) }) }()
 	sendErr := s.sendDue(ctx)
 	pollErr := <-polled
 	var cancelErr error
@@ -117,6 +111,17 @@ func (s *Service) afterBatch(ctx context.Context, pageID string) error {
 	})
 }
 
+// guard turns a panic into an error, so one bad row can't take the process down.
+// The loop does that for Tick itself, but not for the goroutines it starts.
+func guard(job func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("a paging worker panicked: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return job()
+}
+
 func parallel(jobs []func() error) error {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 16)
@@ -124,13 +129,8 @@ func parallel(jobs []func() error) error {
 	for i, job := range jobs {
 		slots <- struct{}{}
 		wg.Go(func() {
-			defer func() {
-				<-slots
-				if recover() != nil {
-					results[i] = errors.New("a paging worker stopped unexpectedly")
-				}
-			}()
-			results[i] = job()
+			defer func() { <-slots }()
+			results[i] = guard(job)
 		})
 	}
 	wg.Wait()

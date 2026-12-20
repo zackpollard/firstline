@@ -76,7 +76,7 @@ func (s *Service) reminders(ctx context.Context, i domain.Incident, pages []doma
 		}
 	}
 	var reasons []domain.PageReason
-	for n, p := range pages {
+	for _, p := range pages {
 		if p.Status != domain.PageAcked || p.RemindedAt != nil || p.CreatedAt.Before(i.ActiveSince) {
 			continue
 		}
@@ -97,7 +97,7 @@ func (s *Service) reminders(ctx context.Context, i domain.Incident, pages []doma
 			continue
 		}
 		before := len(reasons)
-		if n == 0 && p.Urgency == domain.UrgencyUrgent && i.Status != domain.IncidentMonitoring {
+		if p.Urgency == domain.UrgencyUrgent && i.Status != domain.IncidentMonitoring {
 			reasons = append(reasons, domain.PageReason{Kind: domain.ReasonUnresolved, Text: "The urgent incident is still open.", At: now})
 		}
 		for _, r := range p.Reasons {

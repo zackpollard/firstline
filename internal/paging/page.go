@@ -26,6 +26,16 @@ func (s *Service) urgent(ctx context.Context, i domain.Incident, cfg domain.Pagi
 	return s.d.Store.PagingAlways(ctx, i.ID)
 }
 
+// moment is the time a decision about an incident is made. It's read under the
+// incident's lock, because a page dated before active_since, by a tick that began
+// earlier or a replica whose clock is behind, would look like a leftover.
+func (s *Service) moment(i domain.Incident) time.Time {
+	if now := s.d.Clock.Now(); now.After(i.ActiveSince) {
+		return now
+	}
+	return i.ActiveSince
+}
+
 func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageRequest) (*domain.Page, error) {
 	if req.Urgent && strings.TrimSpace(req.Text) == "" {
 		return nil, domain.Invalid("text", "give a reason to page outside working hours")
@@ -39,7 +49,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		if !i.Status.Open() {
 			return domain.ErrConflict
 		}
-		now := s.d.Clock.Now()
+		now := s.moment(i)
 		cfg, err := s.d.Settings.Settings(ctx)
 		if err != nil {
 			return err
@@ -62,7 +72,15 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			if call.IncidentID == nil || *call.IncidentID != i.ID {
 				return domain.ErrNotFound
 			}
-			reason.Text = approval(call)
+			runner := "none"
+			if call.RunnerID != nil {
+				v, err := s.d.Store.Runner(ctx, *call.RunnerID)
+				if err != nil {
+					return err
+				}
+				runner = v.Name
+			}
+			reason.Text = approval(call, runner)
 		case domain.ReasonSeverity:
 			reason.Severity = i.Severity
 		case domain.ReasonQuestion, domain.ReasonRequested, domain.ReasonHandover, domain.ReasonUnavailable, domain.ReasonUnresolved:
@@ -97,11 +115,7 @@ func escape(text string) string {
 	return b.String()
 }
 
-func approval(c domain.ToolCall) string {
-	runner := "none"
-	if c.RunnerID != nil {
-		runner = *c.RunnerID
-	}
+func approval(c domain.ToolCall, runner string) string {
 	return fmt.Sprintf("Approval needed\nTool: %s\nClass: %s\nRunner: %s\nArguments: %s\nResponder's claim: %s", escape(c.Tool), escape(string(c.Class)), escape(runner), escape(string(c.Args)), escape(c.Reason))
 }
 
@@ -118,7 +132,9 @@ func pageText(reasons []domain.PageReason) string {
 	return b.String()
 }
 
-// raise runs under the incident lock, including inside another service's Tx.
+// raise adds reasons to the live page or starts a new one. A new page takes over
+// what an exhausted one was for, since nobody has answered that yet. It runs under
+// the incident lock, including inside another service's Tx.
 func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent bool, now time.Time) (domain.Page, error) {
 	last, err := s.d.Store.LatestPage(ctx, i.ID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -142,7 +158,15 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 		}
 	} else {
 		policy := r.policy(nil)
-		p = domain.Page{ID: id.New("pag"), IncidentID: i.ID, Status: domain.PageActive, Urgency: domain.UrgencyNormal, RoundsLeft: policy.Repeat, CreatedAt: now}
+		var unanswered []domain.PageReason
+		if last.Status == domain.PageExhausted && !last.CreatedAt.Before(i.ActiveSince) {
+			unanswered = last.Reasons
+			urgent = urgent || last.Urgency == domain.UrgencyUrgent
+		}
+		p = domain.Page{ID: id.New("pag"), IncidentID: i.ID, Status: domain.PageActive, Urgency: domain.UrgencyNormal, Reasons: unanswered, RoundsLeft: policy.Repeat, CreatedAt: now}
+		if !now.After(last.CreatedAt) {
+			p.CreatedAt = last.CreatedAt.Add(time.Millisecond) // the newest page is found by this
+		}
 		if policy.ID != "" {
 			p.PolicyID = &policy.ID
 		}
@@ -171,6 +195,21 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 
 func (s *Service) heldNote(ctx context.Context, p domain.Page) error {
 	return s.note(ctx, domain.System, p, "Page held until working hours", "Nobody is in hours. The next window starts at "+p.NextAt.Format(time.RFC3339)+".")
+}
+
+const unreachableTitle = "Nobody could be paged"
+
+// unreachableNote says once per page why it's quiet. Its rounds can go on failing for days.
+func (s *Service) unreachableNote(ctx context.Context, p domain.Page, tried bool) error {
+	noted, err := s.d.Store.PageNoted(ctx, p, unreachableTitle)
+	if err != nil || noted {
+		return err
+	}
+	body := "Nobody on the escalation policy has a channel this page can use."
+	if tried {
+		body = "Every message failed. The deliveries on this page say why."
+	}
+	return s.note(ctx, domain.System, p, unreachableTitle, body+" Firstline keeps trying every 2 minutes.")
 }
 
 func (s *Service) cancel(ctx context.Context, p domain.Page, reason string) error {
