@@ -174,8 +174,8 @@ func TestChecksAndRepeatedAlerts(t *testing.T) {
 		if ok, err := s.InsertAlert(ctx, &b); err != nil || ok {
 			t.Fatalf("a repeated alert was stored: %v", err)
 		}
-		if key, err := s.LatestAlertKey(ctx, c.ID); err != nil || key != "k" {
-			t.Fatalf("%q %v", key, err)
+		if last, err := s.LatestAlert(ctx, c.ID); err != nil || last.IdempotencyKey != "k" {
+			t.Fatalf("%+v %v", last, err)
 		}
 		one, two := domain.Incident{Title: "1", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor}, domain.Incident{Title: "2", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor}
 		must(t, s.CreateIncident(ctx, &one))

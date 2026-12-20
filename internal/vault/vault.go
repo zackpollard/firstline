@@ -13,8 +13,6 @@ import (
 	"github.com/zackpollard/firstline/internal/store"
 )
 
-var generated = []string{core.SecretRunnerSigningKey, core.SecretVAPIDPrivateKey, core.SecretSetupToken}
-
 type Vault struct {
 	store *store.Store
 	box   *secretbox.Box
@@ -92,7 +90,7 @@ func (v *Vault) Names(ctx context.Context) ([]string, error) {
 			names = append(names, name)
 		}
 	}
-	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(generated, n) })
+	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(core.GeneratedSecrets, n) })
 	slices.Sort(names)
 	return names, nil
 }
@@ -122,7 +120,7 @@ func (v *Vault) Delete(ctx context.Context, by domain.Actor, name string) error 
 }
 
 func (v *Vault) editable(name string) error {
-	if slices.Contains(generated, name) {
+	if slices.Contains(core.GeneratedSecrets, name) {
 		return domain.ErrForbidden
 	}
 	if v.fixed[name] != "" {

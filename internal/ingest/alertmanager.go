@@ -30,6 +30,11 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 	}
 	var out []domain.Signal
 	for _, a := range p.Alerts {
+		// Grafana's test button sends this, and never resolves it.
+		if isGrafana && len(a.Labels) == 2 && a.Labels["alertname"] == "TestAlert" && a.Labels["instance"] == "Grafana" {
+			out = append(out, domain.Signal{Heartbeat: true})
+			continue
+		}
 		if a.Fingerprint == "" {
 			return nil, domain.Invalid("fingerprint", "is required on each alert")
 		}
@@ -62,6 +67,8 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 		switch strings.ToLower(a.Labels["severity"]) {
 		case "warning", "info":
 			sig.Impact = domain.ImpactDegraded
+		case "none": // such as kube-prometheus's Watchdog, which always fires
+			sig.Impact = domain.ImpactNone
 		}
 		out = append(out, sig)
 	}

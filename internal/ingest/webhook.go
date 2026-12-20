@@ -94,6 +94,9 @@ func webhook(body []byte, _ http.Header, config json.RawMessage) ([]domain.Signa
 func (m webhookMapping) signal(v any) (domain.Signal, error) {
 	field := func(path string) string { return scalar(lookup(v, path)) }
 	sig := domain.Signal{ExternalKey: field(m.Key), Name: field(m.Name), Summary: field(m.Summary), URL: field(m.URL)}
+	if sig.ExternalKey == "" {
+		return sig, domain.Invalid("key", "found no text or number at %q", m.Key)
+	}
 	state := strings.ToLower(field(m.State))
 	switch {
 	case slices.Contains(m.Firing, state):
@@ -101,7 +104,7 @@ func (m webhookMapping) signal(v any) (domain.Signal, error) {
 	case slices.Contains(m.OK, state):
 		sig.State = domain.CheckOK
 	default:
-		return sig, domain.Invalid("status", "expected a configured firing or ok value")
+		return sig, domain.Invalid("status", "what's at %q is neither a configured firing value nor an ok value", m.State)
 	}
 	if raw := lookup(v, m.Labels); raw != nil {
 		labels, ok := raw.(object)

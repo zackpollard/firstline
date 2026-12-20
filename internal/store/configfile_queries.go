@@ -84,11 +84,16 @@ func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain
 			}
 		}
 	}
+	next := now
+	if m.Kind == domain.MonitorHeartbeat {
+		// Give the next ping a full interval. Being due now would mean being overdue.
+		next = now.Add(time.Duration(m.IntervalSeconds+m.Config.HeartbeatGrace) * time.Second)
+	}
 	_, err := s.exec(ctx, `INSERT INTO monitors (id,kind,name,check_id,config,interval_seconds,timeout_seconds,failures_to_fire,token_hash,token_hint,enabled,managed,next_run_at,created_at,updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config,interval_seconds=excluded.interval_seconds,
  timeout_seconds=excluded.timeout_seconds,failures_to_fire=excluded.failures_to_fire,token_hash=excluded.token_hash,token_hint=excluded.token_hint,
  enabled=excluded.enabled,managed=excluded.managed,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at`,
-		m.ID, m.Kind, m.Name, c.ID, asJSON(m.Config), m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, hash, m.TokenHint, m.Enabled, m.Managed, ms(now), ms(now), ms(now))
+		m.ID, m.Kind, m.Name, c.ID, asJSON(m.Config), m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, hash, m.TokenHint, m.Enabled, m.Managed, ms(next), ms(now), ms(now))
 	return err
 }
 

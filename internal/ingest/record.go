@@ -1,8 +1,9 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
-	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -62,49 +63,40 @@ func (s *Service) record(ctx context.Context, src domain.Source, payload string,
 		return err
 	}
 	payload = strings.ToValidUTF8(payload[:min(len(payload), 64<<10)], "")
-	var components []string
-	var rules []domain.CheckRule
-
-	// Signals apply in the order they came, but their checks are locked by ID.
-	if len(signals) > 1 {
-		keys := make([]string, len(signals))
-		for i, sig := range signals {
-			keys[i] = sig.ExternalKey
-		}
-		if _, err := s.Store.LockSourceChecks(ctx, src.ID, keys...); err != nil {
-			return err
-		}
-	}
-	for _, sig := range signals {
-		if sig.Heartbeat {
-			continue
-		}
+	signals = slices.DeleteFunc(slices.Clone(signals), func(sig domain.Signal) bool { return sig.Heartbeat })
+	keys := make([]string, len(signals))
+	for i, sig := range signals {
 		if sig.ExternalKey == "" || (sig.State != domain.CheckOK && sig.State != domain.CheckFiring && sig.State != domain.CheckUnknown) {
 			return domain.Invalid("signal", "needs a key and a valid state")
 		}
-		if sig.Name == "" {
-			sig.Name = sig.ExternalKey
-		}
-		c, err := s.Store.CheckByKey(ctx, src.ID, sig.ExternalKey)
-		if errors.Is(err, domain.ErrNotFound) {
+		keys[i] = sig.ExternalKey
+	}
+	checks, err := s.Store.LockChecksByKey(ctx, src.ID, keys)
+	if err != nil {
+		return err
+	}
+	var components []string
+	var rules []domain.CheckRule
+	for _, sig := range signals {
+		c, known := checks[sig.ExternalKey]
+		if !known {
 			if rules == nil {
-				rules, err = s.Store.CheckRules(ctx)
-				if err != nil {
+				if rules, err = s.Store.CheckRules(ctx); err != nil {
 					return err
 				}
 			}
-			c = domain.Check{SourceID: src.ID, ExternalKey: sig.ExternalKey, Name: sig.Name, Labels: sig.Labels}
+			c = domain.Check{SourceID: src.ID, ExternalKey: sig.ExternalKey, Name: cmp.Or(sig.Name, sig.ExternalKey), Labels: sig.Labels}
 			applyRule(&c, rules)
-			err = s.Store.CreateCheck(ctx, &c)
+			if err := s.Store.CreateCheck(ctx, &c); err != nil {
+				return err
+			}
 		}
-		if err != nil {
+		before := c
+		if err := s.observe(ctx, &c, sig, payload); err != nil {
 			return err
 		}
-		applied, err := s.observe(ctx, &c, sig, payload)
-		if err != nil {
-			return err
-		}
-		if !applied {
+		checks[sig.ExternalKey] = c
+		if known && same(before, c) {
 			continue
 		}
 		if err := s.changed(ctx, c); err != nil {
@@ -121,55 +113,69 @@ func (s *Service) record(ctx context.Context, src domain.Source, payload string,
 	return s.Projector.Recompute(ctx, slices.Compact(components)...)
 }
 
+// same reports whether an observation left a check as it was. Sources and monitors
+// repeat themselves all day, which mustn't wake every loop and console.
+func same(a, b domain.Check) bool {
+	return a.State == b.State && a.StateSince.Equal(b.StateSince) && a.ReportedImpact == b.ReportedImpact &&
+		a.Name == b.Name && a.Summary == b.Summary && a.URL == b.URL && maps.Equal(a.Labels, b.Labels)
+}
+
 func eventKey(sig domain.Signal) string {
 	return id.Hash(sig.ExternalKey + "\x00" + string(sig.State) + "\x00" + sig.OccurredAt.UTC().Format(time.RFC3339Nano))
 }
 
-func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signal, payload string) (bool, error) {
-	sig.OccurredAt = sig.OccurredAt.UTC().Truncate(time.Millisecond)
-	if sig.IdempotencyKey == "" {
-		if sig.OccurredAt.IsZero() {
-			last, err := s.Store.LatestAlertIdentity(ctx, c.ID)
-			if err != nil {
-				return false, err
-			}
-			sig.IdempotencyKey = last.IdempotencyKey
-			if last.State != sig.State {
-				sig.IdempotencyKey = id.Hash(eventKey(sig) + last.ID)
-			}
-		} else {
-			sig.IdempotencyKey = eventKey(sig)
-		}
+// observe logs what a source said about a check, and applies it unless the source has
+// said something newer.
+func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signal, payload string) error {
+	last, err := s.Store.LatestAlert(ctx, c.ID)
+	if err != nil {
+		return err
 	}
-	// A source whose clock runs ahead mustn't put off when its check comes due.
+	sig.OccurredAt = sig.OccurredAt.UTC().Truncate(time.Millisecond)
+	switch {
+	case sig.IdempotencyKey != "":
+	case !sig.OccurredAt.IsZero():
+		sig.IdempotencyKey = eventKey(sig)
+	case last.State == sig.State:
+		sig.IdempotencyKey = last.IdempotencyKey
+	default:
+		sig.IdempotencyKey = id.Hash(eventKey(sig) + last.ID)
+	}
+	// Our clock stands in when the source gives no time. It also does when the source's
+	// clock runs ahead, which mustn't put off when its check comes due. The last alert may
+	// carry the time of a replica whose clock is ahead of ours, and this one came after it.
 	if now := s.Clock.Now(); sig.OccurredAt.IsZero() || sig.OccurredAt.After(now) {
 		sig.OccurredAt = now
+		if !now.After(last.OccurredAt) {
+			sig.OccurredAt = last.OccurredAt.Add(time.Millisecond)
+		}
 	}
-	alert := domain.Alert{
-		SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey,
-		State: sig.State, Title: sig.Name, Summary: sig.Summary, Payload: payload, OccurredAt: sig.OccurredAt,
-	}
-	if _, err := s.Store.InsertAlert(ctx, &alert); err != nil {
-		return false, err
-	}
-	// Only the newest thing a source said counts, whether this is a repeat or a
-	// message that was held up on the way.
-	if latest, err := s.Store.LatestAlertKey(ctx, c.ID); err != nil || latest != sig.IdempotencyKey {
-		return false, err
+	if sig.IdempotencyKey != last.IdempotencyKey {
+		inserted, err := s.Store.InsertAlert(ctx, &domain.Alert{
+			SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey, State: sig.State,
+			Title: cmp.Or(sig.Name, c.Name), Summary: sig.Summary, Payload: payload, OccurredAt: sig.OccurredAt,
+		})
+		// A late repeat, or a message that was held up on the way.
+		if err != nil || !inserted || sig.OccurredAt.Before(last.OccurredAt) {
+			return err
+		}
 	}
 	if c.State != sig.State {
 		if err := s.transition(ctx, c, sig); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if sig.State == domain.CheckFiring {
-		c.ReportedImpact = sig.Impact
-		if c.ReportedImpact == "" {
-			c.ReportedImpact = domain.ImpactOutage
-		}
+		c.ReportedImpact = cmp.Or(sig.Impact, domain.ImpactOutage)
 	}
-	c.Summary, c.Labels, c.URL = sig.Summary, sig.Labels, sig.URL
-	return true, s.Store.ObserveCheck(ctx, c)
+	if sig.Name != "" && !c.Configured && !c.Managed {
+		c.Name = sig.Name
+	}
+	if sig.Labels != nil {
+		c.Labels = sig.Labels
+	}
+	c.Summary, c.URL = sig.Summary, sig.URL
+	return s.Store.ObserveCheck(ctx, c)
 }
 
 func (s *Service) transition(ctx context.Context, c *domain.Check, sig domain.Signal) error {

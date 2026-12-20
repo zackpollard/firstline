@@ -9,12 +9,14 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// NetdataCustomSender goes in health_alarm_notify.conf. Replace the example
-// URL with the source URL. curl encodes each value as a single form field.
+// NetdataCustomSender goes at the end of health_alarm_notify.conf, with the example URL
+// replaced by the source's. Netdata sends each alert once, so curl retries while Firstline
+// restarts.
 const NetdataCustomSender = `SEND_CUSTOM="YES"
 DEFAULT_RECIPIENT_CUSTOM="firstline"
 custom_sender() {
     curl --fail --silent --show-error --max-time 10 \
+        --retry 5 --retry-max-time 60 --retry-connrefused \
         --data-urlencode "host=$host" --data-urlencode "chart=$chart" \
         --data-urlencode "name=$name" --data-urlencode "status=$status" \
         --data-urlencode "when=$when" --data-urlencode "info=$info" \

@@ -6,17 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
 )
 
 func (s *Service) probe(ctx context.Context, m domain.Monitor) error {
+	setDefaults(&m) // config files store monitors as they're written
 	timeout := time.Duration(m.TimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -51,6 +55,10 @@ func (s *Service) fillSecrets(ctx context.Context, headers map[string]string) (m
 	out := make(map[string]string, len(headers))
 	for name, value := range headers {
 		for _, ref := range secretRef.FindAllStringSubmatch(value, -1) {
+			// Monitors from config files don't pass through validate.
+			if slices.Contains(core.GeneratedSecrets, ref[1]) {
+				return nil, fmt.Errorf("%s belongs to Firstline and can't be sent anywhere", ref[1])
+			}
 			secret, err := s.Secrets.Secret(ctx, ref[1])
 			if err != nil {
 				return nil, err
@@ -72,7 +80,7 @@ func (s *Service) httpProbe(ctx context.Context, c domain.MonitorConfig, client 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
+		if slow, ok := errors.AsType[net.Error](err); ctx.Err() != nil || ok && slow.Timeout() {
 			return fmt.Errorf("no answer within %s", timeout)
 		}
 		// The outer error repeats the whole URL, which may hold a token.
@@ -91,7 +99,7 @@ func (s *Service) httpProbe(ctx context.Context, c domain.MonitorConfig, client 
 			return errors.New("server did not provide a certificate")
 		}
 		if resp.TLS.PeerCertificates[0].NotAfter.Sub(s.Clock.Now()) < time.Duration(c.CertDaysLeft)*24*time.Hour {
-			return fmt.Errorf("certificate expires in fewer than %d days", c.CertDaysLeft)
+			return fmt.Errorf("the certificate expires on %s, in less than %d days", resp.TLS.PeerCertificates[0].NotAfter.UTC().Format(time.DateOnly), c.CertDaysLeft)
 		}
 	}
 	if c.ExpectBody != "" {

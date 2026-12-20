@@ -48,9 +48,6 @@ func decode(body []byte, h http.Header, src domain.Source) ([]domain.Signal, err
 				return nil, domain.Invalid("body", "expected UTF-8 fields without null characters")
 			}
 		}
-		if sig.Name == "" {
-			sig.Name = sig.ExternalKey
-		}
 		sig.OccurredAt = sig.OccurredAt.UTC().Truncate(time.Millisecond)
 		if sig.OccurredAt.IsZero() {
 			// Without a timestamp, down/up/down is three separate transitions.

@@ -86,7 +86,7 @@ func (a *apply) setMonitors(ctx context.Context) error {
 			v.Timeout = 10
 		}
 		if v.Failures == 0 {
-			v.Failures = 2
+			v.Failures = v.Kind.DefaultFailures()
 		}
 		// The JSON stored for optional empty collections omits these fields.
 		if len(v.Config.Headers) == 0 {

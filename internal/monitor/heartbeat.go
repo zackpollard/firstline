@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -12,6 +13,19 @@ import (
 
 func heartbeatDeadline(m domain.Monitor, from time.Time) time.Time {
 	return from.Add(interval(m) + time.Duration(m.Config.HeartbeatGrace)*time.Second)
+}
+
+// headStart is how long an overdue heartbeat waits once this replica leads. Pings may have
+// been lost while nobody could take them, so leave time for the next one, within reason.
+func headStart(m domain.Monitor) time.Duration {
+	return min(interval(m), 5*time.Minute) + time.Duration(m.Config.HeartbeatGrace)*time.Second
+}
+
+func overdue(m domain.Monitor) error {
+	if m.LastOKAt == nil {
+		return errors.New("the job has never reported success")
+	}
+	return fmt.Errorf("no successful ping since %s", m.LastOKAt.Format("2006-01-02 15:04 MST"))
 }
 
 func (s *Service) Handler() http.Handler {
@@ -36,7 +50,11 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) {
 		before := m.NextRunAt
 		m.NextRunAt = heartbeatDeadline(m, now)
 		if action == "start" {
-			// Starting a job arms the deadline without reporting a recovery.
+			// The first start arms the deadline. Later ones leave it alone: a job that
+			// starts every time and never finishes has to be missed.
+			if m.LastRunAt != nil {
+				return nil
+			}
 			m.LastRunAt = &now
 			_, err := s.Store.FinishMonitor(ctx, m, before)
 			return err
@@ -52,7 +70,7 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.Log.Error("Could not record heartbeat")
+		s.Log.Error("Could not record heartbeat", "error", err)
 		http.Error(w, "Could not record the heartbeat", http.StatusInternalServerError)
 		return
 	}
@@ -69,6 +87,6 @@ func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) e
 			return err
 		}
 		m.NextRunAt = next
-		return s.finish(ctx, &m, next, now, errors.New("heartbeat is overdue"))
+		return s.finish(ctx, &m, next, now, overdue(m))
 	})
 }

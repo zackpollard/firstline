@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -28,14 +27,17 @@ type Deps struct {
 
 type Service struct {
 	Deps
-	started func() time.Time
-	slots   chan struct{}
+	slots chan struct{}
+	// Only Tick uses these. Its context ends with this replica's time as leader, so a new
+	// one gives heartbeats their head start again.
+	term         <-chan struct{}
+	leadingSince time.Time
 }
 
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, started: sync.OnceValue(d.Clock.Now), slots: make(chan struct{}, 16)}
+	return &Service{Deps: d, slots: make(chan struct{}, 16)}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -46,16 +47,10 @@ func (s *Store) LockSourceByHash(ctx context.Context, hash string) (domain.Sourc
 	return one(ctx, s, scanSource, `SELECT `+sourceCols+` FROM sources WHERE token_hash = ?`+s.signalRowLock(), hash)
 }
 
-// LockSourceChecks holds a source's checks, or only those with the given keys, in
-// ID order. Every transaction that changes several checks locks them in that
-// order, or two of them can deadlock. Too many keys for one statement lock them all.
-func (s *Store) LockSourceChecks(ctx context.Context, sourceID string, keys ...string) ([]domain.Check, error) {
-	query, args := `SELECT `+checkCols+` FROM checks WHERE source_id = ?`, []any{sourceID}
-	if len(keys) > 0 && len(keys) <= 1000 {
-		list, a := in(keys)
-		query, args = query+` AND external_key IN `+list, append(args, a...)
-	}
-	return all(ctx, s, scanCheck, query+` ORDER BY id`+s.signalRowLock(), args...)
+// LockSourceChecks holds all of a source's checks, in ID order. Every transaction that
+// changes several checks locks them in that order, or two of them can deadlock.
+func (s *Store) LockSourceChecks(ctx context.Context, sourceID string) ([]domain.Check, error) {
+	return all(ctx, s, scanCheck, `SELECT `+checkCols+` FROM checks WHERE source_id = ? ORDER BY id`+s.signalRowLock(), sourceID)
 }
 
 func (s *Store) LockRuleChecks(ctx context.Context) ([]domain.Check, error) {
@@ -66,13 +61,36 @@ func (s *Store) LockRuleChecks(ctx context.Context) ([]domain.Check, error) {
 	return all(ctx, s, scanCheck, `SELECT `+checkCols+` FROM checks WHERE NOT managed AND NOT configured ORDER BY id`+s.signalRowLock())
 }
 
-// LatestAlertIdentity also returns the row ID so a transition back to a
-// previously seen state can be distinguished without an external timestamp.
-func (s *Store) LatestAlertIdentity(ctx context.Context, checkID string) (domain.Alert, error) {
+// LockChecksByKey returns the checks a source already has among these keys, by key, and
+// holds them. It locks in ID order, like everything that changes several checks at once.
+func (s *Store) LockChecksByKey(ctx context.Context, sourceID string, keys []string) (map[string]domain.Check, error) {
+	var ids []string
+	for batch := range slices.Chunk(keys, 500) {
+		marks, args := in(batch)
+		found, err := all(ctx, s, scanString, `SELECT id FROM checks WHERE source_id = ? AND external_key IN `+marks, append([]any{sourceID}, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, found...)
+	}
+	checks, err := s.LockCorrelationChecks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]domain.Check, len(checks))
+	for _, c := range checks {
+		out[c.ExternalKey] = c
+	}
+	return out, nil
+}
+
+// LatestAlert is the newest thing a source said about a check, without its text, or
+// empty when nothing is logged.
+func (s *Store) LatestAlert(ctx context.Context, checkID string) (domain.Alert, error) {
 	a, err := one(ctx, s, func(r scanner) (a domain.Alert, err error) {
-		err = r.Scan(&a.ID, &a.IdempotencyKey, &a.State)
+		err = r.Scan(&a.ID, &a.IdempotencyKey, &a.State, timeCol{&a.OccurredAt})
 		return
-	}, `SELECT id,idempotency_key,state FROM alerts WHERE check_id = ? ORDER BY occurred_at DESC,id DESC LIMIT 1`, checkID)
+	}, `SELECT id,idempotency_key,state,occurred_at FROM alerts WHERE check_id = ? ORDER BY occurred_at DESC,id DESC LIMIT 1`, checkID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return a, nil
 	}

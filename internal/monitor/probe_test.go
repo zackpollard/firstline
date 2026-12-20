@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -194,5 +195,114 @@ func TestHeadersCanUseStoredSecrets(t *testing.T) {
 	}
 	if _, err := s.fillSecrets(t.Context(), map[string]string{"A": "{{secret.missing}}"}); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("a missing secret must be named: %v", err)
+	}
+}
+
+// The runner signing key lets whoever holds it command every runner. The secrets API
+// never gives it out, and a header mustn't either.
+func TestHeadersCannotSendGeneratedSecrets(t *testing.T) {
+	for _, name := range []string{core.SecretRunnerSigningKey, core.SecretVAPIDPrivateKey, core.SecretSetupToken} {
+		s := &Service{Deps: Deps{Secrets: secrets{name: "hunter2"}}}
+		headers := map[string]string{"X-Key": "{{secret." + name + "}}"}
+		if got, err := s.fillSecrets(t.Context(), headers); err == nil {
+			t.Errorf("sent %s: %v", name, got)
+		}
+		m := httpMonitor("https://example.org")
+		m.Config.Headers = headers
+		if err := validate(&m); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+}
+
+func TestMethodIsUpperCase(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "HEAD" {
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	m := httpMonitor(server.URL)
+	m.Config.Method = "head"
+	must(t, validate(&m))
+	must(t, New(Deps{Clock: clock.NewFake(storetest.Start)}).probe(t.Context(), m))
+}
+
+func TestDNSAsksTheConfiguredResolverForTheExactName(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	must(t, err)
+	defer conn.Close()
+	// Every name exists here except gone.example itself, like a wildcard under the
+	// search domain of the host's resolv.conf.
+	go func() {
+		for {
+			buf := make([]byte, 1500)
+			n, addr, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			end := 12
+			for end < n && buf[end] != 0 {
+				end += int(buf[end]) + 1
+			}
+			end += 5
+			packet := buf[:end]
+			copy(packet[2:12], []byte{0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0})
+			if end > 12+len("\x04gone\x07example\x00")+4 {
+				packet[3], packet[7] = 0x80, 1
+				packet = append(packet, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 5, 0, 4, 192, 0, 2, 1)
+			}
+			conn.WriteTo(packet, addr)
+		}
+	}()
+	s := New(Deps{Clock: clock.NewFake(storetest.Start)})
+	probe := func(name string) error {
+		m := heartbeat()
+		m.Kind = domain.MonitorDNS
+		m.Config = domain.MonitorConfig{Resolver: conn.LocalAddr().String(), Hostname: name}
+		must(t, validate(&m))
+		return s.probe(t.Context(), m)
+	}
+	if err := probe("gone.example"); err == nil {
+		t.Error("a search domain answered for a name that's gone")
+	} else if !strings.Contains(err.Error(), "gone.example on "+conn.LocalAddr().String()) {
+		t.Error("the error names another server:", err)
+	}
+	if err := probe("localhost"); err == nil {
+		t.Error("the hosts file answered, and nobody asked the resolver")
+	}
+}
+
+func TestDNSSaysWhatItFound(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	must(t, err)
+	defer conn.Close()
+	go serveDNS(conn)
+	m := heartbeat()
+	m.Kind = domain.MonitorDNS
+	m.Config = domain.MonitorConfig{Resolver: conn.LocalAddr().String(), Hostname: "fl.example.", ExpectRecord: "192.0.2.7"}
+	must(t, validate(&m))
+	err = New(Deps{Clock: clock.NewFake(storetest.Start)}).probe(t.Context(), m)
+	if err == nil || !strings.Contains(err.Error(), "192.0.2.1") || !strings.Contains(err.Error(), "192.0.2.7") {
+		t.Fatal(err)
+	}
+}
+
+// Monitors from config files are stored as written, without passing through Create.
+func TestProbeFillsInDefaults(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	must(t, err)
+	defer conn.Close()
+	go serveDNS(conn)
+	s := New(Deps{Clock: clock.NewFake(storetest.Start)})
+	for _, kind := range []string{"", "a", "txt"} {
+		m := domain.Monitor{Kind: domain.MonitorDNS, TimeoutSeconds: 5, Config: domain.MonitorConfig{Hostname: "fl.example.", RecordType: kind, Resolver: conn.LocalAddr().String()}}
+		if err := s.probe(t.Context(), m); err != nil {
+			t.Errorf("record type %q: %v", kind, err)
+		}
+	}
+	m := domain.Monitor{Kind: domain.MonitorDNS, Config: domain.MonitorConfig{Resolver: "192.0.2.53"}}
+	if setDefaults(&m); m.Config.Resolver != "192.0.2.53:53" {
+		t.Error(m.Config.Resolver)
 	}
 }

@@ -2,17 +2,47 @@
 
 Send POST requests to the source URL shown at creation. Save it privately. Rotating the URL invalidates the previous one.
 
-For Uptime Kuma, use the JSON or form-data webhook preset. For Alertmanager v4 and Grafana unified alerting, enable resolved notifications. Firstline reads each alert's fingerprint and status independently.
+The test buttons of Kuma, Healthchecks and Grafana only mark the source as seen. They open no incident, because nothing would ever resolve it.
 
-For Healthchecks, use this body for both up and down notifications.
+## Uptime Kuma
+
+Add a Webhook notification with the JSON or form-data preset, the default POST method and the source URL.
+
+## Alertmanager and Grafana
+
+Add a webhook receiver in Alertmanager, or a Webhook contact point in Grafana, and leave resolved messages on. Firstline reads each alert of a group by itself. A `severity` label of `warning` or `info` means degraded, `none` means no impact, and anything else an outage.
+
+## Healthchecks
+
+Add a Webhook integration. Use POST, the source URL and this body for both the down and the up event. `$NAME_JSON` needs Healthchecks 3.3 or newer.
 
 ```json
-{"code":"$CODE","name":"$NAME","status":"$STATUS","now":"$NOW","tags":"$TAGS"}
+{"code":"$CODE","name":$NAME_JSON,"slug":"$SLUG","status":"$STATUS","now":"$NOW","tags":"$TAGS"}
 ```
 
-The same fields work as form data or a query string on an empty POST. Tags like `host=atlas` also become individual labels.
+Tags like `host=atlas` also become labels that check rules can match. On an older version, leave the body empty and put the fields in the URL: `?code=$CODE&name=$NAME&slug=$SLUG&status=$STATUS&now=$NOW&tags=$TAGS`. Don't send them as a form body, because Healthchecks doesn't encode values there.
 
-For Netdata, paste [NetdataCustomSender](netdata.go) into `health_alarm_notify.conf` and replace the example URL. The generic JSON webhook accepts host, chart and alarm name or an alert ID, plus status or severity.
+## Netdata
+
+Paste this at the end of `health_alarm_notify.conf` on each node that sends alerts, and replace the URL. `alarm-notify.sh test` then sends a warning, a critical and a clear for a check called `test_alarm`.
+
+```sh
+SEND_CUSTOM="YES"
+DEFAULT_RECIPIENT_CUSTOM="firstline"
+custom_sender() {
+    curl --fail --silent --show-error --max-time 10 \
+        --retry 5 --retry-max-time 60 --retry-connrefused \
+        --data-urlencode "host=$host" --data-urlencode "chart=$chart" \
+        --data-urlencode "name=$name" --data-urlencode "status=$status" \
+        --data-urlencode "when=$when" --data-urlencode "info=$info" \
+        --data-urlencode "goto_url=$goto_url" --data-urlencode "alarm_id=$alarm_id" \
+        'https://firstline.example/ingest/TOKEN'
+}
+```
+
+Netdata Cloud's own webhook doesn't work here. Its alerts don't say which node they're from.
+
+## Anything else
 
 A generic webhook can send [this JSON](testdata/webhook.json) with no configuration. To map a batch, use a source configuration like this. All paths other than `arrayPath` start at one entry. Omit `arrayPath` for single notifications.
 
@@ -31,4 +61,4 @@ A generic webhook can send [this JSON](testdata/webhook.json) with no configurat
 }
 ```
 
-Keys and recognized states are required. Times may be RFC 3339 or Unix seconds or milliseconds. Include the event time to distinguish late retries from new failures.
+Keys and recognized states are required. Times may be RFC 3339 or whole Unix seconds or milliseconds. Include the event time to distinguish late retries from new failures. A message over 1 MiB is refused.

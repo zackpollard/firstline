@@ -254,6 +254,9 @@ const (
 	SecretSetupToken       = "setup_token"
 )
 
+// GeneratedSecrets never leave Firstline, whoever asks.
+var GeneratedSecrets = []string{SecretRunnerSigningKey, SecretVAPIDPrivateKey, SecretSetupToken}
+
 // SecretAnthropicAPIKey is the operator's key for either engine.
 const SecretAnthropicAPIKey = "anthropic_api_key"
 

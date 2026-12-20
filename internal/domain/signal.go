@@ -108,6 +108,16 @@ const (
 	MonitorDNS       MonitorKind = "dns"
 )
 
+// DefaultFailures is how many failures in a row fire a monitor when its settings don't
+// say. Probes get a second try. A heartbeat has waited out its grace already, and a job
+// that reports a failure has failed.
+func (k MonitorKind) DefaultFailures() int {
+	if k == MonitorHeartbeat {
+		return 1
+	}
+	return 2
+}
+
 // MonitorConfig is the settings for every kind of monitor; each uses some of them.
 type MonitorConfig struct {
 	URL            string            `json:"url,omitempty"`

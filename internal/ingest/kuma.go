@@ -7,7 +7,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -49,6 +48,10 @@ func kuma(body []byte, h http.Header, _ json.RawMessage) ([]domain.Signal, error
 	if sig.Summary == "" {
 		sig.Summary = beat.Msg
 	}
+	// Kuma's default for monitors that don't have a URL.
+	if sig.URL == "https://" || sig.URL == "http://" {
+		sig.URL = ""
+	}
 	switch scalar(beat.Status) {
 	case "0":
 		sig.State = domain.CheckFiring
@@ -85,23 +88,5 @@ func kumaBody(body []byte, h http.Header) ([]byte, error) {
 		}
 		return nil, domain.Invalid("data", "expected the Kuma form field containing JSON")
 	}
-	if bytes.HasPrefix(body, []byte("{")) {
-		return body, nil
-	}
-	form, err := url.ParseQuery(string(body))
-	if err != nil {
-		return nil, domain.Invalid("body", "could not read the Kuma form")
-	}
-	if form.Has("data") {
-		return []byte(form.Get("data")), nil
-	}
-	data, err := json.Marshal(struct {
-		Monitor   json.RawMessage
-		Heartbeat json.RawMessage
-		Msg       string
-	}{json.RawMessage(form.Get("monitor")), json.RawMessage(form.Get("heartbeat")), form.Get("msg")})
-	if err != nil {
-		return nil, domain.Invalid("body", "expected monitor and heartbeat JSON")
-	}
-	return data, nil
+	return body, nil
 }

@@ -2531,7 +2531,7 @@
             "type": "boolean"
           },
           "failuresToFire": {
-            "default": 2,
+            "description": "Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest",
             "format": "int64",
             "maximum": 20,
             "minimum": 1,

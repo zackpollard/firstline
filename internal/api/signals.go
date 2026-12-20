@@ -68,7 +68,7 @@ type monitorBody struct {
 	Config          domain.MonitorConfig `json:"config"`
 	IntervalSeconds int64                `json:"intervalSeconds" minimum:"10" maximum:"2678400"`
 	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60" default:"10"`
-	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" default:"2"`
+	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" doc:"Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest"`
 	Enabled         *bool                `json:"enabled,omitempty"`
 	Check           core.CheckSettings   `json:"check,omitempty" doc:"Used only when creating; edit the check afterwards"`
 }

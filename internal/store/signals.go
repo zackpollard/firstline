@@ -151,11 +151,11 @@ func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 		c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID)
 }
 
-// ObserveCheck saves what a source reported: state, times, summary, labels, URL and reported impact.
+// ObserveCheck saves what a source reported: name, state, times, summary, labels, URL and reported impact.
 func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
 	c.LastSeenAt = s.clock.Now()
-	return s.execOne(ctx, `UPDATE checks SET state = ?, state_since = ?, bad_since = ?, reported_impact = ?, summary = ?, url = ?, labels = ?, last_seen_at = ? WHERE id = ?`,
-		string(c.State), ms(c.StateSince), msPtr(c.BadSince), string(c.ReportedImpact), c.Summary, c.URL, asJSON(c.Labels), ms(c.LastSeenAt), c.ID)
+	return s.execOne(ctx, `UPDATE checks SET name = ?, state = ?, state_since = ?, bad_since = ?, reported_impact = ?, summary = ?, url = ?, labels = ?, last_seen_at = ? WHERE id = ?`,
+		c.Name, string(c.State), ms(c.StateSince), msPtr(c.BadSince), string(c.ReportedImpact), c.Summary, c.URL, asJSON(c.Labels), ms(c.LastSeenAt), c.ID)
 }
 
 // MarkCheckUnknown forgets a check's state, because its source stopped watching or
@@ -240,15 +240,6 @@ func (s *Store) InsertAlert(ctx context.Context, a *domain.Alert) (inserted bool
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id, idempotency_key) DO NOTHING`,
 		a.ID, a.SourceID, a.CheckID, a.IdempotencyKey, string(a.State), a.Title, a.Summary, a.Payload, ms(a.OccurredAt), ms(a.ReceivedAt))
 	return n == 1, err
-}
-
-// LatestAlertKey is the idempotency key of a check's newest alert, or "".
-func (s *Store) LatestAlertKey(ctx context.Context, checkID string) (string, error) {
-	v, err := one(ctx, s, scanString, `SELECT idempotency_key FROM alerts WHERE check_id = ? ORDER BY occurred_at DESC, id DESC LIMIT 1`, checkID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return "", nil
-	}
-	return v, err
 }
 
 // Alerts returns the newest alerts of the given checks, or of all checks when none are given.

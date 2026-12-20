@@ -96,7 +96,7 @@ A change closes the open row in `status_intervals` and opens another, in one tra
 
 ## 5. Correlation
 
-**Mapping.** When a check is first seen, in the same transaction as its signal, the first row of `check_rules` whose source, name glob and label globs all match sets its component, impact, grace and mute. Empty matchers match anything. Changing the rules applies them again to every check that isn't `configured` or `managed`. Editing a check by hand sets `configured`. A check's effective impact is its own `impact`, else `reported_impact`, which every firing signal updates.
+**Mapping.** When a check is first seen, in the same transaction as its signal, the first row of `check_rules` whose source, name glob and label globs all match sets its component, impact, grace and mute. Empty matchers match anything. Changing the rules applies them again to every check that isn't `configured` or `managed`. Editing a check by hand sets `configured`. Until then a check takes its source's current name. A check's effective impact is its own `impact`, else `reported_impact`, which every firing signal updates.
 
 **Counting.** A check *counts* while it is `firing`, isn't muted and its effective impact isn't `none`. Only checks that count affect component status, incidents or severity. Disabling a source or monitor sets its checks to `unknown`, which isn't firing.
 
@@ -106,7 +106,9 @@ A change closes the open row in `status_intervals` and opens another, in one tra
 - A check attached to an incident, or that started firing within `correlation.reopenSeconds` (default 900) of its last incident resolving, is due at `state_since`.
 - Otherwise it's due at the later of `bad_since` and `suppressed_until`, plus its own grace or `correlation.graceSeconds` (default 60).
 
-**Repeats.** A signal whose idempotency key is already logged adds no alert. If that alert is still the newest one for its check, its state is applied to the check again; otherwise it's ignored. So a source that repeats itself brings back a check someone cleared too early, and a late duplicate can't undo a recovery. Built-in monitors call `Record` with their current state on every run, using one idempotency key per run of the same state.
+**Repeats.** A signal whose idempotency key is already logged adds no alert. If that alert is still the newest one for its check, its state is applied to the check again; otherwise it's ignored. So a source that repeats itself brings back a check someone cleared too early, and a late duplicate can't undo a recovery. Built-in monitors call `Record` with their current state on every run, using one idempotency key per run of the same state. A signal without a time counts as newer than anything logged. `check.changed` is published only when something about the check changed, so repeats wake nobody.
+
+**Locks.** A transaction that changes several checks locks them in ID order first. Intake, incidents and the correlator all meet there, and Postgres ends a deadlock by dropping one of them.
 
 Each tick, on the leader, in one pass:
 
@@ -322,7 +324,7 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 | `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json` |
 | `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID` |
 | `/ingest/{token}` | alert sources | token names the source |
-| `/hb/{token}[/start\|/fail]` | heartbeats | any method |
+| `/hb/{token}[/start\|/fail]` | heartbeats | any method. `/start` arms a heartbeat that has never been heard from, and otherwise changes nothing |
 | `/ack/{token}` | paged people | signed link |
 | `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |

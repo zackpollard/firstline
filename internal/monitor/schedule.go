@@ -3,39 +3,45 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/id"
 )
 
 func (s *Service) Name() string    { return "monitors" }
 func (s *Service) Wakes() []string { return []string{core.EventCheckChanged} }
 
+// commitTime is ample for storing a result once its probe ended. SQLite waits up to
+// 10 seconds for another writer.
+const commitTime = 15 * time.Second
+
 func interval(m domain.Monitor) time.Duration { return time.Duration(m.IntervalSeconds) * time.Second }
 
 func (s *Service) Tick(ctx context.Context) (time.Time, error) {
-	started := s.started()
 	now := s.Clock.Now()
+	if term := ctx.Done(); s.leadingSince.IsZero() || s.term != term {
+		s.term, s.leadingSince = term, now
+	}
 	list, next, err := s.Store.ScheduledMonitors(ctx, now)
 	if err != nil {
 		return time.Time{}, err
 	}
 	var due []domain.Monitor
+	var errs []error
 	for _, m := range list {
 		at := m.NextRunAt
 		if m.Kind == domain.MonitorHeartbeat {
-			startup := started.Add(time.Duration(m.Config.HeartbeatGrace) * time.Second)
-			if at.Before(startup) {
-				at = startup
+			if earliest := s.leadingSince.Add(headStart(m)); at.Before(earliest) {
+				at = earliest
 			}
 		}
 		if !at.After(now) {
 			at = now.Add(interval(m))
 			if m.Kind == domain.MonitorHeartbeat {
 				if err := s.missed(ctx, m, now); err != nil {
-					return time.Time{}, err
+					errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 				}
 			} else {
 				due = append(due, m)
@@ -45,14 +51,18 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			next = at
 		}
 	}
-	if len(due) > 0 && !s.launch(ctx, due) {
-		return now.Add(time.Second), nil
+	s.launch(ctx, due)
+	// A probe that outlasts its interval sets its next run when it ends, and nothing
+	// announces that. Monitors that found no free slot are still due too.
+	if soon := now.Add(time.Second); len(s.slots) > 0 && soon.Before(next) {
+		next = soon
 	}
-	return next, nil
+	return next, errors.Join(errs...)
 }
 
-// Workers claim just before dialing, so a lost leader leaves queued checks due.
-func (s *Service) launch(ctx context.Context, due []domain.Monitor) bool {
+// launch probes the due monitors in as many free slots as there are. Workers claim
+// just before dialing, so a lost leader leaves queued monitors due.
+func (s *Service) launch(ctx context.Context, due []domain.Monitor) {
 	jobs := make(chan domain.Monitor, len(due))
 	for _, m := range due {
 		jobs <- m
@@ -68,15 +78,14 @@ func (s *Service) launch(ctx context.Context, due []domain.Monitor) bool {
 						return
 					}
 					if _, err := s.run(ctx, m); err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrConflict) {
-						s.Log.Error("Could not record monitor result", "monitor", m.ID)
+						s.Log.Error("Could not record monitor result", "monitor", m.ID, "error", err)
 					}
 				}
 			}()
 		default:
-			return i > 0
+			return
 		}
 	}
-	return true
 }
 
 func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor, error) {
@@ -85,7 +94,7 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 		return nil, err
 	}
 	if !m.Enabled {
-		return nil, domain.ErrConflict
+		return nil, domain.Invalid("enabled", "this monitor is switched off")
 	}
 	if m.Kind == domain.MonitorHeartbeat {
 		return nil, domain.Invalid("kind", "a heartbeat waits for a ping")
@@ -101,9 +110,9 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 
 func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, error) {
 	now := s.Clock.Now()
-	// A slow probe can outlast its interval. Reserve through the timeout and
-	// restore the usual cadence when the result commits.
-	claimed := now.Add(max(interval(m), time.Duration(m.TimeoutSeconds)*time.Second))
+	// A slow probe can outlast its interval. Hold the claim until its result must have
+	// committed, or the next run would discard it. The usual cadence returns with the result.
+	claimed := now.Add(max(interval(m), time.Duration(m.TimeoutSeconds)*time.Second+commitTime))
 	if claimed.Equal(m.NextRunAt) {
 		claimed = claimed.Add(time.Millisecond)
 	}
@@ -141,10 +150,14 @@ func (s *Service) finish(ctx context.Context, m *domain.Monitor, claimed, now ti
 	} else {
 		m.LastError = problem.Error()
 		m.Failures++
-		if m.Failures >= m.FailuresToFire {
-			state = domain.CheckFiring
-		} else if m.LastOKAt == nil {
-			state = domain.CheckUnknown
+		state = domain.CheckFiring
+		if m.Failures < m.FailuresToFire {
+			// Too few failures to say it's down, but no reason to say it's up either.
+			check, err := s.Store.Check(ctx, m.CheckID)
+			if err != nil {
+				return err
+			}
+			state = check.State
 		}
 	}
 	ok, err := s.Store.FinishMonitor(ctx, *m, claimed)
@@ -154,14 +167,7 @@ func (s *Service) finish(ctx context.Context, m *domain.Monitor, claimed, now ti
 	if !ok {
 		return domain.ErrConflict
 	}
-	last, err := s.Store.LatestAlertIdentity(ctx, m.CheckID)
-	if err != nil {
-		return err
-	}
-	key := last.IdempotencyKey
-	if last.State != state {
-		key = id.Hash(m.ID + "\x00" + string(state) + "\x00" + last.ID)
-	}
-	sig := domain.Signal{ExternalKey: m.ID, Name: m.Name, State: state, Summary: m.LastError, OccurredAt: now, IdempotencyKey: key}
+	// Without a time or key, every run of the same state counts as one alert.
+	sig := domain.Signal{ExternalKey: m.ID, Name: m.Name, State: state, Summary: m.LastError}
 	return s.Sink.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{sig})
 }

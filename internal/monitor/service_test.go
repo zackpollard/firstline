@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,10 +140,10 @@ func TestHeartbeat(t *testing.T) {
 		clk.Advance(time.Hour)
 		s = service(t, db, clk)
 		clk.Advance(time.Hour)
-		if next := tick(t, s); !next.Equal(clk.Now().Add(15 * time.Second)) {
+		if next := tick(t, s); !next.Equal(clk.Now().Add(75 * time.Second)) {
 			t.Fatal(next)
 		}
-		clk.Advance(14 * time.Second)
+		clk.Advance(74 * time.Second)
 		tick(t, s)
 		checkState(t, db, m.CheckID, domain.CheckOK)
 		clk.Advance(time.Second)
@@ -177,7 +179,7 @@ func TestMonitorEdits(t *testing.T) {
 		clk.Advance(time.Hour)
 		tick(t, s)
 		checkState(t, db, c.ID, domain.CheckUnknown)
-		if _, err := s.RunNow(ctx, m.ID); !errors.Is(err, domain.ErrConflict) {
+		if _, err := s.RunNow(ctx, m.ID); err == nil || !strings.Contains(err.Error(), "switched off") {
 			t.Fatal(err)
 		}
 		m.Enabled = true
@@ -243,8 +245,10 @@ func TestHeartbeatRollbackAndPingRace(t *testing.T) {
 		m, link, err := s.Create(ctx, domain.System, h, core.CheckSettings{})
 		must(t, err)
 		ping(t, s, "GET", link, 200)
+		tick(t, s)
 		clk.Advance(time.Minute)
-		s.Sink = failingSink{s.Sink}
+		sink := s.Sink
+		s.Sink = failingSink{sink}
 		if _, err := s.Tick(ctx); err == nil {
 			t.Fatal("missed sink failure")
 		}
@@ -253,7 +257,7 @@ func TestHeartbeatRollbackAndPingRace(t *testing.T) {
 		if before.Failures != 0 || !before.NextRunAt.Equal(clk.Now()) {
 			t.Fatal(before)
 		}
-		s = service(t, db, clk)
+		s.Sink = sink
 		tick(t, s)
 		checkState(t, db, m.CheckID, domain.CheckFiring)
 		stale, err := db.Monitor(ctx, m.ID)
@@ -337,5 +341,203 @@ func TestMissesCountOncePerInterval(t *testing.T) {
 		checkState(t, db, m.CheckID, domain.CheckFiring)
 		ping(t, s, "POST", link, 200)
 		checkState(t, db, m.CheckID, domain.CheckOK)
+	})
+}
+
+func TestFailureBelowTheThresholdIsNotARecovery(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		var status atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(int(status.Load())) }))
+		defer server.Close()
+		s := service(t, db, clk)
+		h := httpMonitor(server.URL)
+		h.FailuresToFire = 1
+		m, _, err := s.Create(ctx, domain.System, h, core.CheckSettings{})
+		must(t, err)
+		run := func(code int32, want domain.CheckState) {
+			t.Helper()
+			status.Store(code)
+			clk.Advance(time.Minute)
+			_, err := s.RunNow(ctx, m.ID)
+			must(t, err)
+			checkState(t, db, m.CheckID, want)
+		}
+		run(200, domain.CheckOK)
+		run(503, domain.CheckFiring)
+		// Someone calms the monitor down in the middle of the outage.
+		m.FailuresToFire = 5
+		_, err = s.Update(ctx, domain.System, *m)
+		must(t, err)
+		run(503, domain.CheckFiring)
+		run(200, domain.CheckOK)
+		run(503, domain.CheckOK)
+		// Nobody knows how a monitor is doing when it's switched back on.
+		for _, on := range []bool{false, true} {
+			m.Enabled = on
+			_, err = s.Update(ctx, domain.System, *m)
+			must(t, err)
+		}
+		run(503, domain.CheckUnknown)
+		run(200, domain.CheckOK)
+	})
+}
+
+func TestJobThatStartsButNeverFinishesIsMissed(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		h := heartbeat()
+		h.IntervalSeconds, h.Config.HeartbeatGrace = 86400, 3600
+		m, link, err := s.Create(ctx, domain.System, h, core.CheckSettings{})
+		must(t, err)
+		tick(t, s)
+		ping(t, s, "POST", link+"/start", 200)
+		clk.Advance(30 * time.Minute)
+		ping(t, s, "POST", link, 200)
+		for range 2 {
+			clk.Advance(86400*time.Second - 30*time.Minute)
+			tick(t, s)
+			checkState(t, db, m.CheckID, domain.CheckOK)
+			ping(t, s, "POST", link+"/start", 200)
+			clk.Advance(30 * time.Minute)
+			ping(t, s, "POST", link, 200)
+		}
+		clk.Advance(86400*time.Second - 30*time.Minute)
+		ping(t, s, "POST", link+"/start", 200) // and crashes
+		clk.Advance(86400 * time.Second)
+		ping(t, s, "POST", link+"/start", 200) // and crashes again
+		tick(t, s)
+		checkState(t, db, m.CheckID, domain.CheckFiring)
+	})
+}
+
+func TestHeartbeatFiresOnTheFirstFailureByDefault(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		h := heartbeat()
+		h.FailuresToFire = 0
+		m, link, err := s.Create(ctx, domain.System, h, core.CheckSettings{})
+		must(t, err)
+		ping(t, s, "POST", link, 200)
+		ping(t, s, "POST", link+"/fail", 200)
+		checkState(t, db, m.CheckID, domain.CheckFiring)
+		web := httpMonitor("http://127.0.0.1:1")
+		web.FailuresToFire = 0
+		probe, _, err := s.Create(ctx, domain.System, web, core.CheckSettings{})
+		must(t, err)
+		if probe.FailuresToFire != 2 {
+			t.Fatal(probe.FailuresToFire)
+		}
+	})
+}
+
+// Pings get lost while the database is down, and so does leadership.
+func TestHeartbeatGraceStartsAgainWithLeadership(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		m, link, err := s.Create(t.Context(), domain.System, heartbeat(), core.CheckSettings{})
+		must(t, err)
+		ping(t, s, "GET", link, 200)
+		term, lost := context.WithCancel(t.Context())
+		_, err = s.Tick(term)
+		must(t, err)
+		lost()
+		clk.Advance(10 * time.Minute)
+		tick(t, s)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		clk.Advance(75 * time.Second)
+		tick(t, s)
+		checkState(t, db, m.CheckID, domain.CheckFiring)
+	})
+}
+
+// An upgrade takes a minute, and every job that pinged meanwhile was turned away.
+func TestRestartLeavesTimeForTheNextPing(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		frequent, backup := heartbeat(), heartbeat()
+		frequent.Config.HeartbeatGrace = 0
+		backup.Name, backup.IntervalSeconds, backup.Config.HeartbeatGrace = "Nightly", 86400, 0
+		f, link, err := s.Create(ctx, domain.System, frequent, core.CheckSettings{})
+		must(t, err)
+		b, nightly, err := s.Create(ctx, domain.System, backup, core.CheckSettings{})
+		must(t, err)
+		ping(t, s, "GET", nightly, 200)
+		clk.Advance(86400*time.Second - 90*time.Second)
+		ping(t, s, "GET", link, 200)
+		clk.Advance(90 * time.Second)
+		s = service(t, db, clk)
+		tick(t, s)
+		clk.Advance(30 * time.Second)
+		tick(t, s)
+		checkState(t, db, f.CheckID, domain.CheckOK)
+		ping(t, s, "GET", link, 200)
+		// Nobody waits another day to hear about the backup.
+		clk.Advance(5 * time.Minute)
+		tick(t, s)
+		checkState(t, db, b.CheckID, domain.CheckFiring)
+	})
+}
+
+func TestApplyingConfigKeepsAHeartbeatWaiting(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		m := heartbeat()
+		m.Managed = true
+		must(t, db.ConfigPutMonitor(ctx, m, domain.Check{Name: m.Name, Managed: true}, "flhb_token", clk.Now()))
+		tick(t, s)
+		clk.Advance(5 * time.Minute)
+		ping(t, s, "GET", "/hb/flhb_token", 200)
+		clk.Advance(30 * time.Second)
+		list, err := db.Monitors(ctx)
+		must(t, err)
+		c, err := db.Check(ctx, list[0].CheckID)
+		must(t, err)
+		m = list[0]
+		m.Config.HeartbeatGrace = 20
+		must(t, db.ConfigPutMonitor(ctx, m, c, "flhb_token", clk.Now()))
+		tick(t, s)
+		checkState(t, db, c.ID, domain.CheckOK)
+	})
+}
+
+func TestFailuresAreLoggedWithTheirCause(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		var logs bytes.Buffer
+		s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+		_, link, err := s.Create(ctx, domain.System, heartbeat(), core.CheckSettings{})
+		must(t, err)
+		_, _, err = s.Create(ctx, domain.System, httpMonitor("http://127.0.0.1:1"), core.CheckSettings{})
+		must(t, err)
+		s.Sink = failingSink{s.Sink}
+		ping(t, s, "GET", link, 500)
+		tick(t, s)
+		waitForWorkers(t, s)
+		if strings.Count(logs.String(), "record failed") != 2 || strings.Contains(logs.String(), strings.TrimPrefix(link, "https://fl.example/hb/")) {
+			t.Fatal(logs.String())
+		}
+	})
+}
+
+// Leadership can move to a replica whose clock is behind, and clocks get corrected.
+func TestOutageRightAfterTheClockStepsBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		m, link, err := s.Create(ctx, domain.System, heartbeat(), core.CheckSettings{})
+		must(t, err)
+		ping(t, s, "GET", link, 200)
+		clk.Advance(-3 * time.Second)
+		for range 3 {
+			clk.Advance(time.Second)
+			ping(t, s, "GET", link+"/fail", 200)
+		}
+		checkState(t, db, m.CheckID, domain.CheckFiring)
 	})
 }

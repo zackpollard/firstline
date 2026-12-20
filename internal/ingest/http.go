@@ -21,7 +21,7 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 	hash := id.Hash(r.PathValue("token"))
 	src, err := s.Store.SourceByTokenHash(ctx, hash)
 	if err != nil || !src.Enabled || src.Kind == domain.SourceBuiltin {
-		s.failure(w, r, err)
+		s.failure(w, r, src.ID, err)
 		return
 	}
 	const limit = 1 << 20
@@ -57,21 +57,23 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		return s.record(ctx, current, string(body), signals)
 	})
 	if err != nil {
-		s.failure(w, r, err)
+		s.failure(w, r, src.ID, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func (s *Service) failure(w http.ResponseWriter, r *http.Request, err error) {
+func (s *Service) failure(w http.ResponseWriter, r *http.Request, sourceID string, err error) {
 	if err == nil || errors.Is(err, domain.ErrNotFound) {
 		http.NotFound(w, r)
 		return
 	}
 	if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
+		// Most senders don't show the answer, so leave a trace here too. It never quotes the payload.
+		s.Log.Warn("Refused an alert", "source", sourceID, "reason", invalid.Error())
 		http.Error(w, invalid.Error(), http.StatusBadRequest)
 		return
 	}
-	s.Log.Error("Could not record an alert")
+	s.Log.Error("Could not record an alert", "source", sourceID, "error", err)
 	http.Error(w, "Could not record the alert", http.StatusInternalServerError)
 }

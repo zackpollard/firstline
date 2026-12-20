@@ -413,3 +413,158 @@ func TestMappedHTTPBatch(t *testing.T) {
 		}
 	})
 }
+
+// Whoever changes several checks at once on Postgres has to lock them in the same order.
+// Here an incident holds the first while a batch lists them backwards.
+func TestBatchDoesNotDeadlockWithIncidents(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		src, _, err := s.Create(ctx, domain.System, domain.SourceAlertmanager, "am", nil)
+		must(t, err)
+		record := func(at time.Time, keys ...string) error {
+			var signals []domain.Signal
+			for _, k := range keys {
+				signals = append(signals, domain.Signal{ExternalKey: k, State: domain.CheckFiring, OccurredAt: at})
+			}
+			return s.Record(ctx, src.ID, "", signals)
+		}
+		must(t, record(storetest.Start, "a", "b"))
+		a, err := db.CheckByKey(ctx, src.ID, "a")
+		must(t, err)
+		b, err := db.CheckByKey(ctx, src.ID, "b")
+		must(t, err)
+		done := make(chan error, 1)
+		must(t, db.Tx(ctx, func(ctx context.Context) error {
+			if err := db.MarkCheckUnknown(ctx, a.ID, clk.Now()); err != nil {
+				return err
+			}
+			go func() { done <- record(storetest.Start, "b", "a") }()
+			time.Sleep(300 * time.Millisecond)
+			return db.MarkCheckUnknown(ctx, b.ID, clk.Now())
+		}))
+		must(t, <-done)
+		for _, c := range []domain.Check{a, b} {
+			got, err := db.Check(ctx, c.ID)
+			must(t, err)
+			if got.State != domain.CheckFiring {
+				t.Fatal("the repeat came after someone cleared the check", got)
+			}
+		}
+	})
+}
+
+// Two replicas never agree on the time to the second. What arrives last still counts
+// when the source gave no time of its own.
+func TestUntimedRecoveryThroughASlowerClock(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		src, _, err := service(db, clk).Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		must(t, err)
+		for i, step := range []struct {
+			state domain.CheckState
+			ahead time.Duration
+			at    time.Time
+		}{
+			{domain.CheckFiring, 3 * time.Second, time.Time{}},
+			{domain.CheckOK, time.Second, time.Time{}},
+			{domain.CheckFiring, 5 * time.Second, storetest.Start.Add(time.Minute)}, // a source whose clock is fast
+			{domain.CheckOK, 4 * time.Second, storetest.Start.Add(time.Minute + time.Second)},
+		} {
+			replica := clock.NewFake(storetest.Start.Add(step.ahead))
+			must(t, service(db, replica).Record(ctx, src.ID, "", []domain.Signal{{ExternalKey: "a", State: step.state, OccurredAt: step.at}}))
+			c, err := db.CheckByKey(ctx, src.ID, "a")
+			must(t, err)
+			if c.State != step.state {
+				t.Fatalf("step %d: %+v", i, c)
+			}
+		}
+	})
+}
+
+func TestChecksFollowTheirSource(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		src, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		must(t, err)
+		comp := domain.Component{Name: "Photos", Slug: "photos"}
+		must(t, db.PutComponent(ctx, &comp))
+		must(t, db.ReplaceCheckRules(ctx, []domain.CheckRule{{MatchLabels: map[string]string{"host": "atlas"}, ComponentID: &comp.ID}}))
+		send := func(state domain.CheckState, name string, labels map[string]string) domain.Check {
+			t.Helper()
+			clk.Advance(time.Minute)
+			must(t, s.Record(ctx, src.ID, "", []domain.Signal{{ExternalKey: "17", Name: name, Labels: labels, State: state}}))
+			c, err := db.CheckByKey(ctx, src.ID, "17")
+			must(t, err)
+			return c
+		}
+		send(domain.CheckFiring, "Old NAS", map[string]string{"host": "atlas"})
+		if c := send(domain.CheckOK, "Photos database", nil); c.Name != "Photos database" {
+			t.Error("people are paged about a name that's gone from the source:", c.Name)
+		}
+		// A message without labels says nothing about them.
+		must(t, s.ApplyRules(ctx))
+		c := send(domain.CheckOK, "", nil)
+		if c.ComponentID == nil || c.Name != "Photos database" {
+			t.Error("a short message unmapped or renamed the check:", c)
+		}
+		if c := send(domain.CheckOK, "", map[string]string{}); len(c.Labels) != 0 {
+			t.Error(c.Labels)
+		}
+		c.Name, c.Configured = "Photos DB", true
+		must(t, db.ConfigureCheck(ctx, &c))
+		if c := send(domain.CheckFiring, "Photos database", nil); c.Name != "Photos DB" {
+			t.Error("overwrote a name someone chose:", c.Name)
+		}
+	})
+}
+
+// Alertmanager repeats every alert of a group whenever one of them changes.
+func TestRepeatsAreQuiet(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		src, _, err := s.Create(ctx, domain.System, domain.SourceAlertmanager, "am", nil)
+		must(t, err)
+		sig := domain.Signal{ExternalKey: "a", State: domain.CheckFiring, OccurredAt: storetest.Start, Labels: map[string]string{"job": "node"}, Impact: domain.ImpactDegraded}
+		must(t, s.Record(ctx, src.ID, "", []domain.Signal{sig}))
+		before, err := db.LastEventSeq(ctx)
+		must(t, err)
+		for range 3 {
+			must(t, s.Record(ctx, src.ID, "", []domain.Signal{sig}))
+		}
+		seq, err := db.LastEventSeq(ctx)
+		must(t, err)
+		if seq != before {
+			t.Fatalf("%d events for repeats", seq-before)
+		}
+		sig.Impact = ""
+		must(t, s.Record(ctx, src.ID, "", []domain.Signal{sig}))
+		if seq, err = db.LastEventSeq(ctx); err != nil || seq != before+1 {
+			t.Fatal("a worse impact must be announced", seq, err)
+		}
+	})
+}
+
+func TestRefusedAndFailedAlertsAreLogged(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		var logs bytes.Buffer
+		s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+		src, link, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		must(t, err)
+		comp := domain.Component{Name: "Photos", Slug: "photos"}
+		must(t, db.PutComponent(ctx, &comp))
+		must(t, db.ReplaceCheckRules(ctx, []domain.CheckRule{{ComponentID: &comp.ID}}))
+		s.Projector = &projector{err: errors.New("projection failed")}
+		for body, want := range map[string]string{`{"key":"private job","status":"odd"}`: "status:", `{"key":"private job","status":"down"}`: "projection failed"} {
+			logs.Reset()
+			s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", link, strings.NewReader(body)))
+			if got := logs.String(); !strings.Contains(got, want) || !strings.Contains(got, src.ID) || strings.Contains(got, "private job") || strings.Contains(got, "fli_") {
+				t.Errorf("want %q in %s", want, got)
+			}
+		}
+	})
+}

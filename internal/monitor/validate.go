@@ -1,31 +1,45 @@
 package monitor
 
 import (
+	"cmp"
 	"math"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
+func setDefaults(m *domain.Monitor) {
+	m.TimeoutSeconds = cmp.Or(m.TimeoutSeconds, 10)
+	m.FailuresToFire = cmp.Or(m.FailuresToFire, m.Kind.DefaultFailures())
+	c := &m.Config
+	switch m.Kind {
+	case domain.MonitorHTTP:
+		c.Method = cmp.Or(strings.ToUpper(c.Method), "GET")
+	case domain.MonitorDNS:
+		c.RecordType = cmp.Or(strings.ToUpper(c.RecordType), "A")
+		portless := !strings.Contains(c.Resolver, ":") || net.ParseIP(c.Resolver) != nil
+		if c.Resolver != "" && portless {
+			c.Resolver = net.JoinHostPort(c.Resolver, "53")
+		}
+	}
+}
+
 func validate(m *domain.Monitor) error {
+	setDefaults(m)
 	if strings.TrimSpace(m.Name) == "" {
 		return domain.Invalid("name", "is required")
 	}
 	if m.IntervalSeconds < 10 || m.IntervalSeconds > 2678400 {
 		return domain.Invalid("intervalSeconds", "must be between 10 and 2678400")
 	}
-	if m.TimeoutSeconds == 0 {
-		m.TimeoutSeconds = 10
-	}
 	if m.TimeoutSeconds < 1 || m.TimeoutSeconds > 60 {
 		return domain.Invalid("timeoutSeconds", "must be between 1 and 60")
-	}
-	if m.FailuresToFire == 0 {
-		m.FailuresToFire = 2
 	}
 	if m.FailuresToFire < 1 || m.FailuresToFire > 20 {
 		return domain.Invalid("failuresToFire", "must be between 1 and 20")
@@ -46,19 +60,13 @@ func validate(m *domain.Monitor) error {
 		if strings.TrimSpace(c.Hostname) == "" {
 			return domain.Invalid("hostname", "is required")
 		}
-		c.RecordType = strings.ToUpper(c.RecordType)
 		switch c.RecordType {
-		case "":
-			c.RecordType = "A"
 		case "A", "AAAA", "CNAME", "MX", "TXT":
 		default:
 			return domain.Invalid("recordType", "expected A, AAAA, CNAME, MX or TXT")
 		}
 		if c.Resolver != "" && !validAddress(c.Resolver) {
-			if strings.Contains(c.Resolver, ":") && net.ParseIP(c.Resolver) == nil {
-				return domain.Invalid("resolver", "expected a host with an optional port")
-			}
-			c.Resolver = net.JoinHostPort(c.Resolver, "53")
+			return domain.Invalid("resolver", "expected a host with an optional port")
 		}
 	default:
 		return domain.Invalid("kind", "expected heartbeat, http, tcp or dns")
@@ -83,15 +91,17 @@ func validateHTTP(c *domain.MonitorConfig) error {
 	if c.CertDaysLeft < 0 || int64(c.CertDaysLeft) > math.MaxInt64/int64(24*time.Hour) || c.CertDaysLeft > 0 && u.Scheme != "https" {
 		return domain.Invalid("certDaysLeft", "use a positive number of days with HTTPS")
 	}
-	if c.Method == "" {
-		c.Method = "GET"
-	}
 	if strings.ContainsAny(c.Method, " \r\n\t") {
 		return domain.Invalid("method", "expected an HTTP method")
 	}
 	for k, v := range c.Headers {
 		if k == "" || strings.ContainsAny(k+v, "\r\n") {
 			return domain.Invalid("headers", "expected single-line HTTP headers")
+		}
+		for _, ref := range secretRef.FindAllStringSubmatch(v, -1) {
+			if slices.Contains(core.GeneratedSecrets, ref[1]) {
+				return domain.Invalid("headers", "%s belongs to Firstline and can't be sent anywhere", ref[1])
+			}
 		}
 	}
 	for _, status := range c.ExpectStatus {
