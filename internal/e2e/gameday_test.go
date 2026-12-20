@@ -38,7 +38,7 @@ func TestAgentFixesAContainer(t *testing.T) {
 	host := w.component("atlas", "atlas", false)
 	photos := w.component("photos", "Photos", true, host.ID)
 	send := w.webhook(map[string]any{"matchName": "photos*", "componentId": photos.ID})
-	w.docker.onRestart = func() { send("photos-web", "up") }
+	w.docker.boxes["app"].onRestart = func() { send("photos-web", "up") }
 
 	if _, page := w.get("/"); !strings.Contains(page, "Photos") || strings.Contains(page, "atlas") {
 		t.Fatalf("the page must list Photos and not the host:\n%s", page)

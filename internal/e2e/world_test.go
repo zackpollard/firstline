@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,13 +39,15 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeClaude = filepath.Join(dir, "claude")
-	build := exec.Command("go", "build", "-o", fakeClaude, "./fakeclaude")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", fakeClaude, "./fakeclaude")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		panic(err)
 	}
 	// The stand-in keeps its sessions where Claude Code does, but not in a real one's folder.
-	os.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "config"))
+	if os.Getenv("FIRSTLINE_EVAL_CLAUDE") == "" {
+		os.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "config"))
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -69,6 +72,7 @@ type server struct {
 
 type options struct {
 	play     string
+	agent    string // a real Claude Code to use instead of the stand-in
 	database string
 	settings map[string]any // section -> fields to change
 }
@@ -96,6 +100,9 @@ func newWorld(t *testing.T, o options) *world {
 	w.env = map[string]string{
 		"FIRSTLINE_DATA_DIR": data, "FIRSTLINE_DATABASE_URL": o.database, "FIRSTLINE_SECRET_KEY": strings.Repeat("k", 40),
 		"FIRSTLINE_SETUP_TOKEN": "setup-token", "FIRSTLINE_WATCH_TOKEN": "watch-token", "FIRSTLINE_CLAUDE_BIN": filepath.Join(w.claude, "claude"),
+	}
+	if o.agent != "" {
+		w.env["FIRSTLINE_CLAUDE_BIN"] = o.agent
 	}
 	jar, _ := cookiejar.New(nil)
 	w.client = &http.Client{Jar: jar, Timeout: 20 * time.Second}
@@ -400,14 +407,24 @@ func (p *phone) messages() []string {
 	return append([]string{}, p.got...)
 }
 
-// docker is a Docker engine with one container, "app".
+// docker is a Docker engine whose containers are made up.
 type docker struct {
 	socket string
 	mu     sync.Mutex
 	calls  []string
-	// onRestart runs when the container is restarted.
+	boxes  map[string]*box
+}
+
+// box is one made-up container.
+type box struct {
+	id, state, logs string
+	exitCode        int
+	restarts        int
+	// onRestart runs after the container is restarted or started.
 	onRestart func()
 }
+
+const appLogs = "panic: too many open files; DB_PASSWORD=hunter2hunter2 was used\n"
 
 func newDocker(t *testing.T) *docker {
 	// Socket paths are limited to about 100 characters, so not t.TempDir.
@@ -416,7 +433,7 @@ func newDocker(t *testing.T) *docker {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &docker{socket: filepath.Join(dir, "d.sock")}
+	d := &docker{socket: filepath.Join(dir, "d.sock"), boxes: map[string]*box{"app": {id: "c0ffee00c0ffee00", state: "running", logs: appLogs, restarts: 4}}}
 	listener, err := net.Listen("unix", d.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -433,35 +450,73 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 		path = path[strings.Index(path[1:], "/")+1:]
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.calls = append(d.calls, r.Method+" "+path)
-	onRestart := d.onRestart
-	d.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	container := `{"Id":"c0ffee00c0ffee00","Names":["/app"],"Image":"example/app:1","State":"running","Status":"Up 2 minutes","Labels":{},"Created":1}`
-	switch {
-	case path == "/_ping":
+	switch path {
+	case "/_ping":
 		w.Header().Set("Api-Version", "1.47")
 		io.WriteString(w, "OK")
-	case path == "/version":
+		return
+	case "/version":
 		io.WriteString(w, `{"ApiVersion":"1.47","MinAPIVersion":"1.24","Version":"28.0.0"}`)
-	case path == "/containers/json":
-		io.WriteString(w, "["+container+"]")
-	case strings.HasSuffix(path, "/json"):
-		io.WriteString(w, `{"Id":"c0ffee00c0ffee00","Name":"/app","State":{"Status":"running","Running":true,"ExitCode":0},"RestartCount":4,"Config":{"Image":"example/app:1","Env":["DB_PASSWORD=hunter2hunter2","PORT=80"],"Labels":{},"Tty":false},"HostConfig":{"RestartPolicy":{"Name":"always"}},"Mounts":[],"NetworkSettings":{"Networks":{}}}`)
-	case strings.HasSuffix(path, "/logs"):
-		line := "panic: too many open files; DB_PASSWORD=hunter2hunter2 was used\n"
-		w.Write([]byte{1, 0, 0, 0, 0, 0, 0, byte(len(line))})
-		io.WriteString(w, line)
-	case strings.HasSuffix(path, "/restart"):
-		if onRestart != nil {
-			go onRestart()
+		return
+	case "/containers/json":
+		list := []any{}
+		for name, b := range d.boxes {
+			list = append(list, map[string]any{"Id": b.id, "Names": []string{"/" + name}, "Image": "example/" + name + ":1", "State": b.state, "Status": b.status(), "Labels": map[string]string{}, "Created": 1})
+		}
+		json.NewEncoder(w).Encode(list)
+		return
+	}
+	name, action, _ := strings.Cut(strings.TrimPrefix(path, "/containers/"), "/")
+	b, full := d.boxes[name], name
+	for n, candidate := range d.boxes {
+		if candidate.id == name {
+			b, full = candidate, n
+		}
+	}
+	if b == nil {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"message":"No such container"}`)
+		return
+	}
+	switch action {
+	case "json":
+		json.NewEncoder(w).Encode(map[string]any{
+			"Id": b.id, "Name": "/" + full, "RestartCount": b.restarts,
+			"State":      map[string]any{"Status": b.state, "Running": b.state == "running", "Restarting": b.state == "restarting", "ExitCode": b.exitCode},
+			"Config":     map[string]any{"Image": "example/" + full + ":1", "Env": []string{"DB_PASSWORD=hunter2hunter2", "PORT=80"}, "Labels": map[string]string{}, "Tty": false},
+			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": map[string]any{}},
+		})
+	case "logs":
+		for line := range strings.Lines(b.logs) {
+			binary.Write(w, binary.BigEndian, []uint32{1 << 24, uint32(len(line))})
+			io.WriteString(w, line)
+		}
+	case "restart", "start":
+		b.restarts++
+		if b.onRestart != nil {
+			go b.onRestart()
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case strings.HasSuffix(path, "/stop"):
+	case "stop":
+		b.state = "exited"
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
-		io.WriteString(w, `{"message":"no such thing"}`)
+		io.WriteString(w, `{"message":"page not found"}`)
+	}
+}
+
+func (b *box) status() string {
+	switch b.state {
+	case "running":
+		return "Up 2 hours"
+	case "restarting":
+		return fmt.Sprintf("Restarting (%d) 5 seconds ago", b.exitCode)
+	default:
+		return fmt.Sprintf("Exited (%d) 10 minutes ago", b.exitCode)
 	}
 }
 
