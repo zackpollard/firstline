@@ -12,7 +12,7 @@
     "demo": "vite dev --mode demo",
     "build": "vite build",
     "check": "svelte-kit sync && svelte-check --fail-on-warnings",
-    "test": "svelte-kit sync && vitest run",
+    "test": "svelte-kit sync && TZ=UTC LC_ALL=en_GB.UTF-8 vitest run",
     "api": "openapi-typescript openapi.json --output src/lib/api/schema.d.ts --root-types --root-types-no-schema-prefix",
     "format": "prettier --write ."
   },
