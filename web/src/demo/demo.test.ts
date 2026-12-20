@@ -33,6 +33,7 @@ describe('the demo API', () => {
 			checks: 'chk_photos-website',
 			maintenance: 'mnt_vega',
 			users: 'usr_priya',
+			toolcalls: 'tcl_2',
 			'mcp-servers': 'mcp_storage'
 		};
 		const reads = routes.filter((route) => route.method === 'GET');
@@ -109,6 +110,31 @@ describe('the demo API', () => {
 
 		expect((await send('POST', '/incidents/inc_142/status', { status: 'resolved' })).status).toBe(200);
 		expect(await get<Waiting>('/waiting')).toEqual({ approvals: [], questions: [], pages: [] });
+	});
+
+	it('keeps an impact that was set by hand until someone clears it', async () => {
+		const part = () => demo.world.incident('142').components.find((c) => c.componentId === 'cmp_photos')!;
+		const set = (impact: string) => send('PUT', '/incidents/inc_142/components/cmp_photos', { impact });
+		expect(part()).toMatchObject({ impact: 'outage', checkImpact: 'outage', manualImpact: null });
+		await set('degraded');
+		expect(part()).toMatchObject({ impact: 'outage', manualImpact: 'degraded' });
+		for (const check of demo.world.db.checks.filter((c) => c.incidentId === 'inc_142')) demo.world.setCheck(check.id, 'ok', 'OK');
+		expect(part()).toMatchObject({ impact: 'degraded', checkImpact: 'none', worstImpact: 'outage', recoveredAt: null });
+		expect(demo.world.find(demo.world.db.components, 'cmp_photos').status).toBe('degraded');
+		await set('none');
+		expect(part()).toMatchObject({ impact: 'none', manualImpact: null, worstImpact: 'outage' });
+		expect(part().recoveredAt).not.toBeNull();
+	});
+
+	it('leaves the rules from files alone, and keeps the IDs of the rest', async () => {
+		const { db } = demo.world;
+		db.checkRules = db.checkRules.map((r, i) => ({ ...r, managed: i === 0 }));
+		const [file, second, third] = db.checkRules.map((r) => r.id);
+		const sent = [{ id: third, matchName: 'x*' }, { matchName: 'new*' }, { id: file, matchName: 'changed' }];
+		const saved = (await (await send('PUT', '/check-rules', sent)).json()) as { id: string; matchName: string }[];
+		expect(saved.map((r) => r.matchName)).toEqual(['Mail*', 'x*', 'new*']);
+		expect(saved.slice(0, 2).map((r) => r.id)).toEqual([file, third]);
+		expect(saved.some((r) => r.id === second)).toBe(false);
 	});
 
 	it('refuses an approval that came too late, or that policy now forbids', async () => {

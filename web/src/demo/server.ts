@@ -16,13 +16,17 @@ interface Route {
 	params: string[];
 	needs: keyof typeof ranks | undefined;
 	bodySchema: string | undefined;
+	bodyRequired: boolean;
 	empty: boolean;
 }
 
 /** The routing table comes from openapi.json, like everything else about the API's shape. */
 export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, methods]) =>
 	Object.entries(
-		methods as Record<string, { operationId: string; description?: string; requestBody?: object; responses: object }>
+		methods as Record<
+			string,
+			{ operationId: string; description?: string; requestBody?: { required?: boolean }; responses: object }
+		>
 	).map(([method, operation]) => {
 		const params = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
 		const escaped = path.replaceAll('/', '~1').replaceAll('{', '%7B').replaceAll('}', '%7D');
@@ -33,6 +37,7 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			params,
 			needs: /Needs the (\w+) role/.exec(operation.description ?? '')?.[1] as Route['needs'],
 			bodySchema: operation.requestBody ? `/paths/${escaped}/${method}/requestBody/content/application~1json/schema` : undefined,
+			bodyRequired: operation.requestBody?.required === true,
 			empty: '204' in operation.responses
 		};
 	})
@@ -82,7 +87,7 @@ export function createDemo({ lively = false } = {}) {
 
 		const text = await request.text();
 		const body: unknown = text ? JSON.parse(text) : undefined;
-		if (route.bodySchema) {
+		if (route.bodySchema && (body !== undefined || route.bodyRequired)) {
 			const errors = problems(route.bodySchema, body).map(inServerWords);
 			if (errors.length)
 				return Response.json(
@@ -162,6 +167,15 @@ export function createDemo({ lively = false } = {}) {
 			case 'new-responder':
 				forgetResponder(world);
 				break;
+			case 'config':
+				world.db.configProblem = world.db.configProblem
+					? ''
+					: 'firstline.yaml: components[3].dependsOn: there is no component called "nas"';
+				world.publish('settings.changed');
+				break;
+			case 'unreached':
+				failPages(world);
+				break;
 			case 'reset':
 				story.stop();
 				world.reset();
@@ -174,6 +188,23 @@ export function createDemo({ lively = false } = {}) {
 	}
 
 	return { fetch, world, stop };
+}
+
+/** Every message about the open incidents fails, as when the internet is down or a channel's password has changed. */
+function failPages(world: World) {
+	for (const page of world.db.pages.filter((p) => p.status === 'active')) {
+		const failed = { status: 'failed' as const, attempts: 4, sentAt: null, error: 'could not reach the provider' };
+		world.patch(world.db.pages, page.id, { deliveries: (page.deliveries ?? []).map((d) => ({ ...d, ...failed })) });
+		world.note(
+			page.incidentId,
+			'page',
+			world.system,
+			'Nobody could be paged',
+			'Every message failed. The deliveries on this page say why. Firstline keeps trying every 2 minutes.',
+			{ pageId: page.id }
+		);
+		world.publish('page.changed', page.incidentId, page.id);
+	}
 }
 
 function problem({ status, message, field }: Refusal): Response {

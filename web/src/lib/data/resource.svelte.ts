@@ -12,6 +12,8 @@ export interface ResourceOptions<T> {
 	patch?: (data: T, event: LiveEvent) => T | undefined;
 	/** The shortest time between two loads caused by events. */
 	every?: number;
+	/** Whether a part of what loaded is missing. It's shown, and loaded again as if it had failed. */
+	partial?: (data: T) => boolean;
 }
 
 const SETTLE_MS = 150;
@@ -59,18 +61,21 @@ export class Resource<T> {
 			if (current.signal.aborted) return;
 			this.data = data;
 			this.error = undefined;
-			this.#failures = 0;
+			if (this.#options.partial?.(data)) this.#retry();
+			else this.#failures = 0;
 		} catch (error) {
 			if (current.signal.aborted) return;
 			if (!(error instanceof ApiError)) console.error(error);
 			this.error = error instanceof ApiError ? error : new ApiError(0, 'Something went wrong loading this.');
-			// No event says that a server got better, so it has to be asked.
-			if (this.#followed && (this.error.status === 0 || this.error.status >= 500)) {
-				this.#refreshIn(RETRY_MS[Math.min(this.#failures++, RETRY_MS.length - 1)]!);
-			}
+			if (this.error.status === 0 || this.error.status >= 500) this.#retry();
 		}
 		this.loading = false;
 		if (this.#outdated) this.#refreshIn(SETTLE_MS);
+	}
+
+	/** No event says that a server got better, so it has to be asked. */
+	#retry() {
+		if (this.#followed) this.#refreshIn(RETRY_MS[Math.min(this.#failures++, RETRY_MS.length - 1)]!);
 	}
 
 	/** Puts in what a write returned, so the screen doesn't wait for the next load. */

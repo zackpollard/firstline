@@ -21,7 +21,7 @@ export async function withSpokenLimits(secondsEach: number, save: () => Promise<
 	} catch (error) {
 		if (!(error instanceof ApiError)) throw error;
 		const spoken = (text: string) =>
-			text.replace(/^Must be between (\d+) and (\d+)\.$/, (_, low: string, high: string) => {
+			text.replace(/^This must be between (\d+) and (\d+)\.$/, (_, low: string, high: string) => {
 				const most = spokenDuration(Number(high) * secondsEach);
 				return Number(low)
 					? `Choose between ${spokenDuration(Number(low) * secondsEach)} and ${most}.`

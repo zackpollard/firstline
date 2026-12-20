@@ -28,6 +28,7 @@ Start with the demo and open **[/app/kit](http://localhost:5173/app/kit)**. It s
 | `src/lib/data/`      | Loading data and keeping it live.                                                                                   |
 | `src/lib/needs/`     | What needs this person: the orange strip, the sheet, and one component each for an approval, a question and a page. |
 | `src/lib/parts/`     | Pieces that more than one section uses.                                                                             |
+| `src/lib/room/`      | What an incident does, how it ends, what outsiders read about it: the logic with its tests.                         |
 | `src/lib/config/`    | What the components, signals, maintenance and runbooks pages share, and the logic behind them.                      |
 | `src/lib/shell/`     | Navigation and everything else around a page.                                                                       |
 | `src/lib/people/`    | Hours, rotas, policy rules and channels: the logic with its tests, and the pieces that several pages use.           |
@@ -52,7 +53,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 
 Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`.
 
-Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, `NeedsRole` in place of a page that someone's role doesn't let them use.
+Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run.
 
 ## A page
 
@@ -95,6 +96,9 @@ Something that two sections need goes in `src/lib/parts/`, one component per fil
 
 - What `load` reads before its first `await` is tracked: `page.params.id`, a filter. When it changes, the data is cleared and loaded again. Pass `keep: true` for filters and search, so the old rows stay up meanwhile.
 - Components, groups, people, runners, settings and the overview are already loaded once for everyone: `shared.components.data`. Don't load them again.
+- `shared.waiting` has the pages that nobody answered, but not how their messages went. Get those with `deliveriesOf(page)`, and `reachNews` in `src/lib/needs/reach.ts` says in words when a page reached nobody. They load for each incident by itself, so ask `reachUnknown(page)` too and say when it isn't known.
+- `partial` says that a part of the data is missing. What's there is shown, and the rest is tried again.
+- The incident room has only the start of a long tool output and says so with `outputCut`. Load the whole call when someone opens it.
 - For the name behind an ID: `names.component(id)`, `names.user(id)`, `names.runner(id)`. For an `actor`: `<Who {actor} />`.
 - In a `load` function in `+page.ts`, pass its `fetch` on. You rarely need one; `resource` is the normal way.
 
@@ -133,6 +137,12 @@ A button whose `onclick` returns a promise shows that it's working, ignores more
 ```
 
 Call `refresh()` or `set()` after a write. The event gets there too, but up to a second later.
+
+A 409 means that something changed meanwhile, and its message says what: show it, and load the thing again. It's about this answer only. Whether an action ran is told by the call's own status.
+
+Approving only puts it down. Firstline checks the call once more before it starts, so don't say that it runs. When asking for a tool fails, `mayHaveRun(error)` in `src/lib/room/calls.ts` tells a refusal from a failure that came after it may have started.
+
+A write can remove the button that was pressed. Call `focusIfLost` from an effect once it's gone, so a keyboard goes on from the heading above it.
 
 Errors are always an `ApiError`. `message` is ready to show, `fields` holds field errors, and `status` is 0 when the server couldn't be reached. Signing out on a 401 is taken care of.
 
@@ -205,19 +215,23 @@ Alerts, logs, tool output and what the responder writes may come from an attacke
 - Show Markdown only with `<Markdown>`, which drops everything but plain formatting. `{@html}` is used there and nowhere else.
 - Show output with `<LogBlock>`, commands with `<CodeBlock>`.
 - Wrap text that someone decides on in `visible(…)`, and tool arguments in `exactValue(…)`, so hidden characters can't disguise them.
-- For a pending approval use `<Approval {call} />`. It shows the stored call and keeps the responder's reason apart.
+- For a pending approval use `<Approval {call} />`. It shows `approvalAction`, which is Firstline's own rendering of the stored call, and keeps `approvalClaim` apart. Don't put an approval into words yourself.
+
+## What an incident does to a component
+
+An incident's component has four impacts. `impact` is the one that counts now, the worse of `checkImpact` (what its checks say) and `manualImpact` (a floor that someone set by hand, or null). Resolving clears all three, so what's over is told by `worstImpact`. `src/lib/room/affected.ts` has the words. A floor keeps an incident from resolving by itself, so wherever one can be set, say so.
 
 ## The demo
 
 `src/demo/` is the API in memory: a critical incident with the responder halfway through, an approval, a question, 20 components, and everything else a page could show. It takes every write, checks bodies against `openapi.json`, enforces roles, and moves the story on when you approve or answer.
 
-The **Demo** button switches between admin, responder and viewer, drops the connection, ends the session, starts with an empty install, and starts over. Passwords are `firstline-demo`, and so is the setup token. `FIRSTLINE_DEMO_STILL=1 npm run demo` stops events from happening by themselves, for screenshots. `npm run build && npx vite preview --mode demo` runs the real bundle against it.
+The **Demo** button switches between admin, responder and viewer, drops the connection, ends the session, makes every page fail, breaks the config files, starts with an empty install, and starts over. Passwords are `firstline-demo`, and so is the setup token. `FIRSTLINE_DEMO_STILL=1 npm run demo` stops events from happening by themselves, for screenshots. `npm run build && npx vite preview --mode demo` runs the real bundle against it.
 
 When the API gets a new operation, `npm run check` fails until `operations.ts` handles it. Tests can use it too: see `src/lib/needs/needs.test.ts`.
 
 ## Notifications and offline
 
-The service worker shows pages that arrive by Web Push, and opens the console when the server can't be reached. It never stores API answers. `src/lib/push.ts` subscribes a browser; what it returns is the `config` of a `webpush` channel. The message from the server is JSON: `{ title, body, url, ackUrl?, urgent? }`.
+The service worker shows pages that arrive by Web Push, and opens the console when the server can't be reached. It never stores API answers. `src/lib/push.ts` subscribes a browser; what it returns is the `config` of a `webpush` channel. The message from the server is JSON, `Message` in `internal/paging/channels`: `{ title, body, url, ackUrl?, urgent, final }`. A test is `final` and has an empty `url`.
 
 ## Don't
 

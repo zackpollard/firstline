@@ -5,6 +5,8 @@ export type * from '../lib/api/schema.d.ts';
 /** Everything the demo server knows. Arrays are in the order the real API returns them, unless noted. */
 export interface Db {
 	setupNeeded: boolean;
+	/** What's wrong with the config files. Only admins are told. */
+	configProblem: string;
 	users: Api.User[];
 	sessions: Api.Session[];
 	tokens: Api.ApiToken[];

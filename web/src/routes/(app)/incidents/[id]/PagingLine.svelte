@@ -4,6 +4,7 @@
 	import type { Page, PageDelivery } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { listed, visible } from '#lib/format.ts';
+	import { outcomeOf, retrying } from '#lib/needs/reach.ts';
 	import { Status, Time } from '#lib/ui/index.ts';
 	import { labels } from '#lib/words.ts';
 	import Line from './Line.svelte';
@@ -11,12 +12,7 @@
 	let { page, deliveries }: { page: Page; deliveries: PageDelivery[] } = $props();
 	const people = $derived([...new Set(deliveries.map((d) => d.userId))].map(names.user));
 	const failed = $derived(deliveries.filter((d) => d.status === 'failed'));
-	const reached = $derived(deliveries.some((d) => d.status === 'sent' || d.status === 'acked'));
-	const outcome = $derived.by(() => {
-		if (failed.length === deliveries.length) return 'Nothing got through.';
-		if (failed.length) return `${listed(failed.map((d) => labels.channel[d.channelKind]))} failed, the rest got through.`;
-		return reached ? '' : 'On its way.';
-	});
+	const outcome = $derived(outcomeOf(deliveries));
 </script>
 
 {#snippet mark()}<PhoneCall class={['size-[1em]', failed.length === deliveries.length && 'text-bad'].join(' ')} />{/snippet}
@@ -27,7 +23,12 @@
 				<Status group="deliveryStatus" value={delivery.status} />
 				<span>{names.user(delivery.userId)}, {labels.channel[delivery.channelKind]}</span>
 				{#if delivery.ackedAt}<Time at={delivery.ackedAt} class="text-ink-2" />{/if}
-				{#if delivery.error}<span class="basis-full text-ink-2">{visible(delivery.error)}</span>{/if}
+				{#if retrying(delivery) && delivery.nextAttemptAt}<span class="text-ink-2">
+						tries again <Time at={delivery.nextAttemptAt} />
+					</span>{/if}
+				{#if delivery.error}<span class="basis-full text-ink-2">
+						{visible(delivery.error)}{delivery.status === 'failed' ? ". It isn't sent again." : ''}
+					</span>{/if}
 			</li>
 		{/each}
 	</ul>

@@ -33,3 +33,5 @@
 		</button>
 	{/snippet}
 </Menu>
+<!-- What to quote when something is wrong with Firstline itself. -->
+<p class="truncate px-3 pt-1 text-sm text-ink-3">Firstline {session.me.version}</p>

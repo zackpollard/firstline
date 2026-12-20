@@ -22,6 +22,8 @@
 			'line',
 			{ label: 'Lose the server for 15 seconds', run: () => post('cut/15') },
 			{ label: 'End the session', run: () => post('as/out') },
+			{ label: 'Let every page fail', run: () => post('unreached') },
+			{ label: 'Break or mend the config files', run: () => post('config') },
 			{
 				label: 'Start with an empty install',
 				run: () => post('setup').then(() => location.assign(`${resolve('setup')}?token=firstline-demo`))

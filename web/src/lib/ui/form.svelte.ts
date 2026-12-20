@@ -16,7 +16,8 @@ export interface FormView {
 
 /**
  * The state of one form. `values` is bound to the inputs; `submit` sends it and sorts the server's
- * answer onto the fields. Give it to `<Form of={...}>`.
+ * answer onto the fields. Give it to `<Form of={...}>`. What `send` gets is a copy, and counts as saved
+ * once it worked. If the server makes something else of it, put that in there.
  *
  *     const rota = form({ name: '', shiftDays: 7 }, async (values) => {
  *       await call(api.POST('/api/v1/rotas', { body: values }));

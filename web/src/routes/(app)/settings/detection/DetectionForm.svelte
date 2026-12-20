@@ -36,7 +36,7 @@
 			name: 'resolveSeconds' as const,
 			title: 'Everything works again',
 			label: 'Watch it before closing',
-			help: 'Then it resolves by itself, unless a person has taken it or a question is still open.'
+			help: 'Then it resolves by itself, unless a person has taken it, a question is still open, or someone set an impact by hand.'
 		},
 		{
 			name: 'reopenSeconds' as const,

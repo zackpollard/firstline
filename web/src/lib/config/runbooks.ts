@@ -1,5 +1,5 @@
 import type { Check, Component, Runbook } from '#lib/api/index.ts';
-import { globPath } from '../glob.ts';
+import { glob } from '../glob.ts';
 
 export interface RunbookReach {
 	components: Component[];
@@ -18,7 +18,7 @@ export function runbookReach(
 	return {
 		components: components.filter((c) => runbook.components.includes(c.slug)),
 		missing: runbook.components.filter((slug) => !components.some((c) => c.slug === slug)),
-		checks: checks.filter((c) => runbook.checks.some((pattern) => globPath(pattern, c.name)))
+		checks: checks.filter((c) => runbook.checks.some((pattern) => glob(pattern, c.name)))
 	};
 }
 

@@ -6,20 +6,29 @@
 	import { untrack } from 'svelte';
 	import { api, ApiError, call as request, type ToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
-	import { exactValue, visible } from '#lib/format.ts';
+	import { visible } from '#lib/format.ts';
 	import { argumentText } from '#lib/needs/collect.ts';
+	import RequestedAction from '#lib/needs/RequestedAction.svelte';
 	import { ANYTHING, patternInWords, patternProblem, suggestions } from '#lib/room/grant.ts';
-	import { Dialog, Field, Form, form, Input, Notice, Select, Status, toast } from '#lib/ui/index.ts';
+	import { Dialog, Field, Form, form, Input, Notice, Select, toast } from '#lib/ui/index.ts';
 	import { useRoom } from './room.svelte.ts';
+	import { argumentsOf } from './story.ts';
 
-	let { call, onclose }: { call: ToolCall; onclose: () => void } = $props();
+	interface Props {
+		call: ToolCall;
+		/** The request was decided here, or turned out to be decided already. Loads how things are now. */
+		ondecided: (id: string) => Promise<void>;
+		onclose: () => void;
+	}
+	let { call, ondecided, onclose }: Props = $props();
 	const room = useRoom();
 
 	const OWN = 'own';
-	const given = untrack(() => call.args);
-	const args = Object.entries(typeof given === 'object' && given !== null ? given : {}).map(([name, raw]) => {
-		const value = argumentText(raw);
-		return { name, raw, value, choices: suggestions(value) };
+	// Read once, because the answer can come after someone closed the dialog and the call is gone from here.
+	const { id, tool, args: given, approvalAction } = untrack(() => call);
+	const args = argumentsOf(given, approvalAction).map(({ name, value: raw, json }) => {
+		const value = argumentText(raw, json);
+		return { name, json, value, choices: suggestions(value) };
 	});
 
 	const approval = form(
@@ -35,14 +44,19 @@
 				})
 			);
 			if (Object.keys(problems).length) throw new ApiError(422, 'A pattern needs another look.', problems);
-			await request(
-				api.POST('/api/v1/toolcalls/{id}/decide', {
-					params: { path: { id: call.id } },
-					body: { approve: true, grant: patterns }
-				})
+			// What isn't widened is left out, because the server then takes exactly the approved value.
+			const grant = Object.fromEntries(
+				args.filter(({ name, choices }) => patterns[name] !== choices[0]!.pattern).map(({ name }) => [name, patterns[name]!])
 			);
-			toast.ok(`Approved. ${call.tool} runs now, and similar calls won't ask.`);
-			await room.refresh();
+			try {
+				await request(api.POST('/api/v1/toolcalls/{id}/decide', { params: { path: { id } }, body: { approve: true, grant } }));
+			} catch (error) {
+				// Someone else decided, or something changed. The message says which, and the room shows how it is now.
+				if (error instanceof ApiError && error.status === 409) void ondecided(id);
+				throw error;
+			}
+			toast.ok(`Approved, and similar calls won't ask. The story will say how ${tool} went.`);
+			await ondecided(id);
 		}
 	);
 
@@ -60,22 +74,20 @@
 	{onclose}
 >
 	<Form of={approval} look="call" submit="Approve and allow similar" ondone={onclose} oncancel={onclose}>
-		<div class="rounded-md bg-sunken p-3.5">
-			<p class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-				<span class="font-mono text-lg font-semibold break-all">{visible(call.tool)}</span>
-				<Status group="toolClass" value={call.class} />
-			</p>
-			<p class="mt-1 text-ink-2">
-				{#if call.runnerId}Only on <strong class="font-semibold text-ink">{visible(names.runner(call.runnerId))}</strong>, and
-					only this tool.{:else}Only this tool.{/if}
+		<div>
+			<RequestedAction {call} />
+			<p class="mt-2 text-ink-2">
+				{#if call.runnerId}Similar calls are only allowed on
+					<strong class="font-semibold text-ink">{visible(names.runner(call.runnerId))}</strong>, and only with this tool.{:else}Similar
+					calls are only allowed with this tool.{/if}
 			</p>
 		</div>
 
-		{#each args as { name, raw, value, choices } (name)}
+		{#each args as { name, json, value, choices } (name)}
 			<div>
 				<p class="mb-1.5 flex flex-wrap items-baseline gap-x-2">
 					<span class="font-semibold">{visible(name)}</span>
-					<span class="font-mono text-sm break-all text-ink-2">{exactValue(raw)}</span>
+					<span class="font-mono text-sm break-all text-ink-2">{visible(json)}</span>
 				</p>
 				<Select
 					label="How far {name} may vary"

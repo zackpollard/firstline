@@ -1,11 +1,22 @@
 import { glob } from '#lib/glob.ts';
 import { describe, expect, it } from 'vitest';
-import { ApiError, type Check, type Component, type Maintenance, type Monitor } from '#lib/api/index.ts';
+import type { Check, CheckRule, Component, Maintenance, Monitor } from '#lib/api/index.ts';
 import { bulkEdit, byTrouble, checkEdit, filterChecks, likelyComponent, readFilter, whyIgnored, writeFilter } from './checks.ts';
 import { branches, outline, reach } from './graph.ts';
-import { each, lengthOf, monitorBody, monitorValues, placeErrors, switched, whenItFires } from './monitors.ts';
+import { each, lengthOf, monitorBody, monitorValues, switched, whenItFires } from './monitors.ts';
 import { lastPosition, moved } from './order.ts';
-import { badPattern, emptyRule, outcomeOf, patternFor, previewRules, ruleBody, ruleSentence, type RuleValues } from './rules.ts';
+import {
+	afterSaving,
+	badPattern,
+	emptyRule,
+	outcomeOf,
+	patternFor,
+	previewRules,
+	ruleBody,
+	ruleSentence,
+	type Draft,
+	type RuleValues
+} from './rules.ts';
 import { excerpt, runbookReach, uncovered, withoutTitle } from './runbooks.ts';
 import {
 	agenda,
@@ -92,6 +103,18 @@ describe('rules', () => {
 		expect(preview.changes.map((c) => [c.check.name, c.before.componentId, c.after.componentId])).toEqual([
 			['mail smtp', null, 'mail'],
 			['films', 'films', null]
+		]);
+	});
+
+	it('takes over what was saved, and keeps what was changed while it was', () => {
+		const draft = (key: string, matchName: string, id?: string): Draft => ({ key, ...(id && { id }), ...rule({ matchName }) });
+		const sent = [draft('a', 'mail*', 'rul_1'), draft('b', 'new '), draft('c', 'gone*')];
+		const saved = ['mail*', 'new', 'gone*'].map((matchName, i) => ({ ...rule({ matchName }), id: `rul_${i + 1}` }) as CheckRule);
+		const now = [draft('b', 'new '), draft('a', 'post*', 'rul_1'), draft('d', 'later*')];
+		expect(afterSaving(now, sent, saved)).toEqual([
+			draft('b', 'new', 'rul_2'),
+			draft('a', 'post*', 'rul_1'),
+			draft('d', 'later*')
 		]);
 	});
 
@@ -323,13 +346,6 @@ describe('monitors', () => {
 		expect(whenItFires(monitorValues(monitor))).toBe(
 			'It fires when 3 minutes pass without a ping, or when the job reports 3 failures in a row.'
 		);
-	});
-
-	it('puts errors about its settings on the right fields', () => {
-		const placed = placeErrors(new ApiError(422, 'Wrong.', { url: 'No.', name: 'Short.', 'config.method': 'Odd.' }));
-		expect((placed as ApiError).fields).toEqual({ 'config.url': 'No.', name: 'Short.', 'config.method': 'Odd.' });
-		const other = new Error('x');
-		expect(placeErrors(other)).toBe(other);
 	});
 
 	it('says when it fires', () => {

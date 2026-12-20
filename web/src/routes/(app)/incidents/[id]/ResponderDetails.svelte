@@ -97,7 +97,7 @@
 					</div>
 					{#if !room.resolved}
 						<Button size="small" look="quiet" needs="responder" onclick={() => withdraw(grant)}>
-							Take back<span class="sr-only"> {grant.tool}</span>
+							Take back<span class="sr-only">{' '}{grant.tool}</span>
 						</Button>
 					{/if}
 				</li>

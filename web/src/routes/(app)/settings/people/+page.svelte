@@ -120,11 +120,12 @@
 
 	const items = (user: User): (MenuItem | 'line')[] => [
 		{ label: 'Channels', href: `${resolve('on-call/channels')}#${user.id}` },
+		...(user.managed ? [] : [{ label: 'Change email or role', icon: Pencil, run: () => edit(user) }]),
+		{ label: 'Set a new password', icon: KeyRound, run: () => setPassword(user) },
+		// The rest of an account from the config files is decided there.
 		...(user.managed
 			? []
 			: [
-					{ label: 'Change email or role', icon: Pencil, run: () => edit(user) },
-					{ label: 'Set a new password', icon: KeyRound, run: () => setPassword(user) },
 					...(user.ssoLinked ? [{ label: `Remove the ${sso ?? 'sign-on'} link`, run: () => unlink(user) }] : []),
 					'line' as const,
 					user.disabled
@@ -145,7 +146,11 @@
 		<span class="block text-sm font-normal break-all text-ink-2">{user.email}</span>
 	</div>
 {/snippet}
-{#snippet role(user: User)}{labels.role[user.role]}{/snippet}
+{#snippet role(user: User)}
+	{labels.role[user.role]}{#if user.roleFromSso && !user.managed}<span class="block text-sm text-ink-2">
+			from {sso ?? 'single sign-on'}
+		</span>{/if}
+{/snippet}
 {#snippet signsIn(user: User)}{ways(user).join(' and ') || "Can't yet"}{/snippet}
 {#snippet last(user: User)}{#if user.lastLoginAt}<Time at={user.lastLoginAt} />{:else}<span class="text-ink-2">
 			Never

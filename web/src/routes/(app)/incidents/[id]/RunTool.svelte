@@ -1,7 +1,7 @@
 <!-- Runs one of the responder's tools by hand, through the same rules and into the same story. -->
 <script lang="ts">
 	import { api, ApiError, call as request, type ToolCall, type ToolSpec } from '#lib/api/index.ts';
-	import { resource, shared } from '#lib/data/index.ts';
+	import { resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import {
 		Button,
@@ -20,9 +20,11 @@
 		Status,
 		Textarea
 	} from '#lib/ui/index.ts';
+	import CallStatus from '#lib/parts/CallStatus.svelte';
+	import { aftermath, mayHaveRun } from '#lib/room/calls.ts';
 	import { word } from '#lib/words.ts';
 	import { named, useRoom } from './room.svelte.ts';
-	import { addedArguments, emptyValues, fieldsOf, runnersFor, toArguments, type ToolValues } from './toolform.ts';
+	import { addedArguments, emptyValues, fieldsOf, hostsFor, needsReason, toArguments, type ToolValues } from './toolform.ts';
 
 	let { onclose }: { onclose: () => void } = $props();
 	const room = useRoom();
@@ -37,7 +39,7 @@
 		const wrong = {
 			...Object.fromEntries(Object.entries(problems).map(([name, text]) => [`args.${name}`, text])),
 			...(hosts && !values.runner && { runner: 'Choose where it runs.' }),
-			...(added.reason && !values.reason.trim() && { reason: 'Say why, for whoever reads the story later.' })
+			...(needsReason(tool) && !values.reason.trim() && { reason: 'Say why, for whoever reads the story later.' })
 		};
 		const count = Object.keys(wrong).length;
 		if (count) throw new ApiError(422, count === 1 ? Object.values(wrong)[0]! : `${count} things need fixing first.`, wrong);
@@ -49,27 +51,32 @@
 						args: {
 							...args,
 							...(added.runner && { [added.runner]: values.runner }),
-							...(added.reason && { [added.reason]: values.reason })
+							...(added.reason && values.reason.trim() && { [added.reason]: values.reason })
 						}
 					}
 				})
 			);
 		} catch (error) {
-			throw error instanceof ApiError ? onFields(error) : error;
+			if (error instanceof ApiError && !mayHaveRun(error)) throw onFields(error);
+			void room.refresh();
+			throw new ApiError(
+				error instanceof ApiError ? error.status : 0,
+				`No result came back, so ${tool.name} may have run. Look in the story before you run it again.`
+			);
 		}
 		await room.refresh();
 	});
 
 	const tool = $derived(tools.data?.find((t) => t.name === run.values.tool));
 	const fields = $derived(tool ? fieldsOf(tool) : []);
-	const hosts = $derived(tool && runnersFor(tool, shared.runners.data ?? []));
+	const hosts = $derived(tool && hostsFor(tool));
 
 	function choose(name: string | null | undefined) {
 		run.values.tool = name ?? null;
 		const next = tools.data?.find((t) => t.name === name);
-		const offered = next && runnersFor(next, shared.runners.data ?? []);
+		const offered = next && hostsFor(next);
 		run.values.args = next ? emptyValues(fieldsOf(next)) : {};
-		run.values.runner = offered?.length === 1 ? offered[0]!.name : '';
+		run.values.runner = offered?.length === 1 ? offered[0]! : '';
 		result = undefined;
 	}
 
@@ -86,6 +93,7 @@
 	// Bookkeeping tools do what this page has its own controls for.
 	const offered = (list: ToolSpec[]) => list.filter((t) => t.class !== 'platform');
 	const ran = $derived(result && named(result.tool, result.runnerId));
+	const after = $derived(result && aftermath(result));
 </script>
 
 <Dialog
@@ -120,7 +128,7 @@
 										bind:value={run.values.runner}
 										options={[
 											...(hosts.length > 1 ? [{ value: '', label: 'Choose one', disabled: true }] : []),
-											...hosts.map((r) => ({ value: r.name, label: r.name }))
+											...hosts.map((name) => ({ value: name, label: name }))
 										]}
 									/>
 								</Field>
@@ -161,7 +169,7 @@
 								</Field>
 							{/if}
 						{/each}
-						{#if tool.class !== 'read'}
+						{#if addedArguments(tool).reason}
 							<Field name="reason" label="Why" help="One sentence for the story.">
 								<Input bind:value={run.values.reason} maxlength={1000} />
 							</Field>
@@ -175,8 +183,9 @@
 						aria-live="polite"
 					>
 						<p class="mb-2.5 flex flex-wrap items-baseline gap-x-3">
-							<Status group="callStatus" value={result.status} /><span class="font-mono text-sm">{visible(ran)}</span>
+							<CallStatus call={result} /><span class="font-mono text-sm">{visible(ran)}</span>
 						</p>
+						{#if after}<p class="mb-2.5 font-semibold">{visible(after)}</p>{/if}
 						{#if result.status === 'denied'}<p>{visible(result.decisionWhy)}</p>
 						{:else}<LogBlock text={result.output} label="Output of {ran}" error={result.isError} />{/if}
 						<div class="mt-4"><Button onclick={onclose}>Done</Button></div>

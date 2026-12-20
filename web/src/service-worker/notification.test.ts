@@ -19,9 +19,13 @@ it('offers to acknowledge when the page can be', () => {
 });
 
 it('offers only to open messages that need no answer', () => {
-	const { options } = notificationFor(JSON.stringify({ title: 'Test', body: 'It works.' }), '/app/');
+	// What the server sends when someone tests a channel. It has no address, and a notification needs a tag.
+	const test = { title: 'Firstline test', body: 'This channel can receive pages.', url: '', urgent: false, final: true };
+	const { options } = notificationFor(JSON.stringify(test), '/app/');
 	expect(options.actions?.map((a) => a.action)).toEqual(['open']);
+	expect(options.requireInteraction).toBe(false);
 	expect(options.data).toMatchObject({ url: '/app/' });
+	expect(options.tag).toBe('/app/');
 });
 
 it.each(['', 'not json', '{}', 'null'])('still shows something for %j', (payload) => {

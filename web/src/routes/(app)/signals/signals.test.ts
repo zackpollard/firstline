@@ -1,5 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { live } from '#lib/data/index.ts';
 import { toast } from '#lib/ui/index.ts';
 import { signInToDemo } from '../../../test-helpers.ts';
@@ -19,6 +19,24 @@ async function fromMenu(menu: string, item: string) {
 function type(input: HTMLElement, text: string) {
 	(input as HTMLInputElement).value = text;
 	input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+}
+
+/** Keeps the answer to the next write of the rules back, after the server has taken it. */
+function holdSaving() {
+	const answer = globalThis.fetch;
+	let release = () => {};
+	const saved = new Promise<void>((taken) => {
+		vi.stubGlobal('fetch', async (request: Request) => {
+			if (request.method !== 'PUT') return answer(request);
+			vi.stubGlobal('fetch', answer);
+			const response = await answer(request);
+			const body = await response.text(); // As it was then, whatever changes after it.
+			taken();
+			await new Promise<void>((resolve) => (release = resolve));
+			return new Response(body, { status: response.status, headers: response.headers });
+		});
+	});
+	return { saved, release: () => release() };
 }
 
 describe('signals', () => {
@@ -97,6 +115,44 @@ describe('signals', () => {
 		(await button('Show theirs and drop mine')).click();
 		await waitFor(() => expect(screen.queryByText('Not saved yet')).toBeNull());
 		expect(screen.queryByRole('button', { name: 'More for rule 2' })).toBeNull();
+	});
+
+	it('can go on saving after a rule was opened for editing during a save', async () => {
+		render(Rules);
+		await screen.findByText(/Decides about 3 checks now: Mail IMAP/);
+		await fromMenu('More for rule 3', 'Remove');
+		const { saved, release } = holdSaving();
+		(await button('Save rules')).click();
+		await saved;
+		await fromMenu('More for rule 2', 'Edit');
+		const dialog = await screen.findByRole('dialog', { name: 'Edit rule 2' });
+		release();
+		await waitFor(() => expect(toast.list.map((t) => t.text).join()).toContain('Rules saved'));
+		type(within(dialog).getByLabelText(/^Named/), 'atlas d*');
+		within(dialog).getByRole('button', { name: 'Change it in the list' }).click();
+		await screen.findByText('Not saved yet');
+		expect(screen.queryByText('Someone else changed the rules meanwhile')).toBeNull();
+
+		const { id } = demo.world.db.checkRules[1]!;
+		(await button('Save rules')).click();
+		await waitFor(() => expect(screen.queryByText('Not saved yet')).toBeNull());
+		expect(demo.world.db.checkRules[1]).toMatchObject({ id, matchName: 'atlas d*' });
+		expect(demo.world.db.checkRules).toHaveLength(2);
+	});
+
+	it('shows what someone else saved before the answer to this save arrived', async () => {
+		render(Rules);
+		await screen.findByText(/Decides about 3 checks now: Mail IMAP/);
+		await fromMenu('More for rule 3', 'Remove');
+		const { saved, release } = holdSaving();
+		(await button('Save rules')).click();
+		await saved;
+		demo.world.db.checkRules = demo.world.db.checkRules.slice(0, 1);
+		demo.world.publish('settings.changed');
+		await screen.findByText('Someone else changed the rules meanwhile'); // The reload is done by now.
+		release();
+		await waitFor(() => expect(screen.queryByText('Not saved yet')).toBeNull());
+		await waitFor(() => expect(screen.getAllByRole('button', { name: /^More for rule/ })).toHaveLength(1));
 	});
 
 	it('does not reorder an open rule form under its reader', async () => {

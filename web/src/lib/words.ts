@@ -96,7 +96,7 @@ export const words = {
 
 	callStatus: {
 		pending_approval: { label: 'Needs approval', tone: 'call', shape: 'flag', means: 'It runs only if a person approves it.' },
-		approved: { label: 'Approved', tone: 'work', shape: 'step1', means: 'About to run.' },
+		approved: { label: 'Approved', tone: 'work', shape: 'step1', means: 'Waiting to start. It is checked once more first.' },
 		running: { label: 'Running', tone: 'work', shape: 'live', means: 'Running now.' },
 		succeeded: { label: 'Succeeded', tone: 'ok', shape: 'ok', means: 'It ran without an error.' },
 		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: 'It ran and failed, or nobody knows how it ended.' },
@@ -136,7 +136,12 @@ export const words = {
 		held: { label: 'Held', tone: 'idle', shape: 'hold', means: 'Nobody is in hours, so it waits until someone is.' },
 		active: { label: 'Paging', tone: 'call', shape: 'live', means: 'Someone is being paged now.' },
 		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'A person has it.' },
-		exhausted: { label: 'Nobody answered', tone: 'bad', shape: 'stop', means: 'Everyone was tried. It pages again later.' },
+		exhausted: {
+			label: 'Nobody answered',
+			tone: 'bad',
+			shape: 'stop',
+			means: 'The escalation ended without an answer. It pages again later.'
+		},
 		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: 'No longer needed.' }
 	} satisfies Record<Page['status'], Word>,
 
@@ -171,7 +176,12 @@ export const words = {
 		sent: { label: 'Sent', tone: 'work', shape: 'step3', means: 'Sent. Not acknowledged yet.' },
 		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: "It couldn't be sent." },
 		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'Acknowledged through this channel.' },
-		dropped: { label: 'Not needed', tone: 'idle', shape: 'dash', means: 'Someone acknowledged before it was sent.' }
+		dropped: {
+			label: 'Stopped',
+			tone: 'idle',
+			shape: 'dash',
+			means: 'No longer needed, so it is not sent again. It may not have got through.'
+		}
 	} satisfies Record<PageDelivery['status'], Word>,
 
 	maintenanceStatus: {

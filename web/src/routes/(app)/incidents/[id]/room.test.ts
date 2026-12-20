@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { live } from '#lib/data/index.ts';
+import { clearShared } from '#lib/data/shared.svelte.ts';
 import { signInToDemo } from '../../../../test-helpers.ts';
 import RoomTest from './RoomTest.svelte';
 
@@ -28,6 +29,7 @@ describe('the incident room', () => {
 	afterEach(() => {
 		cleanup();
 		live.stop();
+		clearShared();
 		demo.stop();
 		document.body.innerHTML = '';
 	});
@@ -54,6 +56,126 @@ describe('the incident room', () => {
 			createdBy: 'usr_tom',
 			args: { dataset: 'tank/apps/photos-db', quota: '[0-9]+G' }
 		});
+	});
+
+	it('goes on at the heading after similar calls were approved with the keyboard', async () => {
+		await enter('usr_tom');
+		const trigger = await button('Approve similar');
+		trigger.focus();
+		trigger.click();
+		const submit = await button('Approve and allow similar');
+		submit.focus();
+		submit.click();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(document.getElementById('needs-title')));
+		expect(await screen.findByRole('heading', { name: '2 things need you' })).toBe(document.activeElement);
+	});
+
+	it('goes on at the heading after someone else decided about similar calls first', async () => {
+		await enter('usr_tom');
+		const trigger = await button('Approve similar');
+		trigger.focus();
+		trigger.click();
+		const submit = await button('Approve and allow similar');
+		const { db } = demo.world;
+		db.toolCalls = db.toolCalls.map((c) =>
+			c.status === 'pending_approval' ? { ...c, status: 'approved' as const, decidedBy: 'usr_priya' } : c
+		);
+		submit.focus();
+		submit.click();
+		const dialog = screen.getByRole('dialog');
+		await waitFor(() => expect(dialog.textContent).toContain('Priya Raman already approved this call.'));
+		await waitFor(() => expect(screen.queryByRole('article', { name: 'Approve storage__set_quota', hidden: true })).toBeNull());
+		expect(dialog.contains(document.activeElement)).toBe(true);
+		within(dialog).getByRole('button', { name: 'Cancel' }).click();
+		await waitFor(() => expect(document.activeElement).toBe(document.getElementById('needs-title')));
+	});
+
+	it('warns that a tool may have run when the server fails after it was asked to', async () => {
+		await enter();
+		const answer = globalThis.fetch;
+		let status = 0;
+		let asked = 0;
+		vi.stubGlobal('fetch', (request: Request) => {
+			if (!request.url.includes('/tools/')) return answer(request);
+			asked += 1;
+			return Promise.resolve(Response.json({ status, detail: 'no' }, { status }));
+		});
+		(await button('Run a tool')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Run a tool' });
+		(await within(dialog).findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^docker_ps/ }));
+		await fireEvent.change(await within(dialog).findByLabelText('On which host'), { target: { value: 'atlas' } });
+		const answered = async (code: number) => {
+			status = code;
+			const before = asked;
+			const run = await button('Run docker_ps');
+			run.click();
+			await waitFor(() => expect(asked).toBe(before + 1));
+			await waitFor(() => expect(run.getAttribute('aria-busy')).toBe('false'));
+			return dialog.textContent;
+		};
+		expect(await answered(500)).toContain('No result came back, so docker_ps may have run.');
+		expect(await answered(503)).toContain('No result came back, so docker_ps may have run.');
+		expect(await answered(403)).not.toContain('may have run');
+	});
+
+	it('previews the title as it is once the incident is resolved', async () => {
+		demo = await signInToDemo();
+		const incident = demo.world.incident('142');
+		const degraded = {
+			impact: 'degraded' as const,
+			checkImpact: 'degraded' as const,
+			manualImpact: null,
+			worstImpact: 'outage' as const
+		};
+		await demo.world.touch(incident, { publicTitle: '', components: incident.components.map((c) => ({ ...c, ...degraded })) });
+		render(RoomTest, { number: '142' });
+		(await button('Resolve')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Resolve #142?' });
+		await type(/^Tell outsiders/, 'It works again.');
+		await waitFor(() => expect(within(dialog).getByRole('figure').textContent).toMatch(/(was|were) unavailable/));
+	});
+
+	it('says when a higher severity pages nobody again', async () => {
+		demo = await signInToDemo();
+		const { db } = demo.world;
+		await demo.world.touch(demo.world.incident('142'), { severity: 'major' });
+		render(RoomTest, { number: '142' });
+		(await button(/Change the severity/)).click();
+		const dialog = await screen.findByRole('dialog', { name: 'How bad is it?' });
+		within(dialog)
+			.getByRole('radio', { name: /^Critical/ })
+			.click();
+		await waitFor(() => expect(dialog.textContent).toContain('There was a page for this severity already'));
+		db.pages = db.pages.map((p) => ({ ...p, reasons: p.reasons.filter((r) => r.kind !== 'severity') }));
+		demo.world.publish('page.changed', 'inc_142', 'pag_142');
+		await waitFor(() => expect(dialog.textContent).toContain('sends no new message for it'));
+		demo.world.patch(db.pages, 'pag_142', { status: 'acked' });
+		demo.world.publish('page.changed', 'inc_142', 'pag_142');
+		await waitFor(() => expect(dialog.textContent).toContain('Whoever is on call is paged, whatever the hour.'));
+	});
+
+	it('offers similar calls with the number that was sent, also inside a list', async () => {
+		demo = await signInToDemo('usr_tom');
+		const answer = globalThis.fetch;
+		// The server writes the action from the stored call. By now JavaScript has rounded the argument beside it.
+		vi.stubGlobal('fetch', async (request: Request) => {
+			const response = await answer(request);
+			if (!/\/(room|waiting)$/.test(request.url)) return response;
+			const text = await response.text();
+			return new Response(
+				text.replaceAll('"60G"', '{"ids":[9007199254740993]}').replaceAll('\\"60G\\"', '{\\"ids\\":[9007199254740993]}'),
+				{
+					headers: response.headers
+				}
+			);
+		});
+		render(RoomTest, { number: '142' });
+		(await button('Approve similar')).click();
+		const dialog = await screen.findByRole('dialog');
+		expect(dialog.textContent).toContain('Exactly {"ids":[9007199254740993]}');
+		expect(dialog.textContent).not.toContain('9007199254740992');
 	});
 
 	it('keeps what is written to the responder, to people and to the public apart', async () => {
@@ -89,7 +211,7 @@ describe('the incident room', () => {
 		);
 		expect(demo.world.incident('142').status).toBe('identified');
 
-		within(dialog).getByRole('checkbox', { name: 'The checks are wrong. Resolve it anyway' }).click();
+		within(dialog).getByRole('checkbox', { name: 'These checks are wrong. Resolve it anyway' }).click();
 		(await button('Resolve incident')).click();
 		await waitFor(() => expect(demo.world.incident('142').status).toBe('resolved'));
 		expect(demo.world.find(demo.world.db.checks, 'chk_photos-website').state).toBe('unknown');
@@ -115,7 +237,7 @@ describe('the incident room', () => {
 		demo.world.setCheck('chk_photos-website', 'ok', '200 OK');
 		(await button('Resolve')).click();
 		const dialog = await screen.findByRole('dialog', { name: 'Resolve #142?' });
-		const wrong = () => within(dialog).getByRole('checkbox', { name: /The checks are wrong/ }) as HTMLInputElement;
+		const wrong = () => within(dialog).getByRole('checkbox', { name: /wrong. Resolve it anyway/ }) as HTMLInputElement;
 		await waitFor(() => expect(dialog.textContent).not.toContain('Photos website'));
 		wrong().click();
 		await waitFor(() => expect(wrong().checked).toBe(true));
@@ -153,6 +275,65 @@ describe('the incident room', () => {
 		broken = false;
 		(await button('Try again')).click();
 		expect(await screen.findByRole('log')).toBeTruthy();
+	});
+
+	it('sets a floor under what the checks say, and says that it keeps the incident open', async () => {
+		await enter();
+		(await button(/^Change\s*Photos$/)).click();
+		const dialog = await screen.findByRole('dialog', { name: 'How is Photos?' });
+		expect(within(dialog).getByRole('radio', { name: /^Its checks/ })).toHaveProperty('checked', true);
+		expect(dialog.textContent).toContain("Right now they say that it's down.");
+		within(dialog)
+			.getByRole('radio', { name: /^You: it's degraded/ })
+			.click();
+		await waitFor(() => expect(dialog.textContent).toContain('the worse of the two counts'));
+		expect(dialog.textContent).toContain('The incident stays open until you set it back');
+		within(dialog).getByRole('button', { name: 'Save' }).click();
+		const part = () => demo.world.incident('142').components[0]!;
+		await waitFor(() => expect(part().manualImpact).toBe('degraded'));
+		expect(part().impact).toBe('outage');
+		expect(await screen.findByText("Set to degraded by hand, but its checks say it's worse: outage.")).toBeTruthy();
+
+		for (const check of demo.world.db.checks.filter((c) => c.incidentId === 'inc_142')) demo.world.setCheck(check.id, 'ok', 'OK');
+		expect((await screen.findAllByText(/stays open because someone set the impact on Photos by hand/)).length).toBe(2);
+	});
+
+	it('says what a resolved incident hit, not that nothing is affected', async () => {
+		await enter('usr_priya', '139');
+		const heading = screen.getByRole('heading', { name: 'What was affected' });
+		const section = heading.closest('section')!;
+		expect(within(section).getAllByText('Was down')).toHaveLength(7);
+		expect(section.textContent).not.toContain('No impact');
+	});
+
+	it('publishes a postmortem only with a public incident', async () => {
+		await enter('usr_priya', '139');
+		await demo.world.touch(demo.world.incident('139'), { public: false, postmortemPublic: false });
+		(await button('Edit the postmortem')).click();
+		const box = await screen.findByRole('checkbox', { name: 'Show it on the status page' });
+		await waitFor(() => expect(box).toHaveProperty('disabled', true));
+		expect(box).toHaveProperty('checked', false);
+		(await button('Save')).click();
+		await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Show it on the status page' })).toBeNull());
+		expect(demo.world.incident('139').postmortemPublic).toBe(false);
+	});
+
+	it('loads the rest of a long output when someone opens it', async () => {
+		await enter();
+		const story = screen.getByRole('log');
+		within(story)
+			.getByRole('button', { name: /docker_logs/ })
+			.click();
+		await waitFor(() => expect(story.textContent).toContain('aborting startup due to startup process failure'));
+		expect(story.textContent).not.toContain('This is only the beginning');
+	});
+
+	it('tells a call that never ran from one that may have', async () => {
+		await enter('usr_priya', '139');
+		const story = screen.getByRole('log');
+		expect(within(story).getByText('May have run')).toBeTruthy();
+		expect(story.textContent).toContain('Its output says that it never ran.');
+		expect(story.textContent).toContain('Check what it did before anyone runs it again');
 	});
 
 	it('lets viewers read everything and change nothing', async () => {

@@ -16,11 +16,18 @@
 		followup: 'to look again, as it asked earlier',
 		human: 'what someone wrote',
 		answer: 'the answer to its question',
+		note: 'something about its own work',
 		text: 'something'
 	};
+	/** Notes are Firstline's own, and say what they're about. */
+	const notes: Record<string, string> = {
+		restart: 'that it was cut off, and what it had run by then',
+		limits: 'how much it may still do here'
+	};
+	const told = $derived((message.kind === 'note' && notes[message.refId]) || about[message.kind]);
 </script>
 
 {#snippet mark()}<CornerDownRight class="size-[1em]" />{/snippet}
 {#snippet more()}<CodeBlock code={message.body} label="Message to the responder" wrap copy={false} />{/snippet}
 
-<Line {mark} {more}><span class="text-ink-2">Firstline told the responder {about[message.kind]}</span></Line>
+<Line {mark} {more}><span class="text-ink-2">Firstline told the responder {told}</span></Line>

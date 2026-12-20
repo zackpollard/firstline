@@ -96,6 +96,13 @@
 			{/if}
 		</div>
 	{/if}
+	{#if room.quiet && room.story}
+		<!-- Once nothing fails, this is what decides whether someone can go back to bed. -->
+		<p class="mt-3 flex items-start gap-3">
+			<Glyph shape={room.endsByItself ? 'ok' : 'hold'} class="mt-[0.3em] {toneMark[room.endsByItself ? 'ok' : 'warn']}" />
+			<span class="min-w-0 max-w-prose">{room.ends}</span>
+		</p>
+	{/if}
 </header>
 
 {#if changing === 'severity'}<SeverityDialog onclose={() => (changing = undefined)} />

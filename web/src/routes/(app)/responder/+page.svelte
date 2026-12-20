@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { api, call, type ResponderSettings, type ResponderStatus } from '#lib/api/index.ts';
+	import { api, call, type PagingSettings, type ResponderSettings, type ResponderStatus } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { plural } from '#lib/format.ts';
 	import AdminsOnly from '#lib/people/AdminsOnly.svelte';
@@ -20,12 +20,21 @@
 	const isSet = (status: ResponderStatus, settings: ResponderSettings) =>
 		status.engines.some((e) => e.name === settings.engine && e.installed && e.signedIn);
 
+	/** Which incidents page a person as they open while there's no responder. */
+	const pagesNow = (from: PagingSettings['onOpenSeverity'] | undefined) =>
+		({
+			...{ auto: 'Major and critical ones page a person at once.', major: 'Major and critical ones page a person at once.' },
+			critical: 'Critical ones page a person at once. The rest only do once they have been open for a while.',
+			minor: 'Each of them pages a person at once.',
+			never: 'None of them pages anybody as it opens, because your paging settings say so.'
+		})[from ?? 'auto'];
+
 	const off = () =>
 		confirm({
 			title: 'Turn the responder off?',
 			effects: [
 				'New incidents open as usual, but nobody looks at them until a person does.',
-				'Major and critical ones page a person at once.'
+				pagesNow(shared.settings.data?.paging.onOpenSeverity)
 			],
 			action: 'Turn off',
 			danger: true,

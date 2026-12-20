@@ -46,5 +46,6 @@ export { default as TimezoneSelect, localTimezone } from './TimezoneSelect.svelt
 export { default as Tip } from './Tip.svelte';
 export { default as Who } from './Who.svelte';
 export { confirm } from './confirm.svelte.ts';
+export { focusIfLost } from './focus.ts';
 export { form, invalid } from './form.svelte.ts';
 export { toast } from './toast.svelte.ts';

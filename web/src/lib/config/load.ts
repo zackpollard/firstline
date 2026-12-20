@@ -9,9 +9,9 @@ export const loadChecks = () =>
 		every: 2_000
 	});
 
-/** Nothing is published when a source is heard from again, only when that changes a check. */
+/** The first message from a source is a `settings.changed`. Later ones are only told when they change a check. */
 export const loadSources = () =>
-	resource((signal) => call(api.GET('/api/v1/sources', { signal })), { on: ['check.changed', 'settings.changed'], every: 5_000 });
+	resource((signal) => call(api.GET('/api/v1/sources', { signal })), { on: ['check.changed', 'settings.changed'], every: 2_000 });
 
 export const loadRunbooks = () =>
 	resource((signal) => call(api.GET('/api/v1/runbooks', { signal })), { on: ['settings.changed'] });

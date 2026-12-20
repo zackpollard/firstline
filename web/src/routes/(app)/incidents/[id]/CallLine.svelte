@@ -3,26 +3,37 @@
   arguments, why it was allowed, and the output. `asked` is the moment someone was asked to approve it.
 -->
 <script lang="ts">
-	import type { ToolCall } from '#lib/api/index.ts';
+	import type { RoomToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
-	import { duration, exactValue, visible } from '#lib/format.ts';
-	import { CodeBlock, Elapsed, Glyph, LogBlock, Status, Time, Who } from '#lib/ui/index.ts';
+	import { duration, visible } from '#lib/format.ts';
+	import { aftermath, ending } from '#lib/room/calls.ts';
+	import { CodeBlock, Elapsed, Glyph, Status, Time, Who } from '#lib/ui/index.ts';
 	import { toneMark, toneText } from '#lib/ui/tones.ts';
 	import { word } from '#lib/words.ts';
+	import CallOutput from './CallOutput.svelte';
 	import Line from './Line.svelte';
-	import { argumentLine } from './story.ts';
+	import { argumentLine, argumentsOf } from './story.ts';
 
-	let { call, asked = false }: { call: ToolCall; asked?: boolean } = $props();
+	interface Props {
+		call: RoomToolCall;
+		asked?: boolean;
+		/** What the server wrote on the timeline about it, which has the arguments as they were sent. */
+		record: string;
+	}
+	let { call, asked = false, record }: Props = $props();
 
 	const acts = $derived(call.class !== 'read' && call.class !== 'platform');
-	const args = $derived(typeof call.args === 'object' && call.args !== null ? Object.entries(call.args) : []);
-	const summary = $derived(visible(argumentLine(call.args)).replaceAll('\n', ' '));
+	const args = $derived(argumentsOf(call.args, record));
+	const summary = $derived(visible(argumentLine(call.args, record)).replaceAll('\n', ' '));
 	const running = $derived(call.status === 'running');
-	const status = $derived(word('callStatus', call.status));
+	const status = $derived(ending(call));
+	const after = $derived(asked ? undefined : aftermath(call));
 	const took = $derived(call.startedAt && call.finishedAt ? Date.parse(call.finishedAt) - Date.parse(call.startedAt) : undefined);
 	// A call that was approved keeps that as the answer to the question, however the run went.
 	const decision = $derived(
-		call.status === 'pending_approval' || ['rejected', 'expired', 'cancelled', 'denied'].includes(call.status)
+		call.status === 'pending_approval' ||
+			['rejected', 'expired', 'denied'].includes(call.status) ||
+			(call.status === 'cancelled' && !call.decidedAt)
 			? call.status
 			: 'approved'
 	);
@@ -46,11 +57,11 @@
 			title
 			wrap
 			copy={false}
-			code={args.map(([name, value]) => `${name}: ${exactValue(value)}`).join('\n')}
+			code={args.map(({ name, json }) => visible(`${name}: ${json}`)).join('\n')}
 		/>
 	{/if}
 	{#if !asked && (call.output || call.finishedAt) && call.status !== 'denied'}
-		<LogBlock text={call.output} label="Output of {call.tool}" lines={20} error={call.isError || call.status === 'failed'} />
+		<CallOutput {call} />
 	{/if}
 	<p class="text-sm text-ink-2">
 		<Status group="toolClass" value={call.class} />
@@ -75,4 +86,5 @@
 				{duration(took)}
 			</span>{/if}{/if}
 	{#if summary}<span class="line-clamp-1 font-mono text-[0.8125rem] break-all text-ink-2">{summary}</span>{/if}
+	{#if after}<span class="block text-ink-2">{visible(after)}</span>{/if}
 </Line>

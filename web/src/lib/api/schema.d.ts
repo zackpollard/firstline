@@ -84,7 +84,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the first admin */
+        /** Set up an admin account */
         post: operations["setup"];
         delete?: never;
         options?: never;
@@ -210,7 +210,7 @@ export interface paths {
          */
         get: operations["listCheckRules"];
         /**
-         * Replace the whole ordered list and apply it
+         * Replace console rules and apply them after rules from config files
          * @description Needs the admin role.
          */
         put: operations["replaceCheckRules"];
@@ -883,7 +883,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start it now
+         * Start now for the planned duration or until a new end time
          * @description Needs the responder role.
          */
         post: operations["startMaintenance"];
@@ -1833,6 +1833,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/toolcalls/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One tool call with its full redacted output
+         * @description Needs the viewer role.
+         */
+        get: operations["getToolCall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/toolcalls/{id}/decide": {
         parameters: {
             query?: never;
@@ -2271,6 +2291,8 @@ export interface components {
             componentId?: string;
             /** Format: int64 */
             graceSeconds?: number;
+            /** @description An existing rule ID. Rules from config files are left alone. */
+            id?: string;
             /** @enum {string} */
             impact?: "none" | "degraded" | "outage";
             matchLabels?: {
@@ -2409,7 +2431,7 @@ export interface components {
         DecisionBody: {
             approve: boolean;
             comment?: string;
-            /** @description Also allow similar calls for the rest of this incident: argument names to regular expressions. An empty object allows any arguments. */
+            /** @description Also allow similar calls for the rest of this incident: argument names to regular expressions that must match the whole value. Arguments left out must be the same as in this call. */
             grant?: {
                 [key: string]: string;
             };
@@ -2572,6 +2594,8 @@ export interface components {
             status: "triggered" | "investigating" | "identified" | "monitoring" | "resolved";
             summary: string;
             title: string;
+            /** @description Someone named it, so it no longer follows the likely cause */
+            titleLocked: boolean;
             /** Format: date-time */
             updatedAt: string;
             /** Format: int64 */
@@ -2588,15 +2612,25 @@ export interface components {
         IncidentComponent: {
             /** Format: date-time */
             addedAt: string;
+            /** @enum {string} */
+            checkImpact: "none" | "degraded" | "outage";
             componentId: string;
             /** @enum {string} */
             impact: "none" | "degraded" | "outage";
-            /** @description Set by a person or the responder rather than by checks */
-            manual: boolean;
+            /**
+             * @description Minimum impact set by a person or the responder
+             * @enum {string|null}
+             */
+            manualImpact: "degraded" | "outage" | null;
             /** Format: date-time */
             recoveredAt: string | null;
             /** @description Believed to be the cause */
             root: boolean;
+            /**
+             * @description The worst it got, kept after it recovers
+             * @enum {string}
+             */
+            worstImpact: "none" | "degraded" | "outage";
         };
         IncidentDetail: {
             checkLinks: components["schemas"]["IncidentCheck"][];
@@ -2689,6 +2723,11 @@ export interface components {
             maintenance: components["schemas"]["Maintenance"];
             updates: components["schemas"]["Update"][];
         };
+        ManagedFields: {
+            hours: boolean;
+            name: boolean;
+            timezone: boolean;
+        };
         McpBody: {
             /** @enum {string} */
             class: "read" | "operate" | "write" | "dangerous";
@@ -2724,7 +2763,7 @@ export interface components {
             id: string;
             incidentId: string;
             /** @enum {string} */
-            kind: "brief" | "alert" | "recovery" | "human" | "answer" | "approval" | "ack" | "followup" | "owner" | "text";
+            kind: "brief" | "alert" | "recovery" | "human" | "answer" | "approval" | "ack" | "followup" | "note" | "owner" | "text";
             refId: string;
             runId: string | null;
             /** Format: int64 */
@@ -2772,9 +2811,9 @@ export interface components {
             enabled?: boolean;
             /**
              * Format: int64
-             * @default 2
+             * @description Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest
              */
-            failuresToFire: number;
+            failuresToFire?: number;
             /** Format: int64 */
             intervalSeconds: number;
             /** @enum {string} */
@@ -2799,6 +2838,7 @@ export interface components {
             expectRecord?: string;
             /** @description Codes or ranges such as 200-299 */
             expectStatus?: string[];
+            /** @description Write {{secret.name}} for a stored secret */
             headers?: {
                 [key: string]: string;
             };
@@ -2853,11 +2893,13 @@ export interface components {
         };
         Overview: {
             components: components["schemas"]["Component"][];
+            /** @description The current configuration file problem, empty when healthy or for non-admins */
+            configProblem: string;
             groups: components["schemas"]["ComponentGroup"][];
             /** @description Open ones */
             incidents: components["schemas"]["Incident"][];
             liveRuns: components["schemas"]["Run"][];
-            /** @description Active and upcoming */
+            /** @description Active and the next ones, earliest first */
             maintenance: components["schemas"]["Maintenance"][];
             /** @description Resolved in the last 7 days */
             recent: components["schemas"]["Incident"][];
@@ -2865,7 +2907,7 @@ export interface components {
             status: string;
             /**
              * Format: int64
-             * @description Checks that belong to no component
+             * @description Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact.
              */
             unmapped: number;
             waiting: components["schemas"]["Waiting"];
@@ -2961,7 +3003,7 @@ export interface components {
             /** @enum {string} */
             alwaysSeverity: "minor" | "major" | "critical" | "never";
             /** @enum {string} */
-            onOpenSeverity: "minor" | "major" | "critical" | "never";
+            onOpenSeverity: "auto" | "minor" | "major" | "critical" | "never";
             /** Format: int64 */
             remindMinutes: number;
             /** Format: int64 */
@@ -3014,6 +3056,7 @@ export interface components {
             args?: {
                 [key: string]: unknown;
             };
+            /** @description Left out, the rules alone decide, although the responder can only act on an open incident */
             incidentId?: string;
             /** @enum {string} */
             mode: "observe" | "assist" | "autonomous";
@@ -3111,11 +3154,53 @@ export interface components {
         };
         Room: {
             grants: components["schemas"]["Grant"][];
+            /** @description The first 1,000. The rest come from listMessages, after the last one's sequence number. */
             messages: components["schemas"]["Message"][];
             pages: components["schemas"]["Page"][];
             questions: components["schemas"]["Question"][];
             runs: components["schemas"]["Run"][];
-            toolCalls: components["schemas"]["ToolCall"][];
+            toolCalls: components["schemas"]["RoomToolCall"][];
+        };
+        RoomToolCall: {
+            actor: components["schemas"]["Actor"];
+            /** @description The action to approve, rendered by Firstline */
+            approvalAction?: string;
+            /** @description The caller's labelled claim, when supplied */
+            approvalClaim?: string;
+            args: unknown;
+            /** @enum {string} */
+            class: "platform" | "read" | "operate" | "write" | "dangerous";
+            /** Format: date-time */
+            deadlineAt: string | null;
+            /** Format: date-time */
+            decidedAt: string | null;
+            decidedBy: string;
+            /** @enum {string} */
+            decision: "allow" | "ask" | "deny";
+            decisionWhy: string;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            finishedAt: string | null;
+            grantId: string;
+            id: string;
+            incidentId: string | null;
+            isError: boolean;
+            output: string;
+            /** @description Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}. */
+            outputCut?: boolean;
+            /** @description Why the caller wants it */
+            reason: string;
+            /** Format: date-time */
+            requestedAt: string;
+            ruleId: string;
+            runId: string | null;
+            runnerId: string | null;
+            /** Format: date-time */
+            startedAt: string | null;
+            /** @enum {string} */
+            status: "pending_approval" | "approved" | "running" | "succeeded" | "failed" | "denied" | "rejected" | "expired" | "cancelled";
+            tool: string;
         };
         Rota: {
             /** Format: date-time */
@@ -3330,7 +3415,7 @@ export interface components {
             oidc: boolean;
             oidcName: string;
             password: boolean;
-            /** @description No account exists yet */
+            /** @description No enabled admin can sign in */
             setupNeeded: boolean;
         };
         Source: {
@@ -3361,9 +3446,16 @@ export interface components {
             enabled?: boolean;
             name?: string;
         };
+        StartMaintenanceBody: {
+            /**
+             * Format: date-time
+             * @description A future end time. Omit to keep the planned duration from now.
+             */
+            endsAt?: string;
+        };
         StatusBody: {
-            /** @description The checks still firing are wrong: forget their state */
-            clearFiring?: boolean;
+            /** @description IDs of firing checks a signed-in user marked as incorrect. Any other firing check that counts blocks resolution. */
+            clearChecks?: string[];
             /** @description Internal note */
             reason?: string;
             /** @enum {string} */
@@ -3426,6 +3518,10 @@ export interface components {
         };
         ToolCall: {
             actor: components["schemas"]["Actor"];
+            /** @description The action to approve, rendered by Firstline */
+            approvalAction?: string;
+            /** @description The caller's labelled claim, when supplied */
+            approvalClaim?: string;
             args: unknown;
             /** @enum {string} */
             class: "platform" | "read" | "operate" | "write" | "dangerous";
@@ -3501,9 +3597,12 @@ export interface components {
             /** Format: date-time */
             lastLoginAt: string | null;
             managed: boolean;
+            managedFields: components["schemas"]["ManagedFields"];
             name: string;
             /** @enum {string} */
             role: "viewer" | "responder" | "admin";
+            /** @description The role follows the sign-on provider until someone changes it here */
+            roleFromSso: boolean;
             ssoLinked: boolean;
             timezone: string;
             /** Format: date-time */
@@ -3523,13 +3622,16 @@ export interface components {
             disabled?: boolean;
             /** Format: email */
             email?: string;
+            hours?: components["schemas"]["HoursWindow"][];
+            name?: string;
             password?: string;
             /** @enum {string} */
             role?: "viewer" | "responder" | "admin";
+            timezone?: string;
         };
         Waiting: {
             approvals: components["schemas"]["ToolCall"][];
-            /** @description Nobody has acknowledged these */
+            /** @description Held, active or exhausted pages still awaiting an answer on open incidents */
             pages: components["schemas"]["Page"][];
             questions: components["schemas"]["Question"][];
         };
@@ -3603,6 +3705,7 @@ export type McpServer = components['schemas']['MCPServer'];
 export type Maintenance = components['schemas']['Maintenance'];
 export type MaintenanceBody = components['schemas']['MaintenanceBody'];
 export type MaintenanceDetail = components['schemas']['MaintenanceDetail'];
+export type ManagedFields = components['schemas']['ManagedFields'];
 export type McpBody = components['schemas']['McpBody'];
 export type Me = components['schemas']['Me'];
 export type Message = components['schemas']['Message'];
@@ -3637,6 +3740,7 @@ export type ResponderSettings = components['schemas']['ResponderSettings'];
 export type ResponderStatus = components['schemas']['ResponderStatus'];
 export type RetentionSettings = components['schemas']['RetentionSettings'];
 export type Room = components['schemas']['Room'];
+export type RoomToolCall = components['schemas']['RoomToolCall'];
 export type Rota = components['schemas']['Rota'];
 export type RotaBody = components['schemas']['RotaBody'];
 export type RotaOverride = components['schemas']['RotaOverride'];
@@ -3657,6 +3761,7 @@ export type SignInOptions = components['schemas']['SignInOptions'];
 export type Source = components['schemas']['Source'];
 export type SourceCreate = components['schemas']['SourceCreate'];
 export type SourceEdit = components['schemas']['SourceEdit'];
+export type StartMaintenanceBody = components['schemas']['StartMaintenanceBody'];
 export type StatusBody = components['schemas']['StatusBody'];
 export type StatusPageSettings = components['schemas']['StatusPageSettings'];
 export type Subscription = components['schemas']['Subscription'];
@@ -5526,7 +5631,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartMaintenanceBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -7353,6 +7462,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolCall"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getToolCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolCall"];
                 };
             };
             /** @description Error */

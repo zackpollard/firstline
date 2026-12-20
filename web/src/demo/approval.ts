@@ -1,0 +1,30 @@
+import type { RoomToolCall, Runner, ToolCall } from './db.ts';
+
+/** The words of domain.ToolCall: what a call would run, and what its caller says about it. The server writes both. */
+export function withApproval<C extends ToolCall>(call: C, runners: readonly Runner[]): C {
+	if (call.status !== 'pending_approval') return call;
+	const runner = runners.find((r) => r.id === call.runnerId)?.name;
+	const who = call.actor.kind === 'agent' ? 'The responder' : 'The API client';
+	return {
+		...call,
+		approvalAction: `${call.tool}${runner ? ` on ${runner}` : ''} (${call.class})\n${argumentLines(call.args)}`,
+		...(call.reason && { approvalClaim: `${who}'s claim, not checked: ${call.reason}` })
+	};
+}
+
+export function argumentLines(args: unknown): string {
+	const entries = Object.entries(typeof args === 'object' && args !== null ? args : {});
+	if (!entries.length) return 'No arguments.';
+	return entries
+		.toSorted(([a], [b]) => (a < b ? -1 : 1))
+		.map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
+		.join('\n');
+}
+
+const PREVIEW = 2000;
+
+/** A call as the incident room has it, with only the beginning of a long output. */
+export function roomCall(call: ToolCall): RoomToolCall {
+	const characters = [...call.output];
+	return characters.length > PREVIEW ? { ...call, output: characters.slice(0, PREVIEW).join(''), outputCut: true } : call;
+}

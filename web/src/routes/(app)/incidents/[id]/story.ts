@@ -1,5 +1,5 @@
 import { compareTimes } from '#lib/format.ts';
-import type { Message, Page, PageDelivery, Question, Room, TimelineEntry, ToolCall, Update } from '#lib/api/index.ts';
+import type { Message, Page, PageDelivery, Question, Room, RoomToolCall, TimelineEntry, Update } from '#lib/api/index.ts';
 
 /** One thing that happened, told once, wherever the API keeps it. */
 export type StoryItem = { id: string; at: string } & (
@@ -8,8 +8,8 @@ export type StoryItem = { id: string; at: string } & (
 	| { kind: 'told'; message: Message } // Firstline tells the responder something
 	| { kind: 'question'; question: Question }
 	| { kind: 'answer'; question: Question }
-	| { kind: 'asked'; call: ToolCall } // a tool call that needed a yes
-	| { kind: 'call'; call: ToolCall } // a tool that ran, or wasn't allowed to
+	| { kind: 'asked'; call: RoomToolCall; record: string } // a tool call that needed a yes
+	| { kind: 'call'; call: RoomToolCall; record: string } // a tool that ran, or wasn't allowed to
 	| { kind: 'paging'; page: Page; deliveries: PageDelivery[] } // one round of messages to people
 	| { kind: 'update'; update: Update } // what outsiders read
 	| { kind: 'note'; entry: TimelineEntry }
@@ -29,35 +29,42 @@ const TOGETHER_MS = 5_000;
 /**
  * Merges everything the API knows about an incident into one story in time order.
  *
- * The timeline also mentions messages, tool calls, questions and updates, which have their own
+ * The timeline also mentions messages, tool calls, questions, pages and updates, which have their own
  * records with more in them. Those mentions are left out, except where they add something: who
- * decided, and that an update was corrected later.
+ * decided, and that an update was corrected later. What the server wrote about a call goes along with it
+ * as its `record`, because only that has every argument exactly as it was sent.
  */
 export function buildStory({ timeline, messages, toolCalls, questions, pages, updates }: StoryParts): StoryItem[] {
 	const known = {
 		message: byId(messages),
 		call: byId(toolCalls),
 		question: byId(questions),
-		update: byId(updates)
+		update: byId(updates),
+		page: byId(pages)
 	};
 	const items: StoryItem[] = [];
+	const records = new Map<string, string>();
 
 	for (const entry of timeline) {
 		const at = entry.createdAt;
 		const call = known.call.get(reference(entry, 'toolCallId'));
 		const question = known.question.get(reference(entry, 'questionId'));
 		const update = known.update.get(reference(entry, 'updateId'));
+		if (call && (entry.kind === 'page' || entry.kind === 'tool'))
+			records.set(call.id, `${records.get(call.id) ?? ''}\n${entry.body}`);
 		const told =
 			(entry.kind === 'message' && known.message.has(reference(entry, 'messageId'))) ||
 			(entry.kind === 'tool' && call !== undefined) ||
 			(entry.kind === 'approval' && call !== undefined && entry.actor.kind !== 'user' && together(at, call.requestedAt)) ||
+			(entry.kind === 'page' && (call !== undefined || tellsOfSending(entry, known.page) || tellsOfQuestion(entry, known))) ||
 			(entry.kind === 'question' && question !== undefined) ||
 			(entry.kind === 'answer' && !!question?.answeredAt) ||
 			(entry.kind === 'update' && update !== undefined && together(at, update.createdAt));
 		if (!told) items.push({ kind: entry.kind === 'note' ? 'note' : 'event', id: entry.id, at, entry });
 	}
 
-	for (const message of messages) {
+	// A message that's sent to the responder again after a crash is the same message.
+	for (const message of known.message.values()) {
 		// An answer is told with its question. Without a reference only the same words at the same time are the same answer.
 		const answers = (q: Question) =>
 			message.refId ? q.id === message.refId : q.answer === message.body && together(q.answeredAt!, message.createdAt);
@@ -76,15 +83,18 @@ export function buildStory({ timeline, messages, toolCalls, questions, pages, up
 
 	for (const call of toolCalls) {
 		const asked = call.decision === 'ask';
-		if (asked) items.push({ kind: 'asked', id: call.id, at: call.requestedAt, call });
+		const record = records.get(call.id) ?? '';
+		if (asked) items.push({ kind: 'asked', id: call.id, at: call.requestedAt, call, record });
 		if (!asked || call.startedAt) {
-			items.push({ kind: 'call', id: asked ? `${call.id} run` : call.id, at: call.startedAt ?? call.requestedAt, call });
+			items.push({ kind: 'call', id: asked ? `${call.id} run` : call.id, at: call.startedAt ?? call.requestedAt, call, record });
 		}
 	}
 
 	for (const page of pages) {
 		// The first messages can be a moment older than the entry that says why they were sent.
-		const raised = timeline.find((entry) => entry.kind === 'page' && reference(entry, 'pageId') === page.id)?.createdAt;
+		const raised = timeline.find(
+			(entry) => entry.kind === 'page' && reference(entry, 'pageId') === page.id && !('step' in fields(entry))
+		)?.createdAt;
 		for (const deliveries of rounds(page.deliveries ?? [])) {
 			const first = deliveries[0]!;
 			const early = raised && together(raised, first.createdAt) && compareTimes(first.createdAt, raised) < 0;
@@ -127,17 +137,57 @@ export function byDay(items: readonly StoryItem[]): { day: string; at: string; i
 
 /** The ID that a timeline entry carries about something else, or an empty string. */
 export function reference(entry: Pick<TimelineEntry, 'data'>, name: string): string {
-	const data = entry.data;
-	if (typeof data !== 'object' || data === null || !(name in data)) return '';
-	const value: unknown = (data as Record<string, unknown>)[name];
+	const value = fields(entry)[name];
 	return typeof value === 'string' ? value : '';
 }
 
+const fields = ({ data }: Pick<TimelineEntry, 'data'>): Record<string, unknown> =>
+	typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+
+/** "Someone is needed", with a question that the responder's own entry already has. */
+function tellsOfQuestion(
+	entry: TimelineEntry,
+	known: { page: ReadonlyMap<string, Page>; question: ReadonlyMap<string, Question> }
+): boolean {
+	const { reasons = [] } = known.page.get(reference(entry, 'pageId')) ?? {};
+	return reasons.some((r) => r.kind === 'question' && r.text === entry.body && known.question.has(r.refId ?? ''));
+}
+
+/** "Paged Tom (Pushover)", which the messages themselves tell too, along with the ones that failed. */
+function tellsOfSending(entry: TimelineEntry, pages: ReadonlyMap<string, Page>): boolean {
+	const { round, step } = fields(entry);
+	const sent = pages.get(reference(entry, 'pageId'))?.deliveries;
+	return step !== undefined && !!sent?.some((d) => d.round === round && d.step === step);
+}
+
+/**
+ * The arguments of a call, each as JSON. JavaScript rounds numbers above 2^53, so 9007199254740993 would
+ * turn into another one here. The server's record of the call has a line for each argument in the spelling
+ * that was sent, and that one is taken as long as it's the same value.
+ */
+export function argumentsOf(args: unknown, record = ''): { name: string; value: unknown; json: string }[] {
+	if (typeof args !== 'object' || args === null) return [];
+	const lines = record.split('\n');
+	return Object.entries(args).map(([name, value]) => {
+		const json = JSON.stringify(value);
+		const start = `${name}: `;
+		const sent = lines.find((line) => line.startsWith(start) && parsesTo(json, line.slice(start.length)));
+		return { name, value, json: sent?.slice(start.length) ?? json };
+	});
+}
+
+function parsesTo(json: string, text: string): boolean {
+	try {
+		return JSON.stringify(JSON.parse(text)) === json;
+	} catch {
+		return false;
+	}
+}
+
 /** The arguments of a call on one line: "container: photos-db, lines: 200". */
-export function argumentLine(args: unknown): string {
-	if (typeof args !== 'object' || args === null) return '';
-	return Object.entries(args)
-		.map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+export function argumentLine(args: unknown, record?: string): string {
+	return argumentsOf(args, record)
+		.map(({ name, value, json }) => `${name}: ${typeof value === 'string' ? value : json}`)
 		.join(', ');
 }
 

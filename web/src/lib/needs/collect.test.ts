@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Page, PageReason, Question, ToolCall } from '#lib/api/index.ts';
-import { collectNeeds, exactGrant } from './collect.ts';
+import { argumentText, collectNeeds, escapePattern, settled } from './collect.ts';
 
 const call = (id: string, incidentId: string, requestedAt = '2026-01-01T00:05:00Z') =>
 	({ id, incidentId, requestedAt }) as ToolCall;
@@ -30,34 +30,36 @@ describe('collectNeeds', () => {
 		expect(ids([{ kind: 'question', refId: 'q-answered' }])).toEqual(['p1', 'c1']);
 	});
 
-	it('puts urgent pages first, then pages, then the oldest', () => {
+	it('puts a page that nobody answered first, then urgent pages, then pages, then the oldest', () => {
 		const groups = collectNeeds({
 			approvals: [call('late', 'i1', '2026-01-01T03:00:00Z'), call('early', 'i2', '2026-01-01T01:00:00Z')],
 			questions: [question('q', 'i3')],
 			pages: [
 				page('p3', 'i3', [{ kind: 'question', refId: 'q' }]),
 				page('p4', 'i4', [{ kind: 'severity' }], { urgency: 'urgent' }),
-				page('p5', 'i5', [{ kind: 'requested' }], { status: 'held' })
+				page('p5', 'i5', [{ kind: 'requested' }], { status: 'held' }),
+				page('p6', 'i6', [{ kind: 'requested' }], { status: 'exhausted' })
 			]
 		});
-		expect(groups.map((g) => g.incidentId)).toEqual(['i4', 'i3', 'i5', 'i2', 'i1']);
+		expect(groups.map((g) => g.incidentId)).toEqual(['i6', 'i4', 'i3', 'i5', 'i2', 'i1']);
 	});
 });
 
-describe('exactGrant', () => {
-	const allows = (grant: Record<string, string>, name: string, value: string) => new RegExp(`^(?:${grant[name]})$`).test(value);
+it('knows which reasons for a page have been dealt with', () => {
+	const waiting = { approvals: [call('open', 'i1')], questions: [], pages: [] };
+	const reason = (kind: PageReason['kind'], refId?: string) => ({ kind, text: '', at: '', ...(refId && { refId }) });
+	expect(settled(reason('approval', 'decided'), waiting)).toBe(true);
+	expect(settled(reason('approval', 'open'), waiting)).toBe(false);
+	expect(settled(reason('severity'), waiting)).toBe(false);
+	expect(settled(reason('approval', 'decided'), undefined)).toBe(false);
+});
 
-	it('matches the approved values and nothing wider', () => {
-		const grant = exactGrant({ path: '/srv/a.b*', lines: 200, deep: { b: [1, 'x'], a: null } });
-		expect(allows(grant, 'path', '/srv/a.b*')).toBe(true);
-		expect(allows(grant, 'path', '/srv/axb/etc')).toBe(false);
-		expect(allows(grant, 'lines', '200')).toBe(true);
-		expect(allows(grant, 'lines', '2000')).toBe(false);
-		expect(allows(grant, 'deep', '{"a":null,"b":[1,"x"]}')).toBe(true);
-	});
-
-	it('has nothing to say about calls without arguments', () => {
-		expect(exactGrant({})).toEqual({});
-		expect(exactGrant(null)).toEqual({});
-	});
+it('writes a value the way the server compares it, with nothing in it taken for a pattern', () => {
+	const matches = (value: unknown, text: string) => new RegExp(`^(?:${escapePattern(argumentText(value))})$`).test(text);
+	expect(matches('/srv/a.b*', '/srv/a.b*')).toBe(true);
+	expect(matches('/srv/a.b*', '/srv/axb/etc')).toBe(false);
+	expect(matches(200, '2000')).toBe(false);
+	expect(matches({ b: [1, 'x'], a: null }, '{"a":null,"b":[1,"x"]}')).toBe(true);
+	const sent = '{"z":[9007199254740993,-1.50e+3],"a":"7 \\" 8","5":0}';
+	expect(argumentText(JSON.parse(sent), sent)).toBe('{"5":0,"a":"7 \\" 8","z":[9007199254740993,-1.50e+3]}');
 });

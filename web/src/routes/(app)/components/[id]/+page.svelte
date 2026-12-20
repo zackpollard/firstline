@@ -16,6 +16,7 @@
 	import UptimeDays from '#lib/config/UptimeDays.svelte';
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { compareTimes, dayName, duration, listed, plural, visible } from '#lib/format.ts';
+	import { hit, was } from '#lib/room/affected.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -92,7 +93,11 @@
 {/snippet}
 {#snippet incidentImpact(incident: Incident)}
 	{const part = $derived(incident.components.find((c) => c.componentId === id))}
-	{#if part}<Status group="impact" value={part.impact} />{/if}
+	{#if part}<Status
+			group="impact"
+			value={hit(part)}
+			label={part.recoveredAt ? was(part) : word('impact', part.impact).label}
+		/>{/if}
 {/snippet}
 {#snippet incidentWhen(incident: Incident)}<Time at={incident.openedAt} />{/snippet}
 {#snippet incidentLength(incident: Incident)}

@@ -1,6 +1,6 @@
 import { api, call, type Check, type Maintenance } from '#lib/api/index.ts';
 import { shared } from '#lib/data/index.ts';
-import { atTime, endIfStartedNow } from '#lib/config/schedule.ts';
+import { atTime } from '#lib/config/schedule.ts';
 import { listed } from '#lib/format.ts';
 import { confirm, toast } from '#lib/ui/index.ts';
 
@@ -61,14 +61,8 @@ async function done(happened: boolean, says: string) {
 }
 
 /** Starts planned work before its time. Without an end it runs for as long as it was planned to. */
-export async function startNow(window: Maintenance, end?: string) {
-	// The server starts anything whose start has come, so moving both ends is enough. Only if its clock is
-	// behind this one does it still have to be told.
-	const now = Date.now();
-	const startsAt = new Date(now).toISOString();
-	const endsAt = end ?? endIfStartedNow(window, now).toISOString();
-	const moved = await call(api.PUT('/api/v1/maintenance/{id}', { ...at(window), body: { ...bodyOf(window), startsAt, endsAt } }));
-	if (moved.status === 'scheduled') await call(api.POST('/api/v1/maintenance/{id}/start', at(window)));
-	toast.ok(`${window.title} has started. It ends ${atTime(endsAt)}.`);
+export async function startNow(window: Maintenance, endsAt?: string) {
+	const started = await call(api.POST('/api/v1/maintenance/{id}/start', { ...at(window), body: endsAt ? { endsAt } : {} }));
+	toast.ok(`${window.title} has started. It ends ${atTime(started.endsAt)}.`);
 	await refresh();
 }

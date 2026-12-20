@@ -1,6 +1,7 @@
 import { glob } from '../lib/glob.ts';
 import { hoursAt, minutesOf } from '../lib/people/hours.ts';
 import { turnAt } from '../lib/people/schedule.ts';
+import { withApproval } from './approval.ts';
 import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
 import { channelKinds } from './people-channels.ts';
 import { free, pause, refuse, secret } from './helpers.ts';
@@ -188,6 +189,13 @@ export function people(world: World): Pick<Handlers, Operations> {
 				if (minutesOf(window.start) === undefined || minutesOf(window.end) === undefined)
 					throw refuse('hours', 'use HH:MM times, with 24:00 allowed only as an end time');
 			}
+			const files = user.managedFields;
+			if (
+				(files.name && body.name !== undefined) ||
+				(files.timezone && body.timezone !== undefined) ||
+				(files.hours && body.hours)
+			)
+				throw new Refusal(409, 'this comes from your config files, so change it there');
 			const next = world.patch(world.db.users, user.id, body);
 			changed(user, 'user.update', 'user', user.id);
 			return next;
@@ -367,23 +375,35 @@ export function people(world: World): Pick<Handlers, Operations> {
 		listToolCalls: ({ query }) => {
 			const before = query.before ? new Date(query.before).toISOString() : '9';
 			const calls = world.db.toolCalls.toSorted((a, b) => b.requestedAt.localeCompare(a.requestedAt));
-			return calls.filter((c) => c.requestedAt < before).slice(0, query.limit ?? 100);
+			return calls
+				.filter((c) => c.requestedAt < before)
+				.slice(0, query.limit ?? 100)
+				.map((c) => withApproval(c, world.db.runners));
 		},
 		listTools: () => {
 			const online = world.db.runners.filter((r) => r.online);
 			// The server adds which host to ask, from the runners that are connected and offer the tool.
 			return allTools().flatMap((spec) => {
-				if (platformTools.includes(spec) || storageTools.includes(spec)) return [spec];
+				const { properties, required } = spec.schema as { properties: object; required: string[] };
+				const acts = spec.class !== 'read' && spec.class !== 'platform';
+				const added = {
+					...(acts && {
+						reason: { type: 'string', minLength: 1, maxLength: 1000, description: 'Why this is the right thing to do now' }
+					}),
+					incident: { type: 'integer', minimum: 1, description: 'The number of the incident this is for' }
+				};
+				const withAdded = (extra: object = {}) => ({
+					...spec,
+					schema: {
+						...(spec.schema as object),
+						properties: { ...extra, ...properties, ...added },
+						required: [...Object.keys(extra), ...required, ...(acts ? ['reason', 'incident'] : [])]
+					}
+				});
+				if (platformTools.includes(spec) || storageTools.includes(spec)) return [withAdded()];
 				const on = online.filter((r) => r.tools.some((t) => t.name === spec.name)).map((r) => r.name);
 				if (!on.length) return [];
-				const { properties, required } = spec.schema as { properties: object; required: string[] };
-				const runner = { type: 'string', enum: on, description: 'The host to run it on' };
-				return [
-					{
-						...spec,
-						schema: { ...(spec.schema as object), properties: { runner, ...properties }, required: ['runner', ...required] }
-					}
-				];
+				return [withAdded({ runner: { type: 'string', enum: on, description: 'The host to run it on' } })];
 			});
 		},
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Runner, ToolSpec } from '#lib/api/index.ts';
-import { addedArguments, emptyValues, fieldsOf, runnersFor, toArguments } from './toolform.ts';
+import type { ToolSpec } from '#lib/api/index.ts';
+import { addedArguments, emptyValues, fieldsOf, hostsFor, needsReason, toArguments } from './toolform.ts';
 
 const spec = (properties: object, required: string[] = [], name = 'docker_logs') =>
 	({ name, class: 'read', description: '', schema: { type: 'object', properties, required } }) as ToolSpec;
@@ -33,6 +33,32 @@ it("keeps a tool's own argument apart from an added one of the same name", () =>
 	const clash = { ...spec({ reason: {}, firstline_reason: {}, firstline_runner: {}, runner: {} }), class: 'operate' as const };
 	expect(addedArguments(clash)).toEqual({ runner: 'firstline_runner', reason: 'firstline_reason', incident: 'incident' });
 	expect(fieldsOf(clash).map((f) => f.name)).toEqual(['reason', 'runner']);
+});
+
+it('asks for a reason only where the schema does', () => {
+	const restart = (required: string[]) =>
+		({ ...spec({ container: { type: 'string' }, reason: { type: 'string' } }, required), class: 'operate' }) as ToolSpec;
+	expect(needsReason(restart(['container', 'reason']))).toBe(true);
+	expect(needsReason(restart(['container']))).toBe(false);
+	expect(needsReason(logs)).toBe(false);
+});
+
+it('turns the Kubernetes tools into fields, with a checkbox for the previous logs', () => {
+	const pods = spec(
+		{
+			...{ namespace: { type: 'string' }, pod: { type: 'string' }, previous: { type: 'boolean' }, tail: { type: 'integer' } },
+			kind: { type: 'string', enum: ['deployments', 'statefulsets'] }
+		},
+		['pod', 'namespace'],
+		'kube_logs'
+	);
+	expect(fieldsOf(pods).map((f) => [f.name, f.type, f.required])).toEqual([
+		['namespace', 'text', true],
+		['pod', 'text', true],
+		['previous', 'boolean', false],
+		['tail', 'number', false],
+		['kind', 'choice', false]
+	]);
 });
 
 it('copes with schemas it has never seen', () => {
@@ -72,11 +98,10 @@ describe('toArguments', () => {
 	});
 });
 
-it('offers only connected runners that have the tool', () => {
-	const runner = (name: string, online: boolean, tools: string[]) =>
-		({ name, online, revokedAt: null, tools: tools.map((t) => ({ name: t })) }) as Runner;
-	const runners = [runner('atlas', true, ['docker_logs']), runner('vega', false, ['docker_logs']), runner('juno', true, [])];
-	expect(runnersFor(logs, runners)?.map((r) => r.name)).toEqual(['atlas']);
-	expect(runnersFor(spec({}, [], 'storage__list'), runners)).toBeUndefined();
-	expect(runnersFor(spec({ runner: {} }, [], 'script_x'), runners)).toEqual([]);
+it('offers the hosts that the schema lists', () => {
+	expect(hostsFor(logs)).toEqual(['atlas']);
+	expect(hostsFor(spec({}, [], 'storage__list'))).toBeUndefined();
+	expect(hostsFor(spec({ runner: {} }, [], 'script_x'))).toEqual([]);
+	const own = { runner: { type: 'string' }, firstline_runner: { enum: ['juno'] } };
+	expect(hostsFor(spec(own, [], 'script_x'))).toEqual(['juno']);
 });

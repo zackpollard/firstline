@@ -97,6 +97,17 @@ describe('resources', () => {
 		expect(refused).toHaveBeenCalledOnce();
 	});
 
+	it('shows what loaded while a part is missing, and goes on trying to get the rest', async () => {
+		const load = vi.fn<() => Promise<string[]>>().mockResolvedValueOnce(['a']).mockResolvedValue(['a', 'b']);
+		const it = mount(() => resource(load, { partial: (list) => list.length < 2 }));
+		await settle();
+		expect(it.data).toEqual(['a']);
+		expect(it.error).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(it.data).toEqual(['a', 'b']);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
 	it("doesn't wait for the next try once the connection is back", async () => {
 		const load = vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(502, 'Down.'));
 		const it = mount(() => resource(load));

@@ -11,15 +11,24 @@
 	const room = useRoom();
 	const draft = drafts(room.id);
 	const { postmortem, postmortemPublic } = room.incident;
-	// Someone may publish the incident while this is open, and then so is what's saved here.
+	const published = $derived(room.incident.postmortemPublic);
+	// Only a public incident can have a public postmortem, and that can change while this is open.
 	const visible = $derived(room.incident.public);
 	const unsaved = draft.postmortem !== undefined && draft.postmortem !== postmortem;
 
-	const edit = form({ body: draft.postmortem ?? postmortem, public: postmortemPublic }, async (body) => {
+	const edit = form({ body: draft.postmortem ?? postmortem, public: postmortemPublic }, async (values) => {
+		const body = { ...values, public: values.public && visible };
 		const incident = await call(api.PUT('/api/v1/incidents/{id}/postmortem', { params: { path: { id: room.id } }, body }));
 		if (draft.postmortem === body.body) draft.postmortem = undefined;
-		toast.ok(body.public && visible ? 'Saved, and on the status page.' : 'Saved.');
+		toast.ok(body.public ? 'Saved, and on the status page.' : 'Saved.');
 		await room.changed(incident);
+	});
+	// Making the incident internal takes back the yes to publishing this, and so does someone who unpublishes
+	// it. Otherwise what's written here while it was internal would go out with the next save.
+	let wasPublished = postmortemPublic;
+	$effect(() => {
+		if (!visible || (wasPublished && !published)) edit.values.public = false;
+		wasPublished = published;
 	});
 	function typed(text: string | undefined = '') {
 		edit.values.body = text;
@@ -49,7 +58,7 @@
 >
 	<Form
 		of={edit}
-		submit={edit.values.public && visible ? (postmortemPublic ? 'Save and publish changes' : 'Save and publish') : 'Save'}
+		submit={edit.values.public && visible ? (published ? 'Save and publish changes' : 'Save and publish') : 'Save'}
 		ondone={onclose}
 	>
 		{#if unsaved && edit.values.body === draft.postmortem}
@@ -76,13 +85,14 @@
 			</div>
 		</div>
 		<Checkbox
-			bind:checked={edit.values.public}
+			bind:checked={() => edit.values.public && visible, (on) => (edit.values.public = on)}
+			disabled={!visible}
 			label="Show it on the status page"
 			help={visible
 				? 'Anyone can read it, under this incident.'
-				: "This incident is internal, so outsiders don't see it until the incident is public too."}
+				: 'This incident is internal, so its postmortem is too. Make the incident public first.'}
 		/>
-		{#if edit.values.public}<PrivateWarning text={edit.values.body} />{/if}
+		{#if edit.values.public && visible}<PrivateWarning text={edit.values.body} />{/if}
 		{#snippet actions()}
 			<Button look="quiet" onclick={onclose}>{edit.dirty || unsaved ? 'Finish later' : 'Close'}</Button>
 		{/snippet}

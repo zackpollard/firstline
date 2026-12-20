@@ -11,7 +11,16 @@
 	import { page } from '$app/state';
 	import { api, ApiError, call, type CheckRule } from '#lib/api/index.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
-	import { emptyRule, previewRules, ruleBody, type Outcome, type RuleValues } from '#lib/config/rules.ts';
+	import {
+		afterSaving,
+		emptyRule,
+		previewRules,
+		ruleBody,
+		ruleValues,
+		type Draft,
+		type Outcome,
+		type RuleValues
+	} from '#lib/config/rules.ts';
 	import RuleSentence from '#lib/config/RuleSentence.svelte';
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { listed, plural, spokenDuration, visible } from '#lib/format.ts';
@@ -40,14 +49,13 @@
 	const checks = loadChecks();
 	const sources = loadSources();
 
-	type Draft = RuleValues & { key: string };
 	let nextKey = 0;
-	const drafted = (rule: RuleValues): Draft => ({ key: `rule-${nextKey++}`, ...rule });
-	const valuesOf = ({ sourceId, matchName, matchLabels, componentId, impact, graceSeconds, muted }: CheckRule): RuleValues => ({
-		...{ sourceId, matchName, matchLabels, componentId, impact, graceSeconds, muted }
-	});
+	const drafted = (rule: RuleValues & { id?: string }): Draft => ({ key: `rule-${nextKey++}`, ...rule });
 
-	const asText = (list: readonly CheckRule[]) => JSON.stringify(list.map(valuesOf));
+	// Rules from config files always come first, and only the files can change them. The rest are made here.
+	const fromFiles = $derived((rules.data ?? []).filter((rule) => rule.managed));
+	const ours = (list: readonly CheckRule[]) => list.filter((rule) => !rule.managed);
+	const asText = (list: readonly CheckRule[]) => JSON.stringify(ours(list).map((rule) => ({ id: rule.id, ...ruleValues(rule) })));
 
 	/** The server's list that the one on the page was made from. Saving replaces it whole, so it has to be the same still. */
 	let basedOn = $state.raw<string>();
@@ -62,13 +70,19 @@
 		const count = preview.changes.length;
 		const saved = await call(api.PUT('/api/v1/check-rules', { body: values.rules.map(ruleBody) }));
 		toast.ok(count ? `Rules saved, and ${plural(count, 'check')} changed.` : 'Rules saved.');
+		// The answer is the whole list, with the IDs of the new rules. What someone changed or opened on the page
+		// meanwhile stays, as a change to what was just saved.
+		it.values.rules = afterSaving($state.snapshot(it.values.rules), values.rules, ours(saved));
+		values.rules = afterSaving(values.rules, values.rules, ours(saved));
 		basedOn = asText(saved);
 		rules.set(saved);
-		await Promise.all([checks.refresh(), shared.components.refresh(), shared.overview.refresh()]);
+		// Someone else may have saved again before this answer got here, and their event has been and gone.
+		void rules.refresh();
+		void Promise.all([checks.refresh(), shared.components.refresh(), shared.overview.refresh()]);
 	});
 
 	function startOver() {
-		it.reset({ rules: (rules.data ?? []).map((rule) => drafted(valuesOf(rule))) });
+		it.reset({ rules: ours(rules.data ?? []).map((rule) => drafted({ id: rule.id, ...ruleValues(rule) })) });
 		basedOn = onServer;
 	}
 
@@ -80,15 +94,18 @@
 		if (onServer === undefined || onServer === basedOn || editing || it.dirty) return;
 		untrack(startOver);
 	});
+	const theirs = $derived(ours(rules.data ?? []).length);
 	const outdated = $derived(basedOn !== undefined && onServer !== basedOn && (it.dirty || !!editing));
 
-	const managed = $derived(rules.data?.some((rule) => rule.managed) ?? false);
-	const mayEdit = $derived(session.can('admin') && basedOn !== undefined && !managed);
-	const preview = $derived(previewRules(it.values.rules, checks.data ?? []));
+	const mayEdit = $derived(session.can('admin') && basedOn !== undefined);
+	/** Every rule in the order the server tries them. */
+	const inOrder = $derived<RuleValues[]>([...fromFiles, ...it.values.rules]);
+	const preview = $derived(previewRules(inOrder, checks.data ?? []));
 
 	const withEdited = (rule: RuleValues) => {
 		const { at, isNew } = editing!;
-		return { rules: it.values.rules.toSpliced(at, isNew ? 0 : 1, { key: '', ...rule }), at };
+		const before = fromFiles.length;
+		return { rules: inOrder.toSpliced(before + at, isNew ? 0 : 1, rule), at: before + at };
 	};
 	const add = (rule: RuleValues = emptyRule) => (editing = { rule, at: it.values.rules.length, isNew: true });
 
@@ -127,46 +144,59 @@
 			.join(', ')} and {list.length - 4} more{/if}
 {/snippet}
 
+{#snippet about(i: number, rule: RuleValues)}
+	{const result = $derived(preview.rules[i])}
+	<span class="sign figures text-3xl leading-none">{i + 1}</span>
+	<div class="min-w-0">
+		<p class="max-w-prose"><RuleSentence {rule} sources={sources.data ?? []} /></p>
+		{#if result && checks.data}
+			<div class="mt-1 max-w-prose space-y-0.5 text-sm break-words text-ink-2">
+				{#if result.takes.length}
+					<p>Decides about {plural(result.takes.length, 'check')} now: {@render checkNames(result.takes)}.</p>
+				{:else}<p>Decides about no check now.</p>{/if}
+				{#if result.beaten.length}
+					<p>Also matches {@render checkNames(result.beaten.map((b) => b.check))}, which a rule further up gets first.</p>
+				{/if}
+				{#if result.fixed.length}
+					<p>
+						Also matches {@render checkNames(result.fixed)}, which {result.fixed.length === 1
+							? 'stays as it is'
+							: 'stay as they are'}
+						because someone edited {result.fixed.length === 1 ? 'it' : 'them'}.
+					</p>
+				{/if}
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet list()}
 	<ol class="border-t border-line">
-		{#each it.values.rules as rule, i (rule.key)}
-			{const result = $derived(preview.rules[i])}
+		{#each fromFiles as rule, i (rule.id)}
 			<li
 				class="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 border-b border-line py-4 md:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
 			>
-				<span class="sign figures text-3xl leading-none">{i + 1}</span>
-				<div class="min-w-0">
-					<p class="max-w-prose"><RuleSentence {rule} sources={sources.data ?? []} /></p>
-					{#if result && checks.data}
-						<div class="mt-1 max-w-prose space-y-0.5 text-sm break-words text-ink-2">
-							{#if result.takes.length}
-								<p>Decides about {plural(result.takes.length, 'check')} now: {@render checkNames(result.takes)}.</p>
-							{:else}<p>Decides about no check now.</p>{/if}
-							{#if result.beaten.length}
-								<p>Also matches {@render checkNames(result.beaten.map((b) => b.check))}, which a rule further up gets first.</p>
-							{/if}
-							{#if result.fixed.length}
-								<p>
-									Also matches {@render checkNames(result.fixed)}, which {result.fixed.length === 1
-										? 'stays as it is'
-										: 'stay as they are'}
-									because someone edited {result.fixed.length === 1 ? 'it' : 'them'}.
-								</p>
-							{/if}
-						</div>
-					{/if}
-				</div>
+				{@render about(i, rule)}
+				<div class="max-md:col-start-2 max-md:mt-1.5"><Managed /></div>
+			</li>
+		{/each}
+		{#each it.values.rules as rule, i (rule.key)}
+			{const number = $derived(fromFiles.length + i + 1)}
+			<li
+				class="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 border-b border-line py-4 md:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
+			>
+				{@render about(number - 1, rule)}
 				{#if mayEdit}
 					<div class="flex items-center gap-0.5 max-md:col-start-2 max-md:mt-2 max-md:-ml-2.5 md:self-start">
-						<IconButton icon={ArrowUp} label="Move rule {i + 1} up" disabled={i === 0} onclick={() => move(i, -1)} />
+						<IconButton icon={ArrowUp} label="Move rule {number} up" disabled={i === 0} onclick={() => move(i, -1)} />
 						<IconButton
 							icon={ArrowDown}
-							label="Move rule {i + 1} down"
+							label="Move rule {number} down"
 							disabled={i === it.values.rules.length - 1}
 							onclick={() => move(i, 1)}
 						/>
 						<Menu
-							label="More for rule {i + 1}"
+							label="More for rule {number}"
 							items={[
 								{ label: 'Edit', icon: Pencil, run: () => void (editing = { rule: $state.snapshot(rule), at: i, isNew: false }) },
 								'line',
@@ -195,16 +225,22 @@
 
 <Section
 	title="Rules"
-	count={it.values.rules.length || undefined}
+	count={inOrder.length || undefined}
 	help="They say where new checks belong, so nobody has to. The first rule that matches a check decides. Checks that someone edited by hand are left alone."
 >
 	{#snippet actions()}
-		{#if mayEdit && it.values.rules.length}<Button look="primary" icon={Plus} onclick={() => add()}>Add a rule</Button>{/if}
+		{#if mayEdit && inOrder.length}<Button look="primary" icon={Plus} onclick={() => add()}>Add a rule</Button>{/if}
 	{/snippet}
-	{#if managed}<div class="mb-4"><Managed look="notice" /></div>{/if}
+	{#if fromFiles.length}
+		<p class="mb-4 max-w-prose text-ink-2">
+			The rules from your config files are tried first, and are changed in those files. {session.can('admin')
+				? 'The ones you add here come after them.'
+				: ''}
+		</p>
+	{/if}
 	<Loadable from={rules}>
 		{#snippet children()}
-			{#if it.values.rules.length}
+			{#if inOrder.length}
 				{@render list()}
 			{:else}
 				<Empty title="No rules yet">
@@ -222,8 +258,8 @@
 	<Section title="Not saved yet" class="mt-10">
 		{#if outdated}
 			<Notice tone="warn" title="Someone else changed the rules meanwhile" class="mb-5">
-				There {rules.data?.length === 1 ? 'is 1 rule' : `are ${rules.data?.length} rules`} on the server now. Saving yours would replace
-				{rules.data?.length === 1 ? 'it' : 'them'}.
+				There {theirs === 1 ? 'is 1 rule' : `are ${theirs} rules`} made here on the server now. Saving yours would replace
+				{theirs === 1 ? 'it' : 'them'}.
 				{#snippet actions()}
 					<Button size="small" onclick={startOver}>Show theirs and drop mine</Button>
 					<Button size="small" onclick={() => void (basedOn = onServer)}>Keep mine</Button>
@@ -259,7 +295,7 @@
 
 <Sheet
 	bind:open={() => !!editing, (open) => !open && (editing = undefined)}
-	title={editing?.isNew ? 'Add a rule' : `Edit rule ${(editing?.at ?? 0) + 1}`}
+	title={editing?.isNew ? 'Add a rule' : `Edit rule ${fromFiles.length + (editing?.at ?? 0) + 1}`}
 >
 	{#if editing}
 		{const { rule, at, isNew } = $derived(editing)}

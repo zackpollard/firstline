@@ -2,7 +2,8 @@ import { getContext, setContext } from 'svelte';
 import { api, call, type Incident, type IncidentDetail, type Room, type TimelineEntry } from '#lib/api/index.ts';
 import { names, resource, shared, type Resource } from '#lib/data/index.ts';
 import { compareTimes } from '#lib/format.ts';
-import { checksOf, unansweredPage } from '#lib/room/incident.ts';
+import { setByHand } from '#lib/room/affected.ts';
+import { checksOf, resolvesWhen, unansweredPage } from '#lib/room/incident.ts';
 import { doing } from '#lib/room/responder.ts';
 import { session } from '#lib/session.svelte.ts';
 import { confirm, toast } from '#lib/ui/index.ts';
@@ -52,6 +53,33 @@ export class RoomState {
 	readonly resolved = $derived(this.incident.status === 'resolved');
 	readonly checks = $derived.by(() => checksOf(this.detail.checks, this.detail.checkLinks, this.incident));
 	readonly failing = $derived(this.checks.filter((c) => c.failing).map((c) => c.check));
+	/** The names of the components whose impact someone set by hand. */
+	readonly byHand = $derived.by(() => setByHand(this.incident).map((part) => names.component(part.componentId)));
+	/** When it ends, in a sentence, with the reason when it doesn't end by itself. */
+	readonly ends = $derived.by(() =>
+		resolvesWhen({
+			automatic: this.incident.automatic,
+			holdResolve: this.incident.holdResolve,
+			ownerKind: this.incident.ownerKind,
+			owner: this.mine ? 'you have' : `${this.owner} has`,
+			failing: this.failing.length,
+			working: this.liveRun?.status === 'working',
+			asking: this.pending.length + this.asking.length > 0,
+			byHand: this.byHand,
+			resolveSeconds: shared.settings.data?.correlation.resolveSeconds ?? 300
+		})
+	);
+	/** It's still open although none of its checks fails any more. */
+	readonly quiet = $derived(!this.resolved && this.incident.automatic && this.checks.length > 0 && this.failing.length === 0);
+	/** Nobody has to do anything for it to end. */
+	readonly endsByItself = $derived.by(
+		() =>
+			!this.incident.holdResolve &&
+			this.incident.ownerKind !== 'user' &&
+			!this.byHand.length &&
+			!this.pending.length &&
+			!this.asking.length
+	);
 
 	readonly run = $derived(this.room.runs.toSorted((a, b) => compareTimes(b.createdAt, a.createdAt))[0]);
 	readonly liveRun = $derived(this.room.runs.find((r) => !r.endedAt));
@@ -110,6 +138,9 @@ export class RoomState {
 		return confirm({
 			title: `Take #${this.incident.number} off the status page?`,
 			body: 'Outsiders no longer see it, with everything that was posted about it. Who already read it, or got it by email, still has it.',
+			...(this.incident.postmortemPublic && {
+				effects: ['The postmortem becomes internal too, and stays that way until someone publishes it again.']
+			}),
 			action: 'Make it internal',
 			danger: true,
 			run: async () => {

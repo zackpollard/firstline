@@ -1,3 +1,4 @@
+import type { Page } from '#lib/api/index.ts';
 import { names, shared } from '#lib/data/shared.svelte.ts';
 import { listed } from '#lib/format.ts';
 import { session } from '#lib/session.svelte.ts';
@@ -27,6 +28,21 @@ export function incidentOf(incidentId: string | null) {
 	return shared.overview.data?.incidents.find((incident) => incident.id === incidentId);
 }
 
+/**
+ * How the messages of the pages went, by page. Undefined after a load that failed: what was true before it
+ * may have changed, and whether anybody was told is nothing to be wrong about.
+ */
+export const delivered = () => (shared.deliveries.error ? undefined : shared.deliveries.data?.known);
+
+/** How the messages of one page went. A page that comes from a room has them already. Undefined while it isn't known. */
+export const deliveriesOf = (page: Page) => page.deliveries ?? delivered()?.get(page.id);
+
+/** Whether finding that out failed. Then it has to be said, because silence means that a page got through. */
+export function reachUnknown(page: Page): boolean {
+	if (page.status !== 'active' || page.deliveries) return false;
+	return shared.deliveries.error !== undefined || shared.deliveries.data?.unknown.has(page.id) === true;
+}
+
 /** The same in as few words as there's room for beside the number on a phone: "Acknowledge, approve and answer". */
 export function shortHeadline(group: NeedGroup): string {
 	if (group.needs.length === 1) return headline(group);
@@ -40,7 +56,7 @@ export function headline(group: NeedGroup): string {
 	const todo = group.needs.map((need) => {
 		switch (need.kind) {
 			case 'page':
-				return 'acknowledge the page';
+				return need.page.status === 'exhausted' ? 'acknowledge the page that nobody answered' : 'acknowledge the page';
 			case 'approval':
 				return `approve ${need.call.tool}${need.call.runnerId ? ` on ${names.runner(need.call.runnerId)}` : ''}`;
 			case 'question':

@@ -64,11 +64,14 @@
 			<div>
 				<h3 class="font-sans! text-base font-semibold!">{signIn.data?.oidcName || 'Single sign-on'}</h3>
 				<p class="flex items-center gap-1.5 text-ink-2">
-					{#if user.ssoLinked}<Glyph shape="ok" class="text-ok" />Linked. Only an admin can remove the link.
+					{#if user.ssoLinked}<Glyph shape="ok" class="text-ok" />Linked. {user.managed
+							? ''
+							: 'Only an admin can remove the link.'}
+					{:else if user.managed}Your account comes from the config files, so it can't be linked by hand.
 					{:else}Link your account there to sign in without a password.{/if}
 				</p>
 			</div>
-			{#if !user.ssoLinked}<Button href={linkHref}>Link my account</Button>{/if}
+			{#if !user.ssoLinked && !user.managed}<Button href={linkHref}>Link my account</Button>{/if}
 		</div>
 	{/if}
 </div>

@@ -1,17 +1,9 @@
 /**
- * Patterns the way the server reads them (domain.Glob): `*` is anything, `?` one character, `[a-c]`
+ * Patterns the way the server reads them (domain.Glob), for check rules and runbooks alike: `*` is anything, `?` one character, `[a-c]`
  * one of several, `\` takes the next character as it is. Case doesn't matter and the whole name has to match.
  */
 export function glob(pattern: string, value: string): boolean {
 	return compile(pattern)?.test(value.toLowerCase()) ?? false;
-}
-
-/**
- * The same for the checks a runbook names. There the server uses Go's path.Match as it is, where `*` and
- * `?` stop at a slash (Store.RunbooksFor), and a preview has to say what the server does.
- */
-export function globPath(pattern: string, value: string): boolean {
-	return compile(pattern, '[^/]')?.test(value.toLowerCase()) ?? false;
 }
 
 /** Whether the server could read the pattern. One it can't read matches nothing. */
@@ -21,22 +13,20 @@ export function isGlob(pattern: string): boolean {
 
 const compiled = new Map<string, RegExp | undefined>();
 
-/** `any` is what one wildcard character may be. */
-function compile(pattern: string, any = '.'): RegExp | undefined {
-	const key = `${any} ${pattern}`;
-	if (!compiled.has(key)) {
+function compile(pattern: string): RegExp | undefined {
+	if (!compiled.has(pattern)) {
 		if (compiled.size > 500) compiled.clear();
-		compiled.set(key, translate([...pattern.toLowerCase()], any));
+		compiled.set(pattern, translate([...pattern.toLowerCase()]));
 	}
-	return compiled.get(key);
+	return compiled.get(pattern);
 }
 
-function translate(chars: string[], any: string): RegExp | undefined {
+function translate(chars: string[]): RegExp | undefined {
 	let out = '';
 	for (let i = 0; i < chars.length; i++) {
 		const char = chars[i]!;
-		if (char === '*') out += `${any}*`;
-		else if (char === '?') out += any;
+		if (char === '*') out += '.*';
+		else if (char === '?') out += '.';
 		else if (char === '[') {
 			const found = oneOf(chars, i + 1);
 			if (!found) return undefined;

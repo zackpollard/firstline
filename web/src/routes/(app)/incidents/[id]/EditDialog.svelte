@@ -5,7 +5,8 @@
 
 	let { onclose }: { onclose: () => void } = $props();
 	const room = useRoom();
-	const { title, summary } = room.incident;
+	const { title, summary, automatic } = room.incident;
+	const named = $derived(room.incident.titleLocked);
 	const edit = form({ title, summary }, async (values) => {
 		// Only what was changed here, so a summary that the responder wrote in the meantime isn't put back.
 		const body = {
@@ -21,7 +22,17 @@
 
 <Dialog open title="Title and summary" description="For people signed in here. Outsiders see the public title instead." {onclose}>
 	<Form of={edit} submit="Save" ondone={onclose} oncancel={onclose}>
-		<Field name="title" label="Title"><Input bind:value={edit.values.title} autofocus /></Field>
+		<Field
+			name="title"
+			label="Title"
+			help={!automatic
+				? undefined
+				: named
+					? 'Someone wrote this, so it stays as it is even if the cause turns out to be another.'
+					: 'Firstline names it after the likely cause and keeps that up to date. Once you change it, it stays as you wrote it.'}
+		>
+			<Input bind:value={edit.values.title} autofocus />
+		</Field>
 		<Field
 			name="summary"
 			label="Summary"

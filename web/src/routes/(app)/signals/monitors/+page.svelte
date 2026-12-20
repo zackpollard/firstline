@@ -32,7 +32,10 @@
 	import HeartbeatSetup from './HeartbeatSetup.svelte';
 	import MonitorForm from './MonitorForm.svelte';
 
-	const monitors = resource((signal) => call(api.GET('/api/v1/monitors', { signal })), { on: ['check.changed'], every: 2_000 });
+	const monitors = resource((signal) => call(api.GET('/api/v1/monitors', { signal })), {
+		on: ['check.changed', 'settings.changed'],
+		every: 2_000
+	});
 	const checks = loadChecks();
 
 	let adding = $state(false);

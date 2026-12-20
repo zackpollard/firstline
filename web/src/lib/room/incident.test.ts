@@ -4,7 +4,9 @@ import {
 	checksOf,
 	holdsOpen,
 	mostPressing,
+	openingPages,
 	pagesAt,
+	raisingPages,
 	resolvesWhen,
 	resolvingEnds,
 	unansweredPage,
@@ -30,10 +32,67 @@ it('puts what waits for a person first, then the worst, then the newest', () => 
 });
 
 it('knows when a severity pages people', () => {
-	expect(pagesAt('critical', 'major')).toBe(true);
-	expect(pagesAt('minor', 'major')).toBe(false);
-	expect(pagesAt('critical', 'never')).toBe(false);
-	expect(pagesAt('critical', undefined)).toBe(false);
+	expect(pagesAt('critical', 'major', true)).toBe(true);
+	expect(pagesAt('minor', 'major', false)).toBe(false);
+	expect(pagesAt('critical', 'never', false)).toBe(false);
+	expect(pagesAt('critical', undefined, false)).toBe(false);
+});
+
+it('pages for major ones on auto only while no responder could take them', () => {
+	expect(pagesAt('major', 'auto', true)).toBe(false);
+	expect(pagesAt('critical', 'auto', true)).toBe(true);
+	expect(pagesAt('major', 'auto', false)).toBe(true);
+	expect(pagesAt('minor', 'auto', false)).toBe(false);
+});
+
+describe('who hears about a severity', () => {
+	const paging = { onOpenSeverity: 'major', alwaysSeverity: 'critical' } as const;
+	const raised = (severity: Incident['severity'], extra = {}) => ({
+		severity,
+		paging,
+		responderReady: true,
+		affected: [],
+		...extra
+	});
+	const opened = { severity: 'minor' as const, activeSince: '2026-12-20T03:00:00Z' };
+	const out = (extra: Partial<Page>, severity?: Incident['severity'], at = '2026-12-20T03:00:00.5Z') =>
+		({
+			status: 'active',
+			urgency: 'normal',
+			reasons: severity ? [{ kind: 'severity', severity, at, text: '' }] : [],
+			...extra
+		}) as Page;
+	const hears = (severity: Incident['severity'], ...pages: Page[]) => raisingPages(raised(severity), opened, pages);
+
+	it('says when that can wait for working hours', () => {
+		expect(openingPages(raised('critical'))).toMatch(/whatever the hour/);
+		expect(openingPages(raised('major'))).toMatch(/waits until someone is/);
+		expect(openingPages(raised('major', { affected: [{ alwaysPage: true }] }))).toMatch(/whatever the hour/);
+		expect(openingPages(raised('minor'))).toBeUndefined();
+		expect(openingPages(raised('critical', { paging: undefined }))).toBeUndefined();
+	});
+
+	it('is nobody new while a page is out, unless that becomes urgent', () => {
+		expect(hears('critical', out({ urgency: 'urgent' }))).toMatch(/sends no new message/);
+		expect(hears('major', out({}))).toMatch(/sends no new message/);
+		expect(hears('major', out({ status: 'held' }))).toMatch(/waits for working hours/);
+		expect(hears('critical', out({}))).toMatch(/becomes urgent and starts over/);
+		expect(hears('critical', out({ status: 'held' }))).toMatch(/becomes urgent and goes out now/);
+		expect(hears('critical', out({ status: 'acked' }))).toMatch(/^Whoever is on call is paged/);
+	});
+
+	it('is nobody when there was a page for it since the incident opened', () => {
+		const over = { status: 'acked' as const };
+		expect(hears('critical', out(over, 'critical'))).toMatch(/doesn't raise another/);
+		expect(hears('major', out(over, 'critical'))).toMatch(/doesn't raise another/);
+		expect(hears('critical', out(over, 'major'))).toMatch(/^Whoever is on call is paged/);
+		expect(hears('critical', out(over, 'critical', '2026-12-19T03:01:00Z'))).toMatch(/^Whoever is on call is paged/);
+	});
+
+	it('is nobody when the severity goes down or stays', () => {
+		expect(raisingPages(raised('major'), { ...opened, severity: 'critical' }, [])).toBeUndefined();
+		expect(raisingPages(raised('critical'), { ...opened, severity: 'critical' }, [])).toBeUndefined();
+	});
 });
 
 it('counts a check the way the server does', () => {
@@ -69,7 +128,9 @@ it('says what resolving ends, and nothing when it ends nothing', () => {
 		'Paging stops.',
 		'The responder stops working on it.'
 	]);
-	expect(resolvingEnds({ toolCalls: [], questions: [], pages: [], runs: [] })).toEqual([]);
+	const nothing = { toolCalls: [], questions: [], pages: [], runs: [] };
+	expect(resolvingEnds(nothing)).toEqual([]);
+	expect(resolvingEnds({ ...nothing, byHand: ['Photos'] })).toEqual(['The impact that was set by hand on Photos is cleared.']);
 });
 
 describe('unansweredPage', () => {
@@ -95,6 +156,7 @@ describe('resolvesWhen', () => {
 		failing: 1,
 		working: false,
 		asking: false,
+		byHand: [],
 		resolveSeconds: 300
 	};
 
@@ -103,6 +165,15 @@ describe('resolvesWhen', () => {
 		expect(resolvesWhen({ ...base, failing: 0, asking: true })).toMatch(/dealt with/);
 		expect(resolvesWhen({ ...base, failing: 0, working: true })).toMatch(/finished/);
 		expect(resolvesWhen({ ...base, failing: 0 })).toMatch(/lasted 5 minutes/);
+	});
+
+	it('says that an impact set by hand keeps it open, since no check will ever clear that', () => {
+		expect(resolvesWhen({ ...base, failing: 0, byHand: ['Photos'] })).toBe(
+			'Every check is fine, but it stays open because someone set the impact on Photos by hand. Clear that when Photos works, or resolve the incident yourself.'
+		);
+		expect(resolvesWhen({ ...base, byHand: ['Photos', 'Files'] })).toBe(
+			'It resolves by itself once every check has been fine for 5 minutes and the impact that was set by hand on Photos and Files is cleared.'
+		);
 	});
 
 	it('says why it never ends by itself', () => {

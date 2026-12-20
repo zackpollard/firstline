@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { PagingSettings } from '#lib/api/index.ts';
+	import { shared } from '#lib/data/index.ts';
 	import { adminsOnly, saveSettings, withSpokenLimits } from '#lib/people/settings.ts';
 	import { DurationInput, Field, Form, form, Section, Select, toast } from '#lib/ui/index.ts';
 
@@ -24,11 +25,13 @@
 			toast.ok('Saved. Pages that are out already follow it too.');
 		}
 	);
+	const ready = $derived(shared.overview.data?.responder.ready);
 	const opens = [
+		{ value: 'auto' as const, label: 'Automatic: depends on the responder' },
 		{ value: 'minor' as const, label: 'Every incident' },
 		{ value: 'major' as const, label: 'Major and critical ones' },
 		{ value: 'critical' as const, label: 'Critical ones only' },
-		{ value: 'never' as const, label: 'None. The responder decides' }
+		{ value: 'never' as const, label: 'None, unless the responder asks' }
 	];
 	const always = [
 		{ value: 'minor' as const, label: 'Every incident' },
@@ -39,6 +42,17 @@
 	const link = 'link';
 </script>
 
+{#snippet opensHelp()}
+	{#if when.values.onOpenSeverity === 'auto'}
+		While the responder is ready, only critical incidents page as they open, because it looks at the rest first. While it isn't,
+		major ones page too.
+		{#if ready !== undefined}Right now it {ready
+				? 'is ready, so only critical ones page'
+				: "isn't ready, so major and critical ones page"}.{/if}
+	{:else}
+		The same whether the responder is ready or not.
+	{/if}
+{/snippet}
 {#snippet alwaysHelp()}
 	An urgent page ignores everyone's hours. So does one about a component that's marked to always page, and the responder can ask
 	for one when it has to.
@@ -49,11 +63,7 @@
 	help="The responder asks for a person when it needs one. These are the pages that go out whatever it thinks."
 >
 	<Form of={when} look={when.dirty ? 'primary' : 'plain'} submit="Save paging" blocked={adminsOnly()}>
-		<Field
-			name="onOpenSeverity"
-			label="Page as soon as these open"
-			help="When no responder is ready, major incidents page as well."
-		>
+		<Field name="onOpenSeverity" label="Page as soon as these open" help={opensHelp}>
 			<Select bind:value={when.values.onOpenSeverity} options={opens} />
 		</Field>
 		<Field name="alwaysSeverity" label="Urgent, so they may wake someone" help={alwaysHelp}>

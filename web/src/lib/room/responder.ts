@@ -38,7 +38,7 @@ export function doing(
 			state: 'none',
 			needsPerson: false,
 			says: 'Not on this incident',
-			detail: 'Nothing happens here unless a person does it.',
+			detail: 'Nobody looks into this unless a person does.',
 			shape: 'dash',
 			tone: 'idle'
 		};
@@ -124,7 +124,7 @@ export function doing(
 				state: 'stopped',
 				needsPerson: false,
 				says: 'Stopped by a person',
-				detail: 'Nothing happens here unless a person does it.',
+				detail: 'Nobody looks into this unless a person does.',
 				shape: 'cross',
 				tone: 'idle'
 			};

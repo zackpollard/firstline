@@ -55,7 +55,16 @@
 	>
 		<Input type="email" autocomplete="off" bind:value={draft.values.email} />
 	</Field>
-	<Field name="role" label="Role" group><Choice bind:value={draft.values.role} options={roles} /></Field>
+	<Field
+		name="role"
+		label="Role"
+		group
+		help={user?.roleFromSso
+			? `It follows ${sso ?? 'single sign-on'} now. Once you change it here, it no longer does.`
+			: undefined}
+	>
+		<Choice bind:value={draft.values.role} options={roles} />
+	</Field>
 	{#if user}
 		<p class="text-ink-2">{user.name} sets the rest in their own profile: name, time zone, hours and password.</p>
 	{:else}

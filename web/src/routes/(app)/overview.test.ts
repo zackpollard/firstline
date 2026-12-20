@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { Channel, Component, Incident, Maintenance, OnCall, Run, Runner, Source } from '#lib/api/index.ts';
+import type {
+	Channel,
+	Component,
+	Incident,
+	Maintenance,
+	OnCall,
+	Page,
+	PageDelivery,
+	Run,
+	Runner,
+	Source
+} from '#lib/api/index.ts';
 import {
 	besidesFirstSteps,
 	firstSteps,
@@ -8,6 +19,7 @@ import {
 	mayBePaged,
 	planned,
 	unattended,
+	unheard,
 	type Gap,
 	type Setup
 } from './overview.ts';
@@ -68,6 +80,25 @@ it('finds incidents that nobody works on', () => {
 		incident('d', 'triggered', 'none')
 	];
 	expect(unattended(open, runs).map((i) => i.id)).toEqual(['b', 'd']);
+});
+
+it('finds pages that nobody heard, the worst incident first', () => {
+	const now = Date.parse('2026-12-20T03:10:00Z');
+	const page = (incidentId: string, status: Page['status']) =>
+		({ id: `pag_${incidentId}`, incidentId, status, createdAt: '2026-12-20T03:00:00Z', nextAt: null, endedAt: null }) as Page;
+	const about = (id: string, number: number, severity: Incident['severity']) => ({ id, number, severity }) as Incident;
+	const incidents = [about('a', 1, 'minor'), about('b', 2, 'critical'), about('c', 3, 'major'), about('d', 4, 'major')];
+	const sent = new Map([
+		['pag_b', [{ status: 'failed', channelKind: 'ntfy', error: 'no route to host', createdAt: '' } as PageDelivery]],
+		['pag_c', [{ status: 'sent' } as PageDelivery]]
+	]);
+	const pages = [page('a', 'exhausted'), page('b', 'active'), page('c', 'active'), page('d', 'held')];
+	expect(unheard(pages, sent, incidents, now).map((it) => [it.incident?.number, it.news.says])).toEqual([
+		[2, 'Nobody has been told.'],
+		[1, 'Nobody has answered.']
+	]);
+	// Until it's known how the messages went, only a page that's over counts.
+	expect(unheard(pages, undefined, incidents, now).map((it) => it.incident?.number)).toEqual([1]);
 });
 
 describe('gaps', () => {

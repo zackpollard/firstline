@@ -7,7 +7,6 @@
 		kinds,
 		monitorBody,
 		monitorValues,
-		placeErrors,
 		recordTypes,
 		usualFailures,
 		usualInterval,
@@ -45,13 +44,9 @@
 	const it = form(start, async ({ componentId, impact, ...values }) => {
 		// Without a component the rules get to place it, and any setting at all would keep them away.
 		const check: CheckSettings = componentId ? { componentId, impact } : {};
-		try {
-			if (monitor)
-				await call(api.PUT('/api/v1/monitors/{id}', { params: { path: { id: monitor.id } }, body: monitorBody(values) }));
-			else created = await call(api.POST('/api/v1/monitors', { body: monitorBody(values, check) }));
-		} catch (error) {
-			throw placeErrors(error);
-		}
+		if (monitor)
+			await call(api.PUT('/api/v1/monitors/{id}', { params: { path: { id: monitor.id } }, body: monitorBody(values) }));
+		else created = await call(api.POST('/api/v1/monitors', { body: monitorBody(values, check) }));
 		toast.ok(monitor ? `${values.name} saved.` : `${values.name} added.`);
 	});
 	const values = $derived(it.values);

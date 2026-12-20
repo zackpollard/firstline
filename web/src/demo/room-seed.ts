@@ -58,6 +58,14 @@ export function withRooms(db: Db, now: number): Db {
 		...{ status: 'rejected', decidedAt: at(8), decidedBy: 'usr_tom', finishedAt: at(8) }
 	});
 	const toolCalls = [
+		call(
+			0.95,
+			'docker_ps',
+			'run_atlas',
+			{},
+			"It didn't run. The call never reached the runner. Check that the runner is online.",
+			{ status: 'failed', isError: true, finishedAt: at(0.96) }
+		),
 		call(1, 'http_check', 'run_juno', { url: 'http://atlas:9100/' }, 'GET http://atlas:9100/\nconnect: no route to host\n', {
 			...{ status: 'failed', isError: true, finishedAt: at(1.2) }
 		}),
@@ -91,7 +99,18 @@ export function withRooms(db: Db, now: number): Db {
 		call(60, 'docker_restart', 'run_atlas', { container: 'films' }, 'films restarted\n', {
 			...{ actor: priya, runId: null, reason: 'It came up before its disk did.' },
 			decisionWhy: 'You ran it yourself, so nobody else had to approve it.'
-		})
+		}),
+		call(
+			56,
+			'docker_restart',
+			'run_atlas',
+			{ container: 'photos-web' },
+			"The call didn't complete: the runner disconnected\nIt may have run, so check before repeating it.",
+			{
+				...{ actor: priya, runId: null, reason: 'It started before its database did.', status: 'failed', isError: true },
+				...{ decisionWhy: 'You ran it yourself, so nobody else had to approve it.', finishedAt: at(56.5) }
+			}
+		)
 	] as ToolCall[];
 
 	const delivery = (
@@ -136,18 +155,21 @@ export function withRooms(db: Db, now: number): Db {
 	);
 
 	const told = [
+		entry(0.1, 'page', system, 'Someone is needed', 'The incident is critical.', { pageId: 'pag_139' }),
+		entry(0.15, 'page', system, 'Paged Tom Okafor (Phone)', '', { pageId: 'pag_139', round: 0, step: 0 }),
 		entry(
-			0.1,
+			5,
 			'page',
-			system,
-			'On-call help requested',
-			'A person is needed to help with this incident.\n• A critical incident opened.',
+			agent,
+			'Someone is needed: approval for compose_up on juno',
+			`compose_up on juno (write)\nproject: "files"`,
 			{
-				pageId: 'pag_139'
+				pageId: 'pag_139',
+				toolCallId: rejected.id
 			}
 		),
-		entry(5, 'approval', agent, 'Approval needed for compose_up on juno', '', { toolCallId: rejected.id }),
-		entry(6, 'page', tom, 'Page acknowledged', 'Acknowledged through the signed link.', { pageId: 'pag_139' }),
+		entry(5.55, 'page', system, 'Paged Priya Raman (Phone, Email)', '', { pageId: 'pag_139', round: 0, step: 1 }),
+		entry(6, 'page', tom, 'Tom Okafor has it, from the link on their phone', '', { pageId: 'pag_139' }),
 		entry(
 			8,
 			'approval',
@@ -183,6 +205,14 @@ export function withRooms(db: Db, now: number): Db {
 	];
 	const messages = [
 		message(0.4, 'brief', 'atlas is down, and six things that need it. Nothing on atlas answers, and its runner has gone.'),
+		{
+			...message(
+				0.6,
+				'note',
+				'Your last turn was cut short, so some of the messages after this one may be repeats. You hadn’t called any tools in it.'
+			),
+			refId: 'restart'
+		},
 		message(0.9, 'text', 'Everything that fails runs on atlas, so I’ll look at atlas from juno instead of at each service.'),
 		message(
 			2.2,
@@ -199,7 +229,7 @@ export function withRooms(db: Db, now: number): Db {
 	];
 
 	// What was there already: the opening, the updates and the end. Their IDs and places are worked out again.
-	const timeline = [...db.timeline.map((e) => (e.title === 'Paging Tom Okafor' ? { ...e, ...paged } : e)), ...told]
+	const timeline = [...db.timeline, ...told]
 		.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
 		.map((e, i) => ({ ...e, seq: i + 1, id: `tml_${i + 1}` }));
 	return {
@@ -230,9 +260,3 @@ export function withRooms(db: Db, now: number): Db {
 		)
 	};
 }
-
-/** In the server's words. Who was paged, and through what, is told by the deliveries. */
-const paged = {
-	title: 'On-call help requested',
-	body: 'A person is needed to help with this incident.\n• A critical incident opened.'
-};

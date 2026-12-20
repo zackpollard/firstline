@@ -14,6 +14,8 @@ export function withPeople(db: Db, now: number): Db {
 		...db.users.find((u) => u.id === 'usr_mette')!,
 		...{ id: 'usr_ines', name: 'Ines Duarte', email: 'ines@harbourlane.example', role: 'responder' as const },
 		...{ hasPassword: false, ssoLinked: true, managed: true, timezone: 'Europe/Lisbon', lastLoginAt: null },
+		// The file says what she's called, and leaves her time zone and hours to her.
+		managedFields: { name: true, timezone: false, hours: false },
 		hours: [{ days: [5, 6], start: '20:00', end: '02:00' }]
 	};
 	const vega = db.runners.find((r) => r.name === 'vega')!;

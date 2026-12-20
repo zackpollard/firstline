@@ -34,7 +34,15 @@ describe('ApiError', () => {
 			detail: 'slug: is already used',
 			errors: [{ location: 'body.slug', message: 'is already used' }]
 		});
-		expect(error.message).toBe('Is already used.');
+		expect(error.message).toBe('This is already used.');
+	});
+
+	it("says what a message is about when it goes on from the field's name", async () => {
+		const message = "isn't the setup token. It's in the server's log, unless FIRSTLINE_SETUP_TOKEN sets it.";
+		const error = await problem(422, { detail: `token: ${message}`, errors: [{ location: 'body.token', message }] });
+		expect(error.fields['token']).toBe(
+			"This isn't the setup token. It's in the server's log, unless FIRSTLINE_SETUP_TOKEN sets it."
+		);
 	});
 
 	it('turns the detail into a sentence', async () => {

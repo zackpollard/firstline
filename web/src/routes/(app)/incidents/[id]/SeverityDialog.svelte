@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api, call } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
-	import { pagesAt, severityRank } from '#lib/room/incident.ts';
+	import { raisingPages } from '#lib/room/incident.ts';
 	import { Choice, Dialog, Field, Form, form, toast } from '#lib/ui/index.ts';
 	import { options, word } from '#lib/words.ts';
 	import { useRoom } from './room.svelte.ts';
@@ -16,8 +16,23 @@
 		await room.changed(incident);
 	});
 
-	const from = $derived(shared.settings.data?.paging.onOpenSeverity);
-	const pages = $derived(pagesAt(edit.values.severity, from) && severityRank[edit.values.severity] > severityRank[before]);
+	const affected = $derived(
+		(shared.components.data ?? []).filter((c) =>
+			room.incident.components.some((part) => part.componentId === c.id && !part.recoveredAt && part.impact !== 'none')
+		)
+	);
+	const pages = $derived(
+		raisingPages(
+			{
+				severity: edit.values.severity,
+				paging: shared.settings.data?.paging,
+				responderReady: shared.overview.data?.responder.ready === true,
+				affected
+			},
+			{ ...room.incident, severity: before },
+			room.room.pages
+		)
+	);
 </script>
 
 <Dialog open title="How bad is it?" {onclose}>
@@ -31,10 +46,10 @@
 			<Choice bind:value={edit.values.severity} options={options('severity')} />
 		</Field>
 		<p class="text-ink-2">
-			{#if pages}<strong class="font-semibold text-ink">Whoever is on call is paged straight away.</strong>{/if}
-			Firstline {room.incident.severityLocked
-				? "won't change it by itself."
-				: "works this out from what's down. Once you set it, it stays as you set it."}
+			{#if pages}<strong class="font-semibold text-ink">{pages}</strong>{/if}
+			{room.incident.severityLocked
+				? 'Someone set this by hand, so Firstline and the responder leave it alone. You can still change it.'
+				: "Firstline works this out from what's down. Once you set it, it stays as you set it."}
 		</p>
 	</Form>
 </Dialog>

@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { api, call, type Incident, type IncidentComponent } from '#lib/api/index.ts';
 	import { names, shared } from '#lib/data/index.ts';
-	import { pagesAt } from '#lib/room/incident.ts';
+	import { openingPages } from '#lib/room/incident.ts';
 	import NeedsRole from '#lib/parts/NeedsRole.svelte';
 	import PrivateWarning from '#lib/parts/PrivateWarning.svelte';
 	import PublicPreview from '#lib/room/PublicPreview.svelte';
@@ -54,6 +54,15 @@
 	const isPublic = $derived(values.visibility === 'public' || (values.visibility === 'auto' && chosen.some((c) => c.public)));
 	const ready = $derived(shared.overview.data?.responder.ready === true && shared.settings.data?.responder.enabled !== false);
 
+	const pages = $derived(
+		openingPages({
+			severity: values.severity,
+			paging: shared.settings.data?.paging,
+			responderReady: ready,
+			affected: chosen
+		})
+	);
+
 	// Enough of an incident for the preview, before there is one.
 	const parts = $derived(
 		values.components.map((componentId) => ({ componentId, impact: values.impacts[componentId] ?? 'outage' }))
@@ -101,9 +110,7 @@
 				{/if}
 				<Field name="severity" label="How bad is it?" group>
 					<Choice bind:value={report.values.severity} options={options('severity')} />
-					{#if pagesAt(values.severity, shared.settings.data?.paging.onOpenSeverity)}
-						<p class="mt-2 font-semibold">Whoever is on call is paged straight away.</p>
-					{/if}
+					{#if pages}<p class="mt-2 font-semibold">{pages}</p>{/if}
 				</Field>
 				<Checkbox
 					bind:checked={report.values.respond}

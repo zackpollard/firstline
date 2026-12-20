@@ -2,12 +2,11 @@
 <script lang="ts">
 	import Globe from '@lucide/svelte/icons/globe';
 	import Lock from '@lucide/svelte/icons/lock';
-	import type { Update } from '#lib/api/index.ts';
+	import type { Incident, TimelineEntry, Update } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { Button, Markdown, Status, Time, Who } from '#lib/ui/index.ts';
 	import { publicStatus } from '#lib/room/public.ts';
-	import type { Incident } from '#lib/api/index.ts';
 	import { word } from '#lib/words.ts';
 	import By from './By.svelte';
 	import CallLine from './CallLine.svelte';
@@ -30,6 +29,8 @@
 		item.kind === 'said' && before?.kind === 'said' && Date.parse(item.at) - Date.parse(before.at) < 5 * 60_000
 	);
 	const roomy = $derived(!['event', 'call', 'asked', 'paging', 'told'].includes(item.kind));
+	/** The responder gives its notes a title, such as "The disk is full". People's are only called "Note". */
+	const headed = (entry: TimelineEntry) => !['Note', 'Internal note'].includes(entry.title);
 	const person = (id: string) => (id ? names.user(id) : 'Someone');
 </script>
 
@@ -53,8 +54,8 @@
 					<Lock class="size-3.5 text-ink-2" /><span class="font-semibold"><Who actor={item.entry.actor} /></span>
 					<span class="text-ink-2">noted, for people signed in here</span>
 				</p>
-				{#if item.entry.actor.kind === 'user'}<p class="mt-0.5 whitespace-pre-wrap">{item.entry.body}</p>
-				{:else}<Markdown text={item.entry.body} class="mt-0.5" />{/if}
+				{#if headed(item.entry)}<p class="mt-0.5 font-semibold">{visible(item.entry.title)}</p>{/if}
+				{#if item.entry.body}<Markdown text={item.entry.body} class="mt-0.5" />{/if}
 			</div>
 		{:else if item.kind === 'question'}
 			<p class="font-semibold text-work-text">The responder asked</p>
@@ -101,8 +102,8 @@
 				</div>
 			</article>
 		{:else if item.kind === 'event'}<EventLine entry={item.entry} />
-		{:else if item.kind === 'call'}<CallLine call={item.call} />
-		{:else if item.kind === 'asked'}<CallLine call={item.call} asked />
+		{:else if item.kind === 'call'}<CallLine call={item.call} record={item.record} />
+		{:else if item.kind === 'asked'}<CallLine call={item.call} record={item.record} asked />
 		{:else if item.kind === 'paging'}<PagingLine page={item.page} deliveries={item.deliveries} />
 		{:else if item.kind === 'told'}<ToldLine message={item.message} />{/if}
 	</div>

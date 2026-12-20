@@ -1,4 +1,5 @@
 import type { Component, Incident, IncidentComponent } from '#lib/api/index.ts';
+import { worse } from './affected.ts';
 
 /** The status outsiders read. They never see "triggered". */
 export function publicStatus(status: Incident['status']): Exclude<Incident['status'], 'triggered'> {
@@ -6,20 +7,38 @@ export function publicStatus(status: Incident['status']): Exclude<Incident['stat
 }
 
 /** What's needed of an incident to title it, so one that doesn't exist yet can be previewed. */
-export type Titled = Pick<Incident, 'publicTitle'> & { components: readonly Pick<IncidentComponent, 'componentId' | 'impact'>[] };
+export type Titled = Pick<Incident, 'publicTitle'> & {
+	components: readonly (Pick<IncidentComponent, 'componentId' | 'impact'> & Partial<Pick<IncidentComponent, 'worstImpact'>>)[];
+};
 
-/** What outsiders see as the title. The server has the same rule in `domain.PublicTitle`. */
+/**
+ * What outsiders see as the title. The server has the same rule in `domain.PublicTitle`: it names what's
+ * affected now, and once nothing is, what was.
+ */
 export function publicTitle(incident: Titled, components: readonly Component[]): string {
 	if (incident.publicTitle) return incident.publicTitle;
-	const shown = incident.components.flatMap((part) => {
-		const component = components.find((c) => c.id === part.componentId);
-		return component?.public ? [{ name: component.name, impact: part.impact }] : [];
-	});
-	const named = shown.filter((part) => part.impact !== 'none');
-	if (!named.length) return 'Service problem';
-	const verb = named.length === 1 ? 'is' : 'are';
-	const state = shown.some((part) => part.impact === 'outage') ? 'unavailable' : 'having problems';
-	return `${joinNames(named.map((part) => part.name))} ${verb} ${state}`;
+	for (const now of [true, false]) {
+		const named = incident.components.flatMap((part) => {
+			const component = components.find((c) => c.id === part.componentId);
+			const impact = now ? part.impact : (part.worstImpact ?? 'none');
+			return component?.public && impact !== 'none' ? [{ name: component.name, impact }] : [];
+		});
+		if (!named.length) continue;
+		const verb = named.length === 1 ? (now ? 'is' : 'was') : now ? 'are' : 'were';
+		const state = named.some((part) => part.impact === 'outage') ? 'unavailable' : 'having problems';
+		return `${joinNames(named.map((part) => part.name))} ${verb} ${state}`;
+	}
+	return 'Service problem';
+}
+
+/** The incident as resolving it leaves it: nothing is affected any more, and its title says what was. */
+export function onceResolved<I extends Titled>(incident: I): I {
+	const components = incident.components.map((part) => ({
+		...part,
+		impact: 'none' as const,
+		worstImpact: worse(part.impact, part.worstImpact ?? 'none')
+	}));
+	return { ...incident, components };
 }
 
 /** "A", "A and B", "A, B and C", "A, B, C and 4 others", as the status page writes it. */

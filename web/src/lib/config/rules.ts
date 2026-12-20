@@ -18,6 +18,33 @@ export const emptyRule: RuleValues = {
 	muted: false
 };
 
+/** A rule made in the console. It has an ID once it's saved, and keeps it when it's changed or moved. */
+export type Draft = RuleValues & { key: string; id?: string };
+
+export const ruleValues = ({
+	sourceId,
+	matchName,
+	matchLabels,
+	componentId,
+	impact,
+	graceSeconds,
+	muted
+}: RuleValues): RuleValues => ({ sourceId, matchName, matchLabels, componentId, impact, graceSeconds, muted });
+
+/**
+ * The list on the page once the server has saved what was sent. A rule that nobody touched since is as the
+ * server has it. One that was changed meanwhile stays changed, and gets the ID of the rule it was sent as.
+ */
+export function afterSaving(now: readonly Draft[], sent: readonly Draft[], saved: readonly CheckRule[]): Draft[] {
+	return now.map((rule) => {
+		const at = sent.findIndex((before) => before.key === rule.key);
+		const made = saved[at];
+		if (!made) return rule;
+		const touched = JSON.stringify(ruleValues(rule)) !== JSON.stringify(ruleValues(sent[at]!));
+		return { key: rule.key, id: made.id, ...ruleValues(touched ? rule : made) };
+	});
+}
+
 /** What a rule decides about a check. */
 export type Outcome = Pick<Check, 'componentId' | 'impact' | 'graceSeconds' | 'muted'>;
 
@@ -88,9 +115,13 @@ function sameOutcome(a: Outcome, b: Outcome) {
 	return a.componentId === b.componentId && a.impact === b.impact && a.graceSeconds === b.graceSeconds && a.muted === b.muted;
 }
 
-/** The request body for one rule. What's empty is left out, because the API has no nulls here. */
-export function ruleBody(rule: RuleValues): CheckRuleBody {
+/**
+ * The request body for one rule. What's empty is left out, because the API has no nulls here. The ID of a
+ * rule that was there already goes along, so it stays the same rule.
+ */
+export function ruleBody(rule: RuleValues & { id?: string }): CheckRuleBody {
 	return {
+		...(rule.id && { id: rule.id }),
 		...(rule.sourceId && { sourceId: rule.sourceId }),
 		...(rule.matchName && { matchName: rule.matchName }),
 		...(Object.keys(rule.matchLabels).length && { matchLabels: rule.matchLabels }),

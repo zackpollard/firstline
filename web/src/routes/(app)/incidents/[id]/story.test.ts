@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Message, Page, PageDelivery, Question, TimelineEntry, ToolCall, Update } from '#lib/api/index.ts';
-import { argumentLine, buildStory, byDay, shows, type StoryFilter, type StoryParts } from './story.ts';
+import type { Message, Page, PageDelivery, Question, RoomToolCall, TimelineEntry, Update } from '#lib/api/index.ts';
+import { argumentLine, argumentsOf, buildStory, byDay, shows, type StoryFilter, type StoryParts } from './story.ts';
 
 const at = (minute: number, second = 0) => new Date(Date.UTC(2026, 11, 20, 3, minute, second)).toISOString();
 let next = 0;
@@ -20,8 +20,8 @@ const message = (id: string, kind: Message['kind'], createdAt: string, extra: Pa
 		deliveredAt: createdAt,
 		...extra
 	}) as Message;
-const call = (id: string, requestedAt: string, extra: Partial<ToolCall> = {}) =>
-	({ id, requestedAt, startedAt: requestedAt, decision: 'allow', class: 'read', status: 'succeeded', ...extra }) as ToolCall;
+const call = (id: string, requestedAt: string, extra: Partial<RoomToolCall> = {}) =>
+	({ id, requestedAt, startedAt: requestedAt, decision: 'allow', class: 'read', status: 'succeeded', ...extra }) as RoomToolCall;
 const question = (id: string, createdAt: string, extra: Partial<Question> = {}) =>
 	({ id, createdAt, answeredAt: null, ...extra }) as Question;
 
@@ -58,6 +58,47 @@ describe('buildStory', () => {
 		} as unknown as Page;
 		const raised = entry('page', '2026-12-20T03:00:00.009Z', { pageId: 'p' });
 		expect(kinds({ timeline: [raised], pages: [page] })).toEqual(['event', 'paging']);
+	});
+
+	it('tells each round of messages once, with the ones that failed', () => {
+		const page = {
+			id: 'p',
+			deliveries: [
+				{ id: 'd1', round: 0, step: 0, createdAt: at(0) },
+				{ id: 'd2', round: 0, step: 1, createdAt: at(5) }
+			]
+		} as unknown as Page;
+		const timeline = [
+			entry('page', at(0), { pageId: 'p' }),
+			entry('page', at(0, 2), { pageId: 'p', round: 0, step: 0 }),
+			entry('page', at(5, 1), { pageId: 'p', round: 0, step: 1 }),
+			entry('page', at(9), { pageId: 'p' }, { kind: 'user', id: 'u' })
+		];
+		expect(kinds({ timeline, pages: [page] })).toEqual(['event', 'paging', 'paging', 'event']);
+		// Without the messages, the entry is all there is.
+		expect(kinds({ timeline: timeline.slice(1, 2), pages: [{ ...page, deliveries: [] }] })).toEqual(['event']);
+	});
+
+	it('shows a request for approval once, also when someone was paged for it', () => {
+		const page = { id: 'p', deliveries: [{ id: 'd', round: 0, step: 0, createdAt: at(1) }] } as unknown as Page;
+		const parts: Partial<StoryParts> = {
+			timeline: [entry('page', at(1, 1), { pageId: 'p', toolCallId: 'c' }, { kind: 'agent', id: 'r' })],
+			toolCalls: [call('c', at(1), { decision: 'ask', startedAt: null, status: 'pending_approval' })],
+			pages: [page]
+		};
+		expect(kinds(parts)).toEqual(['asked', 'paging']);
+	});
+
+	it('shows a question once, also when someone was paged for it', () => {
+		const page = { id: 'p', reasons: [{ kind: 'question', text: 'Which one?', refId: 'q' }] } as unknown as Page;
+		const asked = { ...entry('page', at(3), { pageId: 'p' }, { kind: 'agent', id: 'r' }), body: 'Which one?' };
+		expect(kinds({ timeline: [asked], questions: [question('q', at(3))], pages: [page] })).toEqual(['question']);
+		expect(kinds({ timeline: [{ ...asked, body: 'It is critical.' }], pages: [page] })).toEqual(['event']);
+	});
+
+	it('has a message once that was sent to the responder twice', () => {
+		const note = message('n', 'note', at(3));
+		expect(kinds({ messages: [note, { ...note }] })).toEqual(['told']);
 	});
 
 	it('tells a message, call, question, answer and update once', () => {
@@ -199,4 +240,36 @@ it('writes arguments on one line', () => {
 	);
 	expect(argumentLine({})).toBe('');
 	expect(argumentLine(null)).toBe('');
+});
+
+describe('the arguments of a call', () => {
+	const args: unknown = JSON.parse('{"id":9007199254740993,"name":"a: b","deep":{"n":[12345678901234567890]},"plain":5}');
+	const lines = 'deep: {"n":[12345678901234567890]}\nid: 9007199254740993\nname: "a: b"\nplain: 5';
+
+	it('are the ones that were sent, where JavaScript would round them', () => {
+		expect(argumentLine(args)).toContain('id: 9007199254740992');
+		expect(argumentLine(args, lines)).toBe('id: 9007199254740993, name: a: b, deep: {"n":[12345678901234567890]}, plain: 5');
+	});
+
+	it('are never taken from a line that says something else', () => {
+		const record = `plain: not allowed\nplain: 6\n${lines}`;
+		expect(argumentsOf(args, record).map(({ json }) => json)).toContain('5');
+		expect(argumentsOf({ plain: 5 }, 'plain: 6')).toEqual([{ name: 'plain', value: 5, json: '5' }]);
+	});
+
+	it('come from the request someone was paged for, and from the entry about the run', () => {
+		const asked = {
+			...entry('page', at(1), { pageId: 'p', toolCallId: 'c' }),
+			body: `tool on atlas (write)\n${lines}\nPolicy asks.`
+		};
+		const ran = { ...entry('tool', at(3), { toolCallId: 'd' }), body: lines };
+		const made = story({
+			timeline: [asked, ran],
+			toolCalls: [call('c', at(1), { decision: 'ask', startedAt: null, args }), call('d', at(2), { args })]
+		});
+		expect(made.map((item) => item.kind)).toEqual(['asked', 'call']);
+		for (const item of made)
+			if (item.kind === 'asked' || item.kind === 'call')
+				expect(argumentLine(item.call.args, item.record)).toContain('id: 9007199254740993');
+	});
 });

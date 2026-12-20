@@ -14,7 +14,12 @@ type Result<O extends Operation> = operations[O]['responses'] extends { 200: { c
 	: void;
 type BodyOf<O extends Operation> = operations[O] extends { requestBody: { content: { 'application/json': infer B } } }
 	? B
-	: undefined;
+	: OptionalBody<NonNullable<operations[O]['requestBody']>>;
+type OptionalBody<R> = [R] extends [never]
+	? undefined
+	: R extends { content: { 'application/json': infer B } }
+		? B | undefined
+		: undefined;
 type PathOf<O extends Operation> = operations[O]['parameters'] extends { path: infer P } ? P : Record<string, never>;
 type QueryOf<O extends Operation> = NonNullable<operations[O]['parameters']['query']>;
 
@@ -72,7 +77,8 @@ export function handlers(world: World, story: Story): Handlers {
 		logout: () => {},
 		setup: async ({ body }) => {
 			await pause(300);
-			if (body.token !== SETUP_TOKEN) throw refuse('token', "isn't the setup token");
+			if (body.token !== SETUP_TOKEN)
+				throw refuse('token', "isn't the setup token. It's in the server's log, unless FIRSTLINE_SETUP_TOKEN sets it.");
 			world.db.setupNeeded = false;
 			return world.patch(world.db.users, 'usr_priya', { name: body.name, email: body.email, timezone: body.timezone ?? 'UTC' });
 		},
@@ -101,7 +107,9 @@ export function handlers(world: World, story: Story): Handlers {
 				timezone: body.timezone ?? 'UTC',
 				hours: [],
 				disabled: false,
+				roleFromSso: false,
 				managed: false,
+				managedFields: { name: false, timezone: false, hours: false },
 				lastLoginAt: null,
 				...stamp()
 			};
@@ -110,11 +118,17 @@ export function handlers(world: World, story: Story): Handlers {
 			return made;
 		},
 		updateUser: ({ path, body, user }) => {
-			world.editable(world.db.users, path.id);
+			const old = world.find(world.db.users, path.id);
+			const { password: _, ...rest } = body;
+			// Files own the account itself. Its password is never in them.
+			if (old.managed && Object.keys(rest).length) world.editable(world.db.users, path.id);
 			if (path.id === 'usr_priya' && (body.disabled || (body.role && body.role !== 'admin')))
 				throw new Refusal(409, 'this is the last admin who can sign in');
-			const { password: _, ...rest } = body;
-			const next = world.patch(world.db.users, path.id, rest);
+			const next = world.patch(world.db.users, path.id, {
+				...rest,
+				...(body.password && { hasPassword: true }),
+				...(body.role && body.role !== old.role && { roleFromSso: false })
+			});
 			settingsChanged(user, 'user.update', 'user', path.id);
 			return next;
 		},
@@ -124,7 +138,10 @@ export function handlers(world: World, story: Story): Handlers {
 			world.remove(world.db.users, path.id);
 			settingsChanged(user, 'user.delete', 'user', path.id);
 		},
-		unlinkSso: ({ path }) => world.patch(world.db.users, path.id, { ssoLinked: false }),
+		unlinkSso: ({ path }) => {
+			world.editable(world.db.users, path.id);
+			return world.patch(world.db.users, path.id, { ssoLinked: false, roleFromSso: false });
+		},
 		listTokens: () => world.db.tokens,
 		createToken: ({ body, user }) => {
 			const value = secret('flt');

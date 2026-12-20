@@ -1,3 +1,4 @@
+import { argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { runbackup, runnerTools, tool } from './tools.ts';
@@ -31,7 +32,9 @@ export function seed(now: number): Db {
 			{ days: [0, 6], start: '10:00', end: '23:00' }
 		],
 		disabled: false,
+		roleFromSso: false,
 		managed: false,
+		managedFields: { name: false, timezone: false, hours: false },
 		createdAt: old,
 		updatedAt: at(9 * DAY),
 		lastLoginAt: at(6 * HOUR),
@@ -43,6 +46,7 @@ export function seed(now: number): Db {
 		person('usr_jonah', 'Jonah Reyes', 'responder', {
 			hasPassword: false,
 			ssoLinked: true,
+			roleFromSso: true,
 			timezone: 'America/New_York',
 			lastLoginAt: at(3 * DAY)
 		}),
@@ -322,11 +326,13 @@ export function seed(now: number): Db {
 		openedAgo: number,
 		resolvedAfter: number | null,
 		parts: [string, 'degraded' | 'outage'][],
-		extra: Partial<Incident> = {}
+		extra: Partial<Incident> = {},
+		byHand: 'degraded' | 'outage' | null = null
 	): Incident => ({
 		id: `inc_${number}`,
 		number,
 		title,
+		titleLocked: false,
 		publicTitle: '',
 		status: resolvedAfter === null ? 'investigating' : 'resolved',
 		severity: 'minor',
@@ -342,8 +348,10 @@ export function seed(now: number): Db {
 		postmortemPublic: false,
 		components: parts.map(([slug, impact], i) => ({
 			componentId: `cmp_${slug}`,
-			impact,
-			manual: false,
+			impact: resolvedAfter === null ? impact : ('none' as const),
+			checkImpact: resolvedAfter === null ? impact : ('none' as const),
+			manualImpact: resolvedAfter === null ? byHand : null,
+			worstImpact: impact,
 			root: i === 0,
 			addedAt: at(openedAgo),
 			recoveredAt: resolvedAfter === null ? null : at(openedAgo - resolvedAfter + 5 * MIN)
@@ -359,12 +367,20 @@ export function seed(now: number): Db {
 	});
 
 	const incidents: Incident[] = [
-		incident(143, 'Backups are degraded', 5 * HOUR, null, [['backups', 'degraded']], {
-			public: false,
-			status: 'monitoring',
-			summary: 'The nightly backup of atlas stopped when the Photos database filled its quota. The backup of juno finished.',
-			updatedAt: at(4 * HOUR)
-		}),
+		incident(
+			143,
+			'Backups is degraded',
+			5 * HOUR,
+			null,
+			[['backups', 'degraded']],
+			{
+				public: false,
+				status: 'monitoring',
+				summary: 'The nightly backup of atlas stopped when the Photos database filled its quota. The backup of juno finished.',
+				updatedAt: at(4 * HOUR)
+			},
+			'degraded'
+		),
 		incident(142, 'Photos is down', 13 * MIN, null, [['photos', 'outage']], {
 			severity: 'critical',
 			status: 'identified',
@@ -519,15 +535,13 @@ export function seed(now: number): Db {
 		};
 		toolCalls.push(made);
 		const on = runnerId ? ` on ${runnerId.replace('run_', '')}` : '';
-		entry(
-			incidentId,
-			msAgo,
-			made.status === 'pending_approval' ? 'approval' : 'tool',
-			agent(runId),
-			made.status === 'pending_approval' ? `Asked to run ${name}${on}` : `Ran ${name}${on}`,
-			made.reason,
-			{ toolCallId: made.id }
-		);
+		if (made.status === 'pending_approval') {
+			const body = `${name}${on} (${made.class})\n${argumentLines(args)}\n${made.decisionWhy}`;
+			entry(incidentId, msAgo, 'page', agent(runId), `Someone is needed: approval for ${name}${on}`, body, {
+				pageId: 'pag_142',
+				toolCallId: made.id
+			});
+		} else entry(incidentId, msAgo, 'tool', agent(runId), `${name}${on} finished`, argumentLines(args), { toolCallId: made.id });
 		return made.id;
 	};
 
@@ -567,7 +581,9 @@ export function seed(now: number): Db {
 		updateId: 'upd_1'
 	});
 	update(142, 13 * MIN, 'investigating', "We're investigating a problem with Photos.");
-	entry(live, 12.9 * MIN, 'page', system, 'Paging Tom Okafor', 'Critical incidents page straight away.', { pageId: 'pag_142' });
+	entry(live, 12.9 * MIN, 'page', system, 'Someone is needed', 'The incident is critical.', { pageId: 'pag_142' });
+	entry(live, 12.88 * MIN, 'page', system, 'Paged Tom Okafor (Phone)', '', { pageId: 'pag_142', round: 0, step: 0 });
+	entry(live, 2.88 * MIN, 'page', system, 'Paged Priya Raman (Phone)', '', { pageId: 'pag_142', round: 0, step: 1 });
 	entry(live, 12.8 * MIN, 'responder', system, 'The responder started', 'Claude Code in assist mode.', { runId: run });
 	message(live, run, 12.8 * MIN, 'in', 'brief', 'Photos is down. Two checks are failing: photos-db port and Photos website.');
 	message(
@@ -599,6 +615,11 @@ export function seed(now: number): Db {
 		'run_atlas',
 		{ container: 'photos-db', lines: 200 },
 		[
+			// It restarts every few seconds, so the log repeats itself and is longer than the room shows at first.
+			...Array.from({ length: 16 }, (_, i) => {
+				const at = `2026-12-20 02:5${Math.floor(i / 6)}:${String((i % 6) * 10).padStart(2, '0')}`;
+				return `${at}.640 UTC [1] LOG:  database system is shut down\n${at}.902 UTC [1] LOG:  starting PostgreSQL 17.6 on x86_64-pc-linux-musl`;
+			}),
 			'2026-12-20 02:58:07.114 UTC [1] LOG:  starting PostgreSQL 17.6 on x86_64-pc-linux-musl',
 			'2026-12-20 02:58:07.121 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432',
 			'2026-12-20 02:58:07.140 UTC [29] LOG:  database system was interrupted; last known up at 2026-12-20 02:57:41 UTC',
@@ -680,7 +701,7 @@ export function seed(now: number): Db {
 
 	const backup = 'inc_143';
 	const backupRun = 'rsp_143';
-	entry(backup, 5 * HOUR, 'opened', system, 'Opened: Backups are degraded', 'Nightly backup of atlas is failing.');
+	entry(backup, 5 * HOUR, 'opened', system, 'Opened: Backups is degraded', 'Nightly backup of atlas is failing.');
 	entry(backup, 5 * HOUR, 'responder', system, 'The responder started', 'Claude Code in assist mode.', { runId: backupRun });
 	message(backup, backupRun, 5 * HOUR, 'in', 'brief', 'Nightly backup of atlas was expected by 04:30 and has not reported.');
 	call(
@@ -826,10 +847,10 @@ export function seed(now: number): Db {
 			title: 'Photos is down',
 			body: 'Photos is marked critical and has been down for 13 minutes.',
 			reasons: [
-				{ kind: 'severity', text: 'A critical incident opened.', severity: 'critical', at: at(12.9 * MIN) },
+				{ kind: 'severity', text: 'The incident is critical.', severity: 'critical', at: at(12.9 * MIN) },
 				{
 					kind: 'approval',
-					text: 'Run storage__set_quota with dataset tank/apps/photos-db and quota 60G.',
+					text: 'storage__set_quota (write)\ndataset: "tank/apps/photos-db"\nquota: "60G"',
 					refId: approvalId,
 					at: at(7 * MIN)
 				},
@@ -865,7 +886,7 @@ export function seed(now: number): Db {
 			status: 'acked',
 			title: 'atlas is down, affecting Photos, Files and 4 others',
 			body: 'Seven components are down.',
-			reasons: [{ kind: 'severity', text: 'A critical incident opened.', severity: 'critical', at: at(9 * DAY) }],
+			reasons: [{ kind: 'severity', text: 'The incident is critical.', severity: 'critical', at: at(9 * DAY) }],
 			step: 0,
 			round: 0,
 			roundsLeft: 2,
@@ -1264,6 +1285,7 @@ export function seed(now: number): Db {
 
 	const db: Db = {
 		setupNeeded: false,
+		configProblem: '',
 		users,
 		sessions: [
 			{
@@ -1348,7 +1370,7 @@ export function seed(now: number): Db {
 				privateMatches: ['harbourlane.example']
 			},
 			correlation: { graceSeconds: 60, groupSeconds: 300, reopenSeconds: 900, resolveSeconds: 300, unmapped: 'incident' },
-			paging: { onOpenSeverity: 'critical', alwaysSeverity: 'critical', unresolvedMinutes: 60, remindMinutes: 30 },
+			paging: { onOpenSeverity: 'auto', alwaysSeverity: 'critical', unresolvedMinutes: 60, remindMinutes: 30 },
 			responder: {
 				enabled: true,
 				engine: 'claude-code',

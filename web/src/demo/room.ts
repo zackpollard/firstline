@@ -1,13 +1,14 @@
-import { argumentText } from '../lib/needs/collect.ts';
+import { argumentText, escapePattern } from '../lib/needs/collect.ts';
 import { patternProblem } from '../lib/room/grant.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
 import { joinNames } from '../lib/room/public.ts';
+import { roomCall, withApproval } from './approval.ts';
 import type { Actor, Incident, OnCall, Page, PageDelivery, User } from './db.ts';
 import { pause, refuse } from './helpers.ts';
 import type { Handlers, Story } from './operations.ts';
 import { judge } from './people.ts';
 import { platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
-import { Refusal, type World } from './world.ts';
+import { reckon, Refusal, type World } from './world.ts';
 
 type Operations =
 	| 'getOverview'
@@ -31,6 +32,7 @@ type Operations =
 	| 'startRun'
 	| 'stopRun'
 	| 'answerQuestion'
+	| 'getToolCall'
 	| 'decideToolCall'
 	| 'deleteGrant'
 	| 'runTool'
@@ -44,9 +46,19 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 	const me = (user: User) => ({ kind: 'user' as const, id: user.id });
 
 	const waiting = () => ({
-		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval'),
+		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => withApproval(c, world.db.runners)),
 		questions: world.db.questions.filter((q) => q.status === 'open'),
-		pages: world.db.pages.filter((p) => p.status === 'active' || p.status === 'held')
+		// The newest page of each open incident, unless someone has it. How its messages went is only in the room.
+		pages: world.db.incidents
+			.filter((i) => i.status !== 'resolved')
+			.flatMap((i) => {
+				const page = world.db.pages
+					.filter((p) => p.incidentId === i.id && p.createdAt >= i.activeSince)
+					.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+				if (!page || !['held', 'active', 'exhausted'].includes(page.status)) return [];
+				const { deliveries: _, ...rest } = page;
+				return [rest];
+			})
 	});
 	const open = (id: string, refusal: string) => {
 		const incident = world.incident(id);
@@ -95,7 +107,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 	};
 
 	return {
-		getOverview: () => ({
+		getOverview: ({ user }) => ({
+			configProblem: user.role === 'admin' ? world.db.configProblem : '',
 			status: world.overallStatus(),
 			components: world.db.components,
 			groups: world.db.groups,
@@ -106,7 +119,10 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			maintenance: world.db.maintenance.filter((m) => m.status === 'active' || m.status === 'scheduled'),
 			liveRuns: world.db.runs.filter((r) => !r.endedAt),
 			waiting: waiting(),
-			unmapped: world.db.checks.filter((c) => !c.componentId).length,
+			unmapped:
+				world.db.settings.correlation.unmapped === 'ignore'
+					? 0
+					: world.db.checks.filter((c) => !c.componentId && !c.muted && (c.impact ?? c.reportedImpact) !== 'none').length,
 			responder: world.db.responder
 		}),
 		getWaiting: waiting,
@@ -174,9 +190,13 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			}
 			const next = world.touch(incident, {
 				...body,
+				...(body.title !== undefined && incident.automatic && { titleLocked: true }),
 				...(body.severity && { severityLocked: true }),
-				...(body.public !== undefined && { publicLocked: true })
+				...(body.public !== undefined && { publicLocked: true }),
+				...(body.public === false && { postmortemPublic: false })
 			});
+			if (body.public === false && incident.postmortemPublic)
+				world.note(incident.id, 'postmortem', by, 'Postmortem made internal');
 			if (body.public !== undefined && body.public !== incident.public) {
 				world.note(incident.id, 'settings', by, `Incident made ${body.public ? 'public' : 'internal'}`);
 				const told = world.db.updates.some((u) => u.incidentId === incident.id);
@@ -187,15 +207,17 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		setIncidentStatus: ({ path, body, user }) => {
 			const incident = open(path.id, 'the incident is resolved; reopen it to change its status');
 			const firing = world.db.checks.filter((c) => c.incidentId === incident.id && holdsOpen(c));
+			const wrong = body.clearChecks ?? [];
 			if (body.status === 'resolved' && firing.length) {
-				if (!body.clearFiring)
-					throw new Refusal(409, `it can't be resolved while checks are firing: ${firing.map((c) => c.name).join(', ')}`);
+				const left = firing.filter((c) => !wrong.includes(c.id));
+				if (left.length)
+					throw new Refusal(409, `it can't be resolved while checks are firing: ${left.map((c) => c.name).join(', ')}`);
 				for (const check of firing)
 					world.note(incident.id, 'recovery', me(user), `Check “${check.name}” was marked as incorrect`, '', {
 						checkId: check.id
 					});
 			}
-			const next = world.setStatus(me(user), incident, body.status, body.reason);
+			const next = world.setStatus(me(user), incident, body.status, body.reason, wrong);
 			if (body.update) tellPublic(me(user), next, body.update);
 			return world.incident(next.id);
 		},
@@ -234,22 +256,23 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const incident = open(path.id, 'the incident is resolved; reopen it before changing what it affects');
 			const component = world.find(world.db.components, path.componentId);
 			const before = incident.components.find((c) => c.componentId === component.id);
-			const part = {
-				componentId: component.id,
-				impact: body.impact,
-				manual: true,
-				root: before?.root ?? false,
-				addedAt: before?.addedAt ?? world.now(),
-				recoveredAt: body.impact === 'none' ? world.now() : null
+			const manualImpact = body.impact === 'none' ? null : body.impact;
+			if (manualImpact === (before?.manualImpact ?? null)) return incident;
+			const blank = {
+				...{ componentId: component.id, impact: 'none' as const, checkImpact: 'none' as const, manualImpact: null },
+				...{ worstImpact: 'none' as const, root: false, addedAt: world.now(), recoveredAt: null }
 			};
+			const part = reckon(before ?? blank, { manualImpact }, world.now());
 			const title = !before
-				? `${component.name} joined, with impact ${body.impact}`
-				: body.impact === 'none'
+				? `${component.name} is affected`
+				: part.impact === 'none'
 					? `${component.name} recovered`
-					: before.impact === body.impact
-						? `${component.name} impact set by hand`
-						: `${component.name} impact changed from ${before.impact} to ${body.impact}`;
-			world.note(incident.id, 'component', me(user), title, '', { componentId: component.id, to: body.impact });
+					: before.impact !== part.impact
+						? `${component.name} impact changed from ${before.impact} to ${part.impact}`
+						: manualImpact
+							? `${component.name} impact set to ${manualImpact} by hand`
+							: `Hand-set impact cleared for ${component.name}`;
+			world.note(incident.id, 'component', me(user), title, '', { componentId: component.id, to: part.impact });
 			const next = world.touch(incident, {
 				components: before
 					? incident.components.map((c) => (c.componentId === component.id ? part : c))
@@ -275,6 +298,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		addNote: ({ path, body, user }) => world.note(world.incident(path.id).id, 'note', me(user), 'Note', body.body),
 		setPostmortem: ({ path, body, user }) => {
 			const incident = world.incident(path.id);
+			if (body.public && !incident.public) throw new Refusal(409, 'Make the incident public before publishing its postmortem.');
 			if (incident.postmortem === body.body && incident.postmortemPublic === body.public) return incident;
 			const title = body.public === incident.postmortemPublic ? 'edited' : body.public ? 'published' : 'made internal';
 			world.note(incident.id, 'postmortem', me(user), `Postmortem ${title}`);
@@ -291,7 +315,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const of = <T extends { incidentId: string | null }>(list: T[]) => list.filter((item) => item.incidentId === id);
 			return {
 				messages: of(world.db.messages),
-				toolCalls: of(world.db.toolCalls),
+				toolCalls: of(world.db.toolCalls).map((c) => roomCall(withApproval(c, world.db.runners))),
 				questions: of(world.db.questions),
 				runs: of(world.db.runs),
 				pages: of(world.db.pages),
@@ -350,14 +374,27 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			world.say(question.incidentId, 'in', 'answer', body.answer, user.id);
 			story.answered(question.id);
 		},
+		getToolCall: ({ path }) => withApproval(world.find(world.db.toolCalls, path.id), world.db.runners),
 		decideToolCall: ({ path, body, user }) => {
 			const call = world.find(world.db.toolCalls, path.id);
-			if (call.status !== 'pending_approval')
-				throw new Refusal(409, `this call is no longer waiting for approval; it's ${call.status}`);
-			const revoked = call.runnerId && !world.db.runners.some((r) => r.id === call.runnerId && r.online && !r.revokedAt);
-			if (body.approve && revoked) throw new Refusal(409, `the runner isn't connected or no longer offers ${call.tool}`);
-			if (body.approve && judge(world, { tool: call.tool, mode: world.db.settings.responder.mode }).effect === 'deny')
-				throw new Refusal(409, "policy doesn't allow it any more");
+			if (call.status === 'expired') throw new Refusal(409, 'This approval request expired before anyone decided.');
+			if (call.status !== 'pending_approval') {
+				const by = world.db.users.find((u) => u.id === call.decidedBy)?.name;
+				const did = call.status === 'rejected' ? 'rejected' : 'approved';
+				throw new Refusal(
+					409,
+					by ? `${by} already ${did} this call.` : `This call is no longer waiting for approval. Its status is ${call.status}.`
+				);
+			}
+			const refuseIf = (why: string | false) => {
+				if (why) throw new Refusal(409, `This call can't go ahead because ${why}.`);
+			};
+			if (body.approve) {
+				const offers = world.db.runners.some((r) => r.id === call.runnerId && r.online && !r.revokedAt);
+				refuseIf(!!call.runnerId && !offers && `the runner isn't connected or no longer offers ${call.tool}`);
+				const denied = judge(world, { tool: call.tool, mode: world.db.settings.responder.mode }).effect === 'deny';
+				refuseIf(denied && "policy doesn't allow it any more");
+			}
 			if (body.approve && body.grant) checkGrant(call.args, body.grant);
 
 			const decided = world.setCall(call.id, {
@@ -383,7 +420,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 						incidentId: call.incidentId,
 						tool: call.tool,
 						runnerId: call.runnerId,
-						args: body.grant,
+						args: wholeGrant(call.args, body.grant),
 						createdBy: user.id,
 						createdAt: world.now()
 					});
@@ -450,16 +487,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 					};
 			const restarts = live !== undefined && urgent && live.urgency !== 'urgent';
 			if (restarts) page = { ...page, status: 'active', round: page.round + 1, step: 0 };
-			world.note(
-				incident.id,
-				'page',
-				me(user),
-				body.urgent ? 'An urgent page was requested' : 'A person was requested',
-				body.text,
-				{
-					pageId: page.id
-				}
-			);
+			const title = body.urgent ? 'Someone is needed urgently' : 'Someone is needed';
+			world.note(incident.id, 'page', me(user), title, body.text, { pageId: page.id });
 			if (page.status === 'active' && (!live || restarts))
 				page = { ...page, deliveries: [...(page.deliveries ?? []), ...send(page, now)] };
 			world.db.pages = live ? world.db.pages.map((p) => (p.id === page.id ? page : p)) : [...world.db.pages, page];
@@ -483,12 +512,18 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			});
 			const incident = world.incident(page.incidentId);
 			world.touch(incident, { acknowledgedAt: incident.acknowledgedAt ?? world.now() });
-			world.note(page.incidentId, 'page', me(user), 'Page acknowledged', 'Acknowledged through console.', { pageId: page.id });
+			world.note(page.incidentId, 'page', me(user), `${user.name} has it, from the console`, '', { pageId: page.id });
 			world.publish('page.changed', page.incidentId, page.id);
 			world.say(page.incidentId, 'in', 'ack', `${user.name} acknowledged the page.`, user.id);
 			return next;
 		}
 	};
+}
+
+/** What the grant says about every argument. One that was given no pattern has to be the same again. */
+function wholeGrant(args: unknown, grant: Record<string, string>): Record<string, string> {
+	const given = Object.entries(typeof args === 'object' && args !== null ? args : {});
+	return Object.fromEntries(given.map(([name, value]) => [name, grant[name] ?? escapePattern(argumentText(value))]));
 }
 
 /** A pattern has to fit the value that's being approved, and may only be about its arguments. */

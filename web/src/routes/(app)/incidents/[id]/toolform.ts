@@ -1,4 +1,4 @@
-import type { Runner, ToolSpec } from '#lib/api/index.ts';
+import type { ToolSpec } from '#lib/api/index.ts';
 
 /** One argument of a tool, as a field in a form. */
 export interface ToolField {
@@ -21,11 +21,18 @@ export function addedArguments(tool: ToolSpec): { runner?: string; reason?: stri
 	const { properties } = read(tool.schema);
 	const called = (name: string) => (`firstline_${name}` in properties ? `firstline_${name}` : name);
 	const onServer = tool.name.includes('__') && !tool.name.startsWith('script_');
+	const acts = tool.class !== 'read' && tool.class !== 'platform';
 	return {
 		...(!onServer && { runner: called('runner') }),
-		...(tool.class !== 'read' && { reason: called('reason') }),
+		...(acts && { reason: called('reason') }),
 		incident: called('incident')
 	};
+}
+
+/** Whether the tool's schema insists on a reason. */
+export function needsReason(tool: ToolSpec): boolean {
+	const { reason } = addedArguments(tool);
+	return reason !== undefined && read(tool.schema).required.includes(reason);
 }
 
 /** The fields for a tool's own arguments, required ones first. */
@@ -43,10 +50,12 @@ export function fieldsOf(tool: ToolSpec): ToolField[] {
 		.sort((a, b) => Number(b.required) - Number(a.required));
 }
 
-/** The connected runners that offer a tool, or undefined when it doesn't run on one. */
-export function runnersFor(tool: ToolSpec, runners: readonly Runner[]): Runner[] | undefined {
-	if (!addedArguments(tool).runner) return undefined;
-	return runners.filter((r) => r.online && !r.revokedAt && r.tools.some((t) => t.name === tool.name));
+/** The names of the connected hosts that offer a tool, which its schema lists. Undefined when it doesn't run on one. */
+export function hostsFor(tool: ToolSpec): string[] | undefined {
+	const { runner } = addedArguments(tool);
+	if (!runner) return undefined;
+	const names = read(tool.schema).properties[runner]?.['enum'];
+	return Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
 }
 
 export const emptyValues = (fields: readonly ToolField[]): ToolValues =>

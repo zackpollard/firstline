@@ -32,19 +32,25 @@
 	// The timeline writes a status as the API spells it. Here it reads like everywhere else.
 	const title = $derived.by(() => {
 		if (entry.kind === 'status' && to in words.incidentStatus) return 'Status:';
-		if (entry.kind === 'severity' && to in words.severity) return 'Severity:';
+		// "Severity locked at major" changes nothing but who decides.
+		if (entry.kind === 'severity' && to in words.severity && reference(entry, 'from') !== to) return 'Severity:';
 		return visible(entry.title);
 	});
+	// Entries about recovering that aren't one: a check someone called wrong, and what keeps the incident open.
+	const doubtful = $derived(
+		entry.kind === 'recovery' && (reference(entry, 'from') !== '' || entry.title.startsWith('A hand-set impact'))
+	);
 	// "A person took ownership" leaves out the part that matters: who.
 	const owner = $derived(entry.kind === 'owner' && entry.actor.kind === 'user' ? to : undefined);
 	const body = $derived(visible(entry.body).trim());
 	const short = $derived(body.length <= 140 && !body.includes('\n'));
-	// Whoever did it, unless it was Firstline itself.
-	const by = $derived(entry.actor.kind !== 'system');
+	// Whoever did it, unless it was Firstline itself or the title starts with their name already.
+	const by = $derived(entry.actor.kind !== 'system' && !(entry.kind === 'page' && / has it, /.test(entry.title)));
 </script>
 
 {#snippet mark()}
 	{#if entry.kind === 'alert'}<Glyph shape="stop" class="text-bad" />
+	{:else if doubtful}<Glyph shape="hold" class="text-ink-2" />
 	{:else if entry.kind === 'recovery' || entry.kind === 'resolved'}<Glyph shape="ok" class="text-ok" />
 	{:else if entry.kind === 'opened' || entry.kind === 'reopened'}<Glyph shape="warn" class="text-warn" />
 	{:else if entry.kind === 'approval'}<Glyph shape="flag" class="text-ink-2" />

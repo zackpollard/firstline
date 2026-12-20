@@ -1,5 +1,7 @@
 import { reachOfAll } from '../lib/config/graph.ts';
 import type { EventType, LiveEvent } from '../lib/data/events.ts';
+import { holdsOpen } from '../lib/room/incident.ts';
+import { argumentLines } from './approval.ts';
 import type { Actor, Check, Component, Db, Incident, Message, TimelineEntry, ToolCall, Update } from './db.ts';
 import { fresh } from './fresh.ts';
 import { withPeople } from './people-seed.ts';
@@ -22,6 +24,23 @@ const system: Actor = { kind: 'system' };
 const severityRank = { minor: 1, major: 2, critical: 3 };
 const statusRank = { operational: 0, maintenance: 1, degraded: 2, outage: 3 };
 const impactRank = { none: 0, degraded: 2, outage: 3 };
+
+type Part = Incident['components'][number];
+type Impact = Part['impact'];
+const worse = (a: Impact, b: Impact): Impact => (impactRank[a] >= impactRank[b] ? a : b);
+const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A component's part in an incident after the checks or a person changed their mind. The worse of the two counts. */
+export function reckon(part: Part, changes: Partial<Pick<Part, 'checkImpact' | 'manualImpact'>>, now: string): Part {
+	const next = { ...part, ...changes };
+	const impact = worse(next.checkImpact, next.manualImpact ?? 'none');
+	return {
+		...next,
+		impact,
+		worstImpact: worse(part.worstImpact, impact),
+		recoveredAt: impact === 'none' ? (part.recoveredAt ?? now) : null
+	};
+}
 
 const makeDb = (now: number) => withRooms(withPeople(seed(now), now), now);
 
@@ -147,6 +166,7 @@ export class World {
 			id: `inc_${number}`,
 			number,
 			title: input.title,
+			titleLocked: false,
 			publicTitle: input.publicTitle ?? '',
 			status: 'triggered',
 			severity: input.severity,
@@ -163,7 +183,9 @@ export class World {
 			components: input.parts.map(([componentId, impact], i) => ({
 				componentId,
 				impact,
-				manual: !input.automatic,
+				checkImpact: input.automatic ? impact : ('none' as const),
+				manualImpact: input.automatic || impact === 'none' ? null : impact,
+				worstImpact: impact,
 				root: i === 0,
 				addedAt: now,
 				recoveredAt: null
@@ -187,21 +209,21 @@ export class World {
 		return incident;
 	}
 
-	setStatus(by: Actor, incident: Incident, to: Incident['status'], reason = ''): Incident {
+	setStatus(by: Actor, incident: Incident, to: Incident['status'], reason = '', wrongChecks: readonly string[] = []): Incident {
 		if (to === incident.status) return incident;
-		if (to === 'resolved') return this.#resolve(by, incident, reason);
+		if (to === 'resolved') return this.#resolve(by, incident, reason, wrongChecks);
 		this.note(incident.id, 'status', by, `Status: ${to}`, reason, { from: incident.status, to });
 		return this.touch(incident, { status: to });
 	}
 
-	#resolve(by: Actor, incident: Incident, reason: string): Incident {
+	#resolve(by: Actor, incident: Incident, reason: string, wrongChecks: readonly string[]): Incident {
 		const now = this.now();
 		for (const link of this.db.checkLinks) if (link.incidentId === incident.id) link.clearedAt ??= now;
 		for (const check of this.db.checks)
 			if (check.incidentId === incident.id)
 				this.patch(this.db.checks, check.id, {
 					incidentId: null,
-					...(check.state === 'firing' && { state: 'unknown', stateSince: now })
+					...(wrongChecks.includes(check.id) && { state: 'unknown', stateSince: now })
 				});
 		for (const call of this.db.toolCalls)
 			if (call.incidentId === incident.id && call.status === 'pending_approval')
@@ -225,7 +247,10 @@ export class World {
 		const next = this.touch(incident, {
 			status: 'resolved',
 			resolvedAt: now,
-			components: incident.components.map((c) => ({ ...c, recoveredAt: c.recoveredAt ?? now }))
+			components: incident.components.map((c) => ({
+				...c,
+				...{ impact: 'none' as const, checkImpact: 'none' as const, manualImpact: null, recoveredAt: c.recoveredAt ?? now }
+			}))
 		});
 		this.publish('incident.resolved', incident.id, incident.id);
 		this.recompute();
@@ -318,15 +343,7 @@ export class World {
 		this.db.toolCalls.push(made);
 		if (incidentId) {
 			const on = runnerId ? ` on ${this.find(this.db.runners, runnerId).name}` : '';
-			const asked = made.status === 'pending_approval';
-			this.note(
-				incidentId,
-				asked ? 'approval' : 'tool',
-				actor,
-				asked ? `Asked to run ${name}${on}` : `Ran ${name}${on}`,
-				made.reason,
-				{ toolCallId: made.id }
-			);
+			this.note(incidentId, 'tool', actor, `${name}${on} finished`, argumentLines(args), { toolCallId: made.id });
 		}
 		this.publish('toolcall.changed', incidentId, made.id);
 		return made;
@@ -344,7 +361,14 @@ export class World {
 			if (call.status !== 'pending_approval' || !call.expiresAt || call.expiresAt > this.now()) continue;
 			this.setCall(call.id, { status: 'expired', finishedAt: this.now() });
 			if (call.incidentId)
-				this.note(call.incidentId, 'approval', system, `Nobody decided on ${call.tool} in time`, '', { toolCallId: call.id });
+				this.note(
+					call.incidentId,
+					'approval',
+					system,
+					`Approval for ${call.tool} expired`,
+					"Nobody decided in time, so it wasn't run.",
+					{ toolCallId: call.id }
+				);
 		}
 	}
 
@@ -374,8 +398,26 @@ export class World {
 		return check;
 	}
 
+	/** What the attached checks that still count do to each component of an open incident. */
+	#reckonIncidents() {
+		for (const incident of this.db.incidents.filter((i) => i.status !== 'resolved')) {
+			const attached = new Set(
+				this.db.checkLinks.filter((l) => l.incidentId === incident.id && !l.clearedAt).map((l) => l.checkId)
+			);
+			const counting = this.db.checks.filter((c) => attached.has(c.id) && holdsOpen(c));
+			const components = incident.components.map((part) => {
+				const checkImpact = counting
+					.filter((c) => c.componentId === part.componentId)
+					.reduce<Impact>((found, c) => worse(found, c.impact ?? c.reportedImpact), 'none');
+				return checkImpact === part.checkImpact ? part : reckon(part, { checkImpact }, this.now());
+			});
+			if (!sameText(components, incident.components)) this.touch(incident, { components });
+		}
+	}
+
 	/** Works out every component's status the way the projector does, and publishes the changes. */
 	recompute() {
+		this.#reckonIncidents();
 		const { components, checks, incidents, maintenance } = this.db;
 		const planned = maintenance.filter((m) => m.status === 'active').flatMap((m) => m.componentIds);
 		const inMaintenance = new Set([...planned, ...reachOfAll(components, planned, 'breaks').map((c) => c.id)]);
@@ -409,9 +451,7 @@ function worst(component: Component, checks: Check[], incidents: Incident[]): Co
 			.map((c) => c.impact ?? c.reportedImpact),
 		...incidents
 			.filter((i) => i.status !== 'resolved')
-			.flatMap((i) =>
-				i.components.filter((c) => c.componentId === component.id && c.manual && !c.recoveredAt).map((c) => c.impact)
-			)
+			.flatMap((i) => i.components.flatMap((c) => (c.componentId === component.id && c.manualImpact ? [c.manualImpact] : [])))
 	];
 	const level = Math.max(0, ...impacts.map((impact) => impactRank[impact]));
 	return level === 3 ? 'outage' : level === 2 ? 'degraded' : 'operational';

@@ -5,7 +5,8 @@
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { argsInShort, byDay, joined, olderThan, wanted, type Show } from '#lib/people/activity.ts';
-	import { Button, Empty, Loadable, PageTitle, Section, Select, Sheet, Status, Time, Who } from '#lib/ui/index.ts';
+	import { Button, Empty, Loadable, PageTitle, Section, Select, Sheet, Time, Who } from '#lib/ui/index.ts';
+	import CallStatus from '#lib/parts/CallStatus.svelte';
 	import CallDetails from './CallDetails.svelte';
 
 	const PAGE = 50;
@@ -80,7 +81,7 @@
 									</a>
 								{/if}
 							</p>
-							<p class="max-md:col-start-2 max-md:mt-1"><Status group="callStatus" value={call.status} /></p>
+							<p class="max-md:col-start-2 max-md:mt-1"><CallStatus {call} /></p>
 						</li>
 					{/each}
 				</ul>

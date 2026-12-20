@@ -1,4 +1,4 @@
-import { ApiError, type CheckSettings, type Monitor, type MonitorBody, type MonitorConfig } from '#lib/api/index.ts';
+import type { CheckSettings, Monitor, MonitorBody, MonitorConfig } from '#lib/api/index.ts';
 import { plural, spokenDuration } from '#lib/format.ts';
 
 export type Kind = Monitor['kind'];
@@ -100,19 +100,6 @@ export function monitorBody(values: MonitorValues, check?: CheckSettings): Monit
 		failuresToFire: values.failuresToFire ?? usualFailures(values.kind),
 		...(check && Object.keys(check).length && { check })
 	};
-}
-
-/**
- * The server names a monitor's settings without the `config` around them: "url", not "config.url".
- * This puts its errors where the form's fields are.
- */
-export function placeErrors(error: unknown): unknown {
-	if (!(error instanceof ApiError)) return error;
-	const names = new Set<string>(Object.values(used).flat());
-	const fields = Object.fromEntries(
-		Object.entries(error.fields).map(([path, text]) => [names.has(path) ? `config.${path}` : path, text])
-	);
-	return new ApiError(error.status, error.message, fields, { cause: error });
 }
 
 /** What a monitor looks at, in a few words. */

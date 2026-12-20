@@ -3,6 +3,8 @@
 	import type { ToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { duration, exactValue, visible } from '#lib/format.ts';
+	import CallStatus from '#lib/parts/CallStatus.svelte';
+	import { aftermath } from '#lib/room/calls.ts';
 	import { Facts, LogBlock, Status, Time, Who } from '#lib/ui/index.ts';
 
 	let { call }: { call: ToolCall } = $props();
@@ -11,7 +13,10 @@
 	const took = $derived(call.startedAt && call.finishedAt ? Date.parse(call.finishedAt) - Date.parse(call.startedAt) : undefined);
 </script>
 
-{#snippet status()}<Status group="callStatus" value={call.status} />{/snippet}
+{#snippet status()}
+	<CallStatus {call} />
+	{#if aftermath(call)}<span class="block text-ink-2">{visible(aftermath(call)!)}</span>{/if}
+{/snippet}
 {#snippet by()}<Who actor={call.actor} />{/snippet}
 {#snippet kind()}<Status group="toolClass" value={call.class} />{/snippet}
 {#snippet asked()}<Time at={call.requestedAt} as="full" />{/snippet}

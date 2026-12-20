@@ -7,7 +7,7 @@
 	import Globe from '@lucide/svelte/icons/globe';
 	import { api, call, type Incident, type Update } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
-	import { compareTimes, listed, plural, relativeTime } from '#lib/format.ts';
+	import { compareTimes, plural, relativeTime } from '#lib/format.ts';
 	import { Button, Dialog, Field, Form, form, Notice, Select, Textarea, toast } from '#lib/ui/index.ts';
 	import { word } from '#lib/words.ts';
 	import { drafts } from './drafts.svelte.ts';
@@ -53,11 +53,8 @@
 	const subscribers = $derived(shared.settings.data?.statusPage.subscriptions);
 
 	const newest = $derived(room.detail.updates.toSorted((a, b) => compareTimes(b.createdAt, a.createdAt))[0]);
-	/** An incident that was public before still has what was published then. */
-	const again = $derived([
-		...(room.detail.updates.length ? [plural(room.detail.updates.length, 'update')] : []),
-		...(room.incident.postmortem && room.incident.postmortemPublic ? ['the postmortem'] : [])
-	]);
+	/** An incident that was public before still has what was posted then. Its postmortem stays internal. */
+	const again = $derived(room.detail.updates.length ? plural(room.detail.updates.length, 'update') : '');
 
 	async function makePublic() {
 		const incident = await call(
@@ -114,8 +111,10 @@
 			Making it public shows its public title, its status and the updates you post from then on. Notes, the conversation and what
 			the responder did stay internal.
 		</p>
-		{#if again.length}
-			<Notice tone="warn" title="What was public before becomes public again" class="mt-4">{listed(again, 4)}.</Notice>
+		{#if again}
+			<Notice tone="warn" title="What was public before becomes public again" class="mt-4">
+				{again}.{room.incident.postmortem ? ' The postmortem stays internal until you publish it.' : ''}
+			</Notice>
 		{/if}
 		<div class="mt-5 max-w-md">
 			<PublicPreview

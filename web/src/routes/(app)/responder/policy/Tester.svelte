@@ -128,7 +128,15 @@
 					options={options('mode').map((o) => ({ ...o, label: o.value === mode ? `${o.label} (now)` : o.label }))}
 				/>
 			</Field>
-			<Field name="incidentId" label="During incident"><Select bind:value={what.values.incidentId} options={incidents} /></Field>
+			<Field
+				name="incidentId"
+				label="During incident"
+				help={what.values.incidentId
+					? undefined
+					: 'Without one only the rules decide. For real the responder can only change things during an open incident.'}
+			>
+				<Select bind:value={what.values.incidentId} options={incidents} />
+			</Field>
 		</div>
 	</Form>
 	<div aria-live="polite">

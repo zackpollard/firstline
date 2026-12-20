@@ -1,4 +1,4 @@
-import type { Page, Question, ToolCall, Waiting } from '#lib/api/index.ts';
+import type { Page, PageReason, Question, ToolCall, Waiting } from '#lib/api/index.ts';
 import { compareTimes } from '#lib/format.ts';
 
 /** One thing a person has to do. */
@@ -10,13 +10,14 @@ export type Need =
 /** Everything one incident needs, most pressing first. */
 export interface NeedGroup {
 	incidentId: string | null;
-	/** The live page, if someone is being paged. It's here even when the needs below explain it. */
+	/** The page nobody has acknowledged, live or given up on. It's here even when the needs below explain it. */
 	page: Page | undefined;
 	needs: Need[];
 }
 
 /**
- * Groups what's waiting by incident, with the most pressing first: urgent pages, then the rest by age.
+ * Groups what's waiting by incident, with the most pressing first: a page that everybody missed, urgent
+ * pages, then the rest by age.
  *
  * An approval or question that needs an answer also raises a page. That's one thing to do, not two, so
  * a page only counts as a need when it has a reason that nothing else on the list covers.
@@ -67,6 +68,7 @@ export function collectNeeds({ approvals, questions, pages }: Waiting): NeedGrou
 function pressing({ page }: NeedGroup): number {
 	if (!page) return 0;
 	if (page.status === 'held') return 1;
+	if (page.status === 'exhausted') return 4;
 	return page.urgency === 'urgent' ? 3 : 2;
 }
 
@@ -75,17 +77,26 @@ function oldest(group: NeedGroup): string {
 }
 
 /**
- * A grant that allows exactly this call again, as a pattern for every argument. Everything is
- * escaped, so an argument can't widen it.
+ * Whether someone has already decided or answered what a page was raised for. The page goes on after that,
+ * and its words alone would ask for it again.
  */
-export function exactGrant(args: unknown): Record<string, string> {
-	if (typeof args !== 'object' || args === null) return {};
-	return Object.fromEntries(Object.entries(args).map(([name, value]) => [name, escapePattern(argumentText(value))]));
+export function settled(reason: PageReason, waiting: Waiting | undefined): boolean {
+	if (!waiting || !reason.refId || (reason.kind !== 'approval' && reason.kind !== 'question')) return false;
+	return ![...waiting.approvals, ...waiting.questions].some((item) => item.id === reason.refId);
 }
 
-/** An argument as the server compares it with a grant's pattern. */
-export function argumentText(value: unknown): string {
-	return typeof value === 'string' ? value : canonical(value);
+/**
+ * An argument as the server compares it with a grant's pattern. JavaScript rounds large numbers, so give it
+ * the JSON that was sent where that's known.
+ */
+export function argumentText(value: unknown, json = JSON.stringify(value)): string {
+	if (typeof value === 'string') return value;
+	// Each number is replaced by its place in this list while the rest is parsed and sorted.
+	const numbers: string[] = [];
+	const numbered = json.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (token) =>
+		token.startsWith('"') ? token : String(numbers.push(token) - 1)
+	);
+	return canonical(JSON.parse(numbered), numbers);
 }
 
 export function escapePattern(text: string) {
@@ -93,11 +104,12 @@ export function escapePattern(text: string) {
 }
 
 /** JSON with sorted keys and no spaces, which is how the server compares values that aren't text. */
-function canonical(value: unknown): string {
-	if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+function canonical(value: unknown, numbers: readonly string[]): string {
+	if (typeof value === 'number') return numbers[value]!;
+	if (Array.isArray(value)) return `[${value.map((item) => canonical(item, numbers)).join(',')}]`;
 	if (typeof value === 'object' && value !== null) {
 		const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
-		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v, numbers)}`).join(',')}}`;
 	}
 	return JSON.stringify(value);
 }

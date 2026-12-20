@@ -7,6 +7,7 @@
 	import PageCall from '#lib/needs/PageCall.svelte';
 	import Question from '#lib/needs/Question.svelte';
 	import { session } from '#lib/session.svelte.ts';
+	import { focusIfLost } from '#lib/ui/index.ts';
 	import ApproveSimilar from './ApproveSimilar.svelte';
 	import { useRoom } from './room.svelte.ts';
 
@@ -14,7 +15,7 @@
 	// Resolving ends all of it at once, a moment before the list of what's waiting says so.
 	const group = $derived(room.resolved ? undefined : needs.groups.find((g) => g.incidentId === room.id));
 	const rest = $derived(group?.needs.filter((need) => need.kind !== 'page') ?? []);
-	// Besides live pages this is one that nobody answered, which the list of what's waiting leaves out.
+	// The room's copy knows how its messages went.
 	const page = $derived(room.page ?? group?.page);
 	// A page about an approval or a question that's right here is the same thing to do, not another one.
 	const covered = $derived(
@@ -24,16 +25,16 @@
 
 	let similar = $state.raw<ToolCall>();
 	// What was dealt with disappears along with the button that had the focus. Reading goes on at the heading above.
+	// A dialog that was opened from it keeps the focus until it's closed.
 	let dealtWith = $state<string>();
 	$effect(() => {
-		if (!dealtWith || page?.id === dealtWith || rest.some((need) => need.id === dealtWith)) return;
+		if (!dealtWith || similar || page?.id === dealtWith || rest.some((need) => need.id === dealtWith)) return;
 		dealtWith = undefined;
-		if (document.activeElement && document.activeElement !== document.body) return;
-		(document.getElementById('needs-title') ?? document.querySelector('h1'))?.focus({ preventScroll: true });
+		focusIfLost(() => document.getElementById('needs-title') ?? document.querySelector('h1'));
 	});
 	function done(id: string) {
 		dealtWith = id;
-		void room.refresh();
+		return room.refresh();
 	}
 </script>
 
@@ -51,17 +52,17 @@
 		</h2>
 		<div class="divide-y divide-line-strong border-b border-line-strong">
 			{#if page}
-				<div class="py-4"><PageCall {page} beside={rest.map((need) => need.id)} onacknowledged={() => done(page.id)} /></div>
+				<div class="py-4"><PageCall {page} beside={rest.map((need) => need.id)} onacknowledged={() => void done(page.id)} /></div>
 			{/if}
 			{#each rest as need (need.id)}
 				<div class="py-4">
 					{#if need.kind === 'approval'}
-						<Approval call={need.call} ondecided={() => done(need.id)} onsimilar={() => (similar = need.call)} />
-					{:else if need.kind === 'question'}<Question question={need.question} onanswered={() => done(need.id)} />{/if}
+						<Approval call={need.call} ondecided={() => void done(need.id)} onsimilar={() => (similar = need.call)} />
+					{:else if need.kind === 'question'}<Question question={need.question} onanswered={() => void done(need.id)} />{/if}
 				</div>
 			{/each}
 		</div>
 	</section>
 {/if}
 
-{#if similar}<ApproveSimilar call={similar} onclose={() => (similar = undefined)} />{/if}
+{#if similar}<ApproveSimilar call={similar} ondecided={done} onclose={() => (similar = undefined)} />{/if}

@@ -1,19 +1,20 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
 	import { resolve } from '$app/paths';
-	import { api, call } from '#lib/api/index.ts';
+	import { api, call, type Page } from '#lib/api/index.ts';
 	import { slowClock } from '#lib/clock.svelte.ts';
 	import { names, resource, shared } from '#lib/data/index.ts';
-	import { duration, listed, plural } from '#lib/format.ts';
-	import { headline, incidentOf, needs } from '#lib/needs/needs.svelte.ts';
+	import { duration, listed, plural, visible } from '#lib/format.ts';
+	import { delivered, headline, incidentOf, needs, reachUnknown } from '#lib/needs/needs.svelte.ts';
+	import { reachNews } from '#lib/needs/reach.ts';
 	import { mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
 	import { session } from '#lib/session.svelte.ts';
-	import { Button, Glyph, Loadable, PageTitle, Section, Status, Time } from '#lib/ui/index.ts';
+	import { Button, focusIfLost, Glyph, Loadable, Notice, PageTitle, Section, Status, Time, toast } from '#lib/ui/index.ts';
 	import { toneMark } from '#lib/ui/tones.ts';
 	import FirstSteps from './FirstSteps.svelte';
 	import Health from './Health.svelte';
-	import { besidesFirstSteps, gaps, isAnythingWrong, mayBePaged, planned, unattended } from './overview.ts';
+	import { besidesFirstSteps, gaps, isAnythingWrong, mayBePaged, planned, unattended, unheard } from './overview.ts';
 
 	const channels = resource(
 		(signal) => call(api.GET('/api/v1/users/{id}/channels', { params: { path: { id: session.user.id } }, signal })),
@@ -24,6 +25,28 @@
 	const group = $derived(needs.groups[0]);
 	const waitingFor = $derived(new Set(needs.groups.map((g) => g.incidentId)));
 	const where = $derived(group && incidentOf(group.incidentId));
+
+	const pages = $derived(shared.waiting.data?.pages ?? []);
+	/** Pages that got through to nobody. They come before everything else here, because then nobody is coming. */
+	const lost = $derived(unheard(pages, delivered(), shared.overview.data?.incidents ?? [], slowClock.now));
+	/** Pages that may have got through to nobody, because how their messages went didn't load. */
+	const unsure = $derived(pages.filter(reachUnknown));
+	const held = $derived(pages.find((page) => page.status === 'held'));
+	const heldAbout = $derived(held && incidentOf(held.incidentId));
+
+	// Taking the last of them removes the button that had the focus. Reading goes on at the headline then.
+	let taken = $state<string>();
+	$effect(() => {
+		if (!taken || lost.some(({ page }) => page.id === taken)) return;
+		taken = undefined;
+		focusIfLost(() => document.querySelector('h1'));
+	});
+	async function take(page: Page) {
+		await call(api.POST('/api/v1/pages/{id}/ack', { params: { path: { id: page.id } } }));
+		toast.ok("You've got it. Paging has stopped.");
+		taken = page.id;
+		await Promise.all([shared.waiting.refresh(), shared.overview.refresh()]);
+	}
 </script>
 
 <PageTitle title="Overview" />
@@ -46,16 +69,40 @@
 		)}
 		{const missing = $derived(starting ? besidesFirstSteps(found) : found)}
 
+		{const worst = $derived(lost[0])}
+
 		<header class="flex items-start gap-4 md:gap-7">
-			<Glyph shape={answer.shape} class="mt-1 size-12! md:size-24! {toneMark[answer.tone]}" />
+			<Glyph shape={worst ? 'stop' : answer.shape} class="mt-1 size-12! md:size-24! {toneMark[worst ? 'bad' : answer.tone]}" />
 			<div class="min-w-0">
-				<h1 tabindex="-1" class="text-4xl md:text-[4.5rem]">{answer.says}</h1>
-				{#if answer.also}<p class="sign mt-1.5 text-xl text-ink-2">
+				<h1 tabindex="-1" class="text-4xl md:text-[4.5rem]">{worst ? worst.news.says : answer.says}</h1>
+				{#if worst}<p class="sign mt-1.5 text-xl">{answer.says} {answer.also}</p>
+				{:else if answer.also}<p class="sign mt-1.5 text-xl text-ink-2">
 						{answer.tone === 'idle' && !session.can('admin') ? 'An admin still has to set this up.' : answer.also}
 					</p>{/if}
 
 				<div class="mt-4 text-lg">
-					{#if needs.count && group}
+					{#if worst}
+						<div role="alert" class="max-w-prose space-y-2">
+							<p>{worst.news.why}</p>
+							<p class="font-semibold">
+								{session.can('responder') ? worst.news.todo : 'Call someone who can deal with it.'}
+							</p>
+						</div>
+						<div class="mt-4 flex flex-wrap gap-2.5">
+							<Button look="call" needs="responder" aria-label="I've got it: {worst.page.title}" onclick={() => take(worst.page)}>
+								I've got it
+							</Button>
+							{#if worst.incident}<Button href={resolve(`incidents/${worst.incident.number}`)}>
+									Go to #{worst.incident.number}
+								</Button>{/if}
+							{#if worst.news.setup}<Button href={resolve('on-call')}>See who is on call</Button>{/if}
+						</div>
+						{#if needs.count > 1}<p class="mt-3">
+								<button type="button" class="link" onclick={() => void (needs.open = true)}>
+									See all {needs.count} things that need you
+								</button>
+							</p>{/if}
+					{:else if needs.count && group}
 						<p class="font-semibold text-call-text">
 							{plural(needs.count, 'thing')}
 							{needs.count === 1 ? 'needs' : 'need'} you: {headline(group).charAt(0).toLowerCase()}{headline(group).slice(1)}.
@@ -81,9 +128,34 @@
 					{:else if !starting}
 						<p>Nothing needs you.</p>
 					{/if}
+					{#if unsure.length}
+						<p class="mt-3 max-w-prose text-base">
+							It didn't load whether the {unsure.length === 1 ? 'page' : 'pages'} about {listed(
+								unsure.map(({ incidentId }) => {
+									const incident = incidentOf(incidentId);
+									return incident ? `#${incident.number}` : 'an incident';
+								})
+							)} reached anyone. Firstline keeps trying to find out.
+						</p>
+					{/if}
+					{#if held && !worst}
+						<!-- Waiting until morning is what was asked for, but whoever looks now should know that nobody was told. -->
+						<p class="mt-3 max-w-prose text-base text-ink-2">
+							{reachNews(held, undefined, slowClock.now, heldAbout ? `#${heldAbout.number}` : 'an incident')?.why}
+						</p>
+					{/if}
 				</div>
 			</div>
 		</header>
+
+		{#if overview.configProblem}
+			<Notice tone="bad" title="Your config files have a problem" class="mt-8">
+				<p class="my-1.5 font-mono text-sm break-words whitespace-pre-wrap text-ink">{visible(overview.configProblem)}</p>
+				Nothing in them has been applied since, and Firstline goes on with the last version that worked. Mend the file and it's picked
+				up by itself.
+				{#snippet actions()}<Button size="small" onclick={() => shared.overview.refresh()}>Check again</Button>{/snippet}
+			</Notice>
+		{/if}
 
 		{#if starting}
 			<div class="mt-10">

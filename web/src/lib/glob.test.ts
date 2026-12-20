@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { glob, globPath, isGlob } from './glob.ts';
+import { glob, isGlob } from './glob.ts';
 
 describe('patterns', () => {
 	it('match the whole name, whatever its case', () => {
@@ -14,13 +14,6 @@ describe('patterns', () => {
 	it('cross slashes, unlike a path', () => {
 		expect(glob('disk*', 'disk_space./mnt/tank')).toBe(true);
 		expect(glob('a?b', 'a/b')).toBe(true);
-	});
-
-	it('stop at slashes for runbooks, as the server does there', () => {
-		expect(globPath('disk*', 'Disk_space')).toBe(true);
-		expect(globPath('disk*', 'disk_space./mnt')).toBe(false);
-		expect(globPath('a?b', 'a/b')).toBe(false);
-		expect(globPath('disk*/*', 'disk_space./mnt')).toBe(true);
 	});
 
 	it('understand sets, ranges and escapes', () => {

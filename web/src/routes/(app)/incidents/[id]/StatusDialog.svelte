@@ -2,7 +2,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, ApiError, call } from '#lib/api/index.ts';
+	import { visible } from '#lib/format.ts';
 	import { resolvingEnds } from '#lib/room/incident.ts';
+	import { onceResolved } from '#lib/room/public.ts';
 	import { Checkbox, Choice, Dialog, Field, Form, form, Notice, Textarea, toast } from '#lib/ui/index.ts';
 	import { options, word } from '#lib/words.ts';
 	import PrivateWarning from '#lib/parts/PrivateWarning.svelte';
@@ -22,7 +24,7 @@
 		resolved: 'resolved'
 	};
 
-	/** The server's refusal, when it knew of a failing check that this page didn't. */
+	/** Set when the server refused because of a check that fails by now and wasn't on this page yet. */
 	let refused = $state(false);
 	const move = form({ status: untrack(() => to) ?? next[now], update: '', reason: '' }, async ({ status, update, reason }) => {
 		try {
@@ -33,7 +35,7 @@
 						status,
 						...(update.trim() && room.incident.public && { update }),
 						...(reason.trim() && { reason }),
-						...(status === 'resolved' && wrong && { clearFiring: true })
+						...(status === 'resolved' && wrong && { clearChecks: room.failing.map((check) => check.id) })
 					}
 				})
 			);
@@ -52,10 +54,11 @@
 	const failing = $derived(room.failing.map((check) => `${check.id} ${check.stateSince}`).join());
 	let saidWrong = $state<string>();
 	const wrong = $derived(saidWrong !== undefined && saidWrong === failing);
+	const changed = $derived(saidWrong !== undefined && !wrong && room.failing.length > 0);
 
 	const label = (status: To) => word('incidentStatus', status).label.toLowerCase();
 	const resolving = $derived(move.values.status === 'resolved');
-	const ends = $derived(resolving ? resolvingEnds(room.room) : []);
+	const ends = $derived(resolving ? resolvingEnds({ ...room.room, byHand: room.byHand }) : []);
 	const blocked = $derived(resolving && !wrong && room.failing.length > 0);
 	const choices = options('incidentStatus')
 		.filter((o) => o.value !== 'triggered')
@@ -83,14 +86,17 @@
 				{#if room.failing.length}
 					<ul class="mt-1.5 space-y-1.5">
 						{#each room.failing as check (check.id)}
-							<li><span class="font-semibold text-ink">{check.name}</span><br />{check.summary}</li>
+							<li><span class="font-semibold text-ink">{visible(check.name)}</span><br />{visible(check.summary)}</li>
 						{/each}
 					</ul>
 				{/if}
+				{#if changed}<p class="mt-2 font-semibold text-ink" role="alert">
+						This list has changed since you said that the checks are wrong. Look at it again.
+					</p>{/if}
 				<p class="mt-2">An incident can't be resolved while its checks say that something is wrong.</p>
 				<Checkbox
 					bind:checked={() => wrong, (yes) => (saidWrong = yes ? failing : undefined)}
-					label="The checks are wrong. Resolve it anyway"
+					label="{room.failing.length === 1 ? 'This check is' : 'These checks are'} wrong. Resolve it anyway"
 					help="They count as unknown until their next signal. If that says it's broken, a new incident opens."
 					class="mt-3 text-ink"
 				/>
@@ -111,7 +117,11 @@
 			</Field>
 			<PrivateWarning text={move.values.update} />
 			{#if move.values.update.trim()}
-				<PublicPreview incident={room.incident} status={move.values.status} text={move.values.update} />
+				<PublicPreview
+					incident={resolving ? onceResolved(room.incident) : room.incident}
+					status={move.values.status}
+					text={move.values.update}
+				/>
 			{/if}
 		{/if}
 		<Field name="reason" label="Note for the story" optional help="Only people signed in here and the responder see it.">

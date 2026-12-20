@@ -1,4 +1,4 @@
-import { globPath } from '../lib/glob.ts';
+import { glob } from '../lib/glob.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
 import type { Check, Component, Maintenance, Monitor, MonitorConfig, Source, User } from './db.ts';
@@ -161,14 +161,14 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		if (m.kind === 'http') {
 			const url = URL.canParse(config.url ?? '') ? new URL(config.url!) : undefined;
 			if (!url || !/^https?:$/.test(url.protocol) || url.username)
-				throw refuse('url', 'expected an HTTP or HTTPS URL without credentials');
+				throw refuse('config.url', 'expected an HTTP or HTTPS URL without credentials');
 			if (config.certDaysLeft && url.protocol !== 'https:')
-				throw refuse('certDaysLeft', 'use a positive number of days with HTTPS');
+				throw refuse('config.certDaysLeft', 'use a positive number of days with HTTPS');
 			if (config.expectStatus?.some((s) => !/^[1-5]\d\d(-[1-5]\d\d)?$/.test(s)))
-				throw refuse('expectStatus', 'expected a status code or range such as 200-299');
+				throw refuse('config.expectStatus', 'expected a status code or range such as 200-299');
 		}
-		if (m.kind === 'tcp' && !address(config.address)) throw refuse('address', 'expected a host and port');
-		if (m.kind === 'dns' && !config.hostname?.trim()) throw refuse('hostname', 'is required');
+		if (m.kind === 'tcp' && !address(config.address)) throw refuse('config.address', 'expected a host and port');
+		if (m.kind === 'dns' && !config.hostname?.trim()) throw refuse('config.hostname', 'is required');
 	};
 
 	// Maintenance ---------------------------------------------------------------
@@ -189,12 +189,13 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		world.publish('update.posted', null, update.id, { maintenanceId: window.id });
 		return update;
 	};
-	const move = (id: string, from: Maintenance['status'], to: Maintenance['status']) => {
+	const move = (id: string, from: Maintenance['status'], to: Maintenance['status'], times: Partial<Maintenance> = {}) => {
 		const window = world.find(world.db.maintenance, id);
 		if (window.status !== from) throw new Refusal(409, `maintenance is ${window.status}`);
 		const now = world.now();
-		if (to === 'active' && window.endsAt <= now) throw new Refusal(409, 'the end time has passed');
+		if (to === 'active' && (times.endsAt ?? window.endsAt) <= now) throw new Refusal(409, 'the end time has passed');
 		const next = world.patch(world.db.maintenance, id, {
+			...times,
 			status: to,
 			...(to === 'active' ? { startedAt: now } : { completedAt: now })
 		});
@@ -252,8 +253,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				checks,
 				incidents: world.db.incidents.filter((i) => i.components.some((c) => c.componentId === component.id)).slice(0, 20),
 				runbooks: world.db.runbooks.filter(
-					(r) =>
-						r.components.includes(component.slug) || r.checks.some((pattern) => checks.some((c) => globPath(pattern, c.name)))
+					(r) => r.components.includes(component.slug) || r.checks.some((pattern) => checks.some((c) => glob(pattern, c.name)))
 				),
 				uptime: uptimeOf(world.db, component, 90, Date.now())
 			};
@@ -417,11 +417,13 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 
 		listCheckRules: () => world.db.checkRules,
 		replaceCheckRules: ({ body, user }) => {
-			if (world.db.checkRules.some((r) => r.managed))
-				throw new Refusal(409, 'this comes from your config files, so change it there');
-			world.db.checkRules = (body ?? []).map((r, position) => ({
-				id: world.id('rul'),
-				position,
+			// Rules from files stay first and as they are, whatever is sent. The rest keep their IDs.
+			const files = world.db.checkRules.filter((r) => r.managed);
+			const known = new Map(world.db.checkRules.map((r) => [r.id, r]));
+			const own = (body ?? []).filter((r) => !known.get(r.id ?? '')?.managed);
+			const rules = own.map((r) => ({
+				id: r.id && known.has(r.id) ? r.id : world.id('rul'),
+				position: 0,
 				sourceId: r.sourceId ?? null,
 				matchName: r.matchName ?? '',
 				matchLabels: r.matchLabels ?? {},
@@ -432,6 +434,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				managed: false,
 				...stamp()
 			}));
+			world.db.checkRules = [...files, ...rules].map((r, position) => ({ ...r, position }));
 			changed(user, 'checkrules.replace', 'checkrules', '');
 			applyRules();
 			return world.db.checkRules;
@@ -455,7 +458,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			});
 			const { check: _, ...settings } = body;
 			const monitor: Monitor = {
-				enabled: true,
+				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2 },
 				...settings,
 				id,
 				checkId: check.id,
@@ -585,7 +588,15 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			world.publish('maintenance.changed', null, path.id);
 			return next;
 		},
-		startMaintenance: ({ path }) => move(path.id, 'scheduled', 'active'),
+		startMaintenance: ({ path, body }) => {
+			const window = world.find(world.db.maintenance, path.id);
+			if (body?.endsAt && Date.parse(body.endsAt) <= Date.now()) throw refuse('endsAt', 'must be in the future');
+			const length = Date.parse(window.endsAt) - Date.parse(window.startsAt);
+			return move(path.id, 'scheduled', 'active', {
+				startsAt: world.now(),
+				endsAt: body?.endsAt ?? new Date(Date.now() + length).toISOString()
+			});
+		},
 		completeMaintenance: ({ path }) => move(path.id, 'active', 'completed'),
 		cancelMaintenance: ({ path }) => move(path.id, 'scheduled', 'cancelled'),
 		postMaintenanceUpdate: ({ path, body, user }) => {

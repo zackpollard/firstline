@@ -5,7 +5,8 @@
 	import { resolve } from '$app/paths';
 	import type { IncidentComponent } from '#lib/api/index.ts';
 	import { names, shared } from '#lib/data/index.ts';
-	import { visible, webLink } from '#lib/format.ts';
+	import { dotted, visible, webLink } from '#lib/format.ts';
+	import { byHand, hit, was } from '#lib/room/affected.ts';
 	import { Button, Empty, Section, Status, Time } from '#lib/ui/index.ts';
 	import ImpactDialog from './ImpactDialog.svelte';
 	import { useRoom } from './room.svelte.ts';
@@ -20,7 +21,7 @@
 	const checks = $derived(all ? room.checks : room.checks.slice(0, 6));
 </script>
 
-<Section title="What's affected">
+<Section title={room.resolved ? 'What was affected' : "What's affected"}>
 	{#snippet actions()}
 		{#if !room.resolved}
 			<Button size="small" icon={Plus} needs="responder" onclick={() => void (changing = {})}>Add a component</Button>
@@ -34,28 +35,31 @@
 						<p>
 							<a href={resolve(`components/${part.componentId}`)} class="link font-semibold">
 								{names.component(part.componentId)}
-							</a>
-							{#if part.root && parts.length > 1}<span class="text-ink-2">, the likely cause</span>{/if}
+							</a>{#if part.root && parts.length > 1}<span class="text-ink-2">, the likely cause</span>{/if}
 						</p>
 						<p class="text-sm text-ink-2">
-							{isPublic(part.componentId) ? 'On the status page' : 'Internal'}{part.manual
-								? ', set by hand'
-								: ''}{#if part.recoveredAt}, recovered
+							{dotted([
+								isPublic(part.componentId) ? 'On the status page' : 'Internal',
+								!room.resolved && part.recoveredAt && was(part).toLowerCase(),
+								!part.recoveredAt && !part.manualImpact && part.impact !== 'none' && 'by its checks'
+							])}{#if part.recoveredAt}, recovered
 								<Time at={part.recoveredAt} />{/if}
 						</p>
+						{#if byHand(part)}<p class="text-sm text-ink-2">{byHand(part)}</p>{/if}
 					</div>
-					{#if part.recoveredAt && !room.resolved}<Status group="componentStatus" value="operational" label="Recovered" />
+					{#if room.resolved}<Status group="impact" value={hit(part)} label={was(part)} />
+					{:else if part.recoveredAt}<Status group="componentStatus" value="operational" label="Recovered" />
 					{:else}<Status group="impact" value={part.impact} />{/if}
 					{#if !room.resolved}
 						<Button size="small" look="quiet" needs="responder" onclick={() => void (changing = { part })}>
-							Change<span class="sr-only"> {names.component(part.componentId)}</span>
+							Change<span class="sr-only">{' '}{names.component(part.componentId)}</span>
 						</Button>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 	{:else}
-		<p class="text-ink-2">No component is affected, as far as anyone has said.</p>
+		<p class="text-ink-2">No component {room.resolved ? 'was' : 'is'} affected, as far as anyone has said.</p>
 	{/if}
 
 	{#if room.checks.length}
@@ -74,7 +78,7 @@
 							<span class="font-semibold">{visible(check.name)}</span>
 							<span class="text-ink-2">
 								{#if failing}failing since <Time at={check.stateSince} as="clock" />
-								{:else if link.clearedAt}fine <Time at={link.clearedAt} as="lasting" />
+								{:else if link.clearedAt}{check.state === 'ok' ? 'fine' : 'cleared'} <Time at={link.clearedAt} as="lasting" />
 								{:else if check.muted}muted{/if}
 							</span>
 						</p>

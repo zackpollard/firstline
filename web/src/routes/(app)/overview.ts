@@ -5,13 +5,17 @@ import type {
 	Maintenance,
 	OnCall,
 	Overview,
+	Page,
+	PageDelivery,
 	Run,
 	Runner,
 	Settings,
 	Source
 } from '#lib/api/index.ts';
 import { compareTimes, duration, listed, plural } from '#lib/format.ts';
+import { reachNews, type ReachNews } from '#lib/needs/reach.ts';
 import { inUse, ladder } from '#lib/people/ladder.ts';
+import { severityRank } from '#lib/room/incident.ts';
 import type { Shape, Tone } from '#lib/words.ts';
 
 /** The answer to "is anything wrong?", for the top of the page. */
@@ -77,6 +81,32 @@ function named(components: readonly Component[], status: Component['status']): s
 		.toSorted((a, b) => Number(b.critical) - Number(a.critical) || Number(b.public) - Number(a.public) || a.position - b.position)
 		.map((c) => c.name);
 }
+
+/** A page that got through to nobody, or that nobody answered. Nothing else on the overview matters as much. */
+export interface Unheard {
+	page: Page;
+	incident: Incident | undefined;
+	news: ReachNews;
+}
+
+/** The pages that nobody has heard, about the worst incident first. One that waits for working hours isn't among them. */
+export function unheard(
+	pages: readonly Page[],
+	deliveries: ReadonlyMap<string, readonly PageDelivery[]> | undefined,
+	incidents: readonly Incident[],
+	now: number
+): Unheard[] {
+	return pages
+		.filter((page) => page.status !== 'held')
+		.flatMap((page) => {
+			const incident = incidents.find((i) => i.id === page.incidentId);
+			const news = reachNews(page, deliveries?.get(page.id), now, incident ? `#${incident.number}` : 'an incident');
+			return news ? [{ page, incident, news }] : [];
+		})
+		.sort((a, b) => rankOf(b.incident) - rankOf(a.incident) || compareTimes(a.page.createdAt, b.page.createdAt));
+}
+
+const rankOf = (incident: Incident | undefined) => (incident ? severityRank[incident.severity] : 0);
 
 /** Open incidents that no responder works on and no person has. Nothing happens on them. */
 export function unattended(incidents: readonly Incident[], runs: readonly Run[]): Incident[] {
