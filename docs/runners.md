@@ -14,7 +14,7 @@ Access to the Docker socket is as good as root on the host. The runner only uses
 
 ## What's allowed
 
-Without a file, a runner can read and nothing else: list containers, read logs, and see load, memory and disks. Everything that acts has to be listed.
+Without a file, a runner reports load, memory and disks, and nothing about your services. Say which containers, units and files it may look at, and which tools may act.
 
 ```yaml
 # /etc/firstline/runner.yaml. Changes are picked up without a restart.
@@ -32,7 +32,8 @@ paths: [/var/log, /etc/nginx]
 # Where http_check and tcp_check may connect.
 network: ["localhost:8080", "photos.example.com:443"]
 
-# Compose projects that may be brought up again.
+# Compose projects that may be brought up again. In a container, mount each one at the
+# same path as on the host.
 projects: [/srv/photos]
 
 # Your own actions. Each becomes a tool with no arguments.

@@ -1,0 +1,63 @@
+# Getting started
+
+You need Docker, and about fifteen minutes.
+
+## 1. Start it
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/zackpollard/firstline/main/deploy/compose/compose.yaml
+FIRSTLINE_PUBLIC_URL=https://firstline.example.com docker compose up -d
+docker compose logs firstline | grep -i "first admin"
+```
+
+Open the address from the log. It has a setup token in it, which works until the first admin exists.
+
+Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser need HTTPS too. If the proxy is on another address, list it in `FIRSTLINE_TRUSTED_PROXIES`. [Configuration](configuration.md) has every setting.
+
+Other ways to run it: [Docker Swarm](../deploy/swarm/stack.yaml), [Kubernetes](../deploy/helm/firstline), or [Postgres instead of SQLite](../deploy/compose/postgres.yaml).
+
+## 2. Say what you run
+
+Under **Components**, add the things people depend on: Photos, Mail, Files. Mark them public to show them on the status page.
+
+Add the things *those* depend on as well, such as the host or the database, and leave them internal. Then say what depends on what. That's what turns forty alerts from one dead host into a single incident with the cause named.
+
+## 3. Connect your monitors
+
+Under **Signals**, connect what already watches your services: Uptime Kuma, Healthchecks, Alertmanager, Grafana, Netdata, or anything that can send a webhook. Firstline shows the address to paste and exactly where it goes.
+
+Checks appear as they report in. Map them to components, or write rules that do it by name, so a check you add next year is mapped before it ever fires.
+
+No monitors yet? Firstline has simple ones of its own: web addresses, ports, DNS, and heartbeats for scheduled jobs.
+
+## 4. Be reachable
+
+In your profile, set your time zone and the hours you want to be paged for ordinary things. Serious incidents ignore them; **Settings > Paging** says what counts as serious.
+
+Under **On call**, add a way to reach you and send a test. Pushover and ntfy are the loudest. With Pushover or Telegram, you can acknowledge from the notification even when Firstline can't be reached from the internet.
+
+## 5. Put the responder to work
+
+Under **Responder**:
+
+1. **Install Claude Code.** One button runs Anthropic's installer inside Firstline's own storage.
+2. **Sign it in**, with an API key, or with your Claude account:
+   ```sh
+   docker compose exec -it firstline firstline claude login
+   ```
+   For a busy installation use an API key. Subscription limits assume one person's ordinary use.
+3. **Test it**, then turn it on. It starts in observe mode, where it investigates and proposes, and every action waits for you.
+
+Then [add a runner](runners.md) to each host it should be able to look at.
+
+## 6. Break something
+
+Stop a container on purpose, one nobody will miss, and watch. Check that the incident names the right component, that the status page says something sensible, that your phone rings when it should, and that what the agent wants to do is what you'd want.
+
+Do this again whenever you change the policy. It's the only test that counts.
+
+## 7. Watch the watcher
+
+Firstline can't tell you that it's down itself. Run [the watchdog](../deploy/compose/watchdog.yaml) on another machine, or [on Cloudflare](../deploy/cloudflare) if you don't have one.
+
+To keep the status page up when Firstline isn't, publish a static copy of it to S3, Cloudflare R2, GitHub Pages or a folder, under **Settings > Publishing**, and point the public address at the copy.

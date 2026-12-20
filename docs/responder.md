@@ -1,0 +1,82 @@
+# The responder
+
+When an incident opens, Firstline puts an AI agent on it. The agent looks into it, says what it finds, fixes what it may, keeps the status page honest, and asks a person when it has to. You can watch it, talk to it, or take over at any time, in the incident room.
+
+## Modes
+
+| Mode | Looks around | Restarts and the like | Changes data or settings |
+| --- | --- | --- | --- |
+| **Observe** | yes | asks you | asks you |
+| **Assist** | yes | yes, within limits | asks you |
+| **Autonomous** | yes | yes, within limits | asks you, unless a rule says it may |
+
+Start in observe. After a few incidents you'll know whether you'd have approved everything it asked for, and that's when to move to assist.
+
+When you take an incident yourself, the agent asks before every action, whatever the mode, until you give it back.
+
+## Policy
+
+**Responder > Policy** is an ordered list of rules. The first one that matches decides: allow, ask or deny. A rule can match tools, kinds of tool, hosts, components and arguments. **What would happen** tells you how a call would be judged, and why.
+
+Out of the box:
+
+- looking is allowed;
+- restarts are allowed three times per incident for each thing, then it has to ask;
+- anything that changes data or settings asks;
+- running arbitrary commands is refused.
+
+Some rules worth adding:
+
+- Deny everything that acts on the component your backups live on.
+- Ask before restarting the database, even in assist mode.
+- In autonomous mode, let it bring one particular Compose project up again without asking.
+
+The rules here are half of it. [Each host's own file](runners.md) says what's possible there at all.
+
+## Approvals
+
+An approval shows exactly what will run and where. The agent's reason is shown apart from it, because that part is its own words.
+
+You can approve once, or approve the same kind of call for the rest of the incident. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
+
+## Runbooks
+
+A runbook is a page of Markdown tied to components or checks. The agent gets the matching ones in full at the start, and treats them as instructions from you. Good ones are short: what usually goes wrong, how to tell, what's safe to do, what never to touch, and who to ask.
+
+`Responder > Standing instructions` is for what applies everywhere.
+
+## Changes
+
+Most outages follow a change. Tell Firstline about deploys, and the agent sees what changed just before things broke:
+
+```sh
+curl -X POST https://firstline.example.com/api/v1/changes \
+  -H "Authorization: Bearer $FIRSTLINE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind": "deploy", "title": "photos 2.4.1", "components": ["photos"], "url": "https://git.example.com/..."}'
+```
+
+Use an API token with the `changes` scope. It can't do anything else.
+
+## Limits
+
+Each incident has a limit on the agent's working time, its actions and its cost. When it reaches one, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. An incident never waits silently for an agent that isn't coming.
+
+## More tools
+
+Connect any [MCP](https://modelcontextprotocol.io) server under **Responder > Tool servers**, and say how risky its tools are. They go through the same policy, approvals and audit log as everything else.
+
+## Other agents
+
+Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can't approve anything.
+
+## Engines
+
+**Claude Code** is the default. Firstline installs it unmodified from Anthropic, switches off its built-in tools, and gives it only Firstline's own. **Anthropic API** talks to the API directly, for installations that would rather not run another program. It needs an API key.
+
+## Check it for yourself
+
+`internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. Run it after changing the prompt, the tools or the model:
+
+```sh
+FIRSTLINE_EVAL_CLAUDE=$(which claude) go test -run Eval -v -timeout 15m ./internal/e2e
+```
