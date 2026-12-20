@@ -193,3 +193,26 @@ func TestUntrustedCannotBeEscaped(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestForbiddenPhrase(t *testing.T) {
+	phrases := []string{" ", "Atlas", "Home Assistant", "paperless-ngx", "Ada's Place", "C++"}
+	for text, want := range map[string]string{
+		"ATLAS's disk is full":                    "Atlas",
+		"The atlas_db container restarted":        "Atlas",
+		"See [this](https://atlas.example.com/x)": "Atlas",
+		"home-assistant is back":                  "Home Assistant",
+		"home\u2011assistant is back":             "Home Assistant",
+		"Home\\_Assistant is back":                "Home Assistant",
+		"Home\nAssistant is back":                 "Home Assistant",
+		"Paperless NGX is slow":                   "paperless-ngx",
+		"Ada\u2019s place is offline":             "Ada's Place",
+		"A bug in c++.":                           "C++",
+		"Atlases and an atlantic cable":           "",
+		"It's at home. Assistants can help":       "",
+		"We run two homes; assistant managers do": "",
+	} {
+		if got := ForbiddenPhrase(text, phrases); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}

@@ -70,7 +70,7 @@ func (s *Service) CreateToken(ctx context.Context, by domain.Actor, name string,
 		if err := s.store.InsertAPIToken(ctx, token); err != nil {
 			return err
 		}
-		return s.store.AppendAudit(ctx, by, "token.create", "token", token.ID, map[string]any{"scope": scope})
+		return s.store.AppendAudit(ctx, by, "token.create", "token", token.ID, token.Name, map[string]any{"scope": scope})
 	})
 	if err != nil {
 		return nil, "", err
@@ -81,10 +81,11 @@ func (s *Service) CreateToken(ctx context.Context, by domain.Actor, name string,
 
 func (s *Service) RevokeToken(ctx context.Context, by domain.Actor, tokenID string) error {
 	return s.adminTx(ctx, by, func(ctx context.Context) error {
-		if err := s.store.DeleteAPIToken(ctx, tokenID); err != nil {
+		name, err := s.store.DeleteAPIToken(ctx, tokenID)
+		if err != nil {
 			return err
 		}
-		return s.store.AppendAudit(ctx, by, "token.revoke", "token", tokenID, nil)
+		return s.store.AppendAudit(ctx, by, "token.revoke", "token", tokenID, name, nil)
 	})
 }
 

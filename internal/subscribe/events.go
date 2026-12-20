@@ -13,6 +13,9 @@ import (
 )
 
 type news struct {
+	URL        string    `json:"url,omitempty"`
+	HistoryURL string    `json:"historyUrl,omitempty"`
+	StatusURL  string    `json:"statusUrl,omitempty"`
 	Type       string    `json:"type"`
 	At         time.Time `json:"at"`
 	Number     int64     `json:"number,omitempty"`
@@ -205,6 +208,9 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 		if !m.Public && !internal {
 			return missing(nil)
 		}
+		if m.Public && s.PublishedURL != nil {
+			n.URL = s.PublishedURL.JoinPath("maintenance", m.ID).String()
+		}
 		n.Title, n.StartsAt, n.EndsAt = m.Title, &m.StartsAt, &m.EndsAt
 		if e.Type != core.EventUpdatePosted {
 			n.Status = string(m.Status)
@@ -220,6 +226,9 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 		if !i.Public && !internal {
 			return missing(nil)
 		}
+		if i.Public && s.PublishedURL != nil {
+			n.URL = s.PublishedURL.JoinPath("incidents", strconv.FormatInt(i.Number, 10)).String()
+		}
 		n.Title, n.Number = domain.PublicTitle(i, components), i.Number
 		status := i.Status.Public()
 		if internal {
@@ -233,6 +242,10 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 				add(ic.ComponentID)
 			}
 		}
+	}
+	if n.URL != "" {
+		n.HistoryURL = s.PublishedURL.JoinPath("history").String()
+		n.StatusURL = s.PublishedURL.JoinPath("/").String()
 	}
 	return n, ids, true, nil
 }

@@ -104,7 +104,7 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 }
 
 func (s *Service) audit(ctx context.Context, by domain.Actor, action string, m domain.Monitor) error {
-	if err := s.Store.AppendAudit(ctx, by, "monitor."+action, "monitor", m.ID, nil); err != nil {
+	if err := s.Store.AppendAudit(ctx, by, "monitor."+action, "monitor", m.ID, m.Name, nil); err != nil {
 		return err
 	}
 	return s.Publisher.Publish(ctx, core.EventCheckChanged, "", m.CheckID, nil)

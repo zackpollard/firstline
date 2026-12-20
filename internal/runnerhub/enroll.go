@@ -36,7 +36,7 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if err := h.d.Store.AppendAudit(ctx, domain.System, "runner.enroll", "runner", runner.ID, nil); err != nil {
+		if err := h.d.Store.AppendAudit(ctx, domain.System, "runner.enroll", "runner", runner.ID, runner.Name, nil); err != nil {
 			return err
 		}
 		return h.changed(ctx, runner.ID)

@@ -86,26 +86,41 @@ CREATE TABLE runners (
     created_at   BIGINT NOT NULL
 );
 
+-- Components name the policy that pages about them, so this comes first.
+CREATE TABLE escalation_policies (
+    id         TEXT PRIMARY KEY,
+    slug       TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    steps      TEXT NOT NULL DEFAULT '[]',
+    repeat     INTEGER NOT NULL DEFAULT 2,
+    managed    BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
+
 CREATE TABLE components (
-    id              TEXT PRIMARY KEY,
-    slug            TEXT NOT NULL UNIQUE,
-    name            TEXT NOT NULL,
-    description     TEXT NOT NULL DEFAULT '',
-    group_id        TEXT REFERENCES component_groups(id) ON DELETE SET NULL,
-    position        INTEGER NOT NULL DEFAULT 0,
-    public          BOOLEAN NOT NULL DEFAULT FALSE,
-    critical        BOOLEAN NOT NULL DEFAULT FALSE,
-    always_page     BOOLEAN NOT NULL DEFAULT FALSE,
-    runner_id       TEXT REFERENCES runners(id) ON DELETE SET NULL,
-    status          TEXT NOT NULL DEFAULT 'operational',
-    status_since    BIGINT NOT NULL,
-    override_status TEXT,
-    override_reason TEXT NOT NULL DEFAULT '',
-    managed         BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at      BIGINT NOT NULL,
-    updated_at      BIGINT NOT NULL
+    id                   TEXT PRIMARY KEY,
+    slug                 TEXT NOT NULL UNIQUE,
+    name                 TEXT NOT NULL,
+    description          TEXT NOT NULL DEFAULT '',
+    group_id             TEXT REFERENCES component_groups(id) ON DELETE SET NULL,
+    position             INTEGER NOT NULL DEFAULT 0,
+    public               BOOLEAN NOT NULL DEFAULT FALSE,
+    critical             BOOLEAN NOT NULL DEFAULT FALSE,
+    always_page          BOOLEAN NOT NULL DEFAULT FALSE,
+    escalation_policy_id TEXT REFERENCES escalation_policies(id),
+    runner_id            TEXT REFERENCES runners(id) ON DELETE SET NULL,
+    status               TEXT NOT NULL DEFAULT 'operational',
+    status_since         BIGINT NOT NULL,
+    override_status      TEXT,
+    override_reason      TEXT NOT NULL DEFAULT '',
+    managed              BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at           BIGINT NOT NULL,
+    updated_at           BIGINT NOT NULL
 );
 CREATE INDEX components_group ON components(group_id);
+CREATE INDEX components_escalation ON components(escalation_policy_id);
 
 CREATE TABLE component_deps (
     component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
@@ -376,18 +391,6 @@ CREATE TABLE rota_overrides (
     created_at BIGINT NOT NULL
 );
 CREATE INDEX rota_overrides_rota ON rota_overrides(rota_id, starts_at);
-
-CREATE TABLE escalation_policies (
-    id         TEXT PRIMARY KEY,
-    slug       TEXT NOT NULL UNIQUE,
-    name       TEXT NOT NULL,
-    is_default BOOLEAN NOT NULL DEFAULT FALSE,
-    steps      TEXT NOT NULL DEFAULT '[]',
-    repeat     INTEGER NOT NULL DEFAULT 2,
-    managed    BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL
-);
 
 CREATE TABLE pages (
     id           TEXT PRIMARY KEY,
@@ -688,6 +691,7 @@ CREATE TABLE audit (
     action      TEXT NOT NULL,
     object_kind TEXT NOT NULL DEFAULT '',
     object_id   TEXT NOT NULL DEFAULT '',
+    object_name TEXT NOT NULL DEFAULT '',
     data        TEXT NOT NULL DEFAULT '{}',
     created_at  BIGINT NOT NULL
 );

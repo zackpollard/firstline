@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -19,16 +21,17 @@ type groupBody struct {
 }
 
 type componentBody struct {
-	Slug        string   `json:"slug" minLength:"1" maxLength:"64"`
-	Name        string   `json:"name" minLength:"1" maxLength:"100"`
-	Description string   `json:"description,omitempty" maxLength:"500"`
-	GroupID     *string  `json:"groupId,omitempty"`
-	Position    int      `json:"position,omitempty"`
-	Public      bool     `json:"public,omitempty"`
-	Critical    bool     `json:"critical,omitempty"`
-	AlwaysPage  bool     `json:"alwaysPage,omitempty"`
-	RunnerID    *string  `json:"runnerId,omitempty"`
-	DependsOn   []string `json:"dependsOn,omitempty"`
+	Slug               string   `json:"slug" minLength:"1" maxLength:"64"`
+	Name               string   `json:"name" minLength:"1" maxLength:"100"`
+	Description        string   `json:"description,omitempty" maxLength:"500"`
+	GroupID            *string  `json:"groupId,omitempty"`
+	Position           int      `json:"position,omitempty"`
+	Public             bool     `json:"public,omitempty"`
+	Critical           bool     `json:"critical,omitempty"`
+	EscalationPolicyID *string  `json:"escalationPolicyId,omitempty"`
+	AlwaysPage         bool     `json:"alwaysPage,omitempty"`
+	RunnerID           *string  `json:"runnerId,omitempty"`
+	DependsOn          []string `json:"dependsOn,omitempty"`
 }
 
 type overrideBody struct {
@@ -82,7 +85,16 @@ func (a *API) registerComponents() {
 			return nil, domain.Invalid("slug", "use lowercase letters, numbers and single dashes")
 		}
 		g.Slug, g.Name, g.Position, g.Collapsed = b.Slug, b.Name, b.Position, b.Collapsed
-		return &g, a.save(ctx, "group.save", "group", func() string { return g.ID }, g.Managed, func(ctx context.Context) error { return a.Store.PutGroup(ctx, &g) })
+		components, err := a.Store.Components(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(components, func(c domain.Component) bool { return c.Public && c.GroupID != nil && *c.GroupID == g.ID }) {
+			if err := a.publicName(ctx, "name", g.Name); err != nil {
+				return nil, err
+			}
+		}
+		return &g, a.save(ctx, "group.save", "group", func() string { return g.ID }, g.Name, g.Managed, func(ctx context.Context) error { return a.Store.PutGroup(ctx, &g) })
 	}
 	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPost, "/groups", "createGroup", "Add a group", func(ctx context.Context, in *Sent[groupBody]) (*domain.ComponentGroup, error) {
 		return putGroup(ctx, domain.ComponentGroup{}, in.Body)
@@ -99,7 +111,7 @@ func (a *API) registerComponents() {
 		if err != nil {
 			return None{}, err
 		}
-		return None{}, a.save(ctx, "group.delete", "group", func() string { return g.ID }, g.Managed, func(ctx context.Context) error { return a.Store.DeleteGroup(ctx, g.ID) })
+		return None{}, a.save(ctx, "group.delete", "group", func() string { return g.ID }, g.Name, g.Managed, func(ctx context.Context) error { return a.Store.DeleteGroup(ctx, g.ID) })
 	})
 
 	handle(a, domain.RoleViewer, tagComponents, http.MethodGet, "/components", "listComponents", "Every component with its status", func(ctx context.Context, _ *None) ([]domain.Component, error) {
@@ -128,9 +140,27 @@ func (a *API) registerComponents() {
 	})
 	putComponent := func(ctx context.Context, c domain.Component, b componentBody) (*domain.Component, error) {
 		c.Slug, c.Name, c.Description, c.GroupID, c.Position = b.Slug, b.Name, b.Description, b.GroupID, b.Position
-		c.Public, c.Critical, c.AlwaysPage, c.RunnerID, c.DependsOn = b.Public, b.Critical, b.AlwaysPage, b.RunnerID, b.DependsOn
+		c.Public, c.Critical, c.AlwaysPage, c.EscalationPolicyID = b.Public, b.Critical, b.AlwaysPage, b.EscalationPolicyID
+		c.RunnerID, c.DependsOn = b.RunnerID, b.DependsOn
 		if !slugPattern.MatchString(c.Slug) {
 			return nil, domain.Invalid("slug", "use lowercase letters, numbers and single dashes")
+		}
+		if c.Public {
+			if err := a.publicName(ctx, "name", c.Name); err != nil {
+				return nil, err
+			}
+			if err := a.publicName(ctx, "description", c.Description); err != nil {
+				return nil, err
+			}
+			if c.GroupID != nil {
+				g, err := a.Store.Group(ctx, *c.GroupID)
+				if err != nil {
+					return nil, err
+				}
+				if err := a.publicName(ctx, "groupId", g.Name); err != nil {
+					return nil, err
+				}
+			}
 		}
 		deps, err := a.Store.Dependencies(ctx)
 		if err != nil {
@@ -142,7 +172,7 @@ func (a *API) registerComponents() {
 				return nil, domain.Invalid("dependsOn", "would make it depend on itself")
 			}
 		}
-		err = a.save(ctx, "component.save", "component", func() string { return c.ID }, c.Managed, func(ctx context.Context) error { return a.Store.PutComponent(ctx, &c) })
+		err = a.save(ctx, "component.save", "component", func() string { return c.ID }, c.Name, c.Managed, func(ctx context.Context) error { return a.Store.PutComponent(ctx, &c) })
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +204,10 @@ func (a *API) registerComponents() {
 		if err != nil {
 			return None{}, err
 		}
-		err = a.save(ctx, "component.delete", "component", func() string { return c.ID }, c.Managed, func(ctx context.Context) error {
+		err = a.save(ctx, "component.delete", "component", func() string { return c.ID }, c.Name, c.Managed, func(ctx context.Context) error {
+			if err := a.Store.CheckComponentRemoval(ctx, c); err != nil {
+				return err
+			}
 			if err := a.Store.DeleteComponent(ctx, c.ID); err != nil {
 				return err
 			}
@@ -192,7 +225,7 @@ func (a *API) registerComponents() {
 			return nil, err
 		}
 		c.OverrideStatus, c.OverrideReason = in.Body.Status, in.Body.Reason
-		if err := a.save(ctx, "component.override", "component", func() string { return c.ID }, false, func(ctx context.Context) error { return a.Store.PutComponent(ctx, &c) }); err != nil {
+		if err := a.save(ctx, "component.override", "component", func() string { return c.ID }, c.Name, false, func(ctx context.Context) error { return a.Store.PutComponent(ctx, &c) }); err != nil {
 			return nil, err
 		}
 		return a.reprojected(ctx, c.ID)
@@ -252,6 +285,18 @@ func (a *API) reprojected(ctx context.Context, componentID string) (*domain.Comp
 	return &c, err
 }
 
+// publicName refuses to put a word on the status page that must never go public.
+func (a *API) publicName(ctx context.Context, field, text string) error {
+	s, err := a.Settings.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	if word := redact.ForbiddenPhrase(text, s.StatusPage.NeverSay); word != "" {
+		return domain.Invalid(field, "the status page would show %q, which must never go public", word)
+	}
+	return nil
+}
+
 // Start each attempt with fresh reads, including the managed flag and any
 // generated IDs. The audit, events and projection all belong to that attempt.
 // Config files take turns with edits, or they could take over what one is about to change.
@@ -271,7 +316,7 @@ func handleEdit[I, O any](a *API, role domain.Role, tag, method, path, id, summa
 
 // save runs a plain settings write with its audit entry and change event, all in
 // one transaction. It refuses objects that config files own.
-func (a *API) save(ctx context.Context, action, kind string, objectID func() string, managed bool, write func(ctx context.Context) error) error {
+func (a *API) save(ctx context.Context, action, kind string, objectID func() string, name string, managed bool, write func(ctx context.Context) error) error {
 	if managed {
 		return domain.ErrManaged
 	}
@@ -279,7 +324,7 @@ func (a *API) save(ctx context.Context, action, kind string, objectID func() str
 		if err := write(ctx); err != nil {
 			return err
 		}
-		if err := a.Store.AppendAudit(ctx, actor(ctx), action, kind, objectID(), nil); err != nil {
+		if err := a.Store.AppendAudit(ctx, actor(ctx), action, kind, objectID(), name, nil); err != nil {
 			return err
 		}
 		event := core.EventSettingsChanged

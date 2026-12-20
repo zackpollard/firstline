@@ -377,13 +377,34 @@ func one[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), qu
 	return v, err
 }
 
+// taken explains a clash over something people choose, by the name Postgres gives the constraint.
+var taken = map[string]string{
+	"users_email_key":              "An account already uses this email address.",
+	"sources_name_key":             "A source already has this name.",
+	"monitors_name_key":            "A monitor already has this name.",
+	"runners_name_key":             "A runner already has this name.",
+	"component_groups_slug_key":    "A component group already uses this slug.",
+	"components_slug_key":          "A component already uses this slug.",
+	"rotas_slug_key":               "A rota already uses this slug.",
+	"escalation_policies_slug_key": "An escalation policy already uses this slug.",
+	"runbooks_slug_key":            "A runbook already uses this slug.",
+	"mcp_servers_slug_key":         "A tool server already uses this slug.",
+}
+
+func duplicate(constraint, detail string) error {
+	if reason, ok := taken[constraint]; ok {
+		return domain.Conflict("%s", reason)
+	}
+	return fmt.Errorf("%w: %s", domain.ErrConflict, detail)
+}
+
 // translate turns constraint violations into domain errors.
 func translate(err error) error {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
-			return fmt.Errorf("%w: %s", domain.ErrConflict, pg.ConstraintName)
+			return duplicate(pg.ConstraintName, pg.ConstraintName)
 		case "23503":
 			return fmt.Errorf("%w: %s", domain.ErrNotFound, pg.ConstraintName)
 		}
@@ -392,7 +413,10 @@ func translate(err error) error {
 	if errors.As(err, &lite) {
 		switch lite.Code() {
 		case sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
-			return fmt.Errorf("%w: %s", domain.ErrConflict, lite.Error())
+			// It ends in "UNIQUE constraint failed: components.slug (2067)".
+			_, column, _ := strings.Cut(lite.Error(), "UNIQUE constraint failed: ")
+			column, _, _ = strings.Cut(column, " ")
+			return duplicate(strings.Replace(column, ".", "_", 1)+"_key", lite.Error())
 		case sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
 			return fmt.Errorf("%w: a referenced object doesn't exist", domain.ErrNotFound)
 		}

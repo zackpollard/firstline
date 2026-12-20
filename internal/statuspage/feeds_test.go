@@ -3,6 +3,8 @@ package statuspage
 import (
 	"encoding/json"
 	"encoding/xml"
+	"io/fs"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -293,6 +295,31 @@ func TestStatusJSONIsDocumented(t *testing.T) {
 		empty := newFixture(f.t, f.store, f.clock)
 		if strings.Contains(empty.page("/status.json"), `s": null`) {
 			f.t.Error("a list is null")
+		}
+	})
+}
+
+func TestPublishedCopyLinks(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		const root = "https://copy.example.org/team/status/"
+		f.service.PublishedURL, _ = url.Parse(root)
+		_, window := newsworthy(f)
+		files, err := f.service.Render(ctx)
+		must(t, err)
+		missing, err := fs.ReadFile(files, "404.html")
+		must(t, err)
+		if page := string(missing); !strings.Contains(page, `href="/team/status/index.html"`) || strings.Contains(page, `="/index.html"`) || strings.Contains(page, `="/assets/`) {
+			t.Error("404.html leads out of the copy")
+		}
+		for _, name := range []string{"feed.rss", "feed.atom", "status.json"} {
+			raw, err := fs.ReadFile(files, name)
+			must(t, err)
+			for _, text := range []string{string(raw), f.page("/" + name)} {
+				if strings.Contains(text, "status.example.com") || !strings.Contains(text, root+"incidents/1") || !strings.Contains(text, root+"maintenance/"+window.ID) {
+					t.Fatalf("%s: %s", name, text)
+				}
+			}
 		}
 	})
 }

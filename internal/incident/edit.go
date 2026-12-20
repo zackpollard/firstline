@@ -71,6 +71,11 @@ func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.I
 			c.severity(*e.Severity, e.Reason, by.Kind == domain.ActorUser)
 		}
 		if e.Public != nil && (!c.PublicLocked || *e.Public != c.Public) {
+			if *e.Public && !c.Public && publicTitle == nil {
+				if err := s.d.publicText(ctx, by, "publicTitle", c.PublicTitle); err != nil {
+					return err
+				}
+			}
 			old := c.Public
 			c.Public, c.PublicLocked = *e.Public, true
 			c.visibilityEntry(old, e.Reason)
@@ -207,7 +212,7 @@ func (s *Service) SetOwner(ctx context.Context, by domain.Actor, id string, kind
 }
 
 func (s *Service) SetPostmortem(ctx context.Context, by domain.Actor, id, body string, public bool) (*domain.Incident, error) {
-	return s.change(ctx, by, id, 0, func(_ context.Context, c *change) error {
+	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
 		if by.Kind != domain.ActorUser && (public || c.PostmortemPublic) {
 			return domain.ErrForbidden
 		}
@@ -216,6 +221,11 @@ func (s *Service) SetPostmortem(ctx context.Context, by domain.Actor, id, body s
 		}
 		if c.Postmortem == body && c.PostmortemPublic == public {
 			return nil
+		}
+		if public {
+			if err := s.d.publicText(ctx, by, "postmortem", body); err != nil {
+				return err
+			}
 		}
 		title := "Postmortem edited"
 		if public && !c.PostmortemPublic {

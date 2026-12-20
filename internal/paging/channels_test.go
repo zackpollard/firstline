@@ -3,6 +3,7 @@ package paging
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,9 @@ func TestChannelPrivacy(t *testing.T) {
 		u := f.user("Grace", domain.RoleResponder)
 		raw := `{"url":"` + server.URL + `/supersecret","secret":"supersecret"}`
 		ch := f.channel(u, domain.ChannelWebhook, raw)
+		if ch.EndpointHash != "" {
+			t.Fatal(ch)
+		}
 		if ch.ConfigEnc != "" || ch.HookHash != nil {
 			t.Fatal("leaked stored channel data")
 		}
@@ -151,6 +155,14 @@ func TestWebPush(t *testing.T) {
 				must(t, err)
 				raw := fmt.Sprintf(`{"endpoint":"%s/sub","expirationTime":null,"keys":{"auth":"AAAAAAAAAAAAAAAAAAAAAA","p256dh":"%s"}}`, server.URL, base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()))
 				ch := f.channel(f.u, domain.ChannelWebPush, raw)
+				want := fmt.Sprintf("%x", sha256.Sum256([]byte(server.URL+"/sub")))
+				list, err := f.s.Channels().ForUser(f.ctx, f.u.ID)
+				must(t, err)
+				encoded, err := json.Marshal(list)
+				must(t, err)
+				if ch.EndpointHash != want || len(list) != 1 || list[0].EndpointHash != want || strings.Contains(string(encoded), server.URL) {
+					t.Fatal(string(encoded))
+				}
 				err = f.s.Channels().Test(f.ctx, ch.ID)
 				if (err == nil) != (code == 201) || sent.Load() != 1 {
 					t.Fatal(code, err)

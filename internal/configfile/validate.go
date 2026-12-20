@@ -302,4 +302,9 @@ func (f *files) people(d Deps) {
 			}
 		}
 	}
+	for _, x := range f.components {
+		if slug := x.v.EscalationPolicy; slug != "" {
+			f.ref(x.field("escalationPolicy"), policies, "escalation policy", slug)
+		}
+	}
 }

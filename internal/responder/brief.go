@@ -70,6 +70,9 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 		return "", err
 	}
 	out := []string{head + "\n" + limitsLine(set.Responder, run, time.Duration(run.ActiveMS)*time.Millisecond)}
+	if words := set.StatusPage.NeverSay; len(words) > 0 {
+		out = append(out, "Never write any of these words or phrases in a public update.\n"+quoteList("private words", words))
+	}
 	for _, section := range []func(context.Context, briefing) (string, error){
 		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, s.briefSimilar, s.briefOnCall,
 	} {
@@ -354,14 +357,16 @@ func (s *Service) briefOnCall(ctx context.Context, b briefing) (string, error) {
 		return "", err
 	}
 	now := policies[0]
-	defaults, err := s.d.Store.EscalationPolicies(ctx)
+	key, err := s.d.Store.IncidentPolicyID(ctx, b.inc.ID)
 	if err != nil {
 		return "", err
 	}
-	for _, p := range defaults {
-		at := slices.IndexFunc(policies, func(o core.OnCallNow) bool { return o.PolicyID == p.ID })
-		if p.IsDefault && at >= 0 {
-			now = policies[at]
+	if key != nil {
+		for _, p := range policies {
+			if p.PolicyID == *key {
+				now = p
+				break
+			}
 		}
 	}
 	var people []string
@@ -369,6 +374,8 @@ func (s *Service) briefOnCall(ctx context.Context, b briefing) (string, error) {
 		for _, p := range step.People {
 			state := "in working hours"
 			switch {
+			case p.Channels == 0 && p.UrgentChannels > 0:
+				state = "can only receive urgent pages"
 			case p.Channels == 0:
 				state = "no way to reach them is set up"
 			case !p.InHours && p.NextHours != nil:

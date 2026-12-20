@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -198,8 +199,40 @@ func (s *Store) PutEscalationPolicy(ctx context.Context, v *domain.EscalationPol
 	})
 }
 
+// DeleteEscalationPolicy refuses while components or a live page still need the policy.
 func (s *Store) DeleteEscalationPolicy(ctx context.Context, policyID string) error {
-	return s.execOne(ctx, `DELETE FROM escalation_policies WHERE id = ?`, policyID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		names, err := all(ctx, s, scanString, `SELECT name FROM components WHERE escalation_policy_id = ? ORDER BY name, id`, policyID)
+		if err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			return domain.Conflict("Change the escalation policy for %s first.", strings.Join(names, ", "))
+		}
+		live, err := one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM pages WHERE policy_id = ? AND status IN ('held', 'active'))`, policyID)
+		if err != nil {
+			return err
+		}
+		if live {
+			return domain.Conflict("A live page uses this escalation policy. Acknowledge the page first.")
+		}
+		return s.execOne(ctx, `DELETE FROM escalation_policies WHERE id = ?`, policyID)
+	})
+}
+
+func scanPolicyID(r scanner) (policyID *string, err error) {
+	err = r.Scan(&policyID)
+	return policyID, err
+}
+
+// IncidentPolicyID is the policy for an incident's next page: the one of its likely cause,
+// else the default. Nil means the built-in one that pages every admin. Without a marked
+// cause, the first component counts as it, as in domain.AutomaticTitle.
+func (s *Store) IncidentPolicyID(ctx context.Context, incidentID string) (*string, error) {
+	return one(ctx, s, scanPolicyID, `SELECT COALESCE(
+		(SELECT c.escalation_policy_id FROM incident_components ic JOIN components c ON c.id = ic.component_id
+			WHERE ic.incident_id = ? ORDER BY ic.root DESC, ic.added_at, ic.component_id LIMIT 1),
+		(SELECT id FROM escalation_policies WHERE is_default ORDER BY name, id LIMIT 1))`, incidentID)
 }
 
 // Pages -----------------------------------------------------------------------

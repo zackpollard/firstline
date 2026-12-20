@@ -45,7 +45,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			return err
 		}
 		if !i.Status.Open() {
-			return domain.ErrConflict
+			return domain.Conflict("The incident is resolved. Reopen it before paging someone.")
 		}
 		now := s.moment(i)
 		cfg, err := s.d.Settings.Settings(ctx)
@@ -159,7 +159,15 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 			}
 		}
 	} else {
-		policy := r.policy(nil)
+		policyID, err := s.d.Store.IncidentPolicyID(ctx, i.ID)
+		if err != nil {
+			return p, false, err
+		}
+		policy := r.policy(policyID)
+		if policyID != nil && policy.ID == "" {
+			// The policy was added after this tick loaded the roster.
+			return p, false, domain.Conflict("The escalation policy changed. Try again.")
+		}
 		var unanswered []domain.PageReason
 		if last.Status == domain.PageExhausted && !last.CreatedAt.Before(i.ActiveSince) {
 			unanswered = last.Reasons

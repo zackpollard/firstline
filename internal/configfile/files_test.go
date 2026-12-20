@@ -574,3 +574,107 @@ func TestWatchChecksForDriftAndReportsOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestComponentPolicyAndPublicWords(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		const input = `components: [{slug: web, name: Web, escalationPolicy: main}]
+users: [{email: a@example.org, role: admin}]
+escalationPolicies: [{slug: main, name: Main, repeat: 1, steps: [{waitMinutes: 5, targets: [{user: a@example.org}]}]}]
+settings:
+  statusPage:
+    neverSay: ["Private Product"]
+`
+		f.apply(input)
+		if plan := f.apply(input); len(plan) != 0 {
+			t.Fatal(plan)
+		}
+		f.refuse(strings.Replace(input, "escalationPolicy: main", "escalationPolicy: missing", 1), "missing")
+		cs, err := db.Components(ctx)
+		must(t, err)
+		ps, err := db.EscalationPolicies(ctx)
+		must(t, err)
+		if len(cs) != 1 || len(ps) != 1 || cs[0].EscalationPolicyID == nil || *cs[0].EscalationPolicyID != ps[0].ID {
+			t.Fatal(cs, ps)
+		}
+		cfg, err := vault.New(db, nil, nil).Settings(ctx)
+		must(t, err)
+		if strings.Join(cfg.StatusPage.NeverSay, ",") != "Private Product" {
+			t.Fatal(cfg)
+		}
+		if sections, err := db.ManagedSettings(ctx); err != nil || strings.Join(sections, ",") != "statusPage" {
+			t.Fatal(sections, err)
+		}
+		other := domain.Component{Slug: "other", Name: "Other", EscalationPolicyID: &ps[0].ID}
+		must(t, db.PutComponent(ctx, &other))
+		const clear = "components: [{slug: web, name: Web}]\nusers: [{email: a@example.org, role: admin}]\n"
+		f.refuse(clear, "Other")
+		other.EscalationPolicyID = nil
+		must(t, db.PutComponent(ctx, &other))
+		f.apply(clear)
+		ps, err = db.EscalationPolicies(ctx)
+		must(t, err)
+		if len(ps) != 0 {
+			t.Fatal(ps)
+		}
+	})
+}
+
+// A component with history goes back to the console when it leaves the files. Its policy
+// can leave with it, because nobody could change the component before this apply is done.
+func TestReleasedComponentLetsItsPolicyGo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		const people = "users: [{email: a@example.org, role: admin}]\n"
+		const policies = "escalationPolicies: [{slug: main, name: Main, repeat: 1, steps: [{waitMinutes: 5, targets: [{user: a@example.org}]}]}]\n"
+		f.apply("components: [{slug: web, name: Web, escalationPolicy: main}]\n" + people + policies)
+		web, err := db.ComponentBySlug(ctx, "web")
+		must(t, err)
+		must(t, db.CreateIncident(ctx, &domain.Incident{Title: "Web is down", Status: domain.IncidentResolved, Components: []domain.IncidentComponent{{ComponentID: web.ID, AddedAt: clk.Now()}}}))
+		f.apply("components: []\n" + people + policies)
+		kept, err := db.Component(ctx, web.ID)
+		must(t, err)
+		if kept.Managed || kept.EscalationPolicyID == nil {
+			t.Fatal("the policy is still there, so the component keeps it", kept)
+		}
+		f.refuse("components: []\n"+people, "Web")
+
+		f.apply("components: [{slug: web, name: Web, escalationPolicy: main}]\n" + people + policies)
+		f.apply("components: []\n" + people)
+		kept, err = db.Component(ctx, web.ID)
+		must(t, err)
+		if kept.Managed || kept.EscalationPolicyID != nil {
+			t.Fatal(kept)
+		}
+	})
+}
+
+func TestPublicNamesKeepWordsPrivate(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		const private = "settings: {statusPage: {neverSay: [Atlas]}}\n"
+		refuse := func(files string) {
+			t.Helper()
+			f.refuse(private+files, "Atlas")
+			must(t, db.PutSetting(ctx, "statusPage", map[string]any{"neverSay": []string{"Atlas"}}, false))
+			f.refuse(files, "Atlas")
+		}
+		refuse("components: [{slug: web, name: Atlas web, public: true}]\n")
+		refuse("components: [{slug: web, name: Web, description: On atlas, public: true}]\n")
+		refuse("groups: [{slug: x, name: Atlas}]\ncomponents: [{slug: web, name: Web, group: x, public: true}]\n")
+
+		f.apply("groups: [{slug: x, name: Atlas}]\ncomponents: [{slug: web, name: Atlas web, group: x}]\n")
+		f.apply("groups: [{slug: x, name: Media}]\ncomponents: [{slug: web, name: Web, group: x}]\n")
+		groups, err := db.Groups(ctx)
+		must(t, err)
+		must(t, db.PutComponent(ctx, &domain.Component{Slug: "photos", Name: "Photos", Public: true, GroupID: &groups[0].ID}))
+		refuse("groups: [{slug: x, name: Atlas}]\ncomponents: []\n")
+
+		// What people can read already doesn't stop the files from working.
+		must(t, db.PutSetting(ctx, "statusPage", map[string]any{"neverSay": []string{"Media"}}, false))
+		f.apply("groups: [{slug: x, name: Media}]\ncomponents: [{slug: mail, name: Mail, group: x, public: true}]\n")
+	})
+}

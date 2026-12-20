@@ -121,7 +121,7 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		return nil, err
 	}
 	if !ok {
-		return nil, domain.ErrConflict
+		return nil, domain.Conflict("This monitor is already being checked.")
 	}
 	start := s.Clock.Now()
 	problem := s.probe(ctx, m)
@@ -165,7 +165,7 @@ func (s *Service) finish(ctx context.Context, m *domain.Monitor, claimed, now ti
 		return err
 	}
 	if !ok {
-		return domain.ErrConflict
+		return domain.Conflict("This monitor was edited or checked again in the meantime, so this result doesn't count.")
 	}
 	// Without a time or key, every run of the same state counts as one alert.
 	sig := domain.Signal{ExternalKey: m.ID, Name: m.Name, State: state, Summary: m.LastError}

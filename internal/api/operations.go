@@ -186,6 +186,9 @@ func (a *API) registerRunners() {
 	handle(a, domain.RoleAdmin, tagRunners, http.MethodGet, "/runner-tokens", "listRunnerTokens", "Enrolment tokens", func(ctx context.Context, _ *None) ([]domain.RunnerToken, error) {
 		return a.Store.RunnerTokens(ctx)
 	})
+	handle(a, domain.RoleAdmin, tagRunners, http.MethodDelete, "/runner-tokens/{id}", "withdrawRunnerToken", "Withdraw an unused enrolment token", func(ctx context.Context, in *ByID) (None, error) {
+		return None{}, a.Store.WithdrawRunnerToken(ctx, actor(ctx), in.ID)
+	})
 	handle(a, domain.RoleAdmin, tagRunners, http.MethodPost, "/runner-tokens", "createRunnerToken", "Enrol a host", func(ctx context.Context, in *Sent[runnerTokenBody]) (CreatedRunnerToken, error) {
 		t, secret, err := a.RunnerAdmin.CreateToken(ctx, actor(ctx), in.Body.Name, in.Body.Labels, time.Duration(in.Body.TTLMinutes)*time.Minute)
 		if err != nil {
@@ -254,9 +257,12 @@ func (a *API) registerPolicy() {
 	handle(a, domain.RoleViewer, tagPolicy, http.MethodGet, "/policy/rules", "listPolicyRules", "What the responder may do, first match wins", func(ctx context.Context, _ *None) ([]domain.PolicyRule, error) {
 		return a.Store.PolicyRules(ctx)
 	})
-	handleEdit(a, domain.RoleAdmin, tagPolicy, http.MethodPut, "/policy/rules", "replacePolicyRules", "Replace the whole ordered list", func(ctx context.Context, in *Sent[[]ruleBody]) ([]domain.PolicyRule, error) {
+	handleEdit(a, domain.RoleAdmin, tagPolicy, http.MethodPut, "/policy/rules", "replacePolicyRules", "Replace the whole ordered list", func(ctx context.Context, in *ruleEdit[ruleBody]) ([]domain.PolicyRule, error) {
 		have, err := a.Store.PolicyRules(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkVersion(in.Version, have); err != nil {
 			return nil, err
 		}
 		created := map[string]time.Time{}
@@ -277,8 +283,11 @@ func (a *API) registerPolicy() {
 				return nil, err
 			}
 		}
-		err = a.save(ctx, "policy.replace", "policy", func() string { return "" }, false, func(ctx context.Context) error { return a.Store.ReplacePolicyRules(ctx, rules) })
-		return rules, err
+		err = a.save(ctx, "policy.replace", "policy", func() string { return "" }, "", false, func(ctx context.Context) error { return a.Store.ReplacePolicyRules(ctx, rules) })
+		if err != nil {
+			return nil, err
+		}
+		return a.Store.PolicyRules(ctx)
 	})
 	handle(a, domain.RoleViewer, tagPolicy, http.MethodPost, "/policy/test", "testPolicy", "What would happen to this call", func(ctx context.Context, in *Sent[policyTest]) (PolicyAnswer, error) {
 		args, err := json.Marshal(in.Body.Args)

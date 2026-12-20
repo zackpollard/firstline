@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +66,54 @@ func (s *Store) PutUser(ctx context.Context, u *domain.User) error {
 
 func (s *Store) TouchUserLogin(ctx context.Context, userID string, at time.Time) error {
 	return s.execOne(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, ms(at), userID)
+}
+
+// CheckUserRemoval says what still needs a person whom someone wants to delete. Rota
+// members and policy targets are stored in JSON, without foreign keys, so the caller holds
+// the same lock as edits to those.
+func (s *Store) CheckUserRemoval(ctx context.Context, user domain.User) error {
+	pages, err := all(ctx, s, scanInt64, `SELECT DISTINCT i.number FROM page_deliveries d JOIN pages p ON p.id=d.page_id
+ JOIN incidents i ON i.id=p.incident_id WHERE d.user_id=? AND `+pageWaiting+` ORDER BY i.number`, user.ID)
+	if err != nil {
+		return err
+	}
+	if len(pages) > 0 {
+		return domain.Conflict("Acknowledge the page for incident #%d before deleting %s.", pages[0], user.Name)
+	}
+	rotas, err := s.Rotas(ctx)
+	if err != nil {
+		return err
+	}
+	overrides, err := s.RotaOverrides(ctx, s.clock.Now())
+	if err != nil {
+		return err
+	}
+	var uses []string
+	for _, r := range rotas {
+		if slices.Contains(r.Members, user.ID) || slices.ContainsFunc(overrides, func(o domain.RotaOverride) bool { return o.UserID == user.ID && o.RotaID == r.ID }) {
+			uses = append(uses, "rota "+r.Name)
+		}
+	}
+	policies, err := s.EscalationPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range policies {
+		if p.Pages(domain.PageTarget{Kind: "user", ID: user.ID}) {
+			uses = append(uses, "escalation policy "+p.Name)
+		}
+	}
+	owned, err := all(ctx, s, scanInt64, `SELECT number FROM incidents WHERE status <> 'resolved' AND owner_kind='user' AND owner_id=? ORDER BY number`, user.ID)
+	if err != nil {
+		return err
+	}
+	for _, number := range owned {
+		uses = append(uses, fmt.Sprintf("incident #%d", number))
+	}
+	if len(uses) > 0 {
+		return domain.Conflict("Remove %s from %s before deleting their account.", user.Name, strings.Join(uses, ", "))
+	}
+	return nil
 }
 
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {

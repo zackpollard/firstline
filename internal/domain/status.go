@@ -67,24 +67,25 @@ type ComponentGroup struct {
 // Component is something people depend on. Hosts and databases are components
 // too, usually internal ones that others depend on.
 type Component struct {
-	ID             string           `json:"id"`
-	Slug           string           `json:"slug"`
-	Name           string           `json:"name"`
-	Description    string           `json:"description"`
-	GroupID        *string          `json:"groupId"`
-	Position       int              `json:"position"`
-	Public         bool             `json:"public"`
-	Critical       bool             `json:"critical" doc:"An outage here makes an incident critical"`
-	AlwaysPage     bool             `json:"alwaysPage" doc:"Pages about this component ignore working hours"`
-	RunnerID       *string          `json:"runnerId" doc:"The runner on the host this component lives on"`
-	DependsOn      []string         `json:"dependsOn" doc:"IDs of components this one needs"`
-	Status         ComponentStatus  `json:"status" enum:"operational,maintenance,degraded,outage"`
-	StatusSince    time.Time        `json:"statusSince"`
-	OverrideStatus *ComponentStatus `json:"overrideStatus" enum:"operational,maintenance,degraded,outage"`
-	OverrideReason string           `json:"overrideReason"`
-	Managed        bool             `json:"managed"`
-	CreatedAt      time.Time        `json:"createdAt"`
-	UpdatedAt      time.Time        `json:"updatedAt"`
+	ID                 string           `json:"id"`
+	Slug               string           `json:"slug"`
+	Name               string           `json:"name"`
+	Description        string           `json:"description"`
+	GroupID            *string          `json:"groupId"`
+	Position           int              `json:"position"`
+	Public             bool             `json:"public"`
+	Critical           bool             `json:"critical" doc:"An outage here makes an incident critical"`
+	EscalationPolicyID *string          `json:"escalationPolicyId" doc:"Policy for new pages when this component is the likely cause. Null uses the default."`
+	AlwaysPage         bool             `json:"alwaysPage" doc:"Pages about this component ignore working hours"`
+	RunnerID           *string          `json:"runnerId" doc:"The runner on the host this component lives on"`
+	DependsOn          []string         `json:"dependsOn" doc:"IDs of components this one needs"`
+	Status             ComponentStatus  `json:"status" enum:"operational,maintenance,degraded,outage"`
+	StatusSince        time.Time        `json:"statusSince"`
+	OverrideStatus     *ComponentStatus `json:"overrideStatus" enum:"operational,maintenance,degraded,outage"`
+	OverrideReason     string           `json:"overrideReason"`
+	Managed            bool             `json:"managed"`
+	CreatedAt          time.Time        `json:"createdAt"`
+	UpdatedAt          time.Time        `json:"updatedAt"`
 }
 
 // StatusInterval is a stretch of time a component spent in one status.

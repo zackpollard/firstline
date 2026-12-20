@@ -67,3 +67,35 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishedStatusURL(t *testing.T) {
+	for _, raw := range []string{"relative", "/page", "https:///page", "mailto:x@example.org", "ftp://copy.org", "https://example.org:99999", "https://user@copy.org", "http://example.org#x", "http://example.org?a=1", "http://:8080", "http://bad host"} {
+		if _, err := Load(env(map[string]string{"FIRSTLINE_STATUS_URL": raw})); err == nil || !strings.Contains(err.Error(), "FIRSTLINE_STATUS_URL") {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+	for _, tc := range []struct{ host, copyURL, live, page string }{
+		{"", "", "https://console.org", "https://console.org"},
+		{"live.org", "", "https://live.org", "https://live.org"},
+		{"live.org", "https://copy.org/site", "https://live.org", "https://copy.org/site/"},
+		{"live.org", "https://live.org/site//", "https://live.org", "https://live.org/site/"},
+		{"", "http://localhost:8081/status", "https://console.org", "http://localhost:8081/status/"},
+	} {
+		cfg, err := Load(env(map[string]string{"FIRSTLINE_PUBLIC_URL": "https://console.org", "FIRSTLINE_STATUS_HOST": tc.host, "FIRSTLINE_STATUS_URL": tc.copyURL}))
+		if err != nil || cfg.LiveStatusURL().String() != tc.live || cfg.StatusPageURL().String() != tc.page {
+			t.Fatal(tc, cfg, err)
+		}
+	}
+}
+
+// Confirmation and unsubscribe links go to the live page, and a copy can't answer them.
+func TestPublishedCopyNeedsItsOwnAddress(t *testing.T) {
+	for _, tc := range []struct{ host, copyURL string }{
+		{"", "https://console.org"}, {"", "https://Console.org/"}, {"live.org", "https://live.org/"}, {"live.org", "http://live.org"},
+	} {
+		_, err := Load(env(map[string]string{"FIRSTLINE_PUBLIC_URL": "https://console.org", "FIRSTLINE_STATUS_HOST": tc.host, "FIRSTLINE_STATUS_URL": tc.copyURL}))
+		if err == nil || !strings.Contains(err.Error(), "FIRSTLINE_STATUS_URL") {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

@@ -15,16 +15,17 @@ type group struct {
 }
 
 type component struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Group       string   `json:"group"`
-	Position    int      `json:"position"`
-	Public      bool     `json:"public"`
-	Critical    bool     `json:"critical"`
-	AlwaysPage  bool     `json:"alwaysPage"`
-	Runner      string   `json:"runner"`
-	DependsOn   []string `json:"dependsOn"`
+	Slug             string   `json:"slug"`
+	Name             string   `json:"name"`
+	Description      string   `json:"description"`
+	Group            string   `json:"group"`
+	Position         int      `json:"position"`
+	Public           bool     `json:"public"`
+	Critical         bool     `json:"critical"`
+	EscalationPolicy string   `json:"escalationPolicy"`
+	AlwaysPage       bool     `json:"alwaysPage"`
+	Runner           string   `json:"runner"`
+	DependsOn        []string `json:"dependsOn"`
 }
 
 type source struct {

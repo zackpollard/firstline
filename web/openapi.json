@@ -175,6 +175,9 @@
           "objectKind": {
             "type": "string"
           },
+          "objectName": {
+            "type": "string"
+          },
           "seq": {
             "format": "int64",
             "type": "integer"
@@ -187,6 +190,7 @@
           "action",
           "objectKind",
           "objectId",
+          "objectName",
           "data",
           "createdAt"
         ],
@@ -299,6 +303,10 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "endpointHash": {
+            "description": "Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8",
+            "type": "string"
           },
           "id": {
             "type": "string"
@@ -893,6 +901,13 @@
           "description": {
             "type": "string"
           },
+          "escalationPolicyId": {
+            "description": "Policy for new pages when this component is the likely cause. Null uses the default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "groupId": {
             "type": [
               "string",
@@ -968,6 +983,7 @@
           "position",
           "public",
           "critical",
+          "escalationPolicyId",
           "alwaysPage",
           "runnerId",
           "dependsOn",
@@ -998,6 +1014,9 @@
           },
           "description": {
             "maxLength": 500,
+            "type": "string"
+          },
+          "escalationPolicyId": {
             "type": "string"
           },
           "groupId": {
@@ -2767,7 +2786,7 @@
         "additionalProperties": false,
         "properties": {
           "channels": {
-            "description": "Enabled channels; none means they can't be reached",
+            "description": "Enabled channels for a normal page",
             "format": "int64",
             "type": "integer"
           },
@@ -2780,6 +2799,11 @@
               "string",
               "null"
             ]
+          },
+          "urgentChannels": {
+            "description": "All enabled channels, including urgent-only channels",
+            "format": "int64",
+            "type": "integer"
           },
           "userId": {
             "type": "string"
@@ -2796,7 +2820,8 @@
           "viaRotaId",
           "inHours",
           "nextHours",
-          "channels"
+          "channels",
+          "urgentChannels"
         ],
         "type": "object"
       },
@@ -4646,6 +4671,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "current": {
+            "type": "boolean"
+          },
           "expiresAt": {
             "format": "date-time",
             "type": "string"
@@ -4665,6 +4693,7 @@
           }
         },
         "required": [
+          "current",
           "id",
           "userId",
           "userAgent",
@@ -4679,6 +4708,13 @@
         "properties": {
           "correlation": {
             "$ref": "#/components/schemas/CorrelationSettings"
+          },
+          "managed": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Sections owned by config files",
+            "type": "object"
           },
           "paging": {
             "$ref": "#/components/schemas/PagingSettings"
@@ -4697,6 +4733,7 @@
           }
         },
         "required": [
+          "managed",
           "statusPage",
           "correlation",
           "paging",
@@ -4936,8 +4973,15 @@
           "logoUrl": {
             "type": "string"
           },
+          "neverSay": {
+            "description": "Words and phrases that nobody, people included, may write in public text or the name of a public component",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "privateMatches": {
-            "description": "Words public updates must never contain, such as internal domains",
+            "description": "Words the responder and API tokens may not write in public text, such as internal domains",
             "items": {
               "type": "string"
             },
@@ -4970,6 +5014,7 @@
           "historyDays",
           "showUptime",
           "subscriptions",
+          "neverSay",
           "privateMatches"
         ],
         "type": "object"
@@ -6221,7 +6266,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of this ordered list. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -6250,6 +6303,17 @@
       "put": {
         "description": "Needs the admin role.",
         "operationId": "replaceCheckRules",
+        "parameters": [
+          {
+            "description": "Send the ETag returned with the list. A stale version returns 409.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Send the ETag returned with the list. A stale version returns 409.",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -6275,7 +6339,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of this ordered list. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -9725,7 +9797,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of this ordered list. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -9754,6 +9834,17 @@
       "put": {
         "description": "Needs the admin role.",
         "operationId": "replacePolicyRules",
+        "parameters": [
+          {
+            "description": "Send the ETag returned with the list. A stale version returns 409.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Send the ETag returned with the list. A stale version returns 409.",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9779,7 +9870,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of this ordered list. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -10640,6 +10739,50 @@
         ]
       }
     },
+    "/api/v1/runner-tokens/{id}": {
+      "delete": {
+        "description": "Needs the admin role.",
+        "operationId": "withdrawRunnerToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Withdraw an unused enrolment token",
+        "tags": [
+          "Runners"
+        ]
+      }
+    },
     "/api/v1/runners": {
       "get": {
         "description": "Needs the viewer role.",
@@ -11010,7 +11153,7 @@
             "token": []
           }
         ],
-        "summary": "Replace one section of the settings",
+        "summary": "Replace one section of the settings. What's left out goes back to its default",
         "tags": [
           "Administration"
         ]

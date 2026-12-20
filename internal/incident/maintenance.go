@@ -178,7 +178,7 @@ func (m *Maintenance) move(ctx context.Context, by domain.Actor, w *domain.Maint
 }
 
 func (m *Maintenance) changed(ctx context.Context, by domain.Actor, w domain.Maintenance, action string) error {
-	if err := m.d.Store.AppendAudit(ctx, by, "maintenance."+action, "maintenance", w.ID, nil); err != nil {
+	if err := m.d.Store.AppendAudit(ctx, by, "maintenance."+action, "maintenance", w.ID, w.Title, nil); err != nil {
 		return err
 	}
 	return m.d.Publisher.Publish(ctx, core.EventMaintenance, "", w.ID, map[string]any{"status": w.Status})

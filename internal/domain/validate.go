@@ -50,8 +50,10 @@ func WholeMatch(expr string) (*regexp.Regexp, error) {
 	return regexp.Compile(`(?s)\A(?:` + expr + `)\z`)
 }
 
-// Replace returns the new value of one section after checking it. Unknown fields are refused.
-func (s Settings) Replace(section string, body json.RawMessage) (any, error) {
+// SettingsSection reads a whole section and checks it. What's left out, in an item of a list
+// too, gets its default. Unknown fields are refused.
+func SettingsSection(section string, body json.RawMessage) (any, error) {
+	s := DefaultSettings()
 	var target any
 	switch section {
 	case "statusPage":

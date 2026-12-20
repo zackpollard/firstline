@@ -11,12 +11,18 @@ import (
 )
 
 func (d Deps) publicText(ctx context.Context, by domain.Actor, field, text string) error {
-	if text == "" || by.Kind != domain.ActorAgent && by.Kind != domain.ActorToken {
+	if text == "" {
 		return nil
 	}
 	settings, err := d.Settings.Settings(ctx)
 	if err != nil {
 		return err
+	}
+	if word := redact.ForbiddenPhrase(text, settings.StatusPage.NeverSay); word != "" {
+		return domain.Invalid(field, "it contains %q, which must never go public", word)
+	}
+	if by.Kind != domain.ActorAgent && by.Kind != domain.ActorToken {
+		return nil
 	}
 	components, err := d.Store.Components(ctx)
 	if err != nil {

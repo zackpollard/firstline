@@ -103,7 +103,7 @@ func (v *Vault) Put(ctx context.Context, by domain.Actor, name, value string) er
 		if err := v.store.PutSealedSecret(ctx, name, v.box.Seal(sealContext(name), value)); err != nil {
 			return err
 		}
-		return v.store.AppendAudit(ctx, by, "secret.put", "secret", name, nil)
+		return v.store.AppendAudit(ctx, by, "secret.put", "secret", name, name, nil)
 	})
 }
 
@@ -115,7 +115,7 @@ func (v *Vault) Delete(ctx context.Context, by domain.Actor, name string) error 
 		if err := v.store.DeleteSecret(ctx, name); err != nil {
 			return err
 		}
-		return v.store.AppendAudit(ctx, by, "secret.delete", "secret", name, nil)
+		return v.store.AppendAudit(ctx, by, "secret.delete", "secret", name, name, nil)
 	})
 }
 

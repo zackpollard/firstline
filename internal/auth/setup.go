@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -50,7 +49,7 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 		return nil, err
 	}
 	if !needed {
-		return nil, domain.ErrConflict
+		return nil, domain.Conflict("An enabled admin can already sign in.")
 	}
 	token, err := s.setupToken(ctx)
 	if err != nil {
@@ -74,7 +73,7 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 			return err
 		}
 		if !needed {
-			return fmt.Errorf("%w: an enabled admin can already sign in", domain.ErrConflict)
+			return domain.Conflict("An enabled admin can already sign in.")
 		}
 		err = s.store.PutUser(ctx, &u)
 		if errors.Is(err, domain.ErrConflict) {
@@ -83,7 +82,7 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 		if err != nil {
 			return err
 		}
-		return s.store.AppendAudit(ctx, domain.UserActor(u.ID), "user.setup", "user", u.ID, nil)
+		return s.store.AppendAudit(ctx, domain.UserActor(u.ID), "user.setup", "user", u.ID, u.Name, nil)
 	})
 	if err != nil {
 		return nil, err

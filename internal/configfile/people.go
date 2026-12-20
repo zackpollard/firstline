@@ -192,6 +192,7 @@ func (a *apply) setEscalations(ctx context.Context) error {
 		return err
 	}
 	existing := index(rows, func(r domain.EscalationPolicy) string { return r.Slug })
+	ids := map[string]string{}
 	for _, x := range a.escalations {
 		v := x.v
 		old := existing[v.Slug]
@@ -214,14 +215,18 @@ func (a *apply) setEscalations(ctx context.Context) error {
 				return err
 			}
 		}
+		ids[p.Slug] = p.ID
 		delete(existing, p.Slug)
+	}
+	if err := a.linkPolicies(ctx, ids); err != nil {
+		return err
 	}
 	for _, p := range existing {
 		if !p.Managed {
 			continue
 		}
 		if a.remove("escalation policy "+p.Slug, p.ID, false) {
-			err = a.Store.DeleteEscalationPolicy(ctx, p.ID)
+			err = a.removePolicy(ctx, p.ID)
 		} else {
 			p.Managed = false
 			err = a.Store.PutEscalationPolicy(ctx, &p)

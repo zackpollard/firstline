@@ -352,3 +352,45 @@ func TestPostmortemNeedsPublicIncident(t *testing.T) {
 		f.entry(t, i.ID, "Postmortem made internal")
 	})
 }
+
+func TestNeverSayAppliesToEveryAuthor(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		ctx := f.ctx
+		i, err := f.Open(ctx, user, core.OpenIncident{Title: "Internal", Public: new(true)})
+		require(t, err)
+		old, err := f.PostUpdate(ctx, user, i.ID, "Atlas is offline.")
+		require(t, err)
+		require(t, db.PutSetting(ctx, "statusPage", map[string]any{"neverSay": []string{"Atlas", "Blue Sky", "X"}}, false))
+		for _, by := range []domain.Actor{user, agent, token, domain.System} {
+			for _, tc := range []struct{ text, word string }{
+				{"We use ATLAS.", "Atlas"}, {"At**la**s", "Atlas"}, {"Atl&#97;s", "Atlas"}, {"a Blue   SKY event", "Blue Sky"}, {"Check x.", "X"},
+			} {
+				_, err := f.PostUpdate(ctx, by, i.ID, tc.text)
+				invalid(t, err)
+				if !strings.Contains(err.Error(), tc.word) {
+					t.Error(by, err)
+				}
+			}
+		}
+		_, err = f.EditUpdate(ctx, user, old.ID, "Atlas is back.")
+		invalid(t, err)
+		_, err = f.Edit(ctx, user, i.ID, core.IncidentEdit{PublicTitle: new("Atlas")})
+		invalid(t, err)
+		_, err = f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: "Using Atlas"})
+		invalid(t, err)
+		_, err = f.SetPostmortem(ctx, user, i.ID, "Using Atlas", true)
+		invalid(t, err)
+		_, err = f.SetPostmortem(ctx, user, i.ID, "Using Atlas", false)
+		require(t, err)
+		kept, err := db.Update(ctx, old.ID)
+		require(t, err)
+		current, err := db.Incident(ctx, i.ID)
+		require(t, err)
+		if kept.Body != old.Body || current.Status != i.Status || current.PostmortemPublic {
+			t.Fatal(kept, current)
+		}
+		_, err = f.PostUpdate(ctx, user, i.ID, "SuperAtlas Atlas2 éAtlas blue skylight box")
+		require(t, err)
+	})
+}

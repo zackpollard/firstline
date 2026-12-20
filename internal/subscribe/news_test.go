@@ -2,9 +2,12 @@ package subscribe
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -317,6 +320,58 @@ func TestSubscriberToOneServiceHearsHowItEnds(t *testing.T) {
 		tick(t, d)
 		if len(m.sent) != 2 || m.sent[0].To != "photos@example.org" || m.sent[1].To != "photos@example.org" || !strings.Contains(m.sent[1].Text, "Fixed.") {
 			t.Fatalf("%+v", m.sent)
+		}
+	})
+}
+
+func TestPublishedNewsAndLiveSubscriptions(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		const copyURL = "https://copy.example.org/team/status"
+		const live = "https://status.example.org/subscribe/"
+		d.PublishedURL, _ = url.Parse(copyURL + "/")
+		req(d, "POST", "/subscribe", "email=a@example.org")
+		tick(t, d)
+		fields := strings.Fields(m.sent[0].Text)
+		confirm := fields[len(fields)-1]
+		if !strings.HasPrefix(confirm, live) || req(d, "POST", confirm, "").Code != 200 {
+			t.Fatal(confirm)
+		}
+		received := make(chan news, 2)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var item news
+			if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
+				t.Error(err)
+			}
+			received <- item
+		}))
+		defer srv.Close()
+		_, _, err := New(d).AddWebhook(ctx, domain.System, srv.URL, nil, false)
+		must(t, err)
+		_, _, err = New(d).AddWebhook(ctx, domain.System, srv.URL, nil, false)
+		if _, ok := errors.AsType[*domain.ConflictError](err); !ok {
+			t.Fatal(err)
+		}
+		i := domain.Incident{Title: "Internal", Public: true, Status: domain.IncidentInvestigating}
+		must(t, db.CreateIncident(ctx, &i))
+		must(t, db.AppendEvent(ctx, domain.Event{Type: core.EventIncidentOpened, IncidentID: i.ID}))
+		tick(t, d)
+		tick(t, d)
+		if len(m.sent) != 2 || len(received) != 1 {
+			t.Fatal(m.sent, len(received))
+		}
+		msg, item := m.sent[1], <-received
+		if item.URL != copyURL+"/incidents/1" || item.HistoryURL != copyURL+"/history" || item.StatusURL != copyURL+"/" {
+			t.Fatal(item)
+		}
+		for _, link := range []string{item.URL, item.HistoryURL, "Status page " + item.StatusURL + "\n", live} {
+			if !strings.Contains(msg.Text, link) {
+				t.Error(msg.Text, link)
+			}
+		}
+		if !strings.HasPrefix(msg.Headers["List-Unsubscribe"], "<"+live) || strings.Contains(msg.Text, copyURL+"/subscribe") {
+			t.Fatal(msg)
 		}
 	})
 }

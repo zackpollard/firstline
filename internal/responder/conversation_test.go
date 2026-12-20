@@ -129,7 +129,7 @@ func TestAnswerReachesTheResponderOnce(t *testing.T) {
 		q := domain.Question{IncidentID: inc.ID, RunID: &run.ID, Body: "Can photos stay down until morning?"}
 		must(t, h.store.InsertQuestion(h.ctx, &q))
 		must(t, h.service.Answer(h.ctx, h.user.ID, q.ID, "Yes, until 9."))
-		if err := h.service.Answer(h.ctx, h.user.ID, q.ID, "No!"); !errors.Is(err, domain.ErrConflict) {
+		if err := h.service.Answer(h.ctx, h.user.ID, q.ID, "No!"); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "no longer open") {
 			t.Errorf("answering twice: %v", err)
 		}
 		if err := h.service.Answer(h.ctx, h.user.ID, "qst_nope", "x"); !errors.Is(err, domain.ErrNotFound) {

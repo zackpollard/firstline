@@ -2,10 +2,14 @@ package configfile
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 func (a *apply) infrastructure(ctx context.Context) error {
@@ -101,10 +105,100 @@ func (a *apply) setComponents(ctx context.Context) error {
 		if a.remove(label, c.ID, history) {
 			err = a.Store.DeleteComponent(ctx, c.ID)
 		} else {
+			a.released = append(a.released, c.ID)
 			err = a.Store.ConfigReleaseComponent(ctx, c.ID)
 		}
 		if err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// linkPolicies comes after both components and policies are there, and before old policies
+// go, so that all of it can change in one apply.
+func (a *apply) linkPolicies(ctx context.Context, policies map[string]string) error {
+	rows, err := a.Store.Components(ctx)
+	if err != nil {
+		return err
+	}
+	current := index(rows, func(c domain.Component) string { return c.Slug })
+	for _, x := range a.files.components {
+		c, want := current[x.v.Slug], ref(policies, x.v.EscalationPolicy)
+		if reflect.DeepEqual(c.EscalationPolicyID, want) {
+			continue
+		}
+		c.EscalationPolicyID = want
+		if err := a.Store.PutComponent(ctx, &c); err != nil {
+			return err
+		}
+		a.plan = append(a.plan, "Change the escalation policy of component "+c.Slug)
+	}
+	return nil
+}
+
+// removePolicy takes the policy from components that leave the files together with it.
+// Nobody could change those before. Any other component that uses it stops the apply.
+func (a *apply) removePolicy(ctx context.Context, policyID string) error {
+	for _, key := range a.released {
+		c, err := a.Store.Component(ctx, key)
+		if err != nil {
+			return err
+		}
+		if c.EscalationPolicyID == nil || *c.EscalationPolicyID != policyID {
+			continue
+		}
+		c.EscalationPolicyID = nil
+		if err := a.Store.PutComponent(ctx, &c); err != nil {
+			return err
+		}
+	}
+	return a.Store.DeleteEscalationPolicy(ctx, policyID)
+}
+
+// publicNames is everything the status page takes from components and their groups.
+func (a *apply) publicNames(ctx context.Context) (map[string]bool, error) {
+	rows, err := a.Store.Groups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups := index(rows, func(g domain.ComponentGroup) string { return g.ID })
+	components, err := a.Store.Components(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, c := range components {
+		if !c.Public {
+			continue
+		}
+		names[c.Name], names[c.Description] = true, true
+		if c.GroupID != nil {
+			names[groups[*c.GroupID].Name] = true
+		}
+	}
+	return names, nil
+}
+
+// keepPrivate refuses files that would put a word on the status page that must never go
+// public, whether the list of those comes from the files or the console. What the page
+// showed before the apply doesn't count.
+func (a *apply) keepPrivate(ctx context.Context, before map[string]bool) error {
+	raw, _, err := a.Store.Setting(ctx, "statusPage")
+	if err != nil || raw == nil {
+		return err
+	}
+	var page domain.StatusPageSettings
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return err
+	}
+	after, err := a.publicNames(ctx)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(after)) {
+		if word := redact.ForbiddenPhrase(name, page.NeverSay); word != "" && !before[name] {
+			return fmt.Errorf("the status page would show %q, and %q must never go public", name, word)
 		}
 	}
 	return nil

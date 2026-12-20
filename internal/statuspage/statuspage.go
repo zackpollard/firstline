@@ -26,8 +26,11 @@ type Deps struct {
 	Settings core.SettingsReader
 	Clock    clock.Clock
 	Log      *slog.Logger
-	// BaseURL is where the page is served, for feeds and other absolute links.
+	// BaseURL is where Firstline serves the page.
 	BaseURL *url.URL
+	// PublishedURL is the copy that visitors use instead, if there is one. Feeds and other
+	// absolute links lead there.
+	PublishedURL *url.URL
 	// SubscribeEnabled says whether /subscribe works. Nil means it doesn't.
 	SubscribeEnabled func(ctx context.Context) bool
 }

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,10 +159,10 @@ func (a *App) build(c *Core) {
 	cfg, log, clk, s := a.cfg, a.log, a.clock, c.Store
 	conversation, runners := &lateConversation{}, &lateRunners{}
 	mailer := mail.New(cfg.SMTP, clk)
-	statusURL := statusURL(cfg)
+	statusURL := cfg.LiveStatusURL()
 
 	projector := status.New(status.Deps{Store: s, Publisher: c.Bus, Settings: c.Vault, Clock: clk, Log: log})
-	incidentDeps := incident.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, AllowedHosts: []string{statusURL.Hostname()}}
+	incidentDeps := incident.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, AllowedHosts: []string{statusURL.Hostname(), cfg.StatusPageURL().Hostname()}}
 	incidents := incident.New(incidentDeps)
 	maintenance := incident.NewMaintenance(incidentDeps)
 
@@ -198,11 +197,11 @@ func (a *App) build(c *Core) {
 	conversation.Conversation = agent
 
 	subscribers := subscribe.New(subscribe.Deps{
-		Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL,
+		Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL, PublishedURL: cfg.StatusURL,
 		Client: func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) },
 	})
 	page := statuspage.New(statuspage.Deps{
-		Store: s, Uptime: projector, Settings: c.Vault, Clock: clk, Log: log, BaseURL: statusURL,
+		Store: s, Uptime: projector, Settings: c.Vault, Clock: clk, Log: log, BaseURL: statusURL, PublishedURL: cfg.StatusURL,
 		SubscribeEnabled: func(ctx context.Context) bool {
 			v, err := c.Vault.Settings(ctx)
 			return err == nil && v.StatusPage.Subscriptions && mailer.Enabled()
@@ -243,13 +242,6 @@ func configFiles(c *Core, projector core.Projector, signals core.SignalSink, inc
 		PublicURL: c.Config.PublicURL, Lookup: os.LookupEnv, OIDCIssuer: issuer,
 		ValidateMonitor: monitor.Validate, ValidateSource: ingest.ValidateSource, ValidateChannel: paging.ValidateChannel,
 	})
-}
-
-func statusURL(cfg *config.Config) *url.URL {
-	if cfg.StatusHost == "" {
-		return cfg.PublicURL
-	}
-	return &url.URL{Scheme: cfg.PublicURL.Scheme, Host: cfg.StatusHost}
 }
 
 // loopback is how a process on this machine reaches the server.

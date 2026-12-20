@@ -165,7 +165,12 @@ func (a *API) registerAuth() {
 		if err != nil {
 			return nil, err
 		}
-		return a.Accounts.Sessions(ctx, u.ID)
+		sessions, err := a.Accounts.Sessions(ctx, u.ID)
+		current := auth.From(ctx).SessionID
+		for i := range sessions {
+			sessions[i].Current = sessions[i].ID == current
+		}
+		return sessions, err
 	})
 	handle(a, domain.RoleViewer, tagAuth, http.MethodDelete, "/me/sessions/{id}", "endSession", "Sign out somewhere else", func(ctx context.Context, in *ByID) (None, error) {
 		u, err := person(ctx)

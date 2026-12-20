@@ -57,7 +57,7 @@ func (a *Admin) Put(ctx context.Context, by domain.Actor, s domain.MCPServer, he
 		if err := a.c.Store.PutMCPServer(ctx, &s); err != nil {
 			return err
 		}
-		return a.changed(ctx, by, "mcp.put", s.ID)
+		return a.changed(ctx, by, "mcp.put", s.ID, s.Name)
 	})
 	if err != nil {
 		return nil, err
@@ -91,8 +91,8 @@ func (a *Admin) seal(serverID string, headers map[string]string) (string, error)
 	return a.c.Box.SealJSON(sealContext(serverID), headers)
 }
 
-func (a *Admin) changed(ctx context.Context, by domain.Actor, action, serverID string) error {
-	if err := a.c.Store.AppendAudit(ctx, by, action, "mcp_server", serverID, nil); err != nil {
+func (a *Admin) changed(ctx context.Context, by domain.Actor, action, serverID, name string) error {
+	if err := a.c.Store.AppendAudit(ctx, by, action, "mcp_server", serverID, name, nil); err != nil {
 		return err
 	}
 	return a.c.Publisher.Publish(ctx, core.EventSettingsChanged, "", serverID, map[string]string{"kind": "mcp_server"})
@@ -110,7 +110,7 @@ func (a *Admin) Delete(ctx context.Context, by domain.Actor, serverID string) er
 		if err := a.c.Store.DeleteMCPServer(ctx, serverID); err != nil {
 			return err
 		}
-		return a.changed(ctx, by, "mcp.delete", serverID)
+		return a.changed(ctx, by, "mcp.delete", serverID, have.Name)
 	})
 	if err == nil {
 		a.c.forget(serverID)

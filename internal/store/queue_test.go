@@ -29,7 +29,7 @@ func TestSQLiteWritersTakeTurns(t *testing.T) {
 				err := s.Tx(ctx, func(ctx context.Context) error {
 					slowest[w] = max(slowest[w], time.Since(asked))
 					time.Sleep(5 * time.Millisecond) // a slow disk
-					return s.AppendAudit(ctx, domain.System, "test", "test", "", nil)
+					return s.AppendAudit(ctx, domain.System, "test", "test", "", "", nil)
 				})
 				if err != nil {
 					t.Error(err)
@@ -59,5 +59,5 @@ func TestAWriterThatGivesUpLeavesTheQueue(t *testing.T) {
 		}
 		return nil
 	}))
-	must(t, s.Tx(ctx, func(ctx context.Context) error { return s.AppendAudit(ctx, domain.System, "test", "test", "", nil) }))
+	must(t, s.Tx(ctx, func(ctx context.Context) error { return s.AppendAudit(ctx, domain.System, "test", "test", "", "", nil) }))
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/store"
@@ -64,6 +65,9 @@ func (s *Service) renderAll(ctx context.Context, files *staticCopy) error {
 		page("404.html", func(b base) (content, error) {
 			// Hosts show this one at any depth, so its links can't be relative.
 			b.location.root = "/"
+			if s.PublishedURL != nil {
+				b.location.root = strings.TrimRight(s.PublishedURL.EscapedPath(), "/") + "/"
+			}
 			return s.notFound(b), nil
 		}),
 		page(styleName, func(b base) (content, error) { return styleContent(b.settings.AccentColor), nil }),

@@ -60,7 +60,7 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 
 **Hand-offs commit together.** When a change obliges another service to act, the caller makes both inside one `store.Tx`: ending a run as `handed_over` and its page; a question or pending approval and its page; an answer, acknowledgement or approval result and the message to the responder. Methods of `Incidents`, `Pager`, `Conversation` and `Projector` only write to the database, and join the transaction in `ctx`. Nothing inside a `Tx` touches the network, an engine or `Runners.Call`; ticks do that after commit. Inside a shared `Tx`, never insert and then handle the unique violation, because it aborts the whole transaction on Postgres. Use `ON CONFLICT DO NOTHING` and check the row count.
 
-**Retries.** Signal intake (including HTTP), platform tools, config-file apply and console API edits to checks, rules, components, groups, runbooks, settings and policy use `Store.RetryTx`. Those edits hold the same lock as an apply, so that files can't take something over between the check that it isn't managed and the write. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
+**Retries.** Signal intake (including HTTP), platform tools, config-file apply and console API edits to checks, rules, components, groups, runbooks, settings and policy, and the deletion of a person, use `Store.RetryTx`. Those edits, and edits to rotas and escalation policies, hold the same lock as an apply, so that files can't take something over between the check that it isn't managed and the write, and nothing starts to use what's being deleted. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
 
 **Writers on SQLite** queue inside the process and go in the order they came. SQLite itself lets whoever asks at the right moment go next, so in a burst on a slow disk one writer could lose until it gave up.
 
@@ -98,6 +98,7 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 
 - `checks` hold the current state of every monitored thing. `alerts` are the immutable log of what sources said. Each keeps up to 64 KiB of the request it came in, or only its own entry when the request carried several. `check_rules` map new checks to components before anything breaks.
 - `incidents.number` is the human-facing number. `active_since` is when it opened or last reopened. `timeline` is append-only.
+- `audit.object_name` is what people called the object when it happened, so an entry still makes sense after a rename or deletion. It's empty for what has no name.
 - `tool_calls` is the audit log of every action anyone took through a tool, including approvals.
 - `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
 - Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
@@ -165,7 +166,7 @@ Each tick, on the leader, in one pass:
 
 When an automatic incident has no uncleared checks, `ClearChecks` sets `stable_since` and moves it to `monitoring`. It resolves after `correlation.resolveSeconds` (default 300) unless a human owns it, `hold_resolve` is set, its run is `working`, it has an open question or pending approval, or any component still has a hand-set impact. When that impact alone prevents resolution, the timeline explains why once per stable period. Clearing the last floor lets the original stability timer stand.
 
-**Edits during an incident.** Config-file apply and API edits refresh affected open incidents and project status in the editing transaction. Moving a check transfers its contribution, leaving any hand-set floor in place. The console can delete a component and its history, which unmaps its checks. Config files instead release a component with history to the console. Re-evaluate automatic visibility and severity against the remaining components. Render current public names and generated titles from the current definitions. Earlier updates keep their original wording.
+**Edits during an incident.** Config-file apply and API edits refresh affected open incidents and project status in the editing transaction. Moving a check transfers its contribution, leaving any hand-set floor in place. The console can delete a component and its history, which unmaps its checks, unless another component depends on it or maintenance is planned or under way for it. Config files instead release a component with history to the console. If its escalation policy leaves the files in the same apply, the component goes back to the default. Re-evaluate automatic visibility and severity against the remaining components. Render current public names and generated titles from the current definitions. Earlier updates keep their original wording.
 
 **Severity.** `domain.SeverityFor` uses effective impact. An outage of a critical component or at least five public components is `critical`. Any other public outage is `major`. Otherwise severity is `minor`. Automatic changes only raise severity and respect `severity_locked`.
 
@@ -223,7 +224,9 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - `round` only ever grows, so a delivery key is never reused. A page starts with `rounds_left = repeat`. Finishing a round takes one off and, unless that was the last, starts again at the first step with `round + 1`.
 - Raising urgency drops unsent deliveries, makes the page `active`, sets `rounds_left` back to `repeat`, and starts at the first step with `round + 1` straight away.
 - When the rounds run out the page is `exhausted`, which is logged and shown in the console. If it's still the incident's newest page 30 minutes after it ended, and the incident is open, the tick raises a new page. Whatever raises the next page, before or after that, it takes over the exhausted page's reasons and at least its urgency, because nobody has answered them.
-- With no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
+- A new page takes the escalation policy of the incident's likely cause, else the default. The cause is the component marked `root`, or the first one when none is, as in the title. A held or active page keeps its policy whatever happens to the cause, the urgency or the default. The next page chooses again. A policy that a component or a live page uses can't be deleted, and neither can a rota that a policy uses.
+- `GET /oncall` gives two counts for each person: `channels` for what an ordinary page can use, and `urgentChannels` for all that are enabled.
+- With no component policy and no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
 **Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement names the person and how they responded. Exhaustion says nobody answered.
 
@@ -374,6 +377,8 @@ Everything else goes in an `<untrusted source="...">` block, with embedded openi
 
 **Public writing.** `incident.Service` runs `redact.Public` on every public field written by an agent or token: the public title, update bodies and `PublicBody`. It rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes with `domain.Invalid`, which tells the model what to change. It looks at the text as written and as the page shows it, because Markdown can hide a name from the one and not the other. No tool does this check itself.
 
+The words and phrases in `statusPage.neverSay` are refused whoever writes them, people included, and in postmortems too when they're made public. `redact.ForbiddenPhrase` matches whole words in any letter case, and takes hyphens, underscores and spaces between words as the same. The refusal names the word. Text that's already public stays. The brief gives the responder the list as untrusted data. The status page also shows the names and descriptions of public components and the names of their groups, so the API refuses those words there, and an apply of config files refuses them in what the page didn't show before.
+
 ## 10. Runners
 
 A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
@@ -418,6 +423,10 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
 
+`PUT /settings/{section}` replaces the whole section: what's left out goes back to its default, so a client sends back everything it read. `managed` in `GET /settings` names the sections that config files own. A Web Push channel carries `endpointHash`, the SHA-256 of its endpoint in lowercase hex, so a browser can recognise its own.
+
+`GET /policy/rules` and `GET /check-rules` return an `ETag`. Sent back as `If-Match`, it makes the PUT return 409 if the list has changed since, checked under the lock for edits. Proxies that compress a response alter its tag, so only the hash in it counts. Without `If-Match` the PUT always replaces the list.
+
 Monitor validation names nested fields by their path, such as `config.url`, for API requests and config files alike. The API prefixes the location with `body.`.
 
 State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
@@ -446,11 +455,13 @@ Replicas learn about each other's writes by polling `events` every second, from 
 
 ## 14. Subscribers and publishing
 
-Email confirmations name all selected public components or say that the subscription covers everything. Signing up again with another selection sends a link of its own, and changes nothing until that link is confirmed: a subscription keeps its selection, and links sent earlier go on working. Confirming one replaces the selection. For all mail, SMTP acceptance of the message completes delivery even if QUIT fails.
-
 Both read `events` after their row in `cursors`, so a new leader carries on where the last one stopped.
 
 - `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event. Operator webhooks marked internal get every event. Public webhooks don't get `incident.updated`, which every internal note causes. Emails also leave out edits, and a change that has its own update: people get one email for each piece of news.
 - `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due at least every 15 minutes, and sooner when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed`, `settings.changed` or `publish.requested` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute. A directory is updated file by file and never swapped for another, because a web server's container may have it mounted.
 - `statuspage` reads everything for a page, or for a whole static copy, through `Store.View`: one unchanging view of the database. Otherwise a change made between two queries could publish the new internal name of something that was public a moment earlier.
 - The front page, feeds and `status.json` get the time of each refresh. Other HTML pages keep their stamp while their rendered content is unchanged. `statuspage` remembers each path's digest and stamp in `static_page_stamps` across restarts. Each target's manifest limits uploads to changed files. Detail and history pages check `status.json` for the age of the whole copy so an unchanged page alone never triggers the 30-minute warning.
+
+**Signing up.** Email confirmations name all selected public components or say that the subscription covers everything. Signing up again with another selection sends a link of its own, and changes nothing until that link is confirmed: a subscription keeps its selection, and links sent earlier go on working. Confirming one replaces the selection. For all mail, SMTP acceptance of the message completes delivery even if QUIT fails.
+
+**A published copy.** `FIRSTLINE_STATUS_URL` is the address of the published copy that visitors use, if there is one. Links to pages lead there from the console, feeds, `status.json`, emails and webhooks. Links to confirm a subscription or end it always lead to Firstline itself, because a copy can't answer them.

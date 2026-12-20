@@ -124,7 +124,7 @@ func (s *Service) roster(ctx context.Context, now time.Time) (roster, error) {
 
 func (r roster) policy(id *string) domain.EscalationPolicy {
 	for _, p := range r.policies {
-		if (id != nil && p.ID == *id || id == nil && p.IsDefault) && len(p.Steps) > 0 && p.Repeat > 0 {
+		if id != nil && p.ID == *id && len(p.Steps) > 0 && p.Repeat > 0 {
 			return p
 		}
 	}
@@ -146,7 +146,12 @@ func (r roster) people(targets []domain.PageTarget, at time.Time) []core.OnCallP
 		}
 		seen[u.ID] = true
 		person.InHours, person.NextHours = hours(u, at)
-		person.Channels = len(r.channels[u.ID])
+		person.UrgentChannels = len(r.channels[u.ID])
+		for _, ch := range r.channels[u.ID] {
+			if !ch.UrgentOnly {
+				person.Channels++
+			}
+		}
 		out = append(out, person)
 	}
 	return out
@@ -220,7 +225,7 @@ func (s *Service) Now(ctx context.Context) ([]core.OnCallNow, error) {
 		return nil, err
 	}
 	var result []core.OnCallNow
-	if r.policy(nil).ID == "" {
+	if len(r.policies) == 0 || !r.policies[0].IsDefault {
 		result = append(result, r.onCall(r.fallback, nil, at))
 	}
 	for _, p := range r.policies {

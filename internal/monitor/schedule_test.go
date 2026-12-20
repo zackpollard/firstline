@@ -321,3 +321,28 @@ func TestUnchangedRunsAreQuiet(t *testing.T) {
 		}
 	})
 }
+
+// Someone who asked for the run has to hear why there's no result.
+func TestRunOvertakenByAnEditSaysSo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		edit := func() {}
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { edit() }))
+		defer server.Close()
+		m, _, err := s.Create(ctx, domain.System, httpMonitor(server.URL), core.CheckSettings{})
+		must(t, err)
+		edit = func() {
+			changed := *m
+			changed.FailuresToFire = 5
+			if _, err := s.Update(ctx, domain.System, changed); err != nil {
+				t.Error(err)
+			}
+		}
+		clk.Advance(time.Second)
+		_, err = s.RunNow(ctx, m.ID)
+		if conflict, ok := errors.AsType[*domain.ConflictError](err); !ok || conflict.Message == "" {
+			t.Fatal(err)
+		}
+	})
+}

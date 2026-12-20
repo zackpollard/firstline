@@ -140,7 +140,7 @@ func (a *API) registerSignals() {
 			if err := a.Store.ConfigureCheck(ctx, &c); err != nil {
 				return nil, err
 			}
-			if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, in.Body.Edit); err != nil {
+			if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, c.Name, in.Body.Edit); err != nil {
 				return nil, err
 			}
 			if err := a.Publisher.Publish(ctx, core.EventCheckChanged, "", c.ID, nil); err != nil {
@@ -176,12 +176,19 @@ func (a *API) registerSignals() {
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/check-rules", "listCheckRules", "Which component new checks belong to, first match wins", func(ctx context.Context, _ *None) ([]domain.CheckRule, error) {
 		return a.Store.CheckRules(ctx)
 	})
-	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace console rules and apply them after rules from config files", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace console rules and apply them after rules from config files", func(ctx context.Context, in *ruleEdit[checkRuleBody]) ([]domain.CheckRule, error) {
+		current, err := a.Store.CheckRules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkVersion(in.Version, current); err != nil {
+			return nil, err
+		}
 		rules := make([]domain.CheckRule, len(in.Body))
 		for i, b := range in.Body {
 			rules[i] = domain.CheckRule{ID: b.ID, SourceID: b.SourceID, MatchName: b.MatchName, MatchLabels: b.MatchLabels, ComponentID: b.ComponentID, Impact: b.Impact, GraceSeconds: b.GraceSeconds, Muted: b.Muted}
 		}
-		err := a.save(ctx, "checkrules.replace", "checkrules", func() string { return "" }, false, func(ctx context.Context) error {
+		err = a.save(ctx, "checkrules.replace", "checkrules", func() string { return "" }, "", false, func(ctx context.Context) error {
 			if err := a.Store.ReplaceConsoleCheckRules(ctx, rules); err != nil {
 				return err
 			}
@@ -212,7 +219,7 @@ func (a *API) registerSignals() {
 		if c.IncidentID != nil {
 			return None{}, domain.Invalid("id", "it's part of an open incident; resolve that first")
 		}
-		if err := a.save(ctx, "check.delete", "check", func() string { return c.ID }, c.Managed, func(ctx context.Context) error { return a.Store.DeleteCheck(ctx, c.ID) }); err != nil {
+		if err := a.save(ctx, "check.delete", "check", func() string { return c.ID }, c.Name, c.Managed, func(ctx context.Context) error { return a.Store.DeleteCheck(ctx, c.ID) }); err != nil {
 			return None{}, err
 		}
 		return None{}, a.Projector.Recompute(ctx)

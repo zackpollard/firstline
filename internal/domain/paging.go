@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type ChannelKind string
 
@@ -20,21 +23,22 @@ const (
 // Channel is one way to reach a user. Its configuration holds credentials and
 // is never returned by the API; Summary describes it instead.
 type Channel struct {
-	ID         string      `json:"id"`
-	UserID     string      `json:"userId"`
-	Kind       ChannelKind `json:"kind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
-	Name       string      `json:"name"`
-	ConfigEnc  string      `json:"-"`
-	Summary    string      `json:"summary" example:"topic alerts on ntfy.sh"`
-	HookHash   *string     `json:"-"`
-	Position   int         `json:"position"`
-	UrgentOnly bool        `json:"urgentOnly" doc:"Used only for urgent pages"`
-	Enabled    bool        `json:"enabled"`
-	Managed    bool        `json:"managed"`
-	TestedAt   *time.Time  `json:"testedAt"`
-	LastError  string      `json:"lastError"`
-	CreatedAt  time.Time   `json:"createdAt"`
-	UpdatedAt  time.Time   `json:"updatedAt"`
+	ID           string      `json:"id"`
+	UserID       string      `json:"userId"`
+	Kind         ChannelKind `json:"kind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
+	Name         string      `json:"name"`
+	EndpointHash string      `json:"endpointHash,omitempty" doc:"Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8"`
+	ConfigEnc    string      `json:"-"`
+	Summary      string      `json:"summary" example:"topic alerts on ntfy.sh"`
+	HookHash     *string     `json:"-"`
+	Position     int         `json:"position"`
+	UrgentOnly   bool        `json:"urgentOnly" doc:"Used only for urgent pages"`
+	Enabled      bool        `json:"enabled"`
+	Managed      bool        `json:"managed"`
+	TestedAt     *time.Time  `json:"testedAt"`
+	LastError    string      `json:"lastError"`
+	CreatedAt    time.Time   `json:"createdAt"`
+	UpdatedAt    time.Time   `json:"updatedAt"`
 }
 
 // Rota shares on-call between members in turn, ShiftDays at a time from StartsAt.
@@ -80,6 +84,11 @@ type EscalationPolicy struct {
 	Managed   bool             `json:"managed"`
 	CreatedAt time.Time        `json:"createdAt"`
 	UpdatedAt time.Time        `json:"updatedAt"`
+}
+
+// Pages reports whether any step goes to the target.
+func (p EscalationPolicy) Pages(target PageTarget) bool {
+	return slices.ContainsFunc(p.Steps, func(s EscalationStep) bool { return slices.Contains(s.Targets, target) })
 }
 
 type Urgency string

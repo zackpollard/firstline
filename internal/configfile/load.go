@@ -274,7 +274,7 @@ func (f *files) sections(name string, node ast.Node) {
 			f.bad(pos, "Invalid settings")
 			continue
 		}
-		value, err := domain.DefaultSettings().Replace(key, data)
+		value, err := domain.SettingsSection(key, data)
 		if err != nil {
 			f.bad(pos, "%s: %v", key, err)
 			continue

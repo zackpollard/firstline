@@ -136,7 +136,9 @@ type apply struct {
 	// adopted remembers who made an object, by ID: true for one the console made, which
 	// goes back to it when it leaves the files, and false for one the files made and
 	// left behind, which is theirs again if it returns.
-	adopted    map[string]bool
+	adopted map[string]bool
+	// released are the components that go back to the console in this apply.
+	released   []string
 	runners    map[string]string
 	groups     map[string]string
 	components map[string]string
@@ -203,10 +205,17 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err != nil {
 			return err
 		}
+		shown, err := a.publicNames(ctx)
+		if err != nil {
+			return err
+		}
 		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setRules, a.setUsers, a.onCall, a.knowledge, a.sectionsAndSettings} {
 			if err := fn(ctx); err != nil {
 				return err
 			}
+		}
+		if err := a.keepPrivate(ctx, shown); err != nil {
+			return err
 		}
 		if dry {
 			return errDryRollback
@@ -214,7 +223,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if len(a.plan) == 0 {
 			return nil
 		}
-		if err := s.Store.PutSetting(ctx, adoptionKey, a.adopted, true); err != nil {
+		if err := s.Store.PutSetting(ctx, adoptionKey, a.adopted, false); err != nil {
 			return err
 		}
 		if s.Signals != nil {

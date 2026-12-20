@@ -55,7 +55,7 @@ func (s *Service) signIn(ctx context.Context, u *domain.User, agent string) (*ht
 		return nil, err
 	}
 	u.LastLoginAt = &now
-	if err := s.store.AppendAudit(ctx, domain.UserActor(u.ID), "session.create", "session", session.ID, nil); err != nil {
+	if err := s.store.AppendAudit(ctx, domain.UserActor(u.ID), "session.create", "session", session.ID, "", nil); err != nil {
 		return nil, err
 	}
 	return s.cookie(sessionName, token, sessionLife), nil
@@ -111,7 +111,7 @@ func (s *Service) endSession(ctx context.Context, userID, sessionID string) erro
 		if err != nil {
 			return err
 		}
-		return s.store.AppendAudit(ctx, domain.UserActor(owner), "session.end", "session", sessionID, nil)
+		return s.store.AppendAudit(ctx, domain.UserActor(owner), "session.end", "session", sessionID, "", nil)
 	})
 }
 

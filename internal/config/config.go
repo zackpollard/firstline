@@ -14,9 +14,11 @@ import (
 )
 
 type Config struct {
-	Listen         string
-	PublicURL      *url.URL
-	StatusHost     string
+	Listen     string
+	PublicURL  *url.URL
+	StatusHost string
+	// StatusURL is the published copy that visitors use, if there is one. It ends in a slash.
+	StatusURL      *url.URL
 	DataDir        string
 	DatabaseURL    string
 	SecretKey      string
@@ -130,6 +132,7 @@ func Load(lookup Lookup) (*Config, error) {
 	if u, err := url.Parse("//" + c.StatusHost); err != nil || u.Host != c.StatusHost {
 		r.fail("STATUS_HOST", "must be a host name on its own, such as status.example.com")
 	}
+	c.StatusURL = r.statusURL(c)
 	for _, p := range strings.Fields(strings.ReplaceAll(r.str("TRUSTED_PROXIES", ""), ",", " ")) {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {
@@ -155,6 +158,44 @@ func Load(lookup Lookup) (*Config, error) {
 		r.fail("SMTP_FROM", "is required with SMTP_HOST")
 	}
 	return c, errors.Join(r.errs...)
+}
+
+// statusURL reads the address of a published copy, or nil.
+func (r *reader) statusURL(c *Config) *url.URL {
+	raw := r.str("STATUS_URL", "")
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimRight(raw, "/") + "/")
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || strings.ContainsAny(raw, " ?#\\") || strings.HasSuffix(u.Host, ":") {
+		r.fail("STATUS_URL", "must look like https://status.example.com, with a path if the copy has one, and without a query or a user name")
+		return nil
+	}
+	if port, err := strconv.ParseUint(u.Port(), 10, 16); u.Port() != "" && (err != nil || port == 0) {
+		r.fail("STATUS_URL", "must use a port from 1 to 65535")
+		return nil
+	}
+	if c.PublicURL != nil && u.Path == "/" && strings.EqualFold(u.Host, c.LiveStatusURL().Host) {
+		r.fail("STATUS_URL", "is where Firstline itself answers. A published copy needs its own address, because links to confirm a subscription or end it still lead to Firstline")
+		return nil
+	}
+	return u
+}
+
+// LiveStatusURL is where Firstline itself serves the status page and answers subscribers.
+func (c *Config) LiveStatusURL() *url.URL {
+	if c.StatusHost == "" {
+		return c.PublicURL
+	}
+	return &url.URL{Scheme: c.PublicURL.Scheme, Host: c.StatusHost}
+}
+
+// StatusPageURL is where visitors find the status page: the published copy, if there is one.
+func (c *Config) StatusPageURL() *url.URL {
+	if c.StatusURL != nil {
+		return c.StatusURL
+	}
+	return c.LiveStatusURL()
 }
 
 // Secure reports whether the console is served over HTTPS.

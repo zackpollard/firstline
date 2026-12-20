@@ -131,6 +131,26 @@ func shown(text string) string {
 	return invisible.ReplaceAllString(html.UnescapeString(htmlTag.ReplaceAllString(page.String(), "")), "")
 }
 
+// spellings are ways to write the same name: home-assistant for Home Assistant, or the
+// apostrophe a phone types.
+var spellings = strings.NewReplacer("-", " ", "\u2010", " ", "\u2011", " ", "_", " ", "\u2019", "'")
+
+// ForbiddenPhrase returns the first phrase that a text holds as whole words, as it's written
+// or as it's shown, in any letter case. It's empty when there is none.
+func ForbiddenPhrase(text string, phrases []string) string {
+	if len(phrases) == 0 {
+		return ""
+	}
+	fold := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(spellings.Replace(s)), " ")) }
+	written, visible := fold(text), fold(shown(text))
+	for _, phrase := range phrases {
+		if word := fold(phrase); word != "" && (containsWord(written, word) || containsWord(visible, word)) {
+			return strings.TrimSpace(phrase)
+		}
+	}
+	return ""
+}
+
 // Public checks text meant for outsiders, as it's written and as it's shown. It
 // returns the problems in plain words, or nothing when the text is fine.
 func Public(text string, private Private) []string {

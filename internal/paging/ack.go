@@ -46,7 +46,7 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 			return err
 		}
 		if p.ID != pageID || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) || p.Status == domain.PageCancelled {
-			return domain.ErrConflict
+			return domain.Conflict("This page is no longer waiting for an acknowledgement.")
 		}
 		if p.Status == domain.PageAcked {
 			return nil

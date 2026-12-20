@@ -149,7 +149,11 @@ func (s *Service) send(ctx context.Context, n domain.Notification) error {
 		return s.webhook(ctx, sub, item)
 	}
 	link := s.StatusURL.JoinPath("subscribe", s.token(sub.ID, true)).String()
-	parts := []string{item.Title, item.Status, item.when(cfg.StatusPage.Timezone), domain.JoinNames(item.Components), item.Update, "Unsubscribe\n" + link}
+	parts := []string{item.Title, item.Status, item.when(cfg.StatusPage.Timezone), domain.JoinNames(item.Components), item.Update}
+	if item.URL != "" {
+		parts = append(parts, item.URL, "Status page "+item.StatusURL+"\nHistory "+item.HistoryURL)
+	}
+	parts = append(parts, "Unsubscribe\n"+link)
 	parts = slices.DeleteFunc(parts, func(part string) bool { return part == "" })
 	return s.mail(ctx, core.Mail{To: sub.Target, Subject: item.Title, Text: strings.Join(parts, "\n\n"), Headers: map[string]string{
 		"List-Unsubscribe": "<" + link + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

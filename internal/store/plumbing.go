@@ -196,6 +196,11 @@ func (s *Store) Setting(ctx context.Context, key string) (value json.RawMessage,
 	return json.RawMessage(r.value), r.managed, err
 }
 
+// ManagedSettings lists the keys that config files own.
+func (s *Store) ManagedSettings(ctx context.Context) ([]string, error) {
+	return all(ctx, s, scanString, `SELECT key FROM settings WHERE managed ORDER BY key`)
+}
+
 func (s *Store) PutSetting(ctx context.Context, key string, value any, managed bool) error {
 	_, err := s.exec(ctx, `INSERT INTO settings (key, value, managed, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value, managed = excluded.managed, updated_at = excluded.updated_at`,
@@ -238,12 +243,14 @@ func (s *Store) SecretNames(ctx context.Context) ([]string, error) {
 
 // Audit -----------------------------------------------------------------------
 
-func (s *Store) AppendAudit(ctx context.Context, by domain.Actor, action, objectKind, objectID string, data any) error {
+// AppendAudit records who did what. objectName is what people call the object at that
+// moment, which is all that's left of it once it's deleted. Some things have no name.
+func (s *Store) AppendAudit(ctx context.Context, by domain.Actor, action, objectKind, objectID, objectName string, data any) error {
 	if data == nil {
 		data = map[string]any{}
 	}
-	_, err := s.exec(ctx, `INSERT INTO audit (id, actor_kind, actor_id, action, object_kind, object_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id.New("aud"), string(by.Kind), by.ID, action, objectKind, objectID, asJSON(data), ms(s.clock.Now()))
+	_, err := s.exec(ctx, `INSERT INTO audit (id, actor_kind, actor_id, action, object_kind, object_id, object_name, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id.New("aud"), string(by.Kind), by.ID, action, objectKind, objectID, objectName, asJSON(data), ms(s.clock.Now()))
 	return err
 }
 
@@ -255,8 +262,8 @@ func (s *Store) Audit(ctx context.Context, beforeSeq int64, limit int) ([]domain
 	return all(ctx, s, func(r scanner) (domain.AuditEntry, error) {
 		var a domain.AuditEntry
 		var data string
-		err := r.Scan(&a.Seq, &a.ID, &a.Actor.Kind, &a.Actor.ID, &a.Action, &a.ObjectKind, &a.ObjectID, &data, timeCol{&a.CreatedAt})
+		err := r.Scan(&a.Seq, &a.ID, &a.Actor.Kind, &a.Actor.ID, &a.Action, &a.ObjectKind, &a.ObjectID, &a.ObjectName, &data, timeCol{&a.CreatedAt})
 		a.Data = json.RawMessage(data)
 		return a, err
-	}, `SELECT seq, id, actor_kind, actor_id, action, object_kind, object_id, data, created_at FROM audit WHERE seq < ? ORDER BY seq DESC LIMIT ?`, beforeSeq, limit)
+	}, `SELECT seq, id, actor_kind, actor_id, action, object_kind, object_id, object_name, data, created_at FROM audit WHERE seq < ? ORDER BY seq DESC LIMIT ?`, beforeSeq, limit)
 }

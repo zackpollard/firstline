@@ -103,7 +103,7 @@ func (s *Service) SetPassword(ctx context.Context, userID, current, next string)
 			return err
 		}
 		if fresh.Disabled || fresh.PasswordHash != u.PasswordHash {
-			return domain.ErrConflict
+			return domain.Conflict("The account or password has changed. Sign in again.")
 		}
 		if keep != "" {
 			if err := s.store.CheckSession(ctx, userID, keep, s.deps.Clock.Now()); err != nil {

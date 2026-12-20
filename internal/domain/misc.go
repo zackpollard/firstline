@@ -46,6 +46,7 @@ type AuditEntry struct {
 	Action     string          `json:"action" example:"component.update"`
 	ObjectKind string          `json:"objectKind"`
 	ObjectID   string          `json:"objectId"`
+	ObjectName string          `json:"objectName"`
 	Data       json.RawMessage `json:"data"`
 	CreatedAt  time.Time       `json:"createdAt"`
 }
@@ -61,7 +62,7 @@ type Event struct {
 }
 
 // Settings is everything an admin can change at run time. Each top-level field
-// is stored under its own key, and zero values are replaced by Defaults.
+// is stored under its own key, and omitted fields take their defaults.
 type Settings struct {
 	StatusPage  StatusPageSettings  `json:"statusPage"`
 	Correlation CorrelationSettings `json:"correlation"`
@@ -81,7 +82,8 @@ type StatusPageSettings struct {
 	HistoryDays    int      `json:"historyDays"`
 	ShowUptime     bool     `json:"showUptime"`
 	Subscriptions  bool     `json:"subscriptions" doc:"Let visitors subscribe by email"`
-	PrivateMatches []string `json:"privateMatches" doc:"Words public updates must never contain, such as internal domains"`
+	NeverSay       []string `json:"neverSay" doc:"Words and phrases that nobody, people included, may write in public text or the name of a public component"`
+	PrivateMatches []string `json:"privateMatches" doc:"Words the responder and API tokens may not write in public text, such as internal domains"`
 }
 
 type CorrelationSettings struct {
@@ -141,7 +143,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		StatusPage: StatusPageSettings{
 			Title: "Status", AccentColor: "#d9480f", Timezone: "UTC", HistoryDays: 90,
-			ShowUptime: true, PrivateMatches: []string{},
+			ShowUptime: true, NeverSay: []string{}, PrivateMatches: []string{},
 		},
 		Correlation: CorrelationSettings{GraceSeconds: 60, GroupSeconds: 300, ReopenSeconds: 900, ResolveSeconds: 300, Unmapped: "incident"},
 		Paging:      PagingSettings{OnOpenSeverity: "auto", AlwaysSeverity: "critical", UnresolvedMinutes: 60, RemindMinutes: 30},

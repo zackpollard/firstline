@@ -158,3 +158,15 @@ func TestApprovalEscapesStoredCall(t *testing.T) {
 		t.Fatal(c.ApprovalText("db\u202e01"))
 	}
 }
+
+func TestSettingsSectionStartsFromDefaults(t *testing.T) {
+	value, err := SettingsSection("statusPage", []byte(`{}`))
+	if err != nil || !reflect.DeepEqual(*value.(*StatusPageSettings), DefaultSettings().StatusPage) {
+		t.Fatal(value, err)
+	}
+	value, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`))
+	want := PublishSettings{Targets: []PublishTarget{{ID: "new", Kind: "directory", Path: "site"}}}
+	if err != nil || !reflect.DeepEqual(*value.(*PublishSettings), want) {
+		t.Fatal(value, err)
+	}
+}

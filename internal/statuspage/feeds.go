@@ -74,9 +74,13 @@ func (s *Service) news(ctx context.Context, b base) ([]feedItem, error) {
 	return items[:min(len(items), feedLength)], nil
 }
 
-// absolute addresses a page on the live site, for use away from it.
+// absolute addresses the page readers use, for use away from it.
 func (s *Service) absolute(page string) string {
-	return strings.TrimRight(s.BaseURL.String(), "/") + "/" + page
+	base := s.BaseURL
+	if s.PublishedURL != nil {
+		base = s.PublishedURL
+	}
+	return strings.TrimRight(base.String(), "/") + "/" + page
 }
 
 func (m moment) time() time.Time {

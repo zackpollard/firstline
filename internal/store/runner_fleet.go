@@ -15,6 +15,24 @@ func (s *Store) InsertRunnerToken(ctx context.Context, t *domain.RunnerToken) er
 	return err
 }
 
+// WithdrawRunnerToken competes with enrolment on the same row. A used token
+// has to survive so a runner that lost its reply can ask again.
+func (s *Store) WithdrawRunnerToken(ctx context.Context, by domain.Actor, tokenID string) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		name, err := one(ctx, s, scanString, `DELETE FROM runner_tokens WHERE id=? AND used_at IS NULL RETURNING name`, tokenID)
+		if errors.Is(err, domain.ErrNotFound) {
+			if _, err := one(ctx, s, scanString, `SELECT id FROM runner_tokens WHERE id=?`, tokenID); err != nil {
+				return err
+			}
+			return domain.Conflict("A runner has already used this enrolment token.")
+		}
+		if err != nil {
+			return err
+		}
+		return s.AppendAudit(ctx, by, "runner_token.withdraw", "runner_token", tokenID, name, nil)
+	})
+}
+
 func (s *Store) EnrollRunner(ctx context.Context, hash, key string) (domain.Runner, error) {
 	var runner domain.Runner
 	err := s.Tx(ctx, func(ctx context.Context) error {

@@ -386,3 +386,24 @@ func TestGettingStartedFindsTheSetupToken(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteUserNamesReferences(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		admin := f.seed(t, "admin", domain.RoleAdmin, true)
+		u := f.seed(t, "Grace", domain.RoleResponder, false)
+		ctx := f.ctx
+		rota := domain.Rota{Slug: "east", Name: "East", Members: []string{u.ID}, StartsAt: f.clk.Now(), Timezone: "UTC", ShiftDays: 1}
+		must(t, f.store.PutRota(ctx, &rota))
+		policy := domain.EscalationPolicy{Slug: "ops", Name: "Operations", Repeat: 1, Steps: []domain.EscalationStep{{WaitMinutes: 5, Targets: []domain.PageTarget{{Kind: "user", ID: u.ID}}}}}
+		must(t, f.store.PutEscalationPolicy(ctx, &policy))
+		by := domain.UserActor(admin.ID)
+		err := f.DeleteUser(ctx, by, u.ID)
+		wantError(t, err, domain.ErrConflict)
+		if !strings.Contains(err.Error(), "Operations") || !strings.Contains(err.Error(), "East") {
+			t.Fatal(err)
+		}
+		must(t, f.store.DeleteRota(ctx, rota.ID))
+		must(t, f.store.DeleteEscalationPolicy(ctx, policy.ID))
+		must(t, f.DeleteUser(ctx, by, u.ID))
+	})
+}

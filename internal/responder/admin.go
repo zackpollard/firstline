@@ -153,9 +153,9 @@ func (s *Service) InstallClaudeCode(ctx context.Context, by domain.Actor) error 
 			continue
 		}
 		if e.Status(ctx).Installing {
-			return fmt.Errorf("%w: it's already being installed", domain.ErrConflict)
+			return domain.Conflict("The responder engine is already being installed.")
 		}
-		if err := s.d.Store.AppendAudit(ctx, by, "responder.install", "engine", e.Name(), nil); err != nil {
+		if err := s.d.Store.AppendAudit(ctx, by, "responder.install", "engine", e.Name(), e.Name(), nil); err != nil {
 			return err
 		}
 		go func() {

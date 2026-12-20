@@ -8,12 +8,17 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-func (s *Service) edit(ctx context.Context, by domain.Actor, kind, action string, id *string, write func(context.Context) error) error {
+func (s *Service) edit(ctx context.Context, by domain.Actor, kind, action string, id, name *string, write func(context.Context) error) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if kind != "channel" {
+			if err := s.d.Store.LockConfigApply(ctx); err != nil {
+				return err
+			}
+		}
 		if err := write(ctx); err != nil {
 			return err
 		}
-		return s.d.Store.AppendAudit(ctx, by, kind+"."+action, kind, *id, nil)
+		return s.d.Store.AppendAudit(ctx, by, kind+"."+action, kind, *id, *name, nil)
 	})
 }
 
@@ -40,7 +45,7 @@ func (s *Service) PutRota(ctx context.Context, by domain.Actor, r domain.Rota) (
 	}
 	r.StartsAt = r.StartsAt.UTC().Truncate(time.Millisecond)
 	r.Managed = false
-	err := s.edit(ctx, by, "rota", "put", &r.ID, func(ctx context.Context) error {
+	err := s.edit(ctx, by, "rota", "put", &r.ID, &r.Name, func(ctx context.Context) error {
 		if r.ID != "" {
 			old, err := s.editableRota(ctx, r.ID)
 			if err != nil {
@@ -59,9 +64,25 @@ func (s *Service) PutRota(ctx context.Context, by domain.Actor, r domain.Rota) (
 }
 
 func (s *Service) DeleteRota(ctx context.Context, by domain.Actor, id string) error {
-	return s.edit(ctx, by, "rota", "delete", &id, func(ctx context.Context) error {
-		if _, err := s.editableRota(ctx, id); err != nil {
+	var name string
+	return s.edit(ctx, by, "rota", "delete", &id, &name, func(ctx context.Context) error {
+		r, err := s.editableRota(ctx, id)
+		if err != nil {
 			return err
+		}
+		name = r.Name
+		policies, err := s.d.Store.EscalationPolicies(ctx)
+		if err != nil {
+			return err
+		}
+		var uses []string
+		for _, p := range policies {
+			if p.Pages(domain.PageTarget{Kind: "rota", ID: id}) {
+				uses = append(uses, p.Name)
+			}
+		}
+		if len(uses) > 0 {
+			return domain.Conflict("Take %s out of the escalation policy %s first.", name, strings.Join(uses, ", "))
 		}
 		return s.d.Store.DeleteRota(ctx, id)
 	})
@@ -73,7 +94,7 @@ func (s *Service) AddOverride(ctx context.Context, by domain.Actor, o domain.Rot
 	if o.StartsAt.IsZero() || !o.EndsAt.After(o.StartsAt) {
 		return nil, domain.Invalid("endsAt", "must be after the start")
 	}
-	err := s.edit(ctx, by, "rota_override", "add", &o.ID, func(ctx context.Context) error {
+	err := s.edit(ctx, by, "rota_override", "add", &o.ID, new(""), func(ctx context.Context) error {
 		if _, err := s.editableRota(ctx, o.RotaID); err != nil {
 			return err
 		}
@@ -86,7 +107,7 @@ func (s *Service) AddOverride(ctx context.Context, by domain.Actor, o domain.Rot
 }
 
 func (s *Service) DeleteOverride(ctx context.Context, by domain.Actor, id string) error {
-	return s.edit(ctx, by, "rota_override", "delete", &id, func(ctx context.Context) error {
+	return s.edit(ctx, by, "rota_override", "delete", &id, new(""), func(ctx context.Context) error {
 		rota, err := s.d.Store.PagingOverride(ctx, id)
 		if err != nil {
 			return err
@@ -106,7 +127,7 @@ func (s *Service) PutPolicy(ctx context.Context, by domain.Actor, p domain.Escal
 		return nil, domain.Invalid("steps", "use 1 to 10 steps and 1 to 10 rounds")
 	}
 	p.Managed = false
-	err := s.edit(ctx, by, "escalation", "put", &p.ID, func(ctx context.Context) error {
+	err := s.edit(ctx, by, "escalation", "put", &p.ID, &p.Name, func(ctx context.Context) error {
 		if p.ID != "" {
 			old, err := s.d.Store.EscalationPolicy(ctx, p.ID)
 			if err != nil {
@@ -153,7 +174,8 @@ func (s *Service) PutPolicy(ctx context.Context, by domain.Actor, p domain.Escal
 }
 
 func (s *Service) DeletePolicy(ctx context.Context, by domain.Actor, id string) error {
-	return s.edit(ctx, by, "escalation", "delete", &id, func(ctx context.Context) error {
+	var name string
+	return s.edit(ctx, by, "escalation", "delete", &id, &name, func(ctx context.Context) error {
 		p, err := s.d.Store.EscalationPolicy(ctx, id)
 		if err != nil {
 			return err
@@ -161,6 +183,7 @@ func (s *Service) DeletePolicy(ctx context.Context, by domain.Actor, id string) 
 		if p.Managed {
 			return domain.ErrManaged
 		}
+		name = p.Name
 		return s.d.Store.DeleteEscalationPolicy(ctx, id)
 	})
 }

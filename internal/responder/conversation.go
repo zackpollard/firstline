@@ -3,7 +3,6 @@ package responder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -104,10 +103,10 @@ func (s *Service) Start(ctx context.Context, by domain.Actor, incidentID string)
 			return err
 		}
 		if !inc.Status.Open() {
-			return fmt.Errorf("%w: the incident is resolved", domain.ErrConflict)
+			return domain.Conflict("The incident is resolved. Reopen it before starting the responder.")
 		}
 		if _, err := s.d.Store.LiveRun(ctx, incidentID); err == nil {
-			return fmt.Errorf("%w: the responder is already on this incident", domain.ErrConflict)
+			return domain.Conflict("The responder is already working on this incident.")
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}

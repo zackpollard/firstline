@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"fmt"
 	"net/mail"
 	"reflect"
 	"strings"
@@ -101,7 +100,7 @@ func (s *Service) saveUser(ctx context.Context, by domain.Actor, action string, 
 	if err := s.store.PutUser(ctx, u); err != nil {
 		return err
 	}
-	return s.store.AppendAudit(ctx, by, action, "user", u.ID, nil)
+	return s.store.AppendAudit(ctx, by, action, "user", u.ID, u.Name, nil)
 }
 
 func (s *Service) usableAdmin(u domain.User) bool {
@@ -119,7 +118,7 @@ func (s *Service) keepAdmin(ctx context.Context, before, after domain.User) erro
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: keep at least one enabled admin who can sign in", domain.ErrConflict)
+		return domain.Conflict("%s is the last enabled admin who can sign in. Give another admin access first.", before.Name)
 	}
 	return nil
 }
@@ -152,7 +151,7 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 			return err
 		}
 		if !user.UpdatedAt.Equal(old.UpdatedAt) {
-			return fmt.Errorf("%w: the account changed since it was loaded", domain.ErrConflict)
+			return domain.Conflict("The account has changed. Reload it before saving.")
 		}
 		u := old
 		u.Name, u.Email, u.Role, u.Disabled = user.Name, user.Email, user.Role, user.Disabled
@@ -186,7 +185,7 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 			return err
 		}
 		if passwordHash != "" {
-			if err := s.store.AppendAudit(ctx, by, "user.password.reset", "user", u.ID, nil); err != nil {
+			if err := s.store.AppendAudit(ctx, by, "user.password.reset", "user", u.ID, u.Name, nil); err != nil {
 				return err
 			}
 		}
@@ -205,21 +204,29 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 }
 
 func (s *Service) DeleteUser(ctx context.Context, by domain.Actor, userID string) error {
-	return s.adminTx(ctx, by, func(ctx context.Context) error {
-		u, err := s.store.User(ctx, userID)
-		if err != nil {
+	return s.store.RetryTx(ctx, func(ctx context.Context) error {
+		if err := s.store.LockConfigApply(ctx); err != nil {
 			return err
 		}
-		if u.Managed {
-			return domain.ErrManaged
-		}
-		if err := s.keepAdmin(ctx, u, domain.User{}); err != nil {
-			return err
-		}
-		if err := s.store.DeleteUser(ctx, userID); err != nil {
-			return err
-		}
-		return s.store.AppendAudit(ctx, by, "user.delete", "user", userID, nil)
+		return s.adminTx(ctx, by, func(ctx context.Context) error {
+			u, err := s.store.User(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if u.Managed {
+				return domain.ErrManaged
+			}
+			if err := s.keepAdmin(ctx, u, domain.User{}); err != nil {
+				return err
+			}
+			if err := s.store.CheckUserRemoval(ctx, u); err != nil {
+				return err
+			}
+			if err := s.store.DeleteUser(ctx, userID); err != nil {
+				return err
+			}
+			return s.store.AppendAudit(ctx, by, "user.delete", "user", userID, u.Name, nil)
+		})
 	})
 }
 

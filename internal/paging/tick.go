@@ -65,6 +65,14 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	if !i.Status.Open() {
 		return time.Time{}, nil
 	}
+	// Another replica may have created both the policy and the page after
+	// this tick read the roster. Never advance that page on the admin fallback.
+	if p.Status.Live() && p.PolicyID != nil && r.policy(p.PolicyID).ID == "" {
+		r, err = s.roster(ctx, now)
+		if err != nil {
+			return time.Time{}, err
+		}
+	}
 	reasons, next := automatic(i, pages, cfg, ready, now)
 	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
 	if err != nil {

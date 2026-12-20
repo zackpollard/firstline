@@ -120,7 +120,7 @@ func (s *Store) InsertQuestion(ctx context.Context, q *domain.Question) error {
 func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID string) error {
 	err := s.execOne(ctx, `UPDATE questions SET status = 'answered', answer = ?, answered_by = ?, answered_at = ? WHERE id = ? AND status = 'open'`, answer, userID, ms(s.clock.Now()), questionID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return domain.ErrConflict
+		return domain.Conflict("This question is no longer open.")
 	}
 	return err
 }

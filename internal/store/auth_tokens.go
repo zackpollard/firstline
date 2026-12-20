@@ -34,6 +34,7 @@ func (s *Store) TouchAPIToken(ctx context.Context, tokenID string, now time.Time
 	return err
 }
 
-func (s *Store) DeleteAPIToken(ctx context.Context, tokenID string) error {
-	return s.execOne(ctx, "DELETE FROM api_tokens WHERE id = ?", tokenID)
+// DeleteAPIToken returns the name of the token it deleted.
+func (s *Store) DeleteAPIToken(ctx context.Context, tokenID string) (string, error) {
+	return one(ctx, s, scanString, "DELETE FROM api_tokens WHERE id = ? RETURNING name", tokenID)
 }

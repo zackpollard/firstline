@@ -78,7 +78,7 @@ func (h *Hub) CreateToken(ctx context.Context, by domain.Actor, name string, lab
 		if err := h.d.Store.InsertRunnerToken(ctx, t); err != nil {
 			return err
 		}
-		return h.d.Store.AppendAudit(ctx, by, "runner.token", "runner_token", t.ID, nil)
+		return h.d.Store.AppendAudit(ctx, by, "runner.token", "runner_token", t.ID, t.Name, nil)
 	})
 	if err != nil {
 		return nil, "", err
@@ -104,10 +104,14 @@ func (h *Hub) Delete(ctx context.Context, by domain.Actor, runnerID string) erro
 
 func (h *Hub) remove(ctx context.Context, by domain.Actor, runnerID, action string, apply func(context.Context, string) error) error {
 	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		runner, err := h.d.Store.Runner(ctx, runnerID)
+		if err != nil {
+			return err
+		}
 		if err := apply(ctx, runnerID); err != nil {
 			return err
 		}
-		if err := h.d.Store.AppendAudit(ctx, by, action, "runner", runnerID, nil); err != nil {
+		if err := h.d.Store.AppendAudit(ctx, by, action, "runner", runnerID, runner.Name, nil); err != nil {
 			return err
 		}
 		h.d.Store.AfterCommit(ctx, func() {

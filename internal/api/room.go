@@ -160,7 +160,7 @@ func (a *API) registerRoom() {
 		return a.Tools.Decide(ctx, u.ID, in.ID, core.ApprovalDecision{Approve: in.Body.Approve, Comment: in.Body.Comment, Grant: in.Body.Grant})
 	})
 	handle(a, domain.RoleResponder, tagRoom, http.MethodDelete, "/grants/{id}", "deleteGrant", "Withdraw a standing approval", func(ctx context.Context, in *ByID) (None, error) {
-		return None{}, a.save(ctx, "grant.delete", "grant", func() string { return in.ID }, false, func(ctx context.Context) error { return a.Store.DeleteGrant(ctx, in.ID) })
+		return None{}, a.save(ctx, "grant.delete", "grant", func() string { return in.ID }, "", false, func(ctx context.Context) error { return a.Store.DeleteGrant(ctx, in.ID) })
 	})
 	// People run tools through the same policy and audit trail as the responder. Being
 	// asked to approve your own action is skipped; being denied isn't.

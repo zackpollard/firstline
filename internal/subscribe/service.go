@@ -23,13 +23,16 @@ import (
 )
 
 type Deps struct {
-	Store     *store.Store
-	Settings  core.SettingsReader
-	Mailer    core.Mailer
-	Box       *secretbox.Box
-	Clock     clock.Clock
-	Log       *slog.Logger
+	Store    *store.Store
+	Settings core.SettingsReader
+	Mailer   core.Mailer
+	Box      *secretbox.Box
+	Clock    clock.Clock
+	Log      *slog.Logger
+	// StatusURL is where Firstline answers subscribers.
 	StatusURL *url.URL
+	// PublishedURL is the copy of the status page that visitors use, if there is one.
+	PublishedURL *url.URL
 	// Client names whoever sent a request, whatever proxies it came through.
 	Client func(*http.Request) string
 }
@@ -68,7 +71,7 @@ func (s *Service) Delete(ctx context.Context, by domain.Actor, key string) error
 		if err := s.Store.DeleteSubscription(ctx, key); err != nil {
 			return err
 		}
-		return s.Store.AppendAudit(ctx, by, "subscription.delete", "subscription", key, nil)
+		return s.Store.AppendAudit(ctx, by, "subscription.delete", "subscription", key, "", nil)
 	})
 }
 
@@ -115,9 +118,9 @@ func (s *Service) AddWebhook(ctx context.Context, by domain.Actor, raw string, c
 			return err
 		}
 		if !ok {
-			return domain.ErrConflict
+			return domain.Conflict("A webhook already sends updates to this address.")
 		}
-		return s.Store.AppendAudit(ctx, by, "subscription.create", "subscription", sub.ID, nil)
+		return s.Store.AppendAudit(ctx, by, "subscription.create", "subscription", sub.ID, "", nil)
 	})
 	if err != nil {
 		return nil, "", err

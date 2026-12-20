@@ -62,7 +62,7 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, kind domain.Sourc
 		if err := s.Store.CreateSource(ctx, &src, id.Hash(token)); err != nil {
 			return err
 		}
-		return s.Store.AppendAudit(ctx, by, "source.create", "source", src.ID, nil)
+		return s.Store.AppendAudit(ctx, by, "source.create", "source", src.ID, src.Name, nil)
 	})
 	if err != nil {
 		return nil, "", err
@@ -89,7 +89,7 @@ func (s *Service) edit(ctx context.Context, by domain.Actor, sourceID, action st
 		if err := fn(ctx, &src); err != nil {
 			return err
 		}
-		return s.Store.AppendAudit(ctx, by, "source."+action, "source", sourceID, nil)
+		return s.Store.AppendAudit(ctx, by, "source."+action, "source", sourceID, src.Name, nil)
 	})
 }
 

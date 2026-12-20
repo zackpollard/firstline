@@ -48,11 +48,12 @@ type OnCallStep struct {
 }
 
 type OnCallPerson struct {
-	UserID    string     `json:"userId"`
-	ViaRotaID *string    `json:"viaRotaId"`
-	InHours   bool       `json:"inHours"`
-	NextHours *time.Time `json:"nextHours"`
-	Channels  int        `json:"channels" doc:"Enabled channels; none means they can't be reached"`
+	UserID         string     `json:"userId"`
+	ViaRotaID      *string    `json:"viaRotaId"`
+	InHours        bool       `json:"inHours"`
+	NextHours      *time.Time `json:"nextHours"`
+	Channels       int        `json:"channels" doc:"Enabled channels for a normal page"`
+	UrgentChannels int        `json:"urgentChannels" doc:"All enabled channels, including urgent-only channels"`
 }
 
 type ResponderStatus struct {

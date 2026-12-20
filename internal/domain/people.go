@@ -53,6 +53,7 @@ type User struct {
 }
 
 type Session struct {
+	Current    bool      `json:"current"`
 	ID         string    `json:"id"`
 	TokenHash  string    `json:"-"`
 	UserID     string    `json:"userId"`

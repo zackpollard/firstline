@@ -78,7 +78,7 @@ func (a *API) registerKnowledge() {
 			return nil, domain.Invalid("slug", "use lowercase letters, numbers and single dashes")
 		}
 		r.Slug, r.Title, r.Body, r.Components, r.Checks = b.Slug, b.Title, b.Body, b.Components, b.Checks
-		return &r, a.save(ctx, "runbook.save", "runbook", func() string { return r.ID }, r.Managed, func(ctx context.Context) error { return a.Store.PutRunbook(ctx, &r) })
+		return &r, a.save(ctx, "runbook.save", "runbook", func() string { return r.ID }, r.Title, r.Managed, func(ctx context.Context) error { return a.Store.PutRunbook(ctx, &r) })
 	}
 	handleEdit(a, domain.RoleResponder, tagKnowledge, http.MethodPost, "/runbooks", "createRunbook", "Add a runbook", func(ctx context.Context, in *Sent[runbookBody]) (*domain.Runbook, error) {
 		return put(ctx, domain.Runbook{}, in.Body)
@@ -95,7 +95,7 @@ func (a *API) registerKnowledge() {
 		if err != nil {
 			return None{}, err
 		}
-		return None{}, a.save(ctx, "runbook.delete", "runbook", func() string { return r.ID }, r.Managed, func(ctx context.Context) error { return a.Store.DeleteRunbook(ctx, r.ID) })
+		return None{}, a.save(ctx, "runbook.delete", "runbook", func() string { return r.ID }, r.Title, r.Managed, func(ctx context.Context) error { return a.Store.DeleteRunbook(ctx, r.ID) })
 	})
 	handle(a, domain.RoleViewer, tagKnowledge, http.MethodGet, "/changes", "listChanges", "Deploys and other changes in the last 30 days", func(ctx context.Context, _ *None) ([]domain.Change, error) {
 		now := a.Clock.Now()
@@ -116,27 +116,47 @@ func (a *API) registerKnowledge() {
 	})
 }
 
+// Settings is every section, and which of them can only be changed in the config files.
+type Settings struct {
+	domain.Settings
+	Managed map[string]bool `json:"managed" doc:"Sections owned by config files"`
+}
+
+func (a *API) settings(ctx context.Context) (Settings, error) {
+	var out Settings
+	var err error
+	if out.Settings, err = a.Settings.Settings(ctx); err != nil {
+		return out, err
+	}
+	sections, err := a.Store.ManagedSettings(ctx)
+	out.Managed = map[string]bool{}
+	for _, section := range sections {
+		out.Managed[section] = true
+	}
+	return out, err
+}
+
 func (a *API) registerAdmin() {
-	handle(a, domain.RoleViewer, tagAdmin, http.MethodGet, "/settings", "getSettings", "Settings with defaults filled in", func(ctx context.Context, _ *None) (domain.Settings, error) {
-		return a.Settings.Settings(ctx)
+	handle(a, domain.RoleViewer, tagAdmin, http.MethodGet, "/settings", "getSettings", "Settings with defaults filled in", func(ctx context.Context, _ *None) (out Settings, err error) {
+		err = a.Store.View(ctx, func(ctx context.Context) error {
+			out, err = a.settings(ctx)
+			return err
+		})
+		return out, err
 	})
-	handleEdit(a, domain.RoleAdmin, tagAdmin, http.MethodPut, "/settings/{section}", "updateSettings", "Replace one section of the settings", func(ctx context.Context, in *settingsInput) (domain.Settings, error) {
-		s, err := a.Settings.Settings(ctx)
-		if err != nil {
-			return s, err
-		}
+	handleEdit(a, domain.RoleAdmin, tagAdmin, http.MethodPut, "/settings/{section}", "updateSettings", "Replace one section of the settings. What's left out goes back to its default", func(ctx context.Context, in *settingsInput) (Settings, error) {
 		_, managed, err := a.Store.Setting(ctx, in.Section)
 		if err != nil {
-			return s, err
+			return Settings{}, err
 		}
-		value, err := s.Replace(in.Section, in.Body)
+		value, err := domain.SettingsSection(in.Section, in.Body)
 		if err != nil {
-			return s, err
+			return Settings{}, err
 		}
-		if err := a.save(ctx, "settings."+in.Section, "settings", func() string { return in.Section }, managed, func(ctx context.Context) error { return a.Store.PutSetting(ctx, in.Section, value, false) }); err != nil {
-			return s, err
+		if err := a.save(ctx, "settings."+in.Section, "settings", func() string { return in.Section }, in.Section, managed, func(ctx context.Context) error { return a.Store.PutSetting(ctx, in.Section, value, false) }); err != nil {
+			return Settings{}, err
 		}
-		return a.Settings.Settings(ctx)
+		return a.settings(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagAdmin, http.MethodGet, "/secrets", "listSecrets", "Names of stored secrets", func(ctx context.Context, _ *None) ([]string, error) { return a.Vault.Names(ctx) })
 	handle(a, domain.RoleAdmin, tagAdmin, http.MethodPut, "/secrets/{name}", "putSecret", "Store a secret", func(ctx context.Context, in *secretInput) (None, error) {
@@ -169,10 +189,7 @@ func (a *API) registerAdmin() {
 	})
 }
 
-// StatusURL is where the public status page is.
+// StatusURL is where people find the public status page.
 func (a *API) StatusURL() string {
-	if a.Config.StatusHost == "" {
-		return a.Config.PublicURL.String()
-	}
-	return a.Config.PublicURL.Scheme + "://" + a.Config.StatusHost
+	return a.Config.StatusPageURL().String()
 }

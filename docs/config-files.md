@@ -22,6 +22,7 @@ components:
     position: 1
     public: true
     alwaysPage: true
+    escalationPolicy: primary
   - slug: storage
     name: Storage
     runner: edge
@@ -126,6 +127,7 @@ settings:
   statusPage:
     title: Service status
     subscriptions: true
+    neverSay: [Private Product]
   correlation: {graceSeconds: 60}
   paging: {alwaysSeverity: critical}
   responder: {enabled: false, mode: observe}
@@ -153,7 +155,7 @@ Check free space on the storage host before restarting Photos.
 A matching console object keeps its ID and is adopted. Taking an adopted object out of the files releases it back to the console with its current values. An object the files created is deleted when you take it out, except that:
 
 - a user is disabled and signed out
-- a component with incident, maintenance or past status history stays, and the console can edit it
+- a component with incident, maintenance or past status history stays, and the console can edit it. If its escalation policy leaves the files at the same time, it goes back to the default
 - a source or monitor that was part of an incident is disabled and stays, so the incident keeps its record
 
 To rename a source or heartbeat, change its name and keep its token. It stays the same object. Other monitors are told apart by name only.

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -46,11 +47,11 @@ func (s *Store) DeleteGroup(ctx context.Context, groupID string) error {
 
 // Components ------------------------------------------------------------------
 
-const componentCols = `id, slug, name, description, group_id, position, public, critical, always_page, runner_id,
+const componentCols = `id, slug, name, description, group_id, position, public, critical, always_page, escalation_policy_id, runner_id,
 	status, status_since, override_status, override_reason, managed, created_at, updated_at`
 
 func scanComponent(r scanner) (c domain.Component, err error) {
-	err = r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.GroupID, &c.Position, &c.Public, &c.Critical, &c.AlwaysPage, &c.RunnerID,
+	err = r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.GroupID, &c.Position, &c.Public, &c.Critical, &c.AlwaysPage, &c.EscalationPolicyID, &c.RunnerID,
 		&c.Status, timeCol{&c.StatusSince}, &c.OverrideStatus, &c.OverrideReason, &c.Managed, timeCol{&c.CreatedAt}, timeCol{&c.UpdatedAt})
 	c.DependsOn = []string{}
 	return c, err
@@ -117,12 +118,12 @@ func (s *Store) PutComponent(ctx context.Context, c *domain.Component) error {
 			c.ID, c.CreatedAt, c.StatusSince, c.Status = id.New("cmp"), now, now, domain.StatusOperational
 		}
 		c.UpdatedAt = now
-		_, err := s.exec(ctx, `INSERT INTO components (`+componentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		_, err := s.exec(ctx, `INSERT INTO components (`+componentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, name = excluded.name, description = excluded.description,
 				group_id = excluded.group_id, position = excluded.position, public = excluded.public, critical = excluded.critical,
-				always_page = excluded.always_page, runner_id = excluded.runner_id, override_status = excluded.override_status,
-				override_reason = excluded.override_reason, managed = excluded.managed, updated_at = excluded.updated_at`,
-			c.ID, c.Slug, c.Name, c.Description, c.GroupID, c.Position, c.Public, c.Critical, c.AlwaysPage, c.RunnerID,
+				always_page = excluded.always_page, escalation_policy_id = excluded.escalation_policy_id, runner_id = excluded.runner_id,
+				override_status = excluded.override_status, override_reason = excluded.override_reason, managed = excluded.managed, updated_at = excluded.updated_at`,
+			c.ID, c.Slug, c.Name, c.Description, c.GroupID, c.Position, c.Public, c.Critical, c.AlwaysPage, c.EscalationPolicyID, c.RunnerID,
 			string(c.Status), ms(c.StatusSince), c.OverrideStatus, c.OverrideReason, c.Managed, ms(c.CreatedAt), ms(c.UpdatedAt))
 		if err != nil {
 			return err
@@ -142,6 +143,27 @@ func (s *Store) PutComponent(ctx context.Context, c *domain.Component) error {
 			id.New("siv"), c.ID, string(c.Status), ms(now))
 		return err
 	})
+}
+
+// CheckComponentRemoval says what still needs a component that someone wants to delete.
+func (s *Store) CheckComponentRemoval(ctx context.Context, c domain.Component) error {
+	names, err := all(ctx, s, scanString, `SELECT name FROM components WHERE id IN
+ (SELECT component_id FROM component_deps WHERE depends_on=?) ORDER BY name,id`, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		return domain.Conflict("Remove the dependency on %s from %s first.", c.Name, strings.Join(names, ", "))
+	}
+	windows, err := all(ctx, s, scanString, `SELECT title FROM maintenances WHERE status IN ('scheduled','active')
+ AND id IN (SELECT maintenance_id FROM maintenance_components WHERE component_id=?) ORDER BY title,id`, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(windows) > 0 {
+		return domain.Conflict("%s is part of the maintenance window %s.", c.Name, strings.Join(windows, ", "))
+	}
+	return nil
 }
 
 func (s *Store) DeleteComponent(ctx context.Context, componentID string) error {

@@ -20,7 +20,14 @@ type Channels struct{ s *Service }
 
 func (s *Service) Channels() *Channels { return &Channels{s: s} }
 
-func clean(ch domain.Channel) domain.Channel {
+func (c *Channels) clean(ch domain.Channel) domain.Channel {
+	if ch.Kind == domain.ChannelWebPush {
+		// A damaged subscription should still be visible so its owner can remove it.
+		var sub webpush.Subscription
+		if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &sub) == nil && sub.Endpoint != "" {
+			ch.EndpointHash = id.Hash(sub.Endpoint)
+		}
+	}
 	ch.ConfigEnc, ch.HookHash = "", nil
 	return ch
 }
@@ -28,7 +35,7 @@ func clean(ch domain.Channel) domain.Channel {
 func (c *Channels) ForUser(ctx context.Context, userID string) ([]domain.Channel, error) {
 	list, err := c.s.d.Store.Channels(ctx, userID)
 	for n, ch := range list {
-		list[n] = clean(ch)
+		list[n] = c.clean(ch)
 	}
 	return list, err
 }
@@ -50,7 +57,7 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 		return nil, domain.Invalid("name", "is required")
 	}
 	saved := domain.Channel{ID: id.New("chn"), UserID: ch.UserID, Kind: ch.Kind}
-	err := c.s.edit(ctx, by, "channel", "put", &saved.ID, func(ctx context.Context) error {
+	err := c.s.edit(ctx, by, "channel", "put", &saved.ID, &saved.Name, func(ctx context.Context) error {
 		if ch.ID != "" {
 			old, err := c.s.d.Store.Channel(ctx, ch.ID)
 			if err != nil {
@@ -78,12 +85,13 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 	if err != nil {
 		return nil, err
 	}
-	saved = clean(saved)
+	saved = c.clean(saved)
 	return &saved, nil
 }
 
 func (c *Channels) Delete(ctx context.Context, by domain.Actor, channelID string) error {
-	return c.s.edit(ctx, by, "channel", "delete", &channelID, func(ctx context.Context) error {
+	var name string
+	return c.s.edit(ctx, by, "channel", "delete", &channelID, &name, func(ctx context.Context) error {
 		ch, err := c.s.d.Store.Channel(ctx, channelID)
 		if err != nil {
 			return err
@@ -91,6 +99,7 @@ func (c *Channels) Delete(ctx context.Context, by domain.Actor, channelID string
 		if ch.Managed {
 			return domain.ErrManaged
 		}
+		name = ch.Name
 		return c.s.d.Store.DeleteChannel(ctx, channelID)
 	})
 }

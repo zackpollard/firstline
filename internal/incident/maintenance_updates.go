@@ -56,7 +56,7 @@ func (m *Maintenance) editUpdate(ctx context.Context, by domain.Actor, windowID,
 	if err != nil {
 		return nil, err
 	}
-	if err := m.d.Store.AppendAudit(ctx, by, "update.edit", "update", id, nil); err != nil {
+	if err := m.d.Store.AppendAudit(ctx, by, "update.edit", "update", id, w.Title, nil); err != nil {
 		return nil, err
 	}
 	return &u, m.d.Publisher.Publish(ctx, core.EventUpdatePosted, "", id, map[string]any{"maintenanceId": w.ID, "edited": true})
