@@ -13,6 +13,11 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
+func isConflict(err error, why string) bool {
+	var conflict *domain.ConflictError
+	return errors.As(err, &conflict) && strings.Contains(conflict.Message, why) && strings.HasSuffix(conflict.Message, ".")
+}
+
 const stop = `{"runner":"web-1","container":"photos","reason":"it's on fire"}`
 
 func (e *env) ask() core.ToolOutcome {
@@ -72,6 +77,9 @@ func TestApprovedCallRunsExactlyWhatWasStored(t *testing.T) {
 		}
 		if len(e.messages()) != 0 {
 			t.Fatal("the responder was told before anything happened")
+		}
+		if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{}); !isConflict(err, "Zack already approved") {
+			t.Fatal(err)
 		}
 		e.tick()
 		done := e.settled(out.CallID, domain.CallSucceeded)
@@ -142,7 +150,7 @@ func TestRejecting(t *testing.T) {
 		}
 		e.wantTimeline(out.CallID, "Rejected docker_stop on web-1")
 		for _, approve := range []bool{true, false} {
-			if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: approve}); !errors.Is(err, domain.ErrConflict) {
+			if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: approve}); !isConflict(err, "Zack already rejected") {
 				t.Errorf("decided twice: %v", err)
 			}
 		}
@@ -221,7 +229,7 @@ func TestApprovalIsForTheServerTheApproverSaw(t *testing.T) {
 				e.decide(first.CallID, core.ApprovalDecision{Approve: true})
 				e.clk.Advance(time.Second)
 				tc.change(e, server)
-				if _, err := e.Decide(bg, e.user.ID, second.CallID, core.ApprovalDecision{Approve: true}); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), tc.why) {
+				if _, err := e.Decide(bg, e.user.ID, second.CallID, core.ApprovalDecision{Approve: true}); !isConflict(err, tc.why) {
 					t.Errorf("got %v, want %q", err, tc.why)
 				}
 				e.tick()
@@ -282,12 +290,16 @@ func TestPolicyIsAskedAgainWhenApproving(t *testing.T) {
 		why    string
 	}{
 		"policy denies it now": {func(e *env) { e.rules(domain.PolicyRule{Effect: domain.EffectDeny}) }, "policy doesn't allow it any more"},
-		"revoked runner":       {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1`) }, "isn't available"},
-		"one revoked runner":   {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`) }, "the runner isn't connected"},
+		"revoked runner":       {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1`) }, "was revoked"},
+		"one revoked runner":   {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`) }, "was revoked"},
 		"stricter class":       {func(e *env) { e.setClass("docker_stop", domain.ClassDangerous) }, "was a tool of class write when this was asked for and is dangerous now"},
 		"deleted runner":       {func(e *env) { must(e.t, e.s.DeleteRunner(bg, e.web1.ID)) }, "the runner isn't connected"},
 		"resolved incident":    {func(e *env) { e.resolve() }, "the incident is resolved"},
-		"stopped run":          {func(e *env) { e.endRun(domain.RunStopped) }, "a person stopped the responder"},
+		"reopened": {func(e *env) {
+			e.clk.Advance(time.Second)
+			e.change(func(i *domain.Incident) { i.ActiveSince = e.clk.Now() })
+		}, "reopened"},
+		"stopped run": {func(e *env) { e.endRun(domain.RunStopped) }, "a person stopped the responder"},
 		"expired": {func(e *env) {
 			e.tick()
 			e.clk.Advance(time.Hour)
@@ -300,7 +312,7 @@ func TestPolicyIsAskedAgainWhenApproving(t *testing.T) {
 				out := e.ask()
 				tc.change(e)
 				_, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: true, Grant: &map[string]string{}})
-				if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), tc.why) {
+				if !isConflict(err, tc.why) {
 					t.Fatalf("got %v, want %q", err, tc.why)
 				}
 				if c := e.row(out.CallID); c.Status != domain.CallPendingApproval || c.DecidedBy != "" {
@@ -320,9 +332,13 @@ func TestSomethingChangesBetweenApprovalAndRunning(t *testing.T) {
 		why    string
 	}{
 		"policy denies it now": {func(e *env) { e.rules(domain.PolicyRule{Effect: domain.EffectDeny}) }, "policy doesn't allow it any more"},
-		"revoked runner":       {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`) }, "the runner isn't connected"},
+		"revoked runner":       {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`) }, "was revoked"},
 		"resolved incident":    {func(e *env) { e.resolve() }, "the incident is resolved"},
-		"stopped run":          {func(e *env) { e.endRun(domain.RunStopped) }, "a person stopped the responder"},
+		"reopened": {func(e *env) {
+			e.clk.Advance(time.Second)
+			e.change(func(i *domain.Incident) { i.ActiveSince = e.clk.Now() })
+		}, "reopened"},
+		"stopped run": {func(e *env) { e.endRun(domain.RunStopped) }, "a person stopped the responder"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {

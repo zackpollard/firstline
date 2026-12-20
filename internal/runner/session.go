@@ -15,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/runnerproto"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 var errConfigChanged = errors.New("runner configuration changed")
@@ -24,7 +25,7 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &runnerproto.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Version: "v1", Scripts: map[string]domain.ToolClass{}}
+	v := &runnerproto.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Version: version.Version, Scripts: map[string]domain.ToolClass{}}
 	for name := range runnerproto.Builtins {
 		if h.available(c, name) {
 			v.Tools = append(v.Tools, name)

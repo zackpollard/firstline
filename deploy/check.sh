@@ -15,9 +15,20 @@ docker stack config -c swarm/stack.yaml > /dev/null
 helm=${HELM:-helm}
 chart() { "$helm" template firstline helm/firstline --set publicUrl=https://f.example "$@"; }
 "$helm" lint helm/firstline --set publicUrl=https://f.example --quiet
-chart > /dev/null
+chart > "$scratch/default.yaml"
+if grep -q 'kind: ClusterRole' "$scratch/default.yaml"; then exit 1; fi
+chart --set runner.enabled=true,runner.tokenSecret=enrol --show-only templates/runner.yaml > "$scratch/runner.yaml"
+for want in 'kind: Deployment' 'kind: RoleBinding' 'kind: ClusterRole$' 'pods/log' 'FIRSTLINE_RUNNER_TOKEN' 'claimName: firstline-runner'; do
+  grep -q "$want" "$scratch/runner.yaml"
+done
+if grep -Eq 'secrets|patch|delete|ClusterRoleBinding|nodes' "$scratch/runner.yaml"; then exit 1; fi
+chart --set runner.enabled=true,runner.operate=true --set-string 'runner.namespaces[0]=*' --show-only templates/runner.yaml > "$scratch/runner.yaml"
+for want in ClusterRoleBinding nodes patch delete kube_rollout_restart kube_delete_pod; do
+  grep -q "$want" "$scratch/runner.yaml"
+done
+if grep -q 'secrets' "$scratch/runner.yaml"; then exit 1; fi
 chart --set replicas=3,database.existingSecret=db,secretKey.existingSecret=key,ingress.enabled=true,statusHost=status.example,serviceMonitor.enabled=true,configMap=cfg | grep -q PodDisruptionBudget
-for bad in "replicas=2" "database.existingSecret=db" "publicUrl="; do
+for bad in "runner.enabled=true,runner.namespaces[0]=../bad" "replicas=2" "database.existingSecret=db" "publicUrl="; do
   if chart --set "$bad" > /dev/null 2>&1; then echo "the chart accepted $bad" >&2; exit 1; fi
 done
 echo "All deployment files render."

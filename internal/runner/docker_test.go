@@ -142,3 +142,25 @@ func TestDockerLogFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestDockerPointsToTheAllowedName(t *testing.T) {
+	h := engineHost(t, "containers: [web]\ntools: {enable: [docker_restart]}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/json":
+			fmt.Fprint(w, `[{"Id":"cafe1234","Names":["/web"],"Image":"app"}]`)
+		case "/containers/cafe/json", "/containers/web/json":
+			fmt.Fprint(w, `{"Id":"cafe1234","Name":"/web"}`)
+		default:
+			t.Error(r.URL)
+		}
+	})
+	if got := execute(t, h, "docker_restart", `{"container":"cafe"}`, true); !strings.Contains(got, "web") || !strings.Contains(got, "ID") {
+		t.Fatal(got)
+	}
+	if got := execute(t, h, "docker_list", "{}", false); !strings.HasPrefix(got, "web\t") {
+		t.Fatal(got)
+	}
+	if got := execute(t, h, "docker_inspect", `{"container":"web"}`, false); !strings.HasPrefix(got, `{"Name":"web"`) {
+		t.Fatal(got)
+	}
+}

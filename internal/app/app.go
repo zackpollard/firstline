@@ -46,6 +46,7 @@ import (
 	"github.com/zackpollard/firstline/internal/subscribe"
 	"github.com/zackpollard/firstline/internal/tools"
 	"github.com/zackpollard/firstline/internal/vault"
+	"github.com/zackpollard/firstline/internal/version"
 	"github.com/zackpollard/firstline/internal/webui"
 )
 
@@ -98,7 +99,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Core, err
 		return nil, err
 	}
 	if err := s.Migrate(ctx); err != nil {
-		s.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	var box *secretbox.Box
@@ -108,7 +109,7 @@ func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Core, err
 		box, err = secretbox.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
 	}
 	if err != nil {
-		s.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	return &Core{
@@ -206,7 +207,7 @@ func (a *App) build(c *Core) {
 		Config: cfg, Clock: clk, Log: log, Store: s, Subscriber: c.Bus, Middleware: a.auth.Middleware,
 		Console: webui.Handler("/app"), Status: page.Handler(), Subscribe: subscribers.Handler(), OIDC: a.auth.OIDCHandler(),
 		Ingest: a.sources.Handler(), Heartbeat: monitors.Handler(), Ack: a.paging.AckHandler(), Hooks: a.paging.HookHandler(),
-		Runner: a.hub.Handler(), MCP: mcp.NewServer(mcp.ServerDeps{Store: s, Tools: toolbox, Log: log, Version: api.Version}),
+		Runner: a.hub.Handler(), MCP: mcp.NewServer(mcp.ServerDeps{Store: s, Tools: toolbox, Log: log, Version: version.Version}),
 		Watch: a.watch, Metrics: http.HandlerFunc(a.metrics),
 	}
 	a.handler = surface.Mount(mux)
@@ -245,7 +246,7 @@ func loopback(listen string) string {
 
 // prepare writes what a new installation starts with.
 func (a *App) prepare(ctx context.Context) error {
-	if err := a.store.TouchReplica(ctx, a.replica, api.Version); err != nil {
+	if err := a.store.TouchReplica(ctx, a.replica, version.Version); err != nil {
 		return err
 	}
 	if err := a.sources.EnsureBuiltin(ctx); err != nil {
@@ -297,7 +298,7 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
-	a.log.Info("Firstline is up", "version", api.Version, "listening", listener.Addr().String(), "url", a.cfg.PublicURL.String())
+	a.log.Info("Firstline is up", "version", version.Version, "listening", listener.Addr().String(), "url", a.cfg.PublicURL.String())
 
 	var result error
 	select {
@@ -336,7 +337,7 @@ func (a *App) presence(ctx context.Context) error {
 			defer cancel()
 			return a.store.RemoveReplica(gone, a.replica)
 		case <-ticker.C:
-			if err := a.store.TouchReplica(ctx, a.replica, api.Version); err != nil && ctx.Err() == nil {
+			if err := a.store.TouchReplica(ctx, a.replica, version.Version); err != nil && ctx.Err() == nil {
 				a.log.Warn("couldn't report presence", "error", err)
 			}
 		}

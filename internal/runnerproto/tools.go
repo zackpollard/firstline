@@ -14,8 +14,9 @@ import (
 
 type Tool struct {
 	domain.ToolSpec
-	Timeout time.Duration
-	inputs  map[string]property
+	Timeout  time.Duration
+	inputs   map[string]property
+	required []string
 }
 
 type property struct {
@@ -35,16 +36,17 @@ func number(minimum, maximum int) property {
 	return property{Type: "integer", Minimum: &minimum, Maximum: maximum}
 }
 
-func tool(name string, class domain.ToolClass, seconds int, description, target string, inputs map[string]property) Tool {
+func tool(name string, class domain.ToolClass, seconds int, description, target string, inputs map[string]property, required ...string) Tool {
 	if inputs == nil {
 		inputs = map[string]property{}
 	}
 	schema := map[string]any{"type": "object", "properties": inputs, "additionalProperties": false}
 	if target != "" {
-		schema["required"] = []string{target}
+		required = append([]string{target}, required...)
+		schema["required"] = required
 	}
 	b, _ := json.Marshal(schema)
-	return Tool{ToolSpec: domain.ToolSpec{Name: name, Class: class, Description: description, TargetArg: target, Schema: b}, Timeout: time.Duration(seconds) * time.Second, inputs: inputs}
+	return Tool{ToolSpec: domain.ToolSpec{Name: name, Class: class, Description: description, TargetArg: target, Schema: b}, Timeout: time.Duration(seconds) * time.Second, inputs: inputs, required: required}
 }
 
 var Builtins = builtins()
@@ -61,9 +63,19 @@ func builtins() map[string]Tool {
 	logs := func(key string, p property) props {
 		return props{key: p, "tail": number(1, 5000), "since": text(64, ""), "grep": text(256, "")}
 	}
+	namespace := text(63, `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	object := text(253, `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+	kind := choice("pods", "deployments", "statefulsets", "daemonsets", "jobs", "nodes", "events", "services", "ingresses")
+	podLogs := logs("pod", object)
+	podLogs["namespace"], podLogs["container"], podLogs["previous"] = namespace, namespace, property{Type: "boolean"}
 	tools := []Tool{
-		tool("docker_list", read, 10, "List allowed running and stopped containers with image and status to find a failing service.", "", nil),
-		tool("docker_inspect", read, 10, "Check one container's state, restart count, image, and environment variable names. Values are omitted.", "container", containers),
+		tool("kube_get", read, 20, "List Kubernetes objects and their conditions. Omit namespace for all allowed namespaces. Nodes need cluster-wide access and no namespace.", "kind", props{"kind": kind, "namespace": namespace}),
+		tool("kube_describe", read, 20, "Describe one Kubernetes object and its recent events. Give its namespace unless it is a node. Omits environment values and annotations.", "name", props{"kind": kind, "namespace": namespace, "name": object}, "kind"),
+		tool("kube_logs", read, 20, "Read a pod's logs. Choose a container if there are several. Set previous for its last terminated instance. Tail defaults to 100 lines, up to 5000. Use a duration or RFC 3339 time for since. grep matches literal text.", "pod", podLogs, "namespace"),
+		tool("kube_rollout_restart", operate, 30, "Request a rolling restart by updating the pod template. Check progress with kube_get.", "name", props{"kind": choice("deployments", "statefulsets", "daemonsets"), "namespace": namespace, "name": object}, "kind", "namespace"),
+		tool("kube_delete_pod", operate, 30, "Delete one pod with its normal grace period. Check that a controller will replace it first.", "pod", props{"pod": object, "namespace": namespace}, "namespace"),
+		tool("docker_list", read, 10, "List allowed containers by name, image and status. Use the name, never the ID, for all Docker tools.", "", nil),
+		tool("docker_inspect", read, 10, "Check one container by name for its state, restart count, image, and environment variable names. Values are omitted.", "container", containers),
 		tool("docker_logs", read, 15, "Read stdout and stderr once to diagnose a container. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since. grep keeps those of the tailed lines that contain a literal text, so raise tail when searching.", "container", logs("container", container)),
 		tool("docker_stats", read, 15, "Get Docker's resource use for a container, with two CPU samples a second apart, to investigate CPU or memory pressure.", "container", containers),
 		tool("http_check", read, 15, "Check a listed HTTP endpoint from this host. Returns the response status for GET or HEAD without the body.", "url", props{"url": text(4096, `^https?://`), "method": choice("GET", "HEAD")}),
@@ -130,6 +142,14 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		if !ok || string(b) == "null" {
 			return nil, domain.Invalid("args", "unexpected argument or null value")
 		}
+		if p.Type == "boolean" {
+			var v bool
+			if json.Unmarshal(b, &v) != nil {
+				return nil, domain.Invalid(key, "must be true or false")
+			}
+			out[key] = v
+			continue
+		}
 		if p.Type == "integer" {
 			var n float64 // JSON Schema counts 50.0 as an integer
 			if json.Unmarshal(b, &n) != nil || n != math.Trunc(n) || n < float64(*p.Minimum) || n > float64(p.Maximum) {
@@ -147,8 +167,10 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		}
 		out[key] = s
 	}
-	if t.TargetArg != "" && out.String(t.TargetArg) == "" {
-		return nil, domain.Invalid(t.TargetArg, "is required")
+	for _, key := range t.required {
+		if out.String(key) == "" {
+			return nil, domain.Invalid(key, "is required")
+		}
 	}
 	return out, nil
 }

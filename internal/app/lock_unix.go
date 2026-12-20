@@ -27,11 +27,11 @@ func lockData(cfg *config.Config) (unlock func(), err error) {
 		return nil, fmt.Errorf("lock the database: %w", err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
+		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, errors.New("another Firstline is already using this database; run several replicas on Postgres instead")
 		}
 		return nil, fmt.Errorf("lock the database: %w", err)
 	}
-	return func() { f.Close() }, nil
+	return func() { _ = f.Close() }, nil
 }

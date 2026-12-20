@@ -71,6 +71,9 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	if p.incidentID, err = s.takeIncident(ctx, caller, args, extraName(own, argIncident)); err != nil {
 		return prepared{}, err
 	}
+	if p.runner != nil {
+		normalizeTarget(p.spec.Name, args)
+	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
 	}
@@ -85,6 +88,23 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	}
 	p.target = p.targetText()
 	return p, nil
+}
+
+func normalizeTarget(tool string, args map[string]any) {
+	switch {
+	case strings.HasPrefix(tool, "docker_"):
+		if name, ok := args["container"].(string); ok {
+			args["container"] = strings.TrimPrefix(strings.TrimSpace(name), "/")
+		}
+	case strings.HasPrefix(tool, "systemd_"), tool == "journal":
+		if unit, ok := args["unit"].(string); ok {
+			unit = strings.TrimSpace(unit)
+			if unit != "" && !strings.Contains(unit, ".") {
+				unit += ".service"
+			}
+			args["unit"] = unit
+		}
+	}
 }
 
 // targetText is what the call acts on, or "" when the tool doesn't say or it isn't given.

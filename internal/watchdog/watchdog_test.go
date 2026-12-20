@@ -16,6 +16,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 func must(t *testing.T, err error) {
@@ -78,6 +79,9 @@ func TestPollingAndRestart(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/watch":
+					if r.UserAgent() != "Firstline-Watchdog/"+version.Version {
+						t.Error(r.UserAgent())
+					}
 					if r.Header.Get("Authorization") != "Bearer private-token" {
 						t.Error("missing bearer")
 					}

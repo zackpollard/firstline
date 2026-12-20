@@ -1,0 +1,129 @@
+{{- if .Values.runner.enabled }}
+{{- $r := .Values.runner }}
+{{- $name := printf "%s-runner" (include "firstline.name" . | trunc 55 | trimSuffix "-") }}
+{{- $role := printf "%s-%s" $name .Release.Namespace }}
+{{- $namespaces := $r.namespaces }}
+{{- if eq $namespaces nil }}{{ $namespaces = list .Release.Namespace }}{{ end }}
+{{- $all := has "*" $namespaces }}
+{{- range $ns := $namespaces }}
+{{- if and (ne $ns "*") (or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns))) }}
+{{- fail "runner.namespaces must contain namespace names or *" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, events{{ if $all }}, nodes{{ end }}]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list{{ if $r.operate }}, patch{{ end }}]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+  {{- if $r.operate }}
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  {{- end }}
+{{- if $all }}{{ $namespaces = list "*" }}{{ end }}
+{{- range $ns := uniq $namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ ternary "ClusterRoleBinding" "RoleBinding" $all }}
+metadata:
+  name: {{ $role }}
+  {{- if not $all }}
+  namespace: {{ $ns | quote }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  runner.yaml: |
+    namespaces: {{ $namespaces | toJson }}
+    tools:
+      disable: [host_info, disk_usage, processes, zfs_status]
+      {{- if $r.operate }}
+      enable: [kube_rollout_restart, kube_delete_pod]
+      {{- end }}
+{{- if not $r.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $r.storageSize }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: &runnerLabels
+      app.kubernetes.io/name: firstline-runner
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels: *runnerLabels
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: runner
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [runner]
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - {name: FIRSTLINE_RUNNER_URL, value: {{ .Values.publicUrl | quote }}}
+            - {name: FIRSTLINE_RUNNER_CONFIG, value: /etc/firstline/runner.yaml}
+            - name: FIRSTLINE_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $r.tokenSecret | default $name | quote }}, key: token}
+          volumeMounts:
+            - {name: config, mountPath: /etc/firstline, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: data, persistentVolumeClaim: {claimName: {{ $r.existingClaim | default $name }}}}
+{{- end }}

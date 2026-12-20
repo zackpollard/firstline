@@ -36,7 +36,7 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 	if err != nil {
 		return err
 	}
-	defer c.Store.Close()
+	defer func() { _ = c.Store.Close() }()
 	projector := status.New(status.Deps{Store: c.Store, Publisher: c.Bus, Settings: c.Vault, Clock: c.Clock, Log: log})
 	signals := ingest.New(ingest.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log, PublicURL: cfg.PublicURL})
 	if err := signals.EnsureBuiltin(ctx); err != nil {
@@ -69,7 +69,7 @@ func ResetPasswordCommand(ctx context.Context, cfg *config.Config, log *slog.Log
 	if err != nil {
 		return err
 	}
-	defer c.Store.Close()
+	defer func() { _ = c.Store.Close() }()
 	user, err := c.Store.UserByEmail(ctx, args[0])
 	if err != nil {
 		return fmt.Errorf("no account for %s: %w", args[0], err)

@@ -106,10 +106,16 @@ func (s *Store) SetRunActions(ctx context.Context, runID string, actions int) er
 	return s.execOne(ctx, `UPDATE responder_runs SET actions = ? WHERE id = ?`, actions, runID)
 }
 
-// CountRunActions counts the calls of a run that changed something, or tried to.
-// Calls nobody allowed don't count.
+// CountRunActions is the number of actions that finished, successfully or otherwise.
 func (s *Store) CountRunActions(ctx context.Context, runID string) (int, error) {
 	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM tool_calls WHERE run_id = ? AND class NOT IN ('platform', 'read') AND status IN ('succeeded', 'failed')`, runID)
+	return int(n), err
+}
+
+// ReservedRunActions also counts calls committed to run. Only finished calls
+// trigger handover, so the responder gets to hear how its last action went.
+func (s *Store) ReservedRunActions(ctx context.Context, runID string) (int, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM tool_calls WHERE run_id = ? AND class NOT IN ('platform', 'read') AND status IN ('approved', 'running', 'succeeded', 'failed')`, runID)
 	return int(n), err
 }
 
@@ -173,4 +179,16 @@ func (s *Store) LateJoiners(ctx context.Context) ([]LateJoiner, error) {
 		last.Joined = append(last.Joined, r.joined)
 	}
 	return out, nil
+}
+
+// RunTriedAction lets a run with a zero limit investigate until it needs to act.
+func (s *Store) RunTriedAction(ctx context.Context, runID string) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM tool_calls WHERE run_id = ? AND class NOT IN ('platform', 'read')`, runID)
+	return n > 0, err
+}
+
+// MarkLimitsReminded claims the run's single reminder in the transaction that queues it.
+func (s *Store) MarkLimitsReminded(ctx context.Context, runID string) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE responder_runs SET limits_reminded = TRUE WHERE id = ? AND ended_at IS NULL AND NOT limits_reminded`, runID)
+	return n > 0, err
 }

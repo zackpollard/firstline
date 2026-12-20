@@ -195,7 +195,8 @@ func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
 		}})
 	}
 	if caller.RunID == "" {
-		extras = append(extras, extraArg{name: extraName(own, argIncident), required: true, schema: map[string]any{
+		required := t.spec.Class.Acts() || t.platform != nil && t.platform.needsIncident
+		extras = append(extras, extraArg{name: extraName(own, argIncident), required: required, schema: map[string]any{
 			"type": "integer", "minimum": 1, "description": "The number of the incident this is for.",
 		}})
 	}

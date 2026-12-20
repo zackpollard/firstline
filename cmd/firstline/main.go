@@ -15,11 +15,11 @@ import (
 	"time"
 	_ "time/tzdata" // time zones work in any image
 
-	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/responder/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
+	"github.com/zackpollard/firstline/internal/version"
 	"github.com/zackpollard/firstline/internal/watchdog"
 )
 
@@ -83,7 +83,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case "healthcheck":
 		return healthcheck(ctx)
 	case "version", "--version", "-v":
-		_, err := fmt.Fprintln(out, api.Version)
+		_, err := fmt.Fprintln(out, version.Version)
 		return err
 	case "help", "--help", "-h":
 		_, err := fmt.Fprint(out, usage)
@@ -115,6 +115,8 @@ func logger(level, format string) *slog.Logger {
 
 // healthcheck asks the process in this container how it is. It works for the
 // server, and for the watchdog and runner through FIRSTLINE_HEALTH_URL.
+//
+//nolint:gosec // The operator sets the health URL for this local CLI command.
 func healthcheck(ctx context.Context) error {
 	target := os.Getenv("FIRSTLINE_HEALTH_URL")
 	if target == "" {

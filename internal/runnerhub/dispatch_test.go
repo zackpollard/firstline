@@ -41,11 +41,14 @@ func TestEventRollbackAndTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.d.Publisher = failingPublisher{}
-		call := func() error {
-			_, err := h.Call(ctx, r.ID, "call", "host_info", []byte("{}"), time.Minute)
+		call := func(wantNotSent bool) error {
+			result, err := h.Call(ctx, r.ID, "call", "host_info", []byte("{}"), time.Minute)
+			if result.NotSent != wantNotSent {
+				t.Errorf("wrong delivery status: %+v, %v", result, err)
+			}
 			return err
 		}
-		if err := call(); err == nil {
+		if err := call(true); err == nil {
 			t.Fatal("queued work without an event")
 		}
 		if _, err := s.RunnerDispatch(ctx, "call"); !errors.Is(err, domain.ErrNotFound) {
@@ -53,7 +56,7 @@ func TestEventRollbackAndTimeout(t *testing.T) {
 		}
 		h.d.Publisher = healthy
 		done := make(chan error, 1)
-		go func() { done <- call() }()
+		go func() { done <- call(false) }()
 		eventually(t, func() bool {
 			row, err := s.RunnerDispatch(ctx, "call")
 			return err == nil && row.Status == domain.RunnerCallQueued

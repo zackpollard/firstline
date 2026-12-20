@@ -38,6 +38,10 @@ jobs:
         with: { go-version-file: go.mod }
       - run: psql "$DSN" -c "ALTER SYSTEM SET max_connections = 400" && docker restart "${{ job.services.postgres.id }}" && until pg_isready -h localhost; do sleep 1; done
         env: { DSN: "postgres://postgres:test@localhost:5432/postgres" }
+      - name: Check the build version
+        run: |
+          go build -ldflags "-X github.com/zackpollard/firstline/internal/version.Version=$GITHUB_SHA" -o "$RUNNER_TEMP/firstline" ./cmd/firstline
+          test "$("$RUNNER_TEMP/firstline" version)" = "$GITHUB_SHA"
       - run: go test -race ./...
         env:
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable

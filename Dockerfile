@@ -15,7 +15,7 @@ COPY internal/ internal/
 COPY --from=web /web/build/ internal/webui/dist/
 ARG TARGETOS TARGETARCH VERSION=dev IMAGE=ghcr.io/zackpollard/firstline:latest
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-    -ldflags "-s -w -X github.com/zackpollard/firstline/internal/api.Version=$VERSION -X github.com/zackpollard/firstline/internal/api.Image=$IMAGE" \
+    -ldflags "-s -w -X github.com/zackpollard/firstline/internal/version.Version=$VERSION -X github.com/zackpollard/firstline/internal/api.Image=$IMAGE" \
     -o /out/firstline ./cmd/firstline
 
 # Debian rather than distroless: Anthropic's installer for Claude Code is a bash

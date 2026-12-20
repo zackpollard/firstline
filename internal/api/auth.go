@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 type SignInOptions struct {
@@ -137,7 +138,7 @@ func (a *API) registerAuth() {
 			return Me{}, err
 		}
 		p := auth.From(ctx)
-		me := Me{User: p.User, Version: Version, StatusTitle: s.StatusPage.Title, StatusURL: a.StatusURL()}
+		me := Me{User: p.User, Version: version.Version, StatusTitle: s.StatusPage.Title, StatusURL: a.StatusURL()}
 		if p.Token != nil {
 			me.TokenScope = p.Token.Scope
 		}

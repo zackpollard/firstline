@@ -84,11 +84,16 @@ func TestListForARun(t *testing.T) {
 	})
 }
 
-func TestListForOthersAsksForTheIncident(t *testing.T) {
+func TestIncidentIsOptionalForLookups(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		for name, spec := range e.list(e.token()) {
-			if s := schemaOf(t, spec); !slices.Contains(s.Required, "incident") || s.Properties["incident"].Type != "integer" {
-				t.Errorf("%s doesn't ask for the incident", name)
+		specs := e.list(e.token())
+		for name, required := range map[string]bool{
+			"search_incidents": false, "docker_logs": false, "list_components": false,
+			"get_incident": true, "get_checks": true, "add_note": true, "docker_restart": true,
+		} {
+			s := schemaOf(t, specs[name])
+			if slices.Contains(s.Required, "incident") != required || s.Properties["incident"].Type != "integer" {
+				t.Errorf("%s: %+v", name, s)
 			}
 		}
 	})

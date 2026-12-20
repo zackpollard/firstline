@@ -171,3 +171,29 @@ func TestSimilarIncidents(t *testing.T) {
 		}
 	})
 }
+
+func TestNotesStayWithTheirRun(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		run := queuedRun(t, s)
+		for _, kind := range []domain.MessageKind{domain.MessageBrief, domain.MessageNote} {
+			clk.Advance(time.Second)
+			m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Direction: domain.ToAgent, Kind: kind, RefID: "restart", Body: "test"}
+			if err := s.InsertMessage(ctx, &m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end, err := s.LastTurnEnd(ctx, run)
+		if err != nil || end == nil || !end.Equal(clk.Now()) {
+			t.Fatal(end, err)
+		}
+		pending, err := s.PendingMessages(ctx, run)
+		if err != nil || len(pending) != 2 || pending[0].Kind != domain.MessageNote {
+			t.Fatal(pending, err)
+		}
+		run.ID = "another"
+		if pending, err := s.PendingMessages(ctx, run); err != nil || len(pending) != 0 {
+			t.Fatal(pending, err)
+		}
+	})
+}

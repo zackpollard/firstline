@@ -31,6 +31,7 @@ type config struct {
 		Enable  []string `yaml:"enable"`
 		Disable []string `yaml:"disable"`
 	} `yaml:"tools"`
+	Namespaces []string          `yaml:"namespaces"`
 	Containers []string          `yaml:"containers"`
 	Units      []string          `yaml:"units"`
 	Paths      []string          `yaml:"paths"`
@@ -74,6 +75,11 @@ func (c *config) check() error {
 			if !validPattern(p) {
 				return fmt.Errorf("%s: %q isn't a valid pattern", setting, p)
 			}
+		}
+	}
+	for _, ns := range c.Namespaces {
+		if ns != "*" && (len(ns) > 63 || !namespaceName.MatchString(ns)) {
+			return fmt.Errorf("namespaces: %q must be a namespace name or *", ns)
 		}
 	}
 	for _, target := range c.Network {
@@ -139,6 +145,7 @@ func (c config) enabled(name string) bool {
 }
 
 type host struct {
+	cluster    *kubeClient
 	root       string
 	socket     string
 	configFile string
@@ -175,6 +182,9 @@ func (h host) available(c config, name string) bool {
 	}
 	if strings.HasPrefix(name, "script_") {
 		return installed(c.Scripts[strings.TrimPrefix(name, "script_")].Command[0])
+	}
+	if strings.HasPrefix(name, "kube_") {
+		return h.cluster != nil && len(c.Namespaces) > 0
 	}
 	if strings.HasPrefix(name, "docker_") {
 		return len(c.Containers) > 0 && isSocket(h.socket)

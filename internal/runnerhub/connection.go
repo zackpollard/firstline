@@ -33,7 +33,7 @@ func (c *connection) wake() {
 }
 
 func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
-	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(v.Version) {
+	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(strings.ReplaceAll(v.Version, "+", "-")) {
 		return nil, errors.New("invalid runner capabilities")
 	}
 	seen := map[string]bool{}

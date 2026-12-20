@@ -77,17 +77,22 @@ func text(v any) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// argument reads one argument of a recorded call as text, or "" when it wasn't given.
-func argument(raw json.RawMessage, name string) (string, error) {
+// sameTarget compares a recorded call with the target of a new one.
+func sameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
 	var args map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&args); err != nil {
-		return "", fmt.Errorf("recorded arguments: %w", err)
+		return false, fmt.Errorf("recorded arguments: %w", err)
 	}
-	value, given := args[name]
+	if strings.HasPrefix(req.Tool.Name, "kube_") && req.RunnerID != "" {
+		if text(args["namespace"]) != text(req.Args["namespace"]) || text(args["kind"]) != text(req.Args["kind"]) {
+			return false, nil
+		}
+	}
+	value, given := args[req.Tool.TargetArg]
 	if !given {
-		return "", nil
+		return req.Target == "", nil
 	}
-	return text(value), nil
+	return text(value) == req.Target, nil
 }

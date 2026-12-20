@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -88,20 +87,7 @@ func (h *Hub) CreateToken(ctx context.Context, by domain.Actor, name string, lab
 }
 
 func (h *Hub) List(ctx context.Context) ([]domain.Runner, error) {
-	now := h.d.Clock.Now()
-	replicas, err := h.d.Store.LiveReplicas(ctx, now.Add(-30*time.Second))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := h.d.Store.Runners(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		r := &rows[i]
-		r.Online = r.RevokedAt == nil && r.ReplicaID != nil && r.LastSeenAt != nil && !r.LastSeenAt.Before(now.Add(-time.Minute)) && slices.Contains(replicas, *r.ReplicaID)
-	}
-	return rows, nil
+	return h.d.Store.RunnersWithStatus(ctx)
 }
 
 func (h *Hub) changed(ctx context.Context, runnerID string) error {

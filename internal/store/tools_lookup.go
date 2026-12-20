@@ -39,6 +39,26 @@ func (s *Store) OnlineRunners(ctx context.Context) ([]domain.Runner, error) {
 	return online, nil
 }
 
+// RunnersWithStatus includes disconnected runners too, with Online set for those we can reach.
+func (s *Store) RunnersWithStatus(ctx context.Context) ([]domain.Runner, error) {
+	online, err := s.OnlineRunners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	connected := make(map[string]bool, len(online))
+	for _, r := range online {
+		connected[r.ID] = true
+	}
+	rows, err := s.Runners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Online = connected[rows[i].ID]
+	}
+	return rows, nil
+}
+
 // TimelineTail returns the newest entries of an incident's timeline, oldest first.
 func (s *Store) TimelineTail(ctx context.Context, incidentID string, limit int) ([]domain.TimelineEntry, error) {
 	entries, err := all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {

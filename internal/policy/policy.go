@@ -100,11 +100,11 @@ func (e *Engine) timesRun(ctx context.Context, req core.PolicyRequest) (int, err
 	}
 	n := 0
 	for _, raw := range calls {
-		target, err := argument(raw, req.Tool.TargetArg)
+		same, err := sameTarget(raw, req)
 		if err != nil {
 			return 0, err
 		}
-		if target == req.Target {
+		if same {
 			n++
 		}
 	}

@@ -9,14 +9,14 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// PendingMessages returns what a run should hear next, the brief first and the rest
+// PendingMessages returns what a run should hear next, restart notes first, then the brief and the rest
 // in order. Messages derived from state, and follow-ups, belong to the run they were
 // written for. What people and other services said waits for whichever run is live.
 func (s *Store) PendingMessages(ctx context.Context, run domain.Run) ([]domain.Message, error) {
 	return all(ctx, s, scanMessage, `SELECT `+messageCols+` FROM responder_messages
 		WHERE incident_id = ? AND direction = 'in' AND delivered_at IS NULL AND deliver_after <= ?
-			AND (run_id = ? OR kind NOT IN ('brief', 'alert', 'recovery', 'owner', 'followup'))
-		ORDER BY CASE WHEN kind = 'brief' THEN 0 ELSE 1 END, seq`, run.IncidentID, ms(s.clock.Now()), run.ID)
+			AND (run_id = ? OR kind NOT IN ('brief', 'alert', 'recovery', 'owner', 'followup', 'note'))
+		ORDER BY CASE WHEN kind = 'note' AND ref_id = 'restart' THEN 0 WHEN kind = 'brief' THEN 1 ELSE 2 END, seq`, run.IncidentID, ms(s.clock.Now()), run.ID)
 }
 
 // NextMessageAt is when the next message scheduled for later is due, or nil.
@@ -46,10 +46,12 @@ func (s *Store) LastRunMessage(ctx context.Context, runID string, kinds ...domai
 	return m, err == nil, err
 }
 
-// LastDeliveredAt is when a run last finished a turn, or nil.
-func (s *Store) LastDeliveredAt(ctx context.Context, run domain.Run) (*time.Time, error) {
+// LastTurnEnd is the last delivery or interruption of this run.
+func (s *Store) LastTurnEnd(ctx context.Context, run domain.Run) (*time.Time, error) {
 	return one(ctx, s, func(r scanner) (at *time.Time, err error) { err = r.Scan(timePtrCol{&at}); return },
-		`SELECT MAX(delivered_at) FROM responder_messages WHERE incident_id = ? AND direction = 'in' AND delivered_at >= ?`, run.IncidentID, ms(run.CreatedAt))
+		`SELECT MAX(CASE WHEN kind = 'note' AND ref_id = 'restart' AND delivered_at IS NULL THEN created_at ELSE delivered_at END)
+		 FROM responder_messages WHERE incident_id = ? AND direction = 'in' AND
+		 (delivered_at >= ? OR (run_id = ? AND kind = 'note' AND ref_id = 'restart'))`, run.IncidentID, ms(run.CreatedAt), run.ID)
 }
 
 // AgentTexts returns the newest things the responder said on an incident, oldest first.

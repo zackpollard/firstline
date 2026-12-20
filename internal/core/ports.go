@@ -207,6 +207,7 @@ type Policy interface {
 
 // RunnerResult is what came back from a host.
 type RunnerResult struct {
+	NotSent   bool // on error, the call definitely never left Firstline
 	Output    string
 	IsError   bool
 	Truncated bool
@@ -214,7 +215,7 @@ type RunnerResult struct {
 
 // Runners reaches tools on hosts, wherever the runner is connected.
 type Runners interface {
-	// Call runs a tool on a runner and waits. An error means nobody knows whether it ran.
+	// Call runs a tool on a runner and waits. On error it may have run unless NotSent is set.
 	// A tool that failed, or a call that never reached the runner, has IsError set.
 	Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (RunnerResult, error)
 }

@@ -50,6 +50,7 @@ func target(prop string) json.RawMessage {
 func runnerTools(script domain.ToolClass) []domain.ToolSpec {
 	return []domain.ToolSpec{
 		{Name: "docker_logs", Description: "Read logs", Class: domain.ClassRead, Schema: target("container"), TargetArg: "container"},
+		{Name: "systemd_restart", Description: "Restart a unit", Class: domain.ClassOperate, Schema: target("unit"), TargetArg: "unit"},
 		{Name: "docker_restart", Description: "Restart a container", Class: domain.ClassOperate, Schema: target("container"), TargetArg: "container"},
 		{Name: "docker_stop", Description: "Stop a container", Class: domain.ClassWrite, Schema: target("container"), TargetArg: "container"},
 		{Name: "shell", Description: "Run a command", Class: domain.ClassDangerous, Schema: target("command")},
@@ -432,10 +433,16 @@ func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage
 	return f.out, nil
 }
 
-type fakeSettings struct{ mode domain.Mode }
+type fakeSettings struct {
+	mode       domain.Mode
+	maxActions *int
+}
 
 func (f *fakeSettings) Settings(context.Context) (domain.Settings, error) {
 	s := domain.DefaultSettings()
 	s.Responder.Mode = f.mode
+	if f.maxActions != nil {
+		s.Responder.MaxActions = *f.maxActions
+	}
 	return s, nil
 }

@@ -227,13 +227,6 @@ func (s *Service) claim(ctx context.Context, set domain.Settings, run domain.Run
 				return err
 			}
 		}
-		if run.Failures > 0 {
-			note, err := s.restartNote(ctx, run)
-			if err != nil {
-				return err
-			}
-			o.messages = append(o.messages, note)
-		}
 		if run.Turns > 0 || run.Attempt > 0 {
 			if o.recap, err = s.recap(ctx, inc); err != nil {
 				return err
@@ -246,7 +239,7 @@ func (s *Service) claim(ctx context.Context, set domain.Settings, run domain.Run
 		if len(queued) == 0 {
 			return fmt.Errorf("%w: another replica already delivered the messages", domain.ErrConflict)
 		}
-		for _, m := range queued[:min(len(queued), inboxSize-len(o.messages))] {
+		for _, m := range queued[:min(len(queued), inboxSize)] {
 			ready, err := s.forModel(ctx, m)
 			if err != nil {
 				return err
@@ -365,11 +358,14 @@ func (r recorder) Used(ctx context.Context, total TurnResult) error {
 	if err != nil {
 		return err
 	}
-	if !overCost(set.Responder, run) {
+	if set.Responder.MaxCostUSD <= 0 || run.CostUSD*2 < set.Responder.MaxCostUSD {
 		return nil
 	}
 	if err := r.s.runChanged(ctx, run); err != nil {
 		return err
+	}
+	if !overCost(set.Responder, run) {
+		return nil
 	}
 	r.t.stop()
 	return context.Canceled

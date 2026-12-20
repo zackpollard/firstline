@@ -72,18 +72,14 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if err := s.runIsLive(ctx, caller.RunID); err != nil {
+		if err := s.runIsLive(ctx, caller.RunID, p.incidentID); err != nil {
 			return err
 		}
 		incident, err := s.incident(ctx, p.incidentID)
 		if err != nil {
 			return err
 		}
-		mode, err := s.effectiveMode(ctx, incident)
-		if err != nil {
-			return err
-		}
-		decision, err := s.decide(ctx, caller.Actor, p, incident, mode)
+		decision, err := s.currentDecision(ctx, caller.Actor, caller.RunID, p, incident)
 		if err != nil {
 			return err
 		}
@@ -190,24 +186,42 @@ func whyNoIncident(incident *domain.Incident) string {
 	return "Actions are only possible on an open incident, so name one."
 }
 
-// effectiveMode is how much freedom a machine has right now. A person who takes an
-// incident gets a say in every action, whatever the settings allow.
-func (s *Service) effectiveMode(ctx context.Context, incident *domain.Incident) (domain.Mode, error) {
-	if incident != nil && incident.OwnerKind == domain.OwnerUser {
-		return domain.ModeObserve, nil
+const actionLimit = "You've reached the action limit for this run. A person has been asked to take over."
+
+// currentDecision reads the limits and mode together. A call already approved
+// has reserved its place, so only new calls and pending approvals pass a run ID.
+func (s *Service) currentDecision(ctx context.Context, actor domain.Actor, runID string, p prepared, incident *domain.Incident) (core.PolicyDecision, error) {
+	set, err := s.Settings.Settings(ctx)
+	if err != nil {
+		return core.PolicyDecision{}, err
 	}
-	settings, err := s.Settings.Settings(ctx)
-	return settings.Responder.Mode, err
+	if runID != "" && p.spec.Class.Acts() {
+		n, err := s.Store.ReservedRunActions(ctx, runID)
+		if err != nil {
+			return core.PolicyDecision{}, err
+		}
+		if n >= set.Responder.MaxActions {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: actionLimit}, nil
+		}
+	}
+	mode := set.Responder.Mode
+	if incident != nil && incident.OwnerKind == domain.OwnerUser {
+		mode = domain.ModeObserve
+	}
+	return s.decide(ctx, actor, p, incident, mode)
 }
 
 // runIsLive refuses a run that ended while its call was on the way.
-func (s *Service) runIsLive(ctx context.Context, runID string) error {
+func (s *Service) runIsLive(ctx context.Context, runID, incidentID string) error {
 	if runID == "" {
 		return nil
 	}
 	run, err := s.Store.Run(ctx, runID)
 	if err != nil {
 		return err
+	}
+	if run.IncidentID != incidentID {
+		return domain.ErrForbidden
 	}
 	if !run.Status.Live() {
 		return fmt.Errorf("%w: this run has ended", domain.ErrForbidden)

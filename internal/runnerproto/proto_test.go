@@ -57,7 +57,7 @@ func TestTable(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	if len(Builtins) != 22 || counts[domain.ClassRead] != 16 || counts[domain.ClassOperate] != 3 || counts[domain.ClassWrite] != 2 || counts[domain.ClassDangerous] != 1 {
+	if len(Builtins) != 27 || counts[domain.ClassRead] != 19 || counts[domain.ClassOperate] != 5 || counts[domain.ClassWrite] != 2 || counts[domain.ClassDangerous] != 1 {
 		t.Fatal(counts)
 	}
 	for _, name := range []string{"", "UPPER", "a b", "a/b", strings.Repeat("x", 41)} {

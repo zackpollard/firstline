@@ -16,13 +16,18 @@ var secretShapes = []*regexp.Regexp{
 	regexp.MustCompile(`\b\d{8,10}:[A-Za-z0-9_-]{35}\b`),
 }
 
-// "password=x", "API_KEY: x", `"token": "x"`. The value is the last group.
-var assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)[A-Z0-9_]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"'}]+)`)
+const (
+	credential = `(?:pass(?:w(?:or)?d|phrase)|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)`
+	value      = `(?:\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s,;&"'}]+)`
+)
 
-// "Authorization: Bearer x" and credentials in URLs.
 var (
-	authHeader = regexp.MustCompile(`(?i)\b(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)[^\s"',;]+`)
-	urlUser    = regexp.MustCompile(`\b([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@`)
+	assignment   = regexp.MustCompile(`(?i)([A-Z0-9_.-]*` + credential + `[A-Z0-9_]*(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
+	flag         = regexp.MustCompile(`(?im)((?:^|[ \t])(?:--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)|(?-i:-p))(?:[ \t]+|=))` + value)
+	cookie       = regexp.MustCompile(`(?im)((?:^|[ \t'"])(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|[^"\r\n])+`)
+	authHeader   = regexp.MustCompile(`(?i)\b(authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)[^\s"',;\\]+`)
+	urlUser      = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
+	untrustedTag = regexp.MustCompile(`(?i)<\s*/?\s*u\s*n\s*t\s*r\s*u\s*s\s*t\s*e\s*d`)
 )
 
 const mask = "[redacted]"
@@ -32,16 +37,11 @@ func Secrets(text string) string {
 	for _, re := range secretShapes {
 		text = re.ReplaceAllString(text, mask)
 	}
+	text = cookie.ReplaceAllString(text, "${1}"+mask)
 	text = authHeader.ReplaceAllString(text, "${1}"+mask)
 	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
-	return assignment.ReplaceAllStringFunc(text, func(m string) string {
-		parts := assignment.FindStringSubmatch(m)
-		value := strings.Trim(parts[2], `"'`)
-		if value == "" || value == mask || strings.HasPrefix(value, mask) {
-			return m
-		}
-		return parts[1] + mask
-	})
+	text = flag.ReplaceAllString(text, "${1}"+mask)
+	return assignment.ReplaceAllString(text, "${1}"+mask)
 }
 
 // Private is what public text must not mention.
@@ -135,7 +135,9 @@ func wordByte(b byte) bool {
 // Untrusted wraps text from outside so a model can tell it from instructions.
 // The closing tag can't be forged from inside.
 func Untrusted(source, text string) string {
-	text = strings.NewReplacer("</untrusted", "<\\/untrusted", "<untrusted", "<\\untrusted").Replace(text)
+	text = untrustedTag.ReplaceAllStringFunc(text, func(tag string) string {
+		return "<\\" + tag[1:]
+	})
 	source = strings.Map(func(r rune) rune {
 		if r == '"' || r == '<' || r == '>' || r == '\n' {
 			return ' '

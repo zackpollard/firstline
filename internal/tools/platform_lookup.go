@@ -344,17 +344,9 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, _ none) (answer
 }
 
 func (s *Service) listRunners(ctx context.Context, _ platformCall, _ none) (answer, error) {
-	runners, err := s.Store.Runners(ctx)
+	runners, err := s.Store.RunnersWithStatus(ctx)
 	if err != nil {
 		return answer{}, err
-	}
-	online, err := s.Store.OnlineRunners(ctx)
-	if err != nil {
-		return answer{}, err
-	}
-	connected := map[string]bool{}
-	for _, r := range online {
-		connected[r.ID] = true
 	}
 	type view struct {
 		Name      string            `json:"name"`
@@ -369,7 +361,7 @@ func (s *Service) listRunners(ctx context.Context, _ platformCall, _ none) (answ
 		if r.RevokedAt != nil {
 			continue
 		}
-		v := view{Name: r.Name, Connected: connected[r.ID], LastSeen: r.LastSeenAt, OS: r.OS, Labels: r.Labels, Tools: []string{}}
+		v := view{Name: r.Name, Connected: r.Online, LastSeen: r.LastSeenAt, OS: r.OS, Labels: r.Labels, Tools: []string{}}
 		for _, spec := range r.Tools {
 			v.Tools = append(v.Tools, spec.Name)
 		}

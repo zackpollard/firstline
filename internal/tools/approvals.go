@@ -73,11 +73,14 @@ func (s *Service) Decide(ctx context.Context, userID, callID string, decision co
 			return err
 		}
 		if call.Status != domain.CallPendingApproval {
-			return refused("this call is no longer waiting for approval; it's " + string(call.Status))
+			return s.alreadyDecided(ctx, call)
+		}
+		if s.expired(call) {
+			return domain.Conflict("This approval request expired before anyone decided.")
 		}
 		if decision.Approve {
 			err = s.approve(ctx, user, call, decision)
-		} else {
+		} else if err = s.over(ctx, call); err == nil {
 			err = s.reject(ctx, user, call, decision.Comment)
 		}
 		if err != nil {
@@ -88,10 +91,43 @@ func (s *Service) Decide(ctx context.Context, userID, callID string, decision co
 		}
 		return s.changed(ctx, call)
 	})
+	var no refused
+	if errors.As(err, &no) {
+		return nil, domain.Conflict("This call can't go ahead because %s.", no)
+	}
+	var conflict *domain.ConflictError
+	if errors.Is(err, domain.ErrConflict) && !errors.As(err, &conflict) {
+		return nil, domain.Conflict("This call changed while you were deciding. Check its latest status.")
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &call, nil
+}
+
+func (s *Service) alreadyDecided(ctx context.Context, call domain.ToolCall) error {
+	if call.DecidedBy == "" {
+		if call.Status == domain.CallExpired {
+			return domain.Conflict("This approval request expired before anyone decided.")
+		}
+		if call.Status == domain.CallCancelled {
+			if err := s.over(ctx, call); err != nil {
+				return err
+			}
+		}
+		return domain.Conflict("This call is no longer waiting for approval. Its status is %s.", call.Status)
+	}
+	name := call.DecidedBy
+	user, err := s.Store.User(ctx, call.DecidedBy)
+	if err == nil && user.Name != "" {
+		name = user.Name
+	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if call.Status == domain.CallRejected {
+		return domain.Conflict("%s already rejected this call.", name)
+	}
+	return domain.Conflict("%s already approved this call.", name)
 }
 
 // approver checks that the ID belongs to a person who may approve. An API token's ID
@@ -105,9 +141,6 @@ func (s *Service) approver(ctx context.Context, userID string) (domain.User, err
 }
 
 func (s *Service) approve(ctx context.Context, user domain.User, call domain.ToolCall, decision core.ApprovalDecision) error {
-	if s.expired(call) {
-		return refused("this call expired before anyone decided")
-	}
 	p, err := s.stillAllowed(ctx, call)
 	if err != nil {
 		return err
@@ -172,12 +205,15 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 	if err != nil {
 		return prepared{}, err
 	}
-	mode, err := s.effectiveMode(ctx, incident)
-	if err != nil {
-		return prepared{}, err
+	var runID string
+	if call.Status == domain.CallPendingApproval {
+		runID = deref(call.RunID)
 	}
-	d, err := s.decide(ctx, call.Actor, p, incident, mode)
+	d, err := s.currentDecision(ctx, call.Actor, runID, p, incident)
 	if err == nil && d.Effect == domain.EffectDeny {
+		if d.Why == actionLimit {
+			return prepared{}, refused("the responder has reached its action limit")
+		}
 		return prepared{}, refused("policy doesn't allow it any more: " + strings.TrimSuffix(d.Why, "."))
 	}
 	return p, err
@@ -209,6 +245,15 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 
 // recallLocal finds a platform tool, or the tool on the runner the call is for.
 func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prepared) error {
+	if call.RunnerID != nil {
+		r, err := s.Store.Runner(ctx, *call.RunnerID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		if r.RevokedAt != nil {
+			return refused("the runner " + r.Name + " was revoked")
+		}
+	}
 	t, err := s.find(ctx, call.Tool)
 	var invalid *domain.InvalidError
 	if errors.As(err, &invalid) || err == nil && t.platform != nil && call.RunnerID != nil {
@@ -258,7 +303,7 @@ func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
 		return refused("the incident is resolved")
 	}
 	if incident != nil && call.RequestedAt.Before(incident.ActiveSince) {
-		return refused("the incident was resolved and opened again since")
+		return refused("the incident was reopened after this request")
 	}
 	if call.RunID == nil {
 		return nil

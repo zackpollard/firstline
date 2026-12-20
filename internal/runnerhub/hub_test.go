@@ -120,7 +120,7 @@ func TestEnrollment(t *testing.T) {
 }
 
 func TestCapabilities(t *testing.T) {
-	v := runnerproto.Capabilities{OS: "linux", Arch: "amd64", Version: "v1", Tools: []string{"shell", "shell", "made_up", "script_fake"}, Scripts: map[string]domain.ToolClass{"go": domain.ClassOperate, "bad": domain.ClassPlatform, "BAD": domain.ClassWrite}}
+	v := runnerproto.Capabilities{OS: "linux", Arch: "amd64", Version: "1.2.3+build.4", Tools: []string{"shell", "shell", "made_up", "script_fake"}, Scripts: map[string]domain.ToolClass{"go": domain.ClassOperate, "bad": domain.ClassPlatform, "BAD": domain.ClassWrite}}
 	specs, err := capabilities(&v)
 	if err != nil || len(specs) != 2 || specs[0].Name != "script_go" || specs[0].Class != domain.ClassOperate || specs[1].Class != domain.ClassDangerous || specs[1].Description != runnerproto.Builtins["shell"].Description {
 		t.Fatal(specs, err)
@@ -209,6 +209,10 @@ func TestReplacementAndLiveness(t *testing.T) {
 		}
 		check := func(want bool) {
 			t.Helper()
+			online, err := s.OnlineRunners(ctx)
+			if err != nil || (len(online) == 1) != want {
+				t.Fatal("store", online, err)
+			}
 			v, err := h.List(ctx)
 			if err != nil || len(v) != 1 || v[0].Online != want {
 				t.Fatal("online", v, err)
@@ -303,7 +307,7 @@ func TestRecoveryAndDuplicateResults(t *testing.T) {
 		if err != nil || lost.Status != domain.RunnerCallSent || lost.ClaimedBy != "old" {
 			t.Fatal(lost, err)
 		}
-		if _, err = fresh.Call(ctx, r.ID, "lost", "host_info", row.Args, time.Minute); !errors.Is(err, domain.ErrConflict) {
+		if result, err := fresh.Call(ctx, r.ID, "lost", "host_info", row.Args, time.Minute); !errors.Is(err, domain.ErrConflict) || result.NotSent {
 			t.Fatal(err)
 		}
 	})

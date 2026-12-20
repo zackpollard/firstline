@@ -74,6 +74,7 @@ const (
 	MessageApproval MessageKind = "approval"
 	MessageAck      MessageKind = "ack"
 	MessageFollowup MessageKind = "followup"
+	MessageNote     MessageKind = "note"
 	MessageOwner    MessageKind = "owner"
 	MessageText     MessageKind = "text" // what the agent said
 )
@@ -85,7 +86,7 @@ type Message struct {
 	IncidentID   string           `json:"incidentId"`
 	RunID        *string          `json:"runId"`
 	Direction    MessageDirection `json:"direction" enum:"in,out"`
-	Kind         MessageKind      `json:"kind" enum:"brief,alert,recovery,human,answer,approval,ack,followup,owner,text"`
+	Kind         MessageKind      `json:"kind" enum:"brief,alert,recovery,human,answer,approval,ack,followup,note,owner,text"`
 	AuthorID     string           `json:"authorId"`
 	Body         string           `json:"body"`
 	RefID        string           `json:"refId"`

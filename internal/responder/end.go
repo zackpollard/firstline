@@ -70,6 +70,13 @@ func (s *Service) retry(ctx context.Context, run domain.Run, sessionID, problem 
 		if err := s.d.Store.RetryTurn(ctx, run, sessionID, problem, at); err != nil {
 			return err
 		}
+		note, err := s.restartNote(ctx, run)
+		if err != nil {
+			return err
+		}
+		if err := s.tell(ctx, note); err != nil {
+			return err
+		}
 		if err := s.note(ctx, domain.System, run.IncidentID, "The responder was interrupted and will try again", problem); err != nil {
 			return err
 		}

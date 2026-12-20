@@ -10,6 +10,7 @@ internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
   id/ clock/ secretbox/ redact/   small pure helpers
+  version/                build version shared by the server, runner and watchdog
   outbound/               HTTP clients and dialers for configured addresses
   mail/                   SMTP sending, shared by paging and subscribe
   vault/                  settings with defaults, operator secrets, generated secrets
@@ -160,7 +161,7 @@ Only a user can publish a postmortem or edit a public one. Publishing requires a
 
 **Updates are public text.** `PostUpdate` on an incident that isn't public returns `ErrConflict`, and a `PublicBody` given while it isn't public is written to the timeline as a note instead. Nothing written while an incident was internal is published when it becomes public. What Firstline posts by itself has to be true when it's posted: it doesn't announce a recovery while any component, including an internal one, still has an impact set by hand, and when a check takes an incident back out of `monitoring`, and that's the last thing the public read, it says so. It announces a recovery only once per opening, so a flapping check doesn't post again and again.
 
-**Owner** is `none`, `agent` or a user. Taking ownership as a human stops automatic resolution, and every `operate`, `write` or `dangerous` call by the responder or a token then asks first, whatever the mode (section 8).
+**Owner** is `none`, `agent` or a user. Taking ownership as a human stops automatic resolution and puts the responder and tokens in observe mode. Actions then need approval unless already granted, and a denial still stands (section 8).
 
 ## 7. Paging
 
@@ -220,17 +221,14 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 **Names and addressing.**
 
 - A runner tool is listed once under its bare name, such as `docker_restart`, however many runners offer it. A script is `script_<name>`. A tool of a connected MCP server is `<slug>__<tool>`.
-- The registry adds arguments to the schema it shows: `runner`, required for runner tools, an enum of the connected runners that offer the tool; `reason`, required when the class acts; and `incident`, the incident number, required when the caller isn't a run. If a tool already has an argument with that name, the added one is prefixed `firstline_`.
+- The registry requires `runner` for runner tools and lists the connected runners that offer each one. Actions require a `reason`. A run always uses its own incident. Other callers see an `incident` number, required for actions and tools that work on a particular incident such as `get_checks`. Other lookups, including `search_incidents` and read tools on runners or tool servers, can omit it. If a tool already has an argument with that name, the added one is prefixed `firstline_`.
 - `Invoke` takes these out of the arguments and stores them in `runner_id`, `reason` and `incident_id`. `tool_calls.args`, policy patterns and grants see only the tool's own arguments.
 - For a script offered by several runners, policy uses the class reported by the chosen runner. The listing shows the strictest.
-- `PolicyRequest.Target` is the value of the spec's `targetArg`, or empty when it has none. `maxPerIncident` counts per tool, runner and target.
+- `PolicyRequest.Target` is the value of the spec's `targetArg`, or empty when it has none. `maxPerIncident` counts per tool, runner and target. The registry trims surrounding space from container and unit names, removes a leading slash from a container name and expands a short service name such as `nginx` to `nginx.service` before validation, policy, storage and dispatch. Kubernetes targets also distinguish namespace and kind.
 
-**Invoke:**
+**Invocation.** `Invoke` validates the arguments against the tool schema. In one transaction under the incident's tool-call lock it checks the run's action limit, asks policy and records the decision. On `allow` it runs the call after commit. On `deny` it returns the reason. On `ask` it stores the call as `pending_approval`, requests a page in the same transaction and tells the model to expect the result in a message.
 
-1. validates arguments against the tool's JSON schema;
-2. asks `policy` for a decision;
-3. records a `tool_calls` row, always;
-4. on `allow` runs it and returns the output; on `deny` returns the reason; on `ask` stores it as `pending_approval`, requests a page in the same transaction, and returns at once telling the model that the result will arrive as a message.
+`responder.maxActions` applies across the run, including calls in the same turn. Each approved, running, successful or failed action takes one place. Pending requests take none until `Decide` checks the same limit and approves them. A grant cannot override the limit. An excess action is recorded as denied and the caller hears that the limit was reached and a person has been asked to take over. At zero the run can investigate until it asks to act. The orchestrator counts finished actions for handover and paging, so reaching the limit does not interrupt the last action.
 
 **Rules** are ordered and the first match wins. A rule matches tool globs, classes, runner globs, component slugs and argument patterns, and gives an effect: `allow`, `ask`, `deny`. With no match the answer is `allow` for `platform` and `read`, and `ask` for everything else. Default rules: platform and read tools allow; `operate` allow, 3 per incident per tool, runner and target; `write` ask; `dangerous` deny.
 
@@ -248,7 +246,7 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 
 **Approvals.** Only `domain.ToolCall` words an approval. `ApprovalAction` renders the stored tool, class, runner name and every argument. `ApprovalClaim` labels the caller's `reason` separately as an unchecked claim by the responder or API client. Both escape control and bidirectional characters. Tools and paging use that same text. The console displays `approvalAction` and `approvalClaim` on pending calls. An approval runs the exact stored call.
 
-- `Decide` records the answer and returns at once. It evaluates policy again and returns `ErrConflict` if the answer is now `deny` or the runner is revoked.
+- `Decide` records the answer and returns at once. It checks for expiry, resolution, reopening and a stopped run. Before approving, it checks policy, the action limit, the runner and the tool server again. A stale decision returns `domain.Conflict` with a sentence the console can show, naming who already decided and how, or explaining what changed, including a revoked runner or edited server.
 - The approver may widen it to a **grant**: the same tool and runner, for this incident. `Decide` stores a pattern for every argument of the approved call. Arguments the approver gave no pattern get one that matches exactly the approved value. A call matches when it has the same set of arguments and each value matches its whole pattern, with non-strings compared as canonical JSON. A null `runner_id` matches only tools that have no runner. Grants never override `deny`.
 - An approval expires 60 minutes after someone could first have seen it. `expires_at` stays null while the incident has a `held` page. The tools tick, which wakes on `page.changed`, sets it to now + 60 minutes once the incident has no held page. Asking again for the same tool, runner and arguments while a call is pending returns the pending call instead of creating another.
 - Pending approvals are cancelled when the incident resolves and when a person stops the run.
@@ -256,7 +254,9 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 
 **Running.** `tools.Service` is also a Ticker. It claims `approved` calls with a conditional update to `running`, and runs each in its own goroutine on the leader's context. Every call that enters `running`, from `Invoke` too, sets `started_at` and `deadline_at` (start plus the tool's timeout). The result of an approved call and the message telling the responder are written in one transaction that isn't cancelled with the caller. A `running` call past `deadline_at` is settled, never repeated: with the output of the `runner_calls` row of the same ID if that is `done`, otherwise as `failed` with "Firstline lost track of this call. It may have run, so check before repeating it." If it was an approved call, the responder is told either way.
 
-Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result.
+When dispatch fails, `reach` says "It didn't run" if Firstline knows nothing was sent. A lost answer or uncertain commit still calls for checking the result before repeating the action.
+
+Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, common flags such as `--password` and `-p`, Cookie and Set-Cookie headers and basic-auth URLs, including special characters in passwords.
 
 ## 9. Responder
 
@@ -264,9 +264,9 @@ One live **run** per incident. The orchestrator ticks on the leader:
 
 - an incident opened automatically at or above `responder.minSeverity` gets a run when the responder is enabled and ready. A reopen counts as an opening: a run that ended before `incidents.active_since` doesn't stop a new one from starting. `maxConcurrent` (default 3) limits `working` runs; others wait as `queued`;
 - when a check joins an open incident whose last run has ended, there is no agent to tell, so the orchestrator raises a page with reason `handover`, at most once per `paging.remindMinutes`. It finds these from state: `incident_checks.joined_at` is later than the run's `ended_at`;
-- inbound messages (new alerts, recoveries, human chat, answers, approval results, acknowledgements, follow-ups) queue in `responder_messages` and are delivered in order;
+- inbound messages queue in `responder_messages`. Undelivered restart notes come first, then the brief, then the rest in sequence order.
 - a run with nothing queued is `waiting` and holds no process;
-- limits: wall time (default 60 min of active time), actions (20 that aren't platform or read), and cost. Hitting one ends the run as `handed_over` and pages;
+- the brief gives the remaining actions (default 20), minutes of active work (default 60) and cost in dollars if limited, on one line. The first time any budget is half spent, a single reminder gives all remaining amounts. The reminder and its mark on the run commit together. Hitting a limit ends the run as `handed_over` and pages.
 - an engine failure is retried twice with backoff, then handed over. A plan limit or failed sign-in hands over at once.
 
 ```go
@@ -298,7 +298,9 @@ type TurnResult struct {
 
 `delivered_at` is set only for `Consumed` messages, in the transaction that records a successful turn, which also sets `failures` to 0. After a failure or crash the messages are sent again. Each carries its ID, so the agent can recognise a repeat.
 
-A `working` run with no turn in progress on this leader was interrupted. That is handled like an engine failure: `failures` and `attempt` go up, the token rotates and the run goes back to `queued`. The next turn after any failure starts with a message from the orchestrator that lists the tool calls made since the failed turn began.
+A `working` run with no turn in progress on this leader was interrupted. That is handled like an engine failure: `failures` and `attempt` go up, the token rotates and the run goes back to `queued`. In the same transaction as the retry, the orchestrator saves a run-specific `note` listing the interrupted work and its tool outcomes. It appears in the console and keeps its message ID across further crashes until consumed. Notes never pass to a later run.
+
+The system prompt tells the responder how to check targets and outcomes, respect denials and pending approvals, plan handover within the remaining budget, hold automatic resolution for an unstable recovery and close with one safe public update. The brief gives the current mode or identifies the person leading.
 
 **Claude Code engine.** One process per turn:
 
@@ -318,7 +320,7 @@ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 claude --print
 
 **Untrusted input.** Only these reach the model as plain text: the system prompt, `responder.instructions`, runbooks, Firstline's own fixed messages (confirmations, validation errors, policy decisions, approval notices), and chat, answers and approval comments from signed-in users.
 
-Everything else goes in an `<untrusted source="...">` block, with any closing tag in the content neutralised: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction.
+Everything else goes in an `<untrusted source="...">` block, with embedded opening and closing tags neutralised regardless of case or whitespace: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction.
 
 **Public writing.** `incident.Service` runs `redact.Public` on every public field written by an agent or token: the public title, update bodies and `PublicBody`. It rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes with `domain.Invalid`, which tells the model what to change. No tool does this check itself.
 
@@ -328,11 +330,21 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 
 - **Enrolment:** `POST /runner/enroll` with a single-use token and an Ed25519 public key. The runner's name is `runner_tokens.name`; a name in the request is ignored. If that name is in use, enrolment fails with 409 and never replaces a key. Delete the old runner first. The same token and key can ask again until the token expires and get the same runner, so a lost reply costs nothing. The reply pins the core's public key. The runner keeps its private key and state in one 0600 file.
 - **Connect:** the server sends a nonce; the runner signs `firstline-runner-auth-v1`, the nonce and its ID. The runner refuses an `http` core outside loopback unless `FIRSTLINE_RUNNER_ALLOW_HTTP` is true, and then logs what that exposes.
+- **Version and presence.** The runner reports the Firstline build from `internal/version.Version`, also used by the API, CLI and watchdog. `runnerproto.Version` is only for wire compatibility. The hub, tool registry and responder use `store.OnlineRunners`. A connected, unrevoked runner must have been seen within 60 seconds on a replica alive within 30 seconds.
 - **Calls** are signed by the core over runner ID, call ID, tool, SHA-256 of the argument bytes and deadline. A runner refuses a bad signature, a passed deadline or a call ID it has already seen. It logs a bad signature. It answers a late call, or one it can't record because its disk is full, with an error saying that it didn't run.
 - **Tool definitions belong to the core.** The name, class, schema, description and target argument of every built-in runner tool come from a table in `runnerproto`. A runner reports only which of those names are switched on, plus the name and class of each script. `runnerhub` builds `runners.tools` from that and drops any other name.
 - **Named scripts** are the preferred way to allow anything unusual: the host's owner defines `scripts: {rerun-backup: {command: [...], class: operate}}`. A script named `<name>` (`[a-z0-9_-]{1,40}`) is exposed as `script_<name>` and takes no arguments of its own. Its class may be `read`, `operate`, `write` or `dangerous`, never `platform`, and applies only to the runner that reported it. Its tool description is written by the core. Any text from the runner reaches the model only as untrusted data (section 9).
-- **Local allowlist:** the runner's own YAML lists which tools are on, path roots, containers, units, network targets and scripts. It's checked on the host whatever the core says. Defaults: read tools on; operate tools off until listed; `shell` off. An empty list allows nothing: `read_file` opens only files beneath a listed path root, after resolving symlinks. A tool that connects to an address the caller chooses (`http_check`) reaches only the host and port pairs in the `network:` list. They are checked before the name is looked up and again on every redirect, and it sends GET or HEAD with no caller-supplied headers or body. `docker_inspect` returns the names of environment variables, never their values. Containers are allowed by name, and the runner refuses one that Docker found by ID. `compose_up` needs a compose file in the listed directory itself, at the same path for the runner as on the host, because Compose turns relative mounts into host paths.
+- **Local allowlist:** the runner's own YAML lists which tools are on, path roots, containers, units, network targets and scripts. It's checked on the host whatever the core says. Defaults: read tools on; operate tools off until listed; `shell` off. An empty list allows nothing: `read_file` opens only files beneath a listed path root, after resolving symlinks. A tool that connects to an address the caller chooses (`http_check`) reaches only the host and port pairs in the `network:` list. They are checked before the name is looked up and again on every redirect, and it sends GET or HEAD with no caller-supplied headers or body. `docker_inspect` returns the names of environment variables, never their values. `docker_list` and `docker_inspect` show the name first. Docker tools accept only a name. If Docker matches an ID or ID prefix, the runner refuses the call and suggests the name only when that name is allowed. `compose_up` needs a compose file in the listed directory itself, at the same path for the runner as on the host, because Compose turns relative mounts into host paths.
 - **Dispatch:** `runner_calls` holds each call; its ID is the tool call's ID. The replica with the connection claims and sends it, so any replica can call any runner. A runner keeps each result until the core confirms it, and sends it again after reconnecting, to whichever replica it reaches. The core also confirms a result whose `runner_calls` row is gone. Each connection sends its own queue, so a stalled runner delays nobody else. A call still queued when its caller gives up is withdrawn: it's marked `done` with an error saying it didn't run.
+
+**Kubernetes.** A runner in a pod uses the in-cluster HTTPS API, the mounted CA and the pod's rotating service account token. It follows no redirects and never requests Secrets. Its YAML `namespaces` list allows exact names. An empty list disables these tools. Only `["*"]` grants all namespaces and cluster-scoped nodes.
+
+- `kube_get` lists pods, deployments, statefulsets, daemonsets, jobs, nodes, events, services or ingresses in a compact table with conditions. Give the plural `kind` and optionally `namespace`. Omitting it lists all allowed namespaces, querying each separately when access is restricted.
+- `kube_describe` takes `kind`, `name` and a namespace except for nodes. It shows selected status and workload fields and up to ten recent events for that object's UID. It omits annotations, commands, environment values and volume contents.
+- `kube_logs` takes a namespace and pod, with optional container, previous instance, tail (100 lines by default, up to 5000), since (duration or RFC 3339) and literal grep.
+- Those three tools are reads. The two `operate` tools require explicit enablement and a namespace. `kube_rollout_restart` patches the pod template's restart timestamp on a named deployment, statefulset or daemonset. `kube_delete_pod` requests normal deletion of one named pod. Check the outcome separately.
+
+The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Deployment with persistent identity, a dedicated service account and a ClusterRole bound only in `runner.namespaces` (default the release namespace). A wildcard uses a ClusterRoleBinding. Set `runner.tokenSecret` to an existing Secret with the enrolment token under `token`. The default name is the chart's resource name plus `-runner`. Only `runner.operate` enables the two actions and adds patch and delete permissions.
 
 ## 11. HTTP surface
 

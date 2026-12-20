@@ -14,18 +14,18 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-const neverSent = "The call never reached the runner, so it did not run. Check that the runner is online."
+const neverSent = "It didn't run. The call never reached the runner. Check that the runner is online."
 
 func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (core.RunnerResult, error) {
 	if !runnerproto.ValidID(callID) || !runnerproto.ValidID(tool) || len(args) > runnerproto.MaxArgs || !utf8.Valid(args) || !json.Valid(args) || timeout <= 0 {
-		return core.RunnerResult{}, domain.Invalid("call", "invalid tool call or timeout")
+		return core.RunnerResult{NotSent: true}, domain.Invalid("call", "invalid tool call or timeout")
 	}
 	deadline := h.d.Clock.Now().Add(timeout).Truncate(time.Millisecond)
 	row := domain.RunnerCall{ID: callID, RunnerID: runnerID, Tool: tool, Args: args, DeadlineAt: deadline}
 	events, cancel := h.d.Subscriber.Subscribe(core.EventRunnerResult)
 	defer cancel()
-	if err := h.queue(ctx, row); err != nil {
-		return core.RunnerResult{}, err
+	if possible, err := h.queue(ctx, row); err != nil {
+		return core.RunnerResult{NotSent: !possible}, err
 	}
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
@@ -62,18 +62,28 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 
 // queue doesn't stop when the caller does. A commit cut off halfway may still go through,
 // and would leave a call that can run but that nobody knows to withdraw.
-func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) error {
+func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) (mayHaveSent bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+	err = h.d.Store.Tx(ctx, func(ctx context.Context) error {
 		if err := h.d.Store.QueueRunnerCall(ctx, row); err != nil {
+			// A duplicate ID may refer to a call that was already sent.
+			if errors.Is(err, domain.ErrConflict) {
+				_, lookup := h.d.Store.RunnerDispatch(ctx, row.ID)
+				mayHaveSent = !errors.Is(lookup, domain.ErrNotFound)
+			}
 			return err
 		}
-		return h.d.Publisher.Publish(ctx, core.EventRunnerCall, "", row.ID, nil)
+		if err := h.d.Publisher.Publish(ctx, core.EventRunnerCall, "", row.ID, nil); err != nil {
+			return err
+		}
+		mayHaveSent = true // A failed commit can leave the outcome unknown.
+		return nil
 	})
+	return mayHaveSent, err
 }
 
 func result(r domain.RunnerCall) core.RunnerResult {

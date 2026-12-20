@@ -283,6 +283,14 @@ func TestFailuresAreReported(t *testing.T) {
 		if !out.IsError || !strings.Contains(out.Output, "web-1 went away") || !strings.Contains(out.Output, "may have run") {
 			t.Fatalf("%+v", out)
 		}
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			return core.RunnerResult{NotSent: true}, errors.New("the runner was revoked")
+		}
+		out = e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		if !strings.Contains(out.Output, "It didn't run") || strings.Contains(out.Output, "may have run") {
+			t.Fatal(out.Output)
+		}
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow})
 		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) { panic("boom") }
 		out = e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
 		if !strings.Contains(out.Output, "lost track") {
@@ -366,4 +374,71 @@ func TestTimeLimits(t *testing.T) {
 			t.Errorf("%s: %s", tc.tool, got)
 		}
 	}
+}
+
+func TestRunLimitReservesTheLastAction(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		limit := 1
+		e.settings.maxActions = &limit
+		waiting := e.ask()
+		started, release := make(chan struct{}), make(chan struct{})
+		e.runners.reply = func(_ context.Context, c runnerCall) (core.RunnerResult, error) {
+			if c.tool == "docker_restart" {
+				close(started)
+				<-release
+			}
+			return core.RunnerResult{}, nil
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := e.Invoke(bg, e.agent(), "docker_restart", json.RawMessage(restart))
+			done <- err
+		}()
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("the first action didn't start: %v", err)
+		}
+		out, err := e.fresh().Invoke(bg, e.agent(), "docker_stop", json.RawMessage(stop))
+		close(release)
+		must(t, <-done)
+		must(t, err)
+		if out.Status != domain.CallDenied || !out.IsError || !strings.Contains(out.Output, "limit") || !strings.Contains(out.Output, "person has been asked") || e.row(out.CallID).Decision != domain.EffectDeny {
+			t.Fatal(out)
+		}
+		if _, err := e.Decide(bg, e.user.ID, waiting.CallID, core.ApprovalDecision{Approve: true}); !isConflict(err, "limit") {
+			t.Fatal(err)
+		}
+		e.call(e.agent(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallSucceeded)
+		e.call(e.agent(), "docker_restart", restart, domain.CallDenied)
+	})
+}
+
+func TestZeroActionsAllowsOnlyInvestigation(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.maxActions = new(int)
+		e.call(e.agent(), "docker_restart", restart, domain.CallDenied)
+		e.call(e.agent(), "list_components", "{}", domain.CallSucceeded)
+		e.call(e.person(), "docker_restart", restart, domain.CallSucceeded)
+	})
+}
+
+func TestTargetVariantsShareOneLimit(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		for _, tc := range []struct{ tool, arg, name, variant string }{
+			{"docker_restart", "container", "photos", " /photos "},
+			{"systemd_restart", "unit", "photos.service", " photos "},
+		} {
+			for i, target := range []string{tc.name, tc.variant, tc.name, tc.variant} {
+				want := domain.CallSucceeded
+				if i == 3 {
+					want = domain.CallPendingApproval
+				}
+				out := e.call(e.agent(), tc.tool, `{"runner":"web-1","reason":"recover","`+tc.arg+`":"`+target+`"}`, want)
+				if got := string(e.row(out.CallID).Args); got != `{"`+tc.arg+`":"`+tc.name+`"}` {
+					t.Fatal(got)
+				}
+			}
+		}
+	})
 }

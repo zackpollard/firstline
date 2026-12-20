@@ -72,3 +72,12 @@ securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities: {drop: [ALL]}
+
+# Enrol one in-cluster runner. Create its token Secret before enabling it.
+runner:
+  enabled: false
+  tokenSecret: ""     # defaults to <release name>-runner, key "token"
+  namespaces: null    # defaults to the release namespace. ["*"] also grants access to nodes.
+  operate: false      # allow rollout restarts and pod deletion, subject to Firstline policy
+  existingClaim: ""   # otherwise the chart creates a claim for the runner's identity
+  storageSize: 64Mi

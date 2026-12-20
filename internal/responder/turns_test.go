@@ -3,6 +3,7 @@ package responder
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,9 @@ func TestAFailedTurnIsTriedAgainTwice(t *testing.T) {
 			if run.Failures != i+1 || run.Attempt != i+1 || !run.NextAt.Equal(h.clock.Now().Add(wait)) {
 				t.Fatalf("after failure %d: %+v", i+1, run)
 			}
+			if notes := h.messages(inc.ID, domain.MessageNote); len(notes) != i+1 || notes[0].DeliveredAt != nil {
+				t.Fatalf("lost an undelivered restart note: %+v", notes)
+			}
 			if m := h.messages(inc.ID, domain.MessageBrief)[0]; m.DeliveredAt != nil {
 				t.Fatal("the brief counts as delivered after a failed turn")
 			}
@@ -155,7 +159,11 @@ func TestARetryRepeatsMessagesAndListsToolCalls(t *testing.T) {
 		if len(said) != 2 {
 			t.Fatalf("heard %q, want a note and the message again", said)
 		}
-		wantContains(t, said[0], "cut short", "docker_restart", `{"container":"web"}`, "succeeded: it worked", `<untrusted source="your earlier tool calls">`)
+		notes := h.messages(inc.ID, domain.MessageNote)
+		if len(notes) != 1 || notes[0].DeliveredAt == nil || *notes[0].RunID != run.ID {
+			t.Fatalf("restart note: %+v", notes)
+		}
+		wantContains(t, said[0], "[message "+notes[0].ID, "cut short", "docker_restart", `{"container":"web"}`, "succeeded: it worked", `<untrusted source="your earlier tool calls">`)
 		wantContains(t, said[1], "try a restart", "[message "+h.messages(inc.ID, domain.MessageHuman)[0].ID)
 		if run := h.wantStatus(inc.ID, domain.RunWaiting); run.Failures != 0 || run.Attempt != 1 || run.Error != "" {
 			t.Errorf("success didn't clear the failure: %+v", run)
@@ -323,6 +331,13 @@ func TestLimitsHandOver(t *testing.T) {
 			},
 			want: "It has taken 2 actions",
 		},
+		"first action refused": {
+			set: func(s *domain.ResponderSettings) { s.MaxActions = 0 },
+			spend: func(h *harness, inc domain.Incident) {
+				h.toolCall(h.run(inc.ID), "docker_restart", domain.ClassOperate, domain.CallDenied)
+			},
+			want: "action limit is zero",
+		},
 		"no actions allowed": {
 			set: func(s *domain.ResponderSettings) { s.MaxActions = 0 },
 			spend: func(h *harness, inc domain.Incident) {
@@ -361,6 +376,8 @@ func TestWhatDoesntCountTowardsLimits(t *testing.T) {
 		h.toolCall(run, "docker_logs", domain.ClassRead, domain.CallSucceeded)
 		h.toolCall(run, "post_update", domain.ClassPlatform, domain.CallSucceeded)
 		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallDenied)
+		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallApproved)
+		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallRunning)
 		h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallPendingApproval)
 		h.usage(inc.ID, 0, 1000)
 		h.tick()
@@ -375,8 +392,8 @@ func TestTheTimeLimitStopsATurnInProgress(t *testing.T) {
 		inc := h.incident()
 		h.tick()
 		<-started
-		if next := h.tick(); !next.Equal(h.clock.Now().Add(10 * time.Minute)) {
-			t.Errorf("the next tick is at %s, want it when time runs out", next)
+		if next := h.tick(); !next.Equal(h.clock.Now().Add(5 * time.Minute)) {
+			t.Errorf("the next tick is at %s, want it halfway through", next)
 		}
 		h.clock.Advance(10 * time.Minute)
 		h.tick()
@@ -563,4 +580,41 @@ func (h *harness) toolCall(run domain.Run, tool string, class domain.ToolClass, 
 
 func (h *harness) usage(incidentID string, active time.Duration, cost float64) {
 	must(h.t, h.store.AddRunUsage(h.ctx, h.run(incidentID).ID, store.TurnUsage{Active: active, CostUSD: cost}))
+}
+
+func TestLimitsInTheBriefAndOnceAtHalfway(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		active  time.Duration
+		cost    float64
+		actions int
+		want    string
+	}{
+		{"actions", time.Minute, 1, 2, "2 actions, 9 minutes of work, $3.00"},
+		{"time", 5 * time.Minute, 0, 1, "3 actions, 5 minutes of work, $4.00"},
+		{"cost", time.Minute, 2, 0, "4 actions, 9 minutes of work, $2.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				h.settings.set(func(s *domain.Settings) {
+					s.Responder.MaxActions, s.Responder.MaxMinutes, s.Responder.MaxCostUSD = 4, 10, 4
+				})
+				inc := h.incident()
+				h.settled()
+				wantContains(t, h.messages(inc.ID, domain.MessageBrief)[0].Body, "4 actions, 10 minutes of work, $4.00")
+				h.usage(inc.ID, tc.active, tc.cost)
+				for range tc.actions {
+					h.toolCall(h.run(inc.ID), "docker_restart", domain.ClassOperate, domain.CallSucceeded)
+				}
+				h.settled()
+				h.restart()
+				h.settled()
+				notes := h.messages(inc.ID, domain.MessageNote)
+				if len(notes) != 1 || notes[0].DeliveredAt == nil || strings.Contains(notes[0].Body, "\n") {
+					t.Fatal(notes)
+				}
+				wantContains(t, notes[0].Body, tc.want)
+			})
+		})
+	}
 }

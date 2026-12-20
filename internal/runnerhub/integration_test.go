@@ -27,6 +27,7 @@ import (
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 func TestRunnerProcess(t *testing.T) {
@@ -182,7 +183,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 			r = rows[0]
 			return true
 		})
-		if *r.ReplicaID != "owner" {
+		if *r.ReplicaID != "owner" || r.Version != version.Version {
 			t.Fatal(r)
 		}
 		for i, tc := range []struct {

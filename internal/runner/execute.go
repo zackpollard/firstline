@@ -54,11 +54,14 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 	if isScript {
 		return command(ctx, "", c.Scripts[scriptName].Command...)
 	}
+	if strings.HasPrefix(call.Tool, "kube_") {
+		return h.cluster.run(ctx, c.Namespaces, call.Tool, a, now)
+	}
 	if strings.HasPrefix(call.Tool, "docker_") {
 		return h.docker(ctx, c, call.Tool, a, now)
 	}
 	unit := a.String("unit")
-	if unit != "" && !matches(c.Units, unit) {
+	if unit != "" && !c.allowsUnit(unit) {
 		return "", denied("units", c.Units)
 	}
 	switch call.Tool {
@@ -102,7 +105,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		}
 		var filtered []string
 		for line := range strings.SplitSeq(out, "\n") {
-			if fields := strings.Fields(line); len(fields) > 0 && matches(c.Units, fields[0]) {
+			if fields := strings.Fields(line); len(fields) > 0 && c.allowsUnit(fields[0]) {
 				filtered = append(filtered, line)
 			}
 		}
@@ -135,6 +138,11 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return "", denied("shell.allow", c.Shell.Allow)
 	}
 	return "", errDenied
+}
+
+func (c config) allowsUnit(unit string) bool {
+	short, service := strings.CutSuffix(unit, ".service")
+	return matches(c.Units, unit) || service && !strings.Contains(short, ".") && matches(c.Units, short)
 }
 
 var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}

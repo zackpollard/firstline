@@ -110,7 +110,10 @@ func TestBriefOfAnInternalIncidentOpenedByHand(t *testing.T) {
 		must(t, err)
 		h.settled()
 		brief := h.messages(inc.ID, domain.MessageBrief)[0].Body
-		wantContains(t, brief, "Internal: it isn't on the status page", "No check is attached", "None were recorded")
+		wantContains(t, brief, "Internal: it isn't on the status page", "No check is attached", "None were recorded", "20 actions, 60 minutes of work.")
+		if strings.Contains(brief, "$") {
+			t.Fatal("an unlimited cost was shown in the brief")
+		}
 	})
 }
 
@@ -141,10 +144,10 @@ func TestTheRecapComesFromTheTimeline(t *testing.T) {
 
 func TestTheSystemPrompt(t *testing.T) {
 	prompt := systemPrompt(domain.ResponderSettings{})
-	if n := len(strings.Fields(prompt)); n > 1500 {
-		t.Errorf("it's %d words long, want 1500 at most", n)
+	if n := len(strings.Fields(prompt)); n > 1176 {
+		t.Errorf("it's %d words long, want 1176 at most", n)
 	}
-	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem")
+	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update")
 
 	withOwn := systemPrompt(domain.ResponderSettings{Instructions: "  Never restart the NAS.\n"})
 	if !strings.HasPrefix(withOwn, prompt) || !strings.HasSuffix(withOwn, "Never restart the NAS.") {

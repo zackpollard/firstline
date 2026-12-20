@@ -124,11 +124,11 @@ func (c *Client) remember(ctx context.Context, srv domain.MCPServer, problem err
 func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage) (core.RunnerResult, error) {
 	slug, name, ok := strings.Cut(tool, "__")
 	if !ok || !toolName.MatchString(name) {
-		return core.RunnerResult{}, fmt.Errorf("%s isn't the name of a connected server's tool", tool)
+		return core.RunnerResult{NotSent: true}, fmt.Errorf("%s isn't the name of a connected server's tool", tool)
 	}
 	servers, err := c.Store.MCPServers(ctx)
 	if err != nil {
-		return core.RunnerResult{}, err
+		return core.RunnerResult{NotSent: true}, err
 	}
 	for _, srv := range servers {
 		if srv.Slug == slug && srv.Enabled {
@@ -139,7 +139,7 @@ func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage) (c
 			return res, err
 		}
 	}
-	return core.RunnerResult{}, fmt.Errorf("the tool server %s isn't connected", slug)
+	return core.RunnerResult{NotSent: true}, fmt.Errorf("the tool server %s isn't connected", slug)
 }
 
 // What fits in a tool list. A single name or argument outside these would make a model

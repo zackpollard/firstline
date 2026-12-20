@@ -12,12 +12,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
+
+var dockerID = regexp.MustCompile(`^[a-f0-9]{1,64}$`)
 
 func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time) (string, error) {
 	if name == "docker_list" {
@@ -28,7 +31,8 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		return c.containers(data)
 	}
 	wanted := a.String("container")
-	if !matches(c.Containers, wanted) {
+	allowed := matches(c.Containers, wanted)
+	if !allowed && !dockerID.MatchString(wanted) {
 		return "", denied("containers", c.Containers)
 	}
 	data, err := h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json")
@@ -45,8 +49,12 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	}
 	// When no container has the name, the Engine tries it as the start of an ID, and
 	// could answer with one that isn't listed here.
-	if strings.TrimPrefix(found.Name, "/") != wanted || found.ID == "" {
-		return "", fmt.Errorf("no container is named %s", wanted)
+	actual := strings.TrimPrefix(found.Name, "/")
+	if found.ID == "" || actual == "" || !matches(c.Containers, actual) {
+		return "", denied("containers", c.Containers)
+	}
+	if actual != wanted {
+		return "", fmt.Errorf("use the container name %q instead of its ID", actual)
 	}
 	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
 	switch name {
@@ -176,6 +184,7 @@ func inspect(data []byte) (string, error) {
 	for i, value := range v.Config.Env {
 		v.Config.Env[i], _, _ = strings.Cut(value, "=")
 	}
+	v.Name = strings.TrimPrefix(v.Name, "/")
 	out, err := json.Marshal(v)
 	return string(out), err
 }

@@ -31,7 +31,7 @@ func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain
 	if err != nil {
 		return err
 	}
-	body, err := s.brief(ctx, set, inc, checks)
+	body, err := s.brief(ctx, set, run, inc, checks)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ type briefing struct {
 }
 
 // brief writes the first message, the most useful parts first.
-func (s *Service) brief(ctx context.Context, set domain.Settings, inc domain.Incident, checks []member) (string, error) {
+func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, checks []member) (string, error) {
 	b := briefing{
 		set: set, inc: inc, now: s.d.Clock.Now(), checks: checks,
 		components: map[string]domain.Component{}, names: map[string]string{}, runners: map[string]domain.Runner{},
@@ -69,7 +69,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, inc domain.Inc
 	if err != nil {
 		return "", err
 	}
-	out := []string{head}
+	out := []string{head + "\n" + limitsLine(set.Responder, run, time.Duration(run.ActiveMS)*time.Millisecond)}
 	for _, section := range []func(context.Context, briefing) (string, error){
 		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, s.briefSimilar, s.briefOnCall,
 	} {
@@ -92,7 +92,7 @@ func (s *Service) gather(ctx context.Context, b *briefing) error {
 	for _, c := range components {
 		b.components[c.ID], b.names[c.ID] = c, c.Name
 	}
-	runners, err := s.d.Store.Runners(ctx)
+	runners, err := s.d.Store.RunnersWithStatus(ctx)
 	if err != nil {
 		return err
 	}
@@ -131,17 +131,17 @@ func (s *Service) briefHead(ctx context.Context, b briefing) (string, error) {
 		return lines(append(head, "- Mode: "+modeLine(b.set.Responder.Mode))...), nil
 	}
 	name, err := s.name(ctx, owner)
-	return lines(append(head, "- Owner: a person is leading. Help them; anything you do that changes something needs approval first.", name)...), err
+	return lines(append(head, "- Owner: a person is leading. Follow their lead in observe mode.", name)...), err
 }
 
 func modeLine(mode domain.Mode) string {
 	switch mode {
 	case domain.ModeAutonomous:
-		return "autonomous. Act within the rules without waiting for anyone."
+		return "autonomous. Some rules allow more actions. Respect any approval request or denial."
 	case domain.ModeAssist:
-		return "assist. Actions the rules allow run at once; the rest ask a person first."
+		return "assist. Rules can allow an action, ask a person or deny it."
 	default:
-		return "observe. Investigate freely; every action asks a person first."
+		return "observe. Investigate first. Actions need approval unless already granted, and rules can deny them."
 	}
 }
 

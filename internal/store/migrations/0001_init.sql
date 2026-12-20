@@ -501,6 +501,7 @@ CREATE TABLE responder_runs (
     failures       INTEGER NOT NULL DEFAULT 0,
     turns          INTEGER NOT NULL DEFAULT 0,
     actions        INTEGER NOT NULL DEFAULT 0,
+    limits_reminded BOOLEAN NOT NULL DEFAULT FALSE,
     active_ms      BIGINT NOT NULL DEFAULT 0,
     input_tokens   BIGINT NOT NULL DEFAULT 0,
     output_tokens  BIGINT NOT NULL DEFAULT 0,

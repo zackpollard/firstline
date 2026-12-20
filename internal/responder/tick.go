@@ -81,6 +81,9 @@ func (s *Service) advance(ctx context.Context, set domain.Settings, run domain.R
 	if run.Status == domain.RunWorking && t == nil {
 		return s.retry(ctx, run, run.SessionID, interrupted, false)
 	}
+	if err := s.remindLimits(ctx, set.Responder, run, t, w); err != nil {
+		return err
+	}
 	if err := s.tellNews(ctx, set, run, inc, w); err != nil {
 		return err
 	}
@@ -107,7 +110,15 @@ func (s *Service) overLimit(ctx context.Context, set domain.ResponderSettings, r
 			return "", err
 		}
 	}
-	// With a limit of 0 the first action is already too many.
+	if set.MaxActions == 0 && actions == 0 {
+		tried, err := s.d.Store.RunTriedAction(ctx, run.ID)
+		if err != nil {
+			return "", err
+		}
+		if tried {
+			return "It needs to take an action, but the action limit is zero.", nil
+		}
+	}
 	if actions > 0 && actions >= set.MaxActions {
 		return fmt.Sprintf("It has taken %s, which is its limit.", count(actions, "action")), nil
 	}

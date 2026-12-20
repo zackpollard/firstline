@@ -287,7 +287,7 @@ func TestCallingATool(t *testing.T) {
 			t.Fatalf("%.80s %v", res.Output, err)
 		}
 		for _, name := range []string{"grafana", "nope__get_dashboard", "grafana__dotted.name"} {
-			if _, err := e.Call(ctx, name, json.RawMessage(`{}`)); err == nil {
+			if result, err := e.Call(ctx, name, json.RawMessage(`{}`)); err == nil || !result.NotSent {
 				t.Errorf("%s was called", name)
 			}
 		}

@@ -73,10 +73,10 @@ func (s *Service) history(ctx context.Context, incidentID string) (string, error
 }
 
 // restartNote opens the first turn after a failure. It lists the tool calls made
-// since the last turn that succeeded, because the agent may not remember them.
+// in the interrupted turn, because the agent may not remember them.
 func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Message, error) {
 	since := run.CreatedAt
-	last, err := s.d.Store.LastDeliveredAt(ctx, run)
+	last, err := s.d.Store.LastTurnEnd(ctx, run)
 	if err != nil {
 		return domain.Message{}, err
 	}
@@ -97,7 +97,7 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 		}
 		var lines []string
 		for _, c := range calls {
-			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, cut(string(c.Args), 300))
+			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, cut(redact.Secrets(string(c.Args)), 300))
 			if c.RunnerID != nil {
 				if i := slices.IndexFunc(runners, func(r domain.Runner) bool { return r.ID == *c.RunnerID }); i >= 0 {
 					line += " on " + runners[i].Name
@@ -108,7 +108,7 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 		body += " These are the tool calls you made in it. Check what they did before you repeat any that changes something.\n" +
 			redact.Untrusted("your earlier tool calls", strings.Join(lines, "\n"))
 	}
-	return domain.Message{ID: fmt.Sprintf("restart-%s-%d", run.ID, run.Attempt), IncidentID: run.IncidentID, Kind: domain.MessageFollowup, Body: body}, nil
+	return domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: domain.MessageNote, RefID: "restart", Body: body}, nil
 }
 
 func outcome(c domain.ToolCall) string {

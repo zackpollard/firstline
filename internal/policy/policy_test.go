@@ -398,3 +398,18 @@ func TestDefaultsLeaveExistingRulesAlone(t *testing.T) {
 		e.want(e.restart("photos"), domain.EffectDeny, "mine")
 	})
 }
+
+func TestKubeLimitCountsOneKindInOneNamespace(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow, MaxPerIncident: ptr(1)})
+		req := e.restart("photos")
+		req.Tool.Name, req.Tool.TargetArg = "kube_rollout_restart", "name"
+		req.Args = map[string]any{"kind": "deployments", "name": "photos", "namespace": "north"}
+		e.record(req, domain.CallRunning)
+		e.want(req, domain.EffectAsk, "already run once")
+		req.Args["namespace"] = "south"
+		e.want(req, domain.EffectAllow, "")
+		req.Args["namespace"], req.Args["kind"] = "north", "statefulsets"
+		e.want(req, domain.EffectAllow, "")
+	})
+}

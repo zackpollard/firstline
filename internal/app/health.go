@@ -13,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 // A loop that keeps failing, or hasn't finished for this long, is unhealthy.
@@ -21,7 +22,7 @@ const loopStale = 3 * time.Minute
 // watch reports for the watchdog. Any replica can answer: another replica leading is
 // healthy too, judged by its lease; loop details are known only to the leader.
 func (a *App) watch(r *http.Request) (api.WatchReport, error) {
-	report := api.WatchReport{Version: api.Version, Loops: a.health.Snapshot(), Paging: "ok"}
+	report := api.WatchReport{Version: version.Version, Loops: a.health.Snapshot(), Paging: "ok"}
 	holder, err := a.store.LeaseHolder(r.Context(), "leader")
 	if err != nil {
 		return report, err
@@ -57,7 +58,7 @@ func (a *App) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# HELP firstline_info Build information.\n# TYPE firstline_info gauge\nfirstline_info{version=%q} 1\n", api.Version)
+	fmt.Fprintf(&b, "# HELP firstline_info Build information.\n# TYPE firstline_info gauge\nfirstline_info{version=%q} 1\n", version.Version)
 	leading := 0
 	if a.elector.Leading() {
 		leading = 1

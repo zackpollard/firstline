@@ -66,6 +66,9 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 			"Anyone there while it enrols can take control of it. Use https unless you trust that network")
 	}
 	h := newHost(get("HOST_ROOT"), get("CONFIG"), get("DOCKER_SOCKET"))
+	server, _ := lookup("KUBERNETES_SERVICE_HOST")
+	port, _ := lookup("KUBERNETES_SERVICE_PORT")
+	h.cluster = inCluster(server, port, "/var/run/secrets/kubernetes.io/serviceaccount")
 	if _, err := loadConfig(h.configFile); err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/mail"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
 type watch struct {
@@ -99,6 +100,7 @@ func (w *watch) poll(ctx context.Context) map[string]time.Time {
 	if err != nil {
 		return problem(unavailable)
 	}
+	req.Header.Set("User-Agent", "Firstline-Watchdog/"+version.Version)
 	req.Header.Set("Authorization", "Bearer "+w.cfg.Token)
 	resp, err := w.client.Do(req)
 	if err != nil {

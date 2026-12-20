@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/redact"
 )
 
 // platformTool is one of Firstline's own tools. It changes things only through the core
@@ -34,26 +32,12 @@ func confirm(format string, args ...any) (answer, error) {
 	return answer{text: fmt.Sprintf(format, args...)}, nil
 }
 
-var jsonText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-
-// data answers with something read from the database. Secrets are masked in each text on
-// its own first, because inside JSON its quotes are escaped and no longer look the same.
+// data answers with something read from the database.
 func data(v any) (answer, error) {
 	raw, err := canonical(v)
 	if err != nil {
 		return answer{}, err
 	}
-	raw = jsonText.ReplaceAllFunc(raw, func(quoted []byte) []byte {
-		var text string
-		if json.Unmarshal(quoted, &text) != nil || redact.Secrets(text) == text {
-			return quoted
-		}
-		masked, err := canonical(redact.Secrets(text))
-		if err != nil {
-			return []byte(`""`)
-		}
-		return masked
-	})
 	return answer{text: string(raw), untrusted: true}, nil
 }
 

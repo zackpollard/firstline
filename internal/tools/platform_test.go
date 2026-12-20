@@ -159,7 +159,7 @@ func TestOtherLookups(t *testing.T) {
 
 		e.exec(`UPDATE runners SET last_seen_at = 0 WHERE name = 'web-2'`)
 		v := read[[]object](e, e.agent(), "list_runners", ``)
-		if len(v) != 2 || v[0]["connected"] != true || v[1]["connected"] != false || len(v[0]["tools"].([]any)) != 5 {
+		if len(v) != 2 || v[0]["connected"] != true || v[1]["connected"] != false || len(v[0]["tools"].([]any)) != len(e.web1.Tools) {
 			t.Fatalf("%v", v)
 		}
 	})

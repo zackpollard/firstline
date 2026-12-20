@@ -113,6 +113,9 @@ func (s *Service) reach(ctx context.Context, call domain.ToolCall, t tool) (res 
 		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, time.Until(deadline))
 	}
 	if err != nil {
+		if out.NotSent {
+			return failed("It didn't run. "+err.Error(), true)
+		}
 		res = failed("The call didn't complete: "+err.Error()+"\nIt may have run, so check before repeating it.", true)
 		res.unanswered = true
 		return res

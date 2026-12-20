@@ -76,7 +76,7 @@ func run(dir string, play Play, args []string) {
 	// Rules already used survive a restart, like a resumed conversation.
 	usedPath := filepath.Join(dir, "used-"+session)
 	used := map[string]bool{}
-	if data, err := os.ReadFile(usedPath); err == nil {
+	if data, err := os.ReadFile(usedPath); err == nil { //nolint:gosec // The game day supplies the session ID.
 		for _, l := range strings.Fields(string(data)) {
 			used[l] = true
 		}
@@ -132,10 +132,10 @@ func run(dir string, play Play, args []string) {
 // keepSession leaves a file where Claude Code keeps its sessions.
 func keepSession(session string) error {
 	project := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "fake")
-	if err := os.MkdirAll(project, 0o700); err != nil {
+	if err := os.MkdirAll(project, 0o700); err != nil { //nolint:gosec // The test sets its own temporary directory.
 		return err
 	}
-	return os.WriteFile(filepath.Join(project, session+".jsonl"), []byte("{}\n"), 0o600)
+	return os.WriteFile(filepath.Join(project, session+".jsonl"), []byte("{}\n"), 0o600) //nolint:gosec // The test owns the project and session.
 }
 
 func perform(dir string, mcp *client, session string, s Step, saveUsed func()) {
@@ -165,7 +165,7 @@ type client struct {
 }
 
 func connect(path string) *client {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // The test supplies the config file.
 	if err != nil {
 		data = []byte(path) // the flag also takes JSON itself
 	}
@@ -283,14 +283,14 @@ func save(path string, used map[string]bool) {
 	for k := range used {
 		b.WriteString(k + "\n")
 	}
-	check(os.WriteFile(path, []byte(b.String()), 0o600))
+	check(os.WriteFile(path, []byte(b.String()), 0o600)) //nolint:gosec // The test owns the session file.
 }
 
 // note leaves a trace the test can read.
 func note(dir, line string) {
 	f, err := os.OpenFile(filepath.Join(dir, "trace.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	check(err)
-	defer f.Close()
+	defer func() { check(f.Close()) }()
 	_, err = fmt.Fprintln(f, strings.ReplaceAll(line, "\n", "⏎"))
 	check(err)
 }

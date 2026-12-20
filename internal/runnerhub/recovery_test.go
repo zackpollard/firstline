@@ -96,13 +96,13 @@ func TestCallThatNeverReachedARunnerIsWithdrawn(t *testing.T) {
 		go func() { out, err := call(ctx, "stopped"); answers <- answer{out, err} }()
 		eventually(t, queued("stopped"))
 		cancel()
-		if a := <-answers; a.err != nil || !a.IsError || !strings.Contains(a.Output, "did not run") {
+		if a := <-answers; a.err != nil || !a.IsError || !strings.Contains(a.Output, "didn't run") {
 			t.Fatal(a)
 		}
 		go func() { out, err := call(t.Context(), "offline"); answers <- answer{out, err} }()
 		eventually(t, queued("offline"))
 		clk.Advance(time.Minute + 2*time.Second)
-		if a := <-answers; a.err != nil || !a.IsError || !strings.Contains(a.Output, "did not run") {
+		if a := <-answers; a.err != nil || !a.IsError || !strings.Contains(a.Output, "didn't run") {
 			t.Fatal(a)
 		}
 		clk.Advance(-2 * time.Minute) // a replica whose clock is behind must not send them either
