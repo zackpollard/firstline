@@ -1,0 +1,18 @@
+{{define "body" -}}
+{{with .Body}}<section class="block">
+<h2>Progress</h2>
+<div>
+{{template "steps" .Steps}}
+{{with .Others}}<p class="note">{{.}}</p>
+{{end}}<p class="note">Began {{template "time" .Opened}}{{with .Resolved}}, resolved {{template "time" .}}{{end}}</p>
+</div>
+</section>
+<section class="block">
+<h2>Updates</h2>
+{{template "updates" .Updates}}
+</section>
+{{with .Postmortem}}<section class="block">
+<h2>What went wrong</h2>
+<div class="prose">{{.}}</div>
+</section>
+{{end}}{{end}}{{end}}

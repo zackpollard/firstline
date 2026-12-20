@@ -1,0 +1,51 @@
+{{define "layout" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{if .Static}}<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+{{end -}}
+<title>{{.Title}}</title>
+<meta name="description" content="{{with .Signal}}{{.Headline}}.{{with .Lead}} {{.}}{{end}}{{end}}">
+<link rel="stylesheet" href="{{.File .Site.Style}}">
+<link rel="preload" href="{{.File "assets/signal.woff2"}}" as="font" type="font/woff2" crossorigin>
+<link rel="icon" type="image/svg+xml" href="{{.File (print "assets/" .Signal.State ".svg")}}">
+<link rel="alternate" type="application/rss+xml" title="RSS" href="{{.File "feed.rss"}}">
+<link rel="alternate" type="application/atom+xml" title="Atom" href="{{.File "feed.atom"}}">
+</head>
+<body>
+<svg class="away" aria-hidden="true">{{range .Shapes}}<symbol id="{{.Name}}" viewBox="0 0 24 24"><path fill-rule="evenodd" d="{{.Path}}"/></symbol>{{end}}</svg>
+<p id="news" class="away" aria-live="polite"></p>
+<header class="top wrap">
+<a class="brand" href="{{.Link ""}}">{{with .Site.Logo}}<img src="{{.}}" alt="">{{end}}<span>{{.Site.Title}}</span></a>
+<nav aria-label="Site">
+{{template "links" .}}</nav>
+</header>
+<main>
+<div id="signal">{{template "signal" .}}</div>
+<div id="content" class="wrap">
+{{template "body" .}}</div>
+</main>
+<footer>
+<div class="wrap">
+{{with .Site.Description}}<p>{{.}}</p>
+{{end -}}
+<nav aria-label="More">
+{{template "links" .}}<a href="{{.File "feed.rss"}}">RSS</a>
+<a href="{{.File "feed.atom"}}">Atom</a>
+<a href="{{.File "status.json"}}">JSON</a>
+</nav>
+<p>Times are in {{.Site.Zone}}.</p>
+</div>
+</footer>
+<script>{{.Script}}</script>
+</body>
+</html>
+{{end}}
+
+{{define "links" -}}
+<a href="{{.Link "history"}}">History</a>
+{{if .Site.CanSubscribe}}<a class="subscribe" href="{{.File "subscribe"}}">Get updates</a>
+{{end}}{{with .Site.SupportURL}}<a href="{{.}}">Get help</a>
+{{end}}{{end}}

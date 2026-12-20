@@ -1,0 +1,14 @@
+{{define "body" -}}
+{{with .Body}}<section class="block">
+<h2>The plan</h2>
+<div>
+<p class="window">{{.Window}}</p>
+{{with .Others}}<p class="note">{{.}}</p>
+{{end}}{{with .Description}}<div class="prose">{{.}}</div>
+{{end}}</div>
+</section>
+{{with .Updates}}<section class="block">
+<h2>Updates</h2>
+{{template "updates" .}}
+</section>
+{{end}}{{end}}{{end}}

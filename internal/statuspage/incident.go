@@ -1,0 +1,144 @@
+package statuspage
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func incidentPage(number int64) string { return fmt.Sprintf("incidents/%d", number) }
+
+// incident copies what outsiders may know about a public incident. updates are its
+// public updates, newest first.
+func (b base) incident(v domain.Incident, updates []domain.Update) incidentView {
+	status := v.Status.Public()
+	out := incidentView{
+		Number: v.Number, Page: incidentPage(v.Number), Title: domain.PublicTitle(v, b.byID),
+		Status: string(status), Word: incidentWords[status], State: b.incidentState(v),
+		Affects: domain.PublicNames(v, b.byID), Steps: steps(status),
+		Opened: b.moment(v.OpenedAt), Updates: b.incidentUpdates(v, updates),
+	}
+	if v.PostmortemPublic {
+		out.Postmortem = render(v.Postmortem)
+	}
+	if v.ResolvedAt != nil && !v.Status.Open() {
+		out.Resolved, out.Lasted = b.momentPtr(v.ResolvedAt), lasting(v.ResolvedAt.Sub(v.OpenedAt))
+	}
+	return out
+}
+
+// incidentState is the worst thing the incident is doing to a public component now.
+func (b base) incidentState(v domain.Incident) string {
+	if !v.Status.Open() {
+		return string(domain.StatusOperational)
+	}
+	worst := domain.StatusDegraded
+	for _, ic := range v.Components {
+		if b.byID[ic.ComponentID].Public && ic.RecoveredAt == nil {
+			worst = domain.WorstStatus(worst, ic.Impact.Status())
+		}
+	}
+	return string(worst)
+}
+
+func steps(now domain.IncidentStatus) []stepView {
+	order := []domain.IncidentStatus{domain.IncidentInvestigating, domain.IncidentIdentified, domain.IncidentMonitoring, domain.IncidentResolved}
+	out := make([]stepView, len(order))
+	reached := true
+	for i, st := range order {
+		out[i] = stepView{Word: incidentWords[st], Done: reached && st != now, Current: st == now}
+		if st == now {
+			reached = false
+		}
+	}
+	return out
+}
+
+// incidentUpdates adds an opening, reopening or resolution that nobody wrote about, so
+// the newest entry always says how things stand.
+func (b base) incidentUpdates(v domain.Incident, updates []domain.Update) []updateView {
+	unwritten := func(status domain.IncidentStatus, at time.Time) domain.Update {
+		return domain.Update{ID: fmt.Sprintf("%s-%d-%d", status, v.Number, at.Unix()), Status: string(status), CreatedAt: at}
+	}
+	// Updates from before it last reopened say nothing about this time.
+	current := slices.DeleteFunc(slices.Clone(updates), func(u domain.Update) bool { return u.CreatedAt.Before(v.ActiveSince) })
+	resolved := len(current) > 0 && current[0].Status == string(domain.IncidentResolved)
+
+	all := slices.Clone(updates)
+	if len(current) == 0 {
+		all = append(all, unwritten(domain.IncidentInvestigating, v.ActiveSince))
+	}
+	if !v.Status.Open() && v.ResolvedAt != nil && !resolved {
+		all = append([]domain.Update{unwritten(domain.IncidentResolved, *v.ResolvedAt)}, all...)
+	}
+	slices.SortStableFunc(all, func(a, b domain.Update) int { return b.CreatedAt.Compare(a.CreatedAt) })
+
+	out := make([]updateView, len(all))
+	for i, u := range all {
+		status := domain.IncidentStatus(u.Status).Public()
+		out[i] = b.update(u, string(status), incidentWords[status])
+	}
+	return out
+}
+
+func (b base) update(u domain.Update, status, word string) updateView {
+	if word == "" {
+		status, word = "update", "Update"
+	}
+	return updateView{
+		ID: u.ID, Status: status, Word: word, At: b.moment(u.CreatedAt), Edited: b.momentPtr(u.EditedAt),
+		Markdown: u.Body, Body: render(u.Body),
+	}
+}
+
+// incidentsWithUpdates builds views for several incidents with one query for their updates.
+func (s *Service) incidentsWithUpdates(ctx context.Context, b base, list []domain.Incident) ([]incidentView, error) {
+	ids := make([]string, len(list))
+	for i, v := range list {
+		ids[i] = v.ID
+	}
+	updates, err := s.Store.IncidentUpdates(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	byIncident := map[string][]domain.Update{}
+	for _, u := range updates {
+		byIncident[*u.IncidentID] = append(byIncident[*u.IncidentID], u)
+	}
+	out := make([]incidentView, len(list))
+	for i, v := range list {
+		out[i] = b.incident(v, byIncident[v.ID])
+	}
+	return out, nil
+}
+
+// incidentContent is /incidents/{number}.
+func (s *Service) incidentContent(ctx context.Context, b base, number int64) (content, error) {
+	v, err := s.Store.IncidentByNumber(ctx, number)
+	if err != nil {
+		return content{}, err
+	}
+	if !v.Public {
+		return content{}, domain.ErrNotFound
+	}
+	views, err := s.incidentsWithUpdates(ctx, b, []domain.Incident{v})
+	if err != nil {
+		return content{}, err
+	}
+	view := views[0]
+	signal := signalView{
+		State: view.State, Kicker: fmt.Sprintf("Incident %d", view.Number), Headline: view.Title,
+		Lead: stageLead[v.Status.Public()], Updated: &view.Updates[0].At,
+	}
+	title := view.Title
+	if view.Resolved != nil {
+		// The title says what was wrong at the time, which would be the wrong thing to read first.
+		title = "Resolved: " + view.Title
+		signal.Kicker += ": " + view.Title
+		signal.Headline, signal.Lead = "This is fixed", "It lasted "+view.Lasted+"."
+	}
+	return b.page(pageIncident, title, signal, view), nil
+}

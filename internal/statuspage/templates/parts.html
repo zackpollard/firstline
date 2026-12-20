@@ -1,0 +1,58 @@
+{{define "time"}}<time datetime="{{.ISO}}">{{.Text}}</time>{{end}}
+
+{{define "icon"}}<svg class="i s-{{.}}" aria-hidden="true"><use href="#{{.}}"/></svg>{{end}}
+
+{{define "signal"}}<div class="signal s-{{.Signal.State}}">
+<div class="wrap">
+<svg class="sign" aria-hidden="true"><use href="#{{.Signal.State}}"/></svg>
+{{with .AsOf}}<p id="as-of">As of {{template "time" .}}</p>
+{{end -}}
+<p id="old" hidden>This copy is more than 30 minutes old, so things may have changed.</p>
+{{with .Signal.Kicker}}<p class="kicker">{{.}}</p>
+{{end -}}
+<h1>{{.Signal.Headline}}</h1>
+{{with .Signal.Names}}<p class="names">{{.}}</p>
+{{end -}}
+{{with .Signal.Lead}}<p class="lead">{{.}}</p>
+{{end -}}
+{{if .Signal.Updated}}<p class="latest">{{if .Signal.More}}<a href="{{.Link .Signal.More}}">Latest update</a>{{else}}Latest update{{end}} {{template "time" .Signal.Updated}}</p>
+{{else if .Signal.More}}<p class="latest"><a href="{{.Link .Signal.More}}">Details</a></p>
+{{end -}}
+</div>
+</div>{{end}}
+
+{{define "steps"}}<ol class="steps" aria-label="Progress">
+{{range .}}<li{{if .Done}} class="done"{{else if .Current}} class="now" aria-current="step"{{end}}>{{.Word}}</li>
+{{end}}</ol>{{end}}
+
+{{define "updates"}}<ol class="updates">
+{{range .}}<li id="{{.ID}}">
+<p class="when"><b>{{.Word}}</b> {{template "time" .At}}{{with .Edited}} <span>Edited {{template "time" .}}</span>{{end}}</p>
+{{with .Body}}<div class="prose">{{.}}</div>
+{{end}}</li>
+{{end}}</ol>{{end}}
+
+{{define "entry"}}<li>
+{{template "icon" .V.State}}
+<div><a href="{{.Link .V.Page}}">{{.V.Title}}</a>
+<p class="note">{{.V.Word}}{{with .V.Lasted}} after {{.}}{{end}}. Began {{template "time" .V.When}}.</p></div>
+</li>{{end}}
+
+{{define "components"}}<ul class="services">
+{{range .V}}<li>
+<p class="name"><span>{{.Name}}</span> <b>{{template "icon" .State}}{{.Word}}</b></p>
+{{if ne .State "operational"}}<p class="note">Began {{template "time" .Since}}</p>
+{{end}}{{with .Description}}<p class="note">{{.}}</p>
+{{end}}{{with .Uptime}}<svg class="bars" viewBox="0 0 {{.Width}} 28" preserveAspectRatio="none" role="img" aria-label="{{.Summary}}">{{range .Bars}}<path class="s-{{.State}}" d="{{.Path}}">{{with .Label}}<title>{{.}}</title>{{end}}</path>{{end}}</svg>
+{{end}}{{if .Uptime}}{{template "days" ($.With .)}}{{end}}</li>
+{{end}}</ul>{{end}}
+
+{{define "days"}}{{with .V.Uptime}}{{if .Problems}}<details class="note" id="days-{{$.V.ID}}">
+<summary>{{.Caption}}, {{.BadDays}} with problems</summary>
+<ul>
+{{range .Problems}}<li><b>{{.Date}}</b> {{.Text}}{{range .Incidents}} <a href="{{$.Link .Page}}">Incident {{.Number}}</a>{{end}}</li>
+{{end}}{{if .Earlier}}<li>{{.Earlier}} more before that</li>
+{{end}}</ul>
+</details>
+{{else}}<p class="note">{{.Caption}}</p>
+{{end}}{{end}}{{end}}

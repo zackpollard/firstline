@@ -1,0 +1,13 @@
+{{define "body" -}}
+{{with .Body.Entries}}<section class="block">
+<h2>{{len .}} {{if eq (len .) 1}}event{{else}}events{{end}}</h2>
+<ul class="entries">
+{{range .}}{{template "entry" ($.With .)}}
+{{end}}</ul>
+</section>
+{{end -}}
+<nav class="pages" aria-label="Months">
+{{with .Body.Older}}<a rel="prev" href="{{$.Link .Page}}">{{.Name}}</a>
+{{end}}{{with .Body.Newer}}<a rel="next" href="{{$.Link .Page}}">{{.Name}}</a>
+{{end}}</nav>
+{{end}}
