@@ -1,0 +1,158 @@
+package paging
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+func (s *Service) Tick(ctx context.Context) (time.Time, error) {
+	now := s.d.Clock.Now()
+	cfg, err := s.d.Settings.Settings(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	ready := s.d.ResponderReady != nil && s.d.ResponderReady(ctx)
+	ids, err := s.d.Store.PagingIncidents(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	r, err := s.roster(ctx, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var next time.Time
+	var problems []error
+	for _, incidentID := range ids {
+		err = s.d.Store.Tx(ctx, func(ctx context.Context) error {
+			i, err := s.d.Store.LockPagingIncident(ctx, incidentID)
+			if err != nil {
+				return err
+			}
+			due, err := s.reconcile(ctx, i, r, cfg.Paging, ready, now)
+			next = earlier(next, due)
+			return err
+		})
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+	due, err := s.effects(ctx)
+	return earlier(next, due), errors.Join(append(problems, err)...)
+}
+
+func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cfg domain.PagingSettings, ready bool, now time.Time) (time.Time, error) {
+	pages, err := s.d.Store.PagingHistory(ctx, i.ID, i.ActiveSince)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for n, p := range pages {
+		if !p.Status.Live() && p.Status != domain.PageExhausted {
+			continue
+		}
+		if !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+			if err = s.cancel(ctx, p, "The incident was resolved."); err != nil {
+				return time.Time{}, err
+			}
+			pages[n].Status = domain.PageCancelled
+		}
+	}
+	if !i.Status.Open() {
+		return time.Time{}, nil
+	}
+	var p domain.Page
+	if len(pages) > 0 {
+		p = pages[0]
+	}
+	reasons, next := automatic(i, pages, cfg, ready, now)
+	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
+	if err != nil {
+		return next, err
+	}
+	next = earlier(next, due)
+	for _, reason := range remind {
+		if reason.Kind == domain.ReasonUnresolved && slices.ContainsFunc(reasons, func(v domain.PageReason) bool { return v.Kind == reason.Kind }) {
+			continue
+		}
+		reasons = append(reasons, reason)
+	}
+	retry := false
+	if p.Status == domain.PageExhausted {
+		due = p.EndedAt.Add(30 * time.Minute)
+		if now.Before(due) {
+			next = earlier(next, due)
+		} else {
+			retry = true
+			reasons = append(slices.Clone(p.Reasons), reasons...)
+		}
+	}
+	if !p.Status.Live() && len(reasons) == 0 {
+		return next, nil
+	}
+	urgent, err := s.urgent(ctx, i, cfg)
+	if err != nil {
+		return next, err
+	}
+	urgentReminder := slices.ContainsFunc(remind, func(r domain.PageReason) bool { return r.Kind == domain.ReasonUnresolved })
+	urgent = urgent || urgentReminder || retry && p.Urgency == domain.UrgencyUrgent
+	if len(reasons) > 0 || urgent && p.Urgency != domain.UrgencyUrgent {
+		p, err = s.raise(ctx, i, r, reasons, urgent, now)
+		if err != nil {
+			return next, err
+		}
+		if len(reasons) > 0 {
+			if err = s.note(ctx, domain.System, p, "On-call help requested", pageText(reasons)); err != nil {
+				return next, err
+			}
+		}
+	}
+	due, err = s.advance(ctx, p, r, now)
+	return earlier(next, due), err
+}
+
+func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time.Time) (time.Time, error) {
+	var err error
+	p.Deliveries, err = s.d.Store.PagingRound(ctx, p)
+	if err != nil {
+		return time.Time{}, err
+	}
+	updated, queue := escalate(p, r.policy(p.PolicyID), r, now)
+	var due time.Time
+	if updated.NextAt != nil {
+		due = *updated.NextAt
+	}
+	if len(queue) == 0 && updated.Status == p.Status && updated.Step == p.Step && updated.Round == p.Round && sameTime(p.NextAt, updated.NextAt) {
+		return due, nil
+	}
+	updated.UpdatedAt = now
+	if err = s.d.Store.SavePage(ctx, p, updated); err != nil {
+		return due, err
+	}
+	for _, d := range queue {
+		d.ID = id.New("dlv")
+		d.AckHash = id.Hash(s.token(d.ID))
+		if err = s.d.Store.QueuePageDelivery(ctx, d); err != nil {
+			return due, err
+		}
+	}
+	switch updated.Status {
+	case domain.PageHeld:
+		if err = s.heldNote(ctx, updated); err != nil {
+			return due, err
+		}
+	case domain.PageExhausted:
+		due = now.Add(30 * time.Minute)
+		if err = s.note(ctx, domain.System, updated, "Nobody acknowledged the page", "On-call will be paged again in 30 minutes if the incident stays open."); err != nil {
+			return due, err
+		}
+	}
+	return due, s.changed(ctx, updated)
+}
+
+func sameTime(a, b *time.Time) bool {
+	return a == b || a != nil && b != nil && a.Equal(*b)
+}

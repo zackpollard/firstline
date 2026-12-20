@@ -1,0 +1,234 @@
+package paging
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging/channels"
+)
+
+// Fast providers finish in this tick. Slow ones keep the leader's context
+// and wake the reconciler through page.changed when they finish.
+func (s *Service) effects(ctx context.Context) (time.Time, error) {
+	now := s.d.Clock.Now()
+	done := make(chan error, 1)
+	go func() {
+		err := s.runEffects(ctx)
+		if err != nil && ctx.Err() == nil {
+			s.d.Log.Error("Could not finish paging work", "error", err)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		next, e := s.d.Store.PagingWake(ctx, now)
+		return next, errors.Join(err, e)
+	case <-time.After(2 * time.Second):
+		return now.Add(5 * time.Second), nil
+	case <-ctx.Done():
+		return time.Time{}, ctx.Err()
+	}
+}
+
+func (s *Service) runEffects(ctx context.Context) error {
+	// Poll the snapshot from before these sends. A slow provider must not
+	// hold up unrelated pages or launch overlapping long polls.
+	list, scanErr := s.d.Store.PollPageDeliveries(ctx)
+	polled := make(chan error, 1)
+	if len(list) > 0 && s.polling.CompareAndSwap(false, true) {
+		go func() {
+			err := s.poll(ctx, list)
+			s.polling.Store(false)
+			polled <- err
+		}()
+	} else {
+		polled <- nil
+	}
+	sendErr := s.sendDue(ctx)
+	pollErr := <-polled
+	var cancelErr error
+	if s.cancelling.CompareAndSwap(false, true) {
+		defer s.cancelling.Store(false)
+		cancelErr = s.cancelRepeats(ctx)
+	}
+	return errors.Join(scanErr, sendErr, pollErr, cancelErr)
+}
+
+func (s *Service) sendDue(ctx context.Context) error {
+	// A failed step can queue the next one at exactly the same millisecond.
+	// Never spin on a claim lost to a concurrent acknowledgement or resolution.
+	seen := map[string]bool{}
+	var problems []error
+	for ctx.Err() == nil {
+		due, err := s.d.Store.DuePageDeliveries(ctx, s.d.Clock.Now())
+		if err != nil {
+			return errors.Join(append(problems, err)...)
+		}
+		var jobs []func() error
+		pages := map[string]bool{}
+		for _, d := range due {
+			if seen[d.ID] {
+				continue
+			}
+			seen[d.ID] = true
+			pages[d.PageID] = true
+			jobs = append(jobs, func() error { return s.deliver(ctx, d) })
+		}
+		if len(jobs) == 0 {
+			break
+		}
+		if err := parallel(jobs); err != nil {
+			problems = append(problems, err)
+		}
+		// A failure to plan the next step must never roll back a provider receipt.
+		for pageID := range pages {
+			if err := s.afterBatch(ctx, pageID); err != nil {
+				problems = append(problems, err)
+			}
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func (s *Service) afterBatch(ctx context.Context, pageID string) error {
+	p, err := s.d.Store.PageState(ctx, pageID)
+	if err != nil || p.Status != domain.PageActive {
+		return err
+	}
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		i, err := s.d.Store.LockPagingIncident(ctx, p.IncidentID)
+		if err != nil || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+			return err
+		}
+		current, err := s.d.Store.LatestPage(ctx, p.IncidentID)
+		if err != nil || current.ID != p.ID || current.Status != domain.PageActive {
+			return err
+		}
+		now := s.d.Clock.Now()
+		r, err := s.roster(ctx, now)
+		if err != nil {
+			return err
+		}
+		_, err = s.advance(ctx, current, r, now)
+		return err
+	})
+}
+
+func parallel(jobs []func() error) error {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	results := make([]error, len(jobs))
+	for i, job := range jobs {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() {
+				<-slots
+				if recover() != nil {
+					results[i] = errors.New("a paging worker stopped unexpectedly")
+				}
+			}()
+			results[i] = job()
+		})
+	}
+	wg.Wait()
+	return errors.Join(results...)
+}
+
+func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
+	claimed, err := s.d.Store.ClaimPageDelivery(ctx, d, s.d.Clock.Now())
+	if err != nil || !claimed {
+		return err
+	}
+	d.Attempts++
+	p, err := s.d.Store.PageState(ctx, d.PageID)
+	if err != nil {
+		return err
+	}
+	i, err := s.d.Store.Incident(ctx, p.IncidentID)
+	if err != nil {
+		return err
+	}
+	if !current(p, d) || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+		return nil
+	}
+	var ch domain.Channel
+	if d.ChannelID != nil {
+		ch, err = s.d.Store.Channel(ctx, *d.ChannelID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
+	user, err := s.d.Store.User(ctx, d.UserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if user.Disabled || !ch.Enabled || ch.UrgentOnly && p.Urgency != domain.UrgencyUrgent {
+		return s.record(ctx, p, d, ch, channels.Result{}, errDisabled)
+	}
+	token := s.token(d.ID)
+	provider, err := s.provider(ctx, ch, token)
+	var result channels.Result
+	if err == nil {
+		send, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		result, err = provider.Send(send, channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent})
+	}
+	if ctx.Err() != nil && err != nil {
+		return ctx.Err()
+	}
+	return s.record(ctx, p, d, ch, result, err)
+}
+
+var errDisabled = errors.New("the user or channel is no longer available")
+
+func current(p domain.Page, d domain.PageDelivery) bool {
+	return p.Status == domain.PageActive && p.Step == d.Step && p.Round == d.Round
+}
+
+func (s *Service) record(ctx context.Context, original domain.Page, d domain.PageDelivery, ch domain.Channel, result channels.Result, sendErr error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		_, err := s.d.Store.LockPagingIncident(ctx, original.IncidentID)
+		if err != nil {
+			return err
+		}
+		p, err := s.d.Store.PageState(ctx, d.PageID)
+		if err != nil {
+			return err
+		}
+		now := s.d.Clock.Now()
+		d.NextAttemptAt, d.Error, d.ProviderRef = nil, problem(sendErr), result.Ref
+		expired := errors.Is(sendErr, channels.ErrExpired)
+		disabled := errors.Is(sendErr, errDisabled)
+		switch {
+		case sendErr == nil:
+			d.Status, d.SentAt = domain.DeliverySent, &now
+			if p.Status == domain.PageAcked {
+				d.Status, d.AckedAt = domain.DeliveryAcked, p.AckedAt
+			}
+		case !current(p, d):
+			d.Status = domain.DeliveryDropped
+		case d.Attempts >= 4 || disabled || expired:
+			d.Status = domain.DeliveryFailed
+		default:
+			retry := now.Add(time.Duration(1<<(d.Attempts-1)) * 5 * time.Second)
+			d.Status, d.NextAttemptAt = domain.DeliveryPending, &retry
+		}
+		if err = s.d.Store.RecordPageDelivery(ctx, d); err != nil {
+			return err
+		}
+		if !disabled {
+			if err = s.d.Store.PagingChannelResult(ctx, ch, d.Error, nil, expired); err != nil {
+				return err
+			}
+		}
+		return s.changed(ctx, p)
+	})
+}

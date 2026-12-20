@@ -1,0 +1,209 @@
+package paging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+func (s *Service) room(number int64) string {
+	return s.d.PublicURL.JoinPath("app", "incidents", strconv.FormatInt(number, 10)).String()
+}
+
+func (s *Service) urgent(ctx context.Context, i domain.Incident, cfg domain.PagingSettings) (bool, error) {
+	if threshold := domain.Severity(cfg.AlwaysSeverity); threshold.Valid() && i.Severity.AtLeast(threshold) {
+		return true, nil
+	}
+	return s.d.Store.PagingAlways(ctx, i.ID)
+}
+
+func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageRequest) (*domain.Page, error) {
+	if req.Urgent && strings.TrimSpace(req.Text) == "" {
+		return nil, domain.Invalid("text", "give a reason to page outside working hours")
+	}
+	var page domain.Page
+	err := s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		i, err := s.d.Store.LockPagingIncident(ctx, req.IncidentID)
+		if err != nil {
+			return err
+		}
+		if !i.Status.Open() {
+			return domain.ErrConflict
+		}
+		now := s.d.Clock.Now()
+		cfg, err := s.d.Settings.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		urgent, err := s.urgent(ctx, i, cfg.Paging)
+		if err != nil {
+			return err
+		}
+		r, err := s.roster(ctx, now)
+		if err != nil {
+			return err
+		}
+		reason := domain.PageReason{Kind: req.Kind, Text: redact.Secrets(req.Text), RefID: req.RefID, At: now}
+		switch req.Kind {
+		case domain.ReasonApproval:
+			call, err := s.d.Store.ToolCall(ctx, req.RefID)
+			if err != nil {
+				return err
+			}
+			if call.IncidentID == nil || *call.IncidentID != i.ID {
+				return domain.ErrNotFound
+			}
+			reason.Text = approval(call)
+		case domain.ReasonSeverity:
+			reason.Severity = i.Severity
+		case domain.ReasonQuestion, domain.ReasonRequested, domain.ReasonHandover, domain.ReasonUnavailable, domain.ReasonUnresolved:
+		default:
+			return domain.Invalid("kind", "choose a page reason")
+		}
+		page, err = s.raise(ctx, i, r, []domain.PageReason{reason}, urgent || req.Urgent, now)
+		if err != nil {
+			return err
+		}
+		title := "A person was requested"
+		if req.Urgent {
+			title = "An urgent page was requested"
+		}
+		return s.note(ctx, by, page, title, reason.Text)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+func escape(text string) string {
+	var b strings.Builder
+	for _, c := range text {
+		if unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) || c == '\u2028' || c == '\u2029' {
+			fmt.Fprintf(&b, "\\u%04x", c)
+		} else {
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+func approval(c domain.ToolCall) string {
+	runner := "none"
+	if c.RunnerID != nil {
+		runner = *c.RunnerID
+	}
+	return fmt.Sprintf("Approval needed\nTool: %s\nClass: %s\nRunner: %s\nArguments: %s\nResponder's claim: %s", escape(c.Tool), escape(string(c.Class)), escape(runner), escape(string(c.Args)), escape(c.Reason))
+}
+
+func pageText(reasons []domain.PageReason) string {
+	var b strings.Builder
+	b.WriteString("A person is needed to help with this incident.")
+	for _, r := range reasons {
+		text := r.Text
+		if text == "" {
+			text = strings.ReplaceAll(string(r.Kind), "_", " ")
+		}
+		b.WriteString("\n• " + text)
+	}
+	return b.String()
+}
+
+// raise runs under the incident lock, including inside another service's Tx.
+func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent bool, now time.Time) (domain.Page, error) {
+	last, err := s.d.Store.LatestPage(ctx, i.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return domain.Page{}, err
+	}
+	if last.Status.Live() && last.CreatedAt.Before(i.ActiveSince) {
+		if err = s.cancel(ctx, last, "The incident reopened"); err != nil {
+			return domain.Page{}, err
+		}
+		last = domain.Page{}
+	}
+	var old domain.Page
+	p := last
+	if last.Status.Live() {
+		old = p
+		if urgent && p.Urgency != domain.UrgencyUrgent {
+			restart(&p, r.policy(p.PolicyID))
+			if err = s.d.Store.StopPageDeliveries(ctx, p); err != nil {
+				return p, err
+			}
+		}
+	} else {
+		policy := r.policy(nil)
+		p = domain.Page{ID: id.New("pag"), IncidentID: i.ID, Status: domain.PageActive, Urgency: domain.UrgencyNormal, RoundsLeft: policy.Repeat, CreatedAt: now}
+		if policy.ID != "" {
+			p.PolicyID = &policy.ID
+		}
+		if last.Status == domain.PageAcked && !last.CreatedAt.Before(i.ActiveSince) {
+			p.LeadUserID = last.AckedBy
+		}
+		p.Step = firstStep(p)
+		if urgent {
+			p.Urgency = domain.UrgencyUrgent
+		} else if held := r.onCall(policy, p.LeadUserID, now).HeldUntil; held != nil {
+			p.Status, p.NextAt = domain.PageHeld, held
+		}
+	}
+	p.Reasons = append(p.Reasons, reasons...)
+	p.Title, p.Body, p.UpdatedAt = i.Title, pageText(p.Reasons), now
+	if err = s.d.Store.SavePage(ctx, old, p); err != nil {
+		return p, err
+	}
+	if p.Status == domain.PageHeld && old.Status != domain.PageHeld {
+		if err = s.heldNote(ctx, p); err != nil {
+			return p, err
+		}
+	}
+	return p, s.changed(ctx, p)
+}
+
+func (s *Service) heldNote(ctx context.Context, p domain.Page) error {
+	return s.note(ctx, domain.System, p, "Page held until working hours", "Nobody is in hours. The next window starts at "+p.NextAt.Format(time.RFC3339)+".")
+}
+
+func (s *Service) cancel(ctx context.Context, p domain.Page, reason string) error {
+	old := p
+	now := s.d.Clock.Now()
+	p.Status, p.NextAt, p.EndedAt, p.UpdatedAt = domain.PageCancelled, nil, &now, now
+	if err := s.d.Store.SavePage(ctx, old, p); err != nil {
+		return err
+	}
+	if err := s.d.Store.StopPageDeliveries(ctx, p); err != nil {
+		return err
+	}
+	if err := s.note(ctx, domain.System, p, "Page cancelled", reason); err != nil {
+		return err
+	}
+	return s.changed(ctx, p)
+}
+
+func (s *Service) CancelForIncident(ctx context.Context, incidentID, reason string) error {
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.d.Store.LockPagingIncident(ctx, incidentID); err != nil {
+			return err
+		}
+		p, err := s.d.Store.LatestPage(ctx, incidentID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !p.Status.Live() && p.Status != domain.PageExhausted {
+			return nil
+		}
+		return s.cancel(ctx, p, reason)
+	})
+}

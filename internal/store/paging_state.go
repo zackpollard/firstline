@@ -1,0 +1,80 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+// LockPagingIncident serializes reason merges, including concurrent requests
+// when no live page exists yet. SQLite already takes a write lock at begin.
+func (s *Store) LockPagingIncident(ctx context.Context, id string) (domain.Incident, error) {
+	if s.Replicated() {
+		if _, err := one(ctx, s, scanString, `SELECT id FROM incidents WHERE id = ? FOR NO KEY UPDATE`, id); err != nil {
+			return domain.Incident{}, err
+		}
+	}
+	return s.Incident(ctx, id)
+}
+
+func (s *Store) PagingIncidents(ctx context.Context) ([]string, error) {
+	return all(ctx, s, scanString, `SELECT id FROM incidents WHERE status <> 'resolved'
+ OR id IN (SELECT incident_id FROM pages WHERE status IN ('held','active','exhausted')) ORDER BY number`)
+}
+
+func (s *Store) PagingAlways(ctx context.Context, id string) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM incident_components ic JOIN components c ON c.id=ic.component_id
+ WHERE ic.incident_id=? AND c.always_page AND ic.recovered_at IS NULL AND ic.impact <> 'none'`, id)
+	return n > 0, err
+}
+
+func (s *Store) PagingFailing(ctx context.Context) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM pages p WHERE status='active' AND NOT EXISTS
+ (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id AND d.sent_at IS NOT NULL)`)
+	return n > 0, err
+}
+
+func (s *Store) LastPagingActivity(ctx context.Context, id string) (time.Time, error) {
+	return one(ctx, s, func(r scanner) (v time.Time, err error) { err = r.Scan(timeCol{&v}); return },
+		`SELECT COALESCE(MAX(created_at),0) FROM timeline WHERE incident_id=? AND actor_kind='user'`, id)
+}
+
+func (s *Store) PagingHistory(ctx context.Context, id string, since time.Time) ([]domain.Page, error) {
+	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE incident_id=? AND
+ (created_at>=? OR status IN ('held','active','exhausted')) ORDER BY created_at DESC,id DESC`, id, ms(since))
+}
+
+func (s *Store) LatestPage(ctx context.Context, id string) (domain.Page, error) {
+	return one(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE incident_id=? ORDER BY created_at DESC,id DESC LIMIT 1`, id)
+}
+
+// SavePage checks the exact state from which the decision was made.
+func (s *Store) SavePage(ctx context.Context, old, p domain.Page) error {
+	var n int64
+	var err error
+	if old.ID == "" {
+		n, err = s.exec(ctx, `INSERT INTO pages (`+pageCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+			p.ID, p.IncidentID, p.PolicyID, p.Urgency, p.Status, p.Title, p.Body, asJSON(p.Reasons), p.Step, p.Round, p.RoundsLeft, p.LeadUserID, msPtr(p.NextAt), ms(p.CreatedAt), msPtr(p.AckedAt), p.AckedBy, msPtr(p.RemindedAt), msPtr(p.EndedAt), ms(p.UpdatedAt))
+	} else {
+		n, err = s.exec(ctx, `UPDATE pages SET urgency=?,status=?,title=?,body=?,reasons=?,step=?,round=?,rounds_left=?,next_at=?,
+  acked_at=?,acked_by=?,reminded_at=?,ended_at=?,updated_at=? WHERE id=? AND status=? AND step=? AND round=?`,
+			p.Urgency, p.Status, p.Title, p.Body, asJSON(p.Reasons), p.Step, p.Round, p.RoundsLeft, msPtr(p.NextAt), msPtr(p.AckedAt), p.AckedBy, msPtr(p.RemindedAt), msPtr(p.EndedAt), ms(p.UpdatedAt), old.ID, old.Status, old.Step, old.Round)
+	}
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) PagingOverride(ctx context.Context, id string) (string, error) {
+	return one(ctx, s, scanString, `SELECT rota_id FROM rota_overrides WHERE id=?`, id)
+}
+
+// PageState reads the page without loading its delivery history.
+func (s *Store) PageState(ctx context.Context, id string) (domain.Page, error) {
+	return one(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE id=?`, id)
+}

@@ -1,0 +1,98 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func (s *Store) QueuePageDelivery(ctx context.Context, d domain.PageDelivery) error {
+	n, err := s.exec(ctx, `INSERT INTO page_deliveries (id,page_id,user_id,channel_id,channel_kind,step,round,status,next_attempt_at,ack_hash,created_at)
+ VALUES (?,?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT DO NOTHING`, d.ID, d.PageID, d.UserID, d.ChannelID, d.ChannelKind, d.Step, d.Round, ms(d.CreatedAt), d.AckHash, ms(d.CreatedAt))
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) StopPageDeliveries(ctx context.Context, p domain.Page) error {
+	if p.Status == domain.PageAcked {
+		if _, err := s.exec(ctx, `UPDATE page_deliveries SET status='acked',acked_at=?,next_attempt_at=NULL
+  WHERE page_id=? AND status='sent'`, msPtr(p.AckedAt), p.ID); err != nil {
+			return err
+		}
+	}
+	// A sender already on the wire can still record its receipt.
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status='dropped',next_attempt_at=NULL WHERE page_id=? AND status IN ('pending','sending')`, p.ID)
+	return err
+}
+
+func (s *Store) DuePageDeliveries(ctx context.Context, now time.Time) ([]domain.PageDelivery, error) {
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE status IN ('pending','sending')
+ AND next_attempt_at<=? ORDER BY next_attempt_at,id`, ms(now))
+}
+
+func (s *Store) ClaimPageDelivery(ctx context.Context, d domain.PageDelivery, now time.Time) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE page_deliveries SET status='sending',next_attempt_at=?,attempts=attempts+1
+ WHERE id=? AND attempts=? AND status IN ('pending','sending') AND next_attempt_at<=?
+ AND EXISTS(SELECT 1 FROM pages p JOIN incidents i ON i.id=p.incident_id WHERE p.id=page_deliveries.page_id
+ AND p.status='active' AND p.step=page_deliveries.step AND p.round=page_deliveries.round
+ AND i.status<>'resolved' AND p.created_at>=i.active_since)`, ms(now.Add(2*time.Minute)), d.ID, d.Attempts, ms(now))
+	return n == 1, err
+}
+
+func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) error {
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,error=?,sent_at=?,acked_at=?
+ WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.Error, msPtr(d.SentAt), msPtr(d.AckedAt), d.ID, d.Attempts)
+	return err
+}
+
+func (s *Store) PollPageDeliveries(ctx context.Context) ([]domain.PageDelivery, error) {
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE status='sent'
+ AND channel_kind IN ('pushover','telegram') AND channel_id IS NOT NULL
+ AND page_id IN (SELECT id FROM pages WHERE status IN ('active','exhausted')) ORDER BY id`)
+}
+
+func (s *Store) PageRepeats(ctx context.Context) ([]domain.PageDelivery, error) {
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE channel_kind='pushover' AND provider_ref<>'' AND
+ (status='acked' OR page_id IN (SELECT id FROM pages WHERE status IN ('acked','cancelled')))`)
+}
+
+func (s *Store) ClearPageRef(ctx context.Context, d domain.PageDelivery) error {
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET provider_ref='' WHERE id=? AND provider_ref=?`, d.ID, d.ProviderRef)
+	return err
+}
+
+// A late response about an old subscription must not disable its replacement.
+func (s *Store) PagingChannelResult(ctx context.Context, c domain.Channel, problem string, tested *time.Time, expired bool) error {
+	_, err := s.exec(ctx, `UPDATE channels SET last_error=?,tested_at=COALESCE(?,tested_at),
+ enabled=CASE WHEN ? THEN FALSE ELSE enabled END WHERE id=? AND config_enc=?`, problem, msPtr(tested), expired, c.ID, c.ConfigEnc)
+	return err
+}
+
+// PagingWake includes waits that began when a sender reported success.
+func (s *Store) PagingWake(ctx context.Context, now time.Time) (time.Time, error) {
+	var at *time.Time
+	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`SELECT MIN(due) FROM (
+ SELECT MIN(next_attempt_at) AS due FROM page_deliveries WHERE status IN ('pending','sending')
+ UNION ALL SELECT MIN(next_at) FROM pages WHERE status IN ('held','active')
+ UNION ALL SELECT CAST(? AS BIGINT) WHERE EXISTS (
+ SELECT 1 FROM page_deliveries d JOIN pages p ON d.page_id=p.id
+ WHERE (d.channel_kind IN ('pushover','telegram') AND d.status='sent' AND p.status IN ('active','exhausted'))
+ OR (d.channel_kind='pushover' AND d.provider_ref<>'' AND p.status IN ('acked','cancelled')))
+ ) AS wake`), ms(now.Add(10*time.Second))).Scan(timePtrCol{&at})
+	if at == nil {
+		return time.Time{}, err
+	}
+	return *at, err
+}
+
+// PagingRound excludes completed rounds, which can grow without bound while
+// a provider is offline.
+func (s *Store) PagingRound(ctx context.Context, p domain.Page) ([]domain.PageDelivery, error) {
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE page_id=? AND round=?`, p.ID, p.Round)
+}
