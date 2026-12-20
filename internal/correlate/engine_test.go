@@ -11,17 +11,26 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/incident"
+	"github.com/zackpollard/firstline/internal/ingest"
+	"github.com/zackpollard/firstline/internal/status"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
 )
+
+var operator = domain.UserActor("ada")
 
 type fixture struct {
 	t           *testing.T
 	ctx         context.Context
 	db          *store.Store
 	clk         *clock.Fake
-	fake        *incidents
+	incidents   *incident.Service
+	windows     *incident.Maintenance
+	status      *status.Service
+	ingest      *ingest.Service
+	calls       *recorder
 	deps        Deps
 	source      string
 	projections int
@@ -30,18 +39,24 @@ type fixture struct {
 func each(t *testing.T, test func(*fixture)) {
 	t.Helper()
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
-		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, fake: &incidents{db: db, clock: clk}}
 		log := slog.New(slog.DiscardHandler)
-		f.deps = Deps{Store: db, Incidents: f.fake, Settings: vault.New(db, nil, nil),
-			Publisher: bus.New(db, log), Projector: f, Clock: clk, Log: log}
+		settings, events := vault.New(db, nil, nil), bus.New(db, log)
+		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk}
+		f.status = status.New(status.Deps{Store: db, Publisher: events, Settings: settings, Clock: clk, Log: log})
+		deps := incident.Deps{Store: db, Publisher: events, Projector: f.status, Settings: settings, Clock: clk, Log: log}
+		f.incidents, f.windows = incident.New(deps), incident.NewMaintenance(deps)
+		f.ingest = ingest.New(ingest.Deps{Store: db, Publisher: events, Projector: f.status, Settings: settings, Clock: clk, Log: log})
+		f.calls = &recorder{Incidents: f.incidents, db: db}
+		f.deps = Deps{Store: db, Incidents: f.calls, Settings: settings, Publisher: events, Projector: f, Clock: clk, Log: log}
 		f.source = f.addSource("webhook")
 		test(f)
 	})
 }
 
-func (f *fixture) Recompute(context.Context, ...string) error {
+// Recompute counts the correlator's own projections, not the incident service's.
+func (f *fixture) Recompute(ctx context.Context, ids ...string) error {
 	f.projections++
-	return nil
+	return f.status.Recompute(ctx, ids...)
 }
 
 func (f *fixture) must(err error) {
@@ -153,8 +168,8 @@ func TestDueTimeAndProjection(t *testing.T) {
 			f.t.Fatal(inc)
 		}
 		f.tick(0)
-		if !slices.Equal(f.fake.calls, []string{"open"}) {
-			f.t.Fatal(f.fake.calls)
+		if !slices.Equal(f.calls.calls, []string{"open"}) {
+			f.t.Fatal(f.calls.calls)
 		}
 	})
 }

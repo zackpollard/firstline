@@ -54,6 +54,82 @@ func TestHostDiesAndFortyChecksFireBeforeItsOwn(t *testing.T) {
 	})
 }
 
+// The whole night through the real services: forty services fail, then their
+// host's own check, and they come back one at a time.
+func TestHostOutageFromFirstAlertToResolution(t *testing.T) {
+	each(t, func(f *fixture) {
+		host := f.component("atlas")
+		h, err := f.db.Component(f.ctx, host)
+		f.must(err)
+		h.Public = false
+		f.must(f.db.PutComponent(f.ctx, &h))
+		rules := []domain.CheckRule{{MatchName: "atlas", ComponentID: &host}}
+		for i := range 40 {
+			id := f.component(fmt.Sprintf("Service %02d", i), host)
+			rules = append(rules, domain.CheckRule{MatchName: fmt.Sprintf("web %02d", i), ComponentID: &id})
+		}
+		f.must(f.db.ReplaceCheckRules(f.ctx, rules))
+		report := func(state domain.CheckState, name string) {
+			f.must(f.ingest.Record(f.ctx, f.source, "", []domain.Signal{{ExternalKey: name, State: state, OccurredAt: f.clk.Now()}}))
+			f.tick(0)
+		}
+		statuses := func(want domain.ComponentStatus) {
+			f.t.Helper()
+			components, err := f.db.Components(f.ctx)
+			f.must(err)
+			for _, c := range components {
+				if c.Status != want {
+					f.t.Fatalf("%s is %s, want %s", c.Name, c.Status, want)
+				}
+			}
+		}
+		updates := func(inc domain.Incident, want ...string) {
+			f.t.Helper()
+			list, err := f.db.IncidentUpdates(f.ctx, inc.ID)
+			f.must(err)
+			var got []string
+			for _, u := range list {
+				got = append(got, u.Status)
+			}
+			if !slices.Equal(got, want) {
+				f.t.Fatalf("public updates %v, want %v", got, want)
+			}
+		}
+
+		for i := range 40 {
+			report(domain.CheckFiring, fmt.Sprintf("web %02d", i))
+			f.clk.Advance(4500 * time.Millisecond)
+		}
+		report(domain.CheckFiring, "atlas")
+		f.tick(time.Minute)
+		inc := f.only(domain.IncidentTriggered)
+		if root := inc.Components[0]; root.ComponentID != host || !root.Root || len(inc.Components) != 41 || inc.Severity != domain.SeverityCritical || !inc.Public {
+			f.t.Fatal(inc)
+		}
+		statuses(domain.StatusOutage)
+		updates(inc, "investigating")
+
+		f.clk.Advance(20 * time.Minute)
+		report(domain.CheckOK, "atlas")
+		for i := range 40 {
+			f.clk.Advance(20 * time.Second)
+			f.only(domain.IncidentTriggered)
+			report(domain.CheckOK, fmt.Sprintf("web %02d", i))
+		}
+		inc = f.only(domain.IncidentMonitoring)
+		statuses(domain.StatusOperational)
+		f.tick(5*time.Minute - time.Millisecond)
+		f.only(domain.IncidentMonitoring)
+		f.tick(time.Millisecond)
+		updates(f.only(domain.IncidentResolved), "resolved", "monitoring", "investigating")
+		links, err := f.db.IncidentChecks(f.ctx, inc.ID)
+		f.must(err)
+		if len(links) != 41 {
+			f.t.Fatal(links)
+		}
+	})
+}
+
 func TestTwoUnrelatedOutagesAtTheSameMoment(t *testing.T) {
 	each(t, func(f *fixture) {
 		f.fire("B", f.component("Mail"))
@@ -85,12 +161,12 @@ func TestOneOpenForSimultaneousChecks(t *testing.T) {
 		strong := f.fire("z", host)
 		f.tick(time.Minute)
 		f.only(domain.IncidentTriggered)
-		in := f.fake.opens[0]
-		if !slices.Equal(f.fake.calls, []string{"open"}) || !slices.Equal(in.CheckIDs, append([]string{weak.ID, strong.ID}, ids...)) ||
+		in := f.calls.opens[0]
+		if !slices.Equal(f.calls.calls, []string{"open"}) || !slices.Equal(in.CheckIDs, append([]string{weak.ID, strong.ID}, ids...)) ||
 			len(in.Components) != 7 || in.Components[0].ComponentID != host || !in.Components[0].Root || in.Components[0].Impact != domain.ImpactOutage ||
 			in.Title != "atlas is down, affecting Photos, Mail and 4 others" || in.Severity != domain.SeverityCritical ||
 			in.PublicTitle != "" || in.Public != nil || !in.Automatic {
-			f.t.Fatalf("open %+v, calls %v", in, f.fake.calls)
+			f.t.Fatalf("open %+v, calls %v", in, f.calls.calls)
 		}
 	})
 }
@@ -114,8 +190,8 @@ func TestFlapsEveryTwentySeconds(t *testing.T) {
 				f.list(1)
 			}
 		}
-		if len(f.fake.opens) != 1 {
-			f.t.Fatal(f.fake.calls)
+		if len(f.calls.opens) != 1 {
+			f.t.Fatal(f.calls.calls)
 		}
 		f.only(domain.IncidentInvestigating)
 	})
@@ -154,7 +230,7 @@ func TestCycleAndTransitiveUpstreamOrdering(t *testing.T) {
 		second := f.fire("aa", a)
 		f.tick(time.Minute)
 		f.only(domain.IncidentTriggered)
-		if got := f.fake.opens[0].CheckIDs; !slices.Equal(got, []string{root.ID, second.ID, web.ID}) {
+		if got := f.calls.opens[0].CheckIDs; !slices.Equal(got, []string{root.ID, second.ID, web.ID}) {
 			f.t.Fatal(got)
 		}
 	})
@@ -170,7 +246,7 @@ func TestUnmappedChecks(t *testing.T) {
 		f.fire("C", "")
 		f.tick(time.Minute)
 		got := f.list(3)
-		if got[2].Title != "A" || got[2].Public || got[2].Severity != domain.SeverityMinor || len(f.fake.opens[0].CheckIDs) != 2 {
+		if got[2].Title != "A" || got[2].Public || got[2].Severity != domain.SeverityMinor || len(f.calls.opens[0].CheckIDs) != 2 {
 			f.t.Fatal(got)
 		}
 		f.source = src

@@ -6,36 +6,45 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// Signals and edits can arrive while other groups commit. Lock only the
-// checks about to change and ignore repeat observations of the same state.
-func (p *pass) confirm(ctx context.Context, checks []domain.Check) error {
+// confirm locks the checks a transaction is about to change, and returns
+// ErrConflict if any of them no longer looks as it did when the pass decided.
+// Signals and edits arrive while other groups commit. The incident's other
+// checks are locked too, because the incident service needs them next and
+// taking them in a second step can deadlock with ingest.
+func (p *pass) confirm(ctx context.Context, incidentID string, checks []domain.Check) error {
 	if len(checks) == 0 {
 		return nil
 	}
-	ids := make([]string, len(checks))
-	expected := make(map[string]domain.Check, len(checks))
-	for i, c := range checks {
-		ids[i], expected[c.ID] = c.ID, c
+	var joining []string
+	for _, c := range checks {
+		if c.IncidentID == nil {
+			joining = append(joining, c.ID)
+		}
 	}
-	current, err := p.d.Store.LockCorrelationChecks(ctx, ids)
+	locked, err := p.d.Store.IncidentChecksForChange(ctx, incidentID, joining)
 	if err != nil {
 		return err
 	}
-	if len(current) != len(checks) {
-		return domain.ErrConflict
+	current := make(map[string]domain.Check, len(locked))
+	for _, c := range locked {
+		current[c.ID] = c
 	}
-	for _, c := range current {
-		before := expected[c.ID]
-		if before.Name != c.Name || before.State != c.State || before.StateSince != c.StateSince ||
-			before.Muted != c.Muted || before.EffectiveImpact() != c.EffectiveImpact() ||
-			before.Grace(p.settings) != c.Grace(p.settings) || !equal(before.BadSince, c.BadSince) ||
-			!equal(before.ComponentID, c.ComponentID) || !equal(before.IncidentID, c.IncidentID) ||
-			!equal(before.LastIncidentID, c.LastIncidentID) || !equal(before.SuppressedBy, c.SuppressedBy) ||
-			!equal(before.SuppressedUntil, c.SuppressedUntil) {
+	for _, c := range checks {
+		if now, ok := current[c.ID]; !ok || !p.same(c, now) {
 			return domain.ErrConflict
 		}
 	}
 	return nil
+}
+
+// same ignores what a repeated signal changes, such as the summary.
+func (p *pass) same(a, b domain.Check) bool {
+	return a.Name == b.Name && a.State == b.State && a.StateSince.Equal(b.StateSince) &&
+		a.Muted == b.Muted && a.EffectiveImpact() == b.EffectiveImpact() &&
+		a.Grace(p.settings) == b.Grace(p.settings) && equal(a.BadSince, b.BadSince) &&
+		equal(a.ComponentID, b.ComponentID) && equal(a.IncidentID, b.IncidentID) &&
+		equal(a.LastIncidentID, b.LastIncidentID) && equal(a.SuppressedBy, b.SuppressedBy) &&
+		equal(a.SuppressedUntil, b.SuppressedUntil)
 }
 
 func equal[T comparable](a, b *T) bool {

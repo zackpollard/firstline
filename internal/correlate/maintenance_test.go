@@ -3,6 +3,7 @@ package correlate
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,9 +13,15 @@ import (
 
 func (f *fixture) window(duration time.Duration, components ...string) domain.Maintenance {
 	f.t.Helper()
-	m := domain.Maintenance{Title: "Upgrade", ComponentIDs: components, Status: domain.MaintenanceActive, StartsAt: f.clk.Now(), EndsAt: f.clk.Now().Add(duration)}
-	f.must(f.db.PutMaintenance(f.ctx, &m))
-	return m
+	m, err := f.windows.Schedule(f.ctx, operator, domain.Maintenance{Title: "Upgrade", ComponentIDs: components, StartsAt: f.clk.Now(), EndsAt: f.clk.Now().Add(duration)})
+	f.must(err)
+	return *m
+}
+
+func (f *fixture) complete(m domain.Maintenance) {
+	f.t.Helper()
+	_, err := f.windows.Complete(f.ctx, operator, m.ID)
+	f.must(err)
 }
 
 func TestMaintenanceEndsWithCheckStillFiring(t *testing.T) {
@@ -31,7 +38,8 @@ func TestMaintenanceEndsWithCheckStillFiring(t *testing.T) {
 		f.tick(0)
 		f.list(0)
 		f.clk.Set(m.EndsAt)
-		f.must(f.db.MoveMaintenance(f.ctx, m.ID, m.Status, domain.MaintenanceCompleted, f.clk.Now()))
+		_, err := f.windows.Tick(f.ctx)
+		f.must(err)
 		if next := f.tick(0); !next.Equal(m.EndsAt.Add(time.Minute)) {
 			f.t.Fatal(next)
 		}
@@ -43,15 +51,11 @@ func TestMaintenanceEndsWithCheckStillFiring(t *testing.T) {
 		f.list(0)
 		f.tick(time.Millisecond)
 		f.only(domain.IncidentTriggered)
-		events, err := f.db.EventsAfter(f.ctx, 0, 10)
+		events, err := f.db.EventsAfter(f.ctx, 0, 100)
 		f.must(err)
-		if len(events) != 2 {
+		events = slices.DeleteFunc(events, func(e domain.Event) bool { return e.Type != core.EventCheckChanged })
+		if len(events) != 2 || events[0].ObjectID != c.ID || events[1].ObjectID != c.ID {
 			f.t.Fatal(events)
-		}
-		for _, e := range events {
-			if e.ObjectID != c.ID || e.Type != core.EventCheckChanged || string(e.Data) != "{}" {
-				f.t.Fatal(e)
-			}
 		}
 	})
 }
@@ -76,7 +80,7 @@ func TestOverlapAndMissedEnd(t *testing.T) {
 		}
 		f.list(0)
 		f.clk.Advance(time.Minute)
-		f.must(f.db.MoveMaintenance(f.ctx, long.ID, long.Status, domain.MaintenanceCancelled, f.clk.Now()))
+		f.complete(long)
 		f.tick(time.Minute)
 		f.only(domain.IncidentTriggered)
 		if saved := f.check(quiet.ID); saved.SuppressedBy != nil || saved.IncidentID != nil {

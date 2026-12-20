@@ -53,6 +53,20 @@ func (s *Store) CorrelationIncidents(ctx context.Context, since time.Time) ([]do
 	return list, nil
 }
 
+// LockReopening holds an incident and all the components it will affect. Reopening
+// projects the old components and attaching projects the new ones too, which would
+// otherwise lock components out of ID order and deadlock with another projection.
+func (s *Store) LockReopening(ctx context.Context, incidentID string, componentIDs []string) error {
+	if s.dialect != dialectPostgres || len(componentIDs) == 0 {
+		return nil
+	}
+	if _, err := one(ctx, s, scanString, `SELECT id FROM incidents WHERE id = ? FOR NO KEY UPDATE`, incidentID); err != nil {
+		return err
+	}
+	_, err := s.ProjectionComponents(ctx, componentIDs)
+	return err
+}
+
 func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool, error) {
 	return one(ctx, s, func(r scanner) (blocked bool, err error) {
 		err = r.Scan(&blocked)
@@ -61,24 +75,4 @@ func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool
 		OR EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open')
 		OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval')`,
 		incidentID, incidentID, incidentID)
-}
-
-// LockCorrelationChecks reads the current state under the group's transaction.
-// SQLite transactions already hold the write lock.
-func (s *Store) LockCorrelationChecks(ctx context.Context, ids []string) ([]domain.Check, error) {
-	slices.Sort(ids)
-	var checks []domain.Check
-	for batch := range slices.Chunk(ids, 500) {
-		marks, args := in(batch)
-		query := `SELECT ` + checkCols + ` FROM checks WHERE id IN ` + marks + ` ORDER BY id`
-		if s.dialect == dialectPostgres {
-			query += ` FOR UPDATE`
-		}
-		rows, err := all(ctx, s, scanCheck, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		checks = append(checks, rows...)
-	}
-	return checks, nil
 }

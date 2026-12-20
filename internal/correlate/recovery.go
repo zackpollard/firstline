@@ -2,6 +2,7 @@ package correlate
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -11,7 +12,7 @@ import (
 func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 	inc := g.incident
 	var attach, clear []domain.Check
-	active := false
+	firing := make(map[string]bool) // components, "" for a check without one
 	for _, c := range checks {
 		if c.ComponentID == nil && len(inc.Components) == 0 {
 			g.source = c.SourceID
@@ -23,19 +24,22 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 			}
 			continue
 		}
-		active = true
-		if cleared || raised(c, inc.Components) {
+		firing[componentID(c)] = true
+		if cleared || understated(c, inc.Components) {
 			attach = append(attach, c)
 		}
 	}
-	// A deleted check leaves no link to clear. Ask the incident service
-	// to re-evaluate even when the last check has disappeared.
-	reevaluate := !active && inc.Automatic && inc.StableSince == nil
-	if len(attach) == 0 && len(clear) == 0 && !reevaluate {
+	// A check that was deleted or given another component leaves nothing to
+	// clear, only a component that no check affects any more.
+	reevaluate := len(clear) > 0 || len(firing) == 0 && inc.Automatic && inc.StableSince == nil ||
+		slices.ContainsFunc(inc.Components, func(ic domain.IncidentComponent) bool {
+			return !ic.Manual && ic.RecoveredAt == nil && !firing[ic.ComponentID]
+		})
+	if len(attach) == 0 && !reevaluate {
 		return
 	}
 	err := p.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := p.confirm(ctx, checks); err != nil {
+		if err := p.confirm(ctx, inc.ID, checks); err != nil {
 			return err
 		}
 		if len(attach) > 0 {
@@ -45,7 +49,7 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 			}
 			inc = *updated
 		}
-		if len(clear) > 0 || reevaluate {
+		if reevaluate {
 			updated, err := p.d.Incidents.ClearChecks(ctx, inc.ID, clear)
 			if err != nil {
 				return err
@@ -57,19 +61,21 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 	if err == nil {
 		g.incident = inc
 	}
-	p.result(ctx, g, err)
+	p.result(ctx, g, "update the checks of", err)
 }
 
-func raised(c domain.Check, components []domain.IncidentComponent) bool {
+// understated reports whether an incident shows less than what one of its
+// checks does to its component now.
+func understated(c domain.Check, components []domain.IncidentComponent) bool {
 	if c.ComponentID == nil {
 		return false
 	}
 	for _, ic := range components {
 		if ic.ComponentID == *c.ComponentID {
-			return c.EffectiveImpact().Status().Worse(ic.Impact.Status())
+			return ic.RecoveredAt != nil || c.EffectiveImpact().Status().Worse(ic.Impact.Status())
 		}
 	}
-	// The operator mapped an attached check to a new component.
+	// Someone gave the check another component since it was attached.
 	return true
 }
 
@@ -96,5 +102,5 @@ func (p *pass) resolve(ctx context.Context, g *group) {
 		})
 		return err
 	})
-	p.result(ctx, g, err)
+	p.result(ctx, g, "resolve", err)
 }

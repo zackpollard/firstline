@@ -21,8 +21,8 @@ func TestFailedGroupsDoNotStopOthers(t *testing.T) {
 		a, b := errors.New("first failure"), errors.New("second failure")
 		var log bytes.Buffer
 		f.deps.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		f.fake.fail = func(string, string) error {
-			switch len(f.fake.calls) {
+		f.calls.fail = func(string, string) error {
+			switch len(f.calls.calls) {
 			case 1:
 				return a
 			case 2:
@@ -41,7 +41,7 @@ func TestFailedGroupsDoNotStopOthers(t *testing.T) {
 		if got := f.only(domain.IncidentTriggered); got.Title != "D is down" {
 			f.t.Fatal(got)
 		}
-		f.fake.fail = nil
+		f.calls.fail = nil
 		f.tick(0)
 		f.list(4)
 	})
@@ -54,7 +54,7 @@ func TestReopenAndAttachAreAtomic(t *testing.T) {
 				c, inc := f.recovered()
 				f.tick(5 * time.Minute)
 				f.observe(&c, domain.CheckFiring)
-				f.fake.fail = func(call, id string) error {
+				f.calls.fail = func(call, id string) error {
 					if call == method && id == inc.ID {
 						return domain.ErrConflict
 					}
@@ -65,7 +65,7 @@ func TestReopenAndAttachAreAtomic(t *testing.T) {
 				if f.check(c.ID).IncidentID != nil {
 					f.t.Fatal("link survived rollback")
 				}
-				f.fake.fail = nil
+				f.calls.fail = nil
 				f.tick(0)
 				f.only(domain.IncidentInvestigating)
 			})
@@ -79,13 +79,13 @@ func TestClearConflictDefersWholeGroup(t *testing.T) {
 		f.tick(time.Minute)
 		f.observe(&c, domain.CheckOK)
 		other := f.fire("database", *c.ComponentID)
-		f.fake.fail = func(method, id string) error { return domain.ErrConflict }
+		f.calls.fail = func(method, id string) error { return domain.ErrConflict }
 		f.tick(time.Minute)
 		f.only(domain.IncidentTriggered)
-		if len(f.fake.calls) != 2 || f.check(other.ID).IncidentID != nil {
-			f.t.Fatal(f.fake.calls)
+		if len(f.calls.calls) != 2 || f.check(other.ID).IncidentID != nil {
+			f.t.Fatal(f.calls.calls)
 		}
-		f.fake.fail = nil
+		f.calls.fail = nil
 		f.tick(0)
 		f.only(domain.IncidentInvestigating)
 		if f.check(other.ID).IncidentID == nil {
@@ -97,13 +97,13 @@ func TestClearConflictDefersWholeGroup(t *testing.T) {
 func TestResolveConflictRetriedFromState(t *testing.T) {
 	each(t, func(f *fixture) {
 		c, inc := f.recovered()
-		f.fake.fail = func(method, id string) error { return domain.ErrConflict }
+		f.calls.fail = func(method, id string) error { return domain.ErrConflict }
 		f.tick(5 * time.Minute)
 		got := f.only(domain.IncidentMonitoring)
 		if got.Version != inc.Version || f.check(c.ID).IncidentID == nil {
 			f.t.Fatal(got)
 		}
-		f.fake.fail = nil
+		f.calls.fail = nil
 		f.tick(0)
 		f.only(domain.IncidentResolved)
 	})
@@ -113,7 +113,7 @@ func TestMuteWhileAnotherGroupCommits(t *testing.T) {
 	each(t, func(f *fixture) {
 		f.fire("A", f.component("Mail"))
 		c := f.fire("B", f.component("Photos"))
-		f.fake.afterOpen = func() {
+		f.calls.afterOpen = func() {
 			c.Muted = true
 			f.must(f.db.ConfigureCheck(f.ctx, &c))
 		}
@@ -141,8 +141,8 @@ func TestRestartAfterOpenBeforeProjection(t *testing.T) {
 		}
 		inc := f.only(domain.IncidentTriggered)
 		f.tick(0)
-		if got := f.only(domain.IncidentTriggered); got.ID != inc.ID || len(f.fake.calls) != 1 || f.projections != 1 {
-			f.t.Fatal(got, f.fake.calls, f.projections)
+		if got := f.only(domain.IncidentTriggered); got.ID != inc.ID || len(f.calls.calls) != 1 || f.projections != 1 {
+			f.t.Fatal(got, f.calls.calls, f.projections)
 		}
 	})
 }

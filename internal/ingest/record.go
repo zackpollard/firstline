@@ -65,6 +65,16 @@ func (s *Service) record(ctx context.Context, src domain.Source, payload string,
 	var components []string
 	var rules []domain.CheckRule
 
+	// Signals apply in the order they came, but their checks are locked by ID.
+	if len(signals) > 1 {
+		keys := make([]string, len(signals))
+		for i, sig := range signals {
+			keys[i] = sig.ExternalKey
+		}
+		if _, err := s.Store.LockSourceChecks(ctx, src.ID, keys...); err != nil {
+			return err
+		}
+	}
 	for _, sig := range signals {
 		if sig.Heartbeat {
 			continue

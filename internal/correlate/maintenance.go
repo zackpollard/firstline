@@ -40,7 +40,7 @@ func (p *pass) dueChecks(ctx context.Context, checks []domain.Check, windows []d
 		if window != nil || c.SuppressedBy != nil {
 			if err := p.suppress(ctx, &c, window, ended); err != nil {
 				if errors.Is(err, domain.ErrConflict) {
-					p.d.Log.DebugContext(ctx, "Check changed during maintenance, retrying next tick", "id", c.ID)
+					p.d.Log.DebugContext(ctx, "Check changed during correlation, trying again on the next tick", "id", c.ID)
 					continue
 				}
 				p.errs = append(p.errs, fmt.Errorf("update suppression for %s: %w", c.ID, err))
@@ -93,7 +93,7 @@ func (p *pass) suppress(ctx context.Context, c *domain.Check, window *domain.Mai
 		c.SuppressedBy, c.SuppressedUntil = nil, &at
 	}
 	return p.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := p.confirm(ctx, []domain.Check{before}); err != nil {
+		if err := p.confirm(ctx, "", []domain.Check{before}); err != nil {
 			return err
 		}
 		if err := p.d.Store.SuppressCheck(ctx, c.ID, c.SuppressedBy, c.SuppressedUntil); err != nil {

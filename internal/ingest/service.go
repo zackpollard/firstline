@@ -72,7 +72,11 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, kind domain.Sourc
 
 func (s *Service) edit(ctx context.Context, by domain.Actor, sourceID, action string, fn func(context.Context, *domain.Source) error) error {
 	return s.Store.Tx(ctx, func(ctx context.Context) error {
-		src, err := s.Store.LockSource(ctx, sourceID)
+		lock := s.Store.LockSource
+		if action == "delete" {
+			lock = s.Store.LockSourceToDelete
+		}
+		src, err := lock(ctx, sourceID)
 		if err != nil {
 			return err
 		}
@@ -135,7 +139,7 @@ func (s *Service) Delete(ctx context.Context, by domain.Actor, sourceID string) 
 }
 
 func (s *Service) retire(ctx context.Context, sourceID string, remove bool) error {
-	checks, err := s.Store.Checks(ctx, store.CheckFilter{SourceID: sourceID})
+	checks, err := s.Store.LockSourceChecks(ctx, sourceID)
 	if err != nil {
 		return err
 	}

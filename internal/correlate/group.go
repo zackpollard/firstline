@@ -9,8 +9,9 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// A group participates in matching as soon as it has a check, before any
-// writes. This lets Open see the full impact of a simultaneous outage.
+// A group is an incident, or one about to open, and the due checks joining it.
+// New groups take part in matching before anything is written, so Open sees the
+// full impact of a simultaneous outage.
 type group struct {
 	incident       domain.Incident
 	source         string
@@ -128,7 +129,7 @@ func (g *group) add(c domain.Check) {
 
 func (p *pass) apply(ctx context.Context, g *group) error {
 	return p.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := p.confirm(ctx, g.checks); err != nil {
+		if err := p.confirm(ctx, g.incident.ID, g.checks); err != nil {
 			return err
 		}
 		if g.incident.ID == "" {
@@ -136,13 +137,25 @@ func (p *pass) apply(ctx context.Context, g *group) error {
 			return err
 		}
 		if g.reopen {
-			if _, err := p.d.Incidents.Reopen(ctx, domain.System, g.incident.ID, "A check started firing again."); err != nil {
+			if err := p.reopen(ctx, &g.incident); err != nil {
 				return err
 			}
 		}
 		_, err := p.d.Incidents.AttachChecks(ctx, g.incident.ID, g.checks, g.root)
 		return err
 	})
+}
+
+func (p *pass) reopen(ctx context.Context, inc *domain.Incident) error {
+	components := make([]string, len(inc.Components))
+	for i, ic := range inc.Components {
+		components[i] = ic.ComponentID
+	}
+	if err := p.d.Store.LockReopening(ctx, inc.ID, components); err != nil {
+		return err
+	}
+	_, err := p.d.Incidents.Reopen(ctx, domain.System, inc.ID, "A check started firing again.")
+	return err
 }
 
 func (p *pass) openInput(g *group) core.OpenIncident {

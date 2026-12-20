@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -32,8 +33,8 @@ func TestLostRecovery(t *testing.T) {
 		f.tick(time.Millisecond)
 		f.tick(0)
 		f.only(domain.IncidentResolved)
-		if f.check(c.ID).IncidentID != nil || !slices.Equal(f.fake.calls, []string{"open", "clear", "resolve"}) {
-			f.t.Fatal(f.fake.calls)
+		if f.check(c.ID).IncidentID != nil || !slices.Equal(f.calls.calls, []string{"open", "clear", "resolve"}) {
+			f.t.Fatal(f.calls.calls)
 		}
 	})
 }
@@ -71,8 +72,8 @@ func TestRecoveryReturns(t *testing.T) {
 				}
 				now := f.only(domain.IncidentInvestigating)
 				if now.ID != inc.ID || now.StableSince != nil || now.Components[0].RecoveredAt != nil || !next.IsZero() ||
-					slices.Contains(f.fake.calls, "reopen") != (tc.status == domain.IncidentResolved) {
-					f.t.Fatal(now, next, f.fake.calls)
+					slices.Contains(f.calls.calls, "reopen") != (tc.status == domain.IncidentResolved) {
+					f.t.Fatal(now, next, f.calls.calls)
 				}
 				links, err := f.db.IncidentChecks(f.ctx, inc.ID)
 				f.must(err)
@@ -157,8 +158,8 @@ func TestImpactRisesButNeverFalls(t *testing.T) {
 				if locked {
 					want = domain.SeverityMinor
 				}
-				if inc.Components[0].Impact != domain.ImpactOutage || inc.Severity != want || !slices.Equal(f.fake.calls, []string{"open", "attach"}) {
-					f.t.Fatal(inc, f.fake.calls)
+				if inc.Components[0].Impact != domain.ImpactOutage || inc.Severity != want || !slices.Equal(f.calls.calls, []string{"open", "attach"}) {
+					f.t.Fatal(inc, f.calls.calls)
 				}
 			})
 		})
@@ -198,8 +199,8 @@ func TestResolutionGuards(t *testing.T) {
 				}
 				if tc.block {
 					f.only(domain.IncidentMonitoring)
-					if slices.Contains(f.fake.calls, "resolve") {
-						f.t.Fatal(f.fake.calls)
+					if slices.Contains(f.calls.calls, "resolve") {
+						f.t.Fatal(f.calls.calls)
 					}
 				} else {
 					f.only(domain.IncidentResolved)
@@ -284,4 +285,96 @@ func TestPartialRecoveryAndReturnToOwnIncident(t *testing.T) {
 			}
 		}
 	})
+}
+
+func (f *fixture) part(inc domain.Incident, component string) domain.IncidentComponent {
+	f.t.Helper()
+	i := slices.IndexFunc(inc.Components, func(ic domain.IncidentComponent) bool { return ic.ComponentID == component })
+	if i < 0 {
+		f.t.Fatalf("%s isn't in %+v", component, inc.Components)
+	}
+	return inc.Components[i]
+}
+
+func TestComponentRecoversWhenItsCheckGoesElsewhere(t *testing.T) {
+	for _, how := range []string{"deleted", "moved", "unmapped"} {
+		t.Run(how, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				host := f.component("atlas")
+				web := f.fire("web", f.component("Photos", host))
+				mail := f.fire("mail", f.component("Mail", host))
+				photos := *web.ComponentID
+				f.tick(time.Minute)
+				switch how {
+				case "deleted":
+					f.must(f.db.DeleteCheck(f.ctx, web.ID))
+				case "moved":
+					web.ComponentID = mail.ComponentID
+					f.must(f.db.ConfigureCheck(f.ctx, &web))
+				case "unmapped":
+					web.ComponentID = nil
+					f.must(f.db.ConfigureCheck(f.ctx, &web))
+				}
+				f.tick(time.Second)
+				inc := f.only(domain.IncidentTriggered)
+				if at := f.part(inc, photos).RecoveredAt; at == nil || !at.Equal(f.clk.Now()) {
+					f.t.Error("Photos is still affected, but none of its checks is firing")
+				}
+				if f.part(inc, *mail.ComponentID).RecoveredAt != nil {
+					f.t.Error("Mail recovered while its check is firing")
+				}
+				f.calls.calls = nil
+				f.tick(time.Second)
+				if len(f.calls.calls) > 0 {
+					f.t.Error("nothing changed, but called", f.calls.calls)
+				}
+			})
+		})
+	}
+}
+
+func TestCheckMovedToRecoveredComponent(t *testing.T) {
+	each(t, func(f *fixture) {
+		host := f.component("atlas")
+		web := f.fire("web", f.component("Photos", host))
+		mail := f.fire("mail", f.component("Mail", host))
+		f.tick(time.Minute)
+		f.observe(&mail, domain.CheckOK)
+		f.tick(0)
+		web.ComponentID = mail.ComponentID
+		f.must(f.db.ConfigureCheck(f.ctx, &web))
+		f.tick(0)
+		if f.part(f.only(domain.IncidentTriggered), *mail.ComponentID).RecoveredAt != nil {
+			f.t.Fatal("Mail is down, but the incident says it recovered")
+		}
+	})
+}
+
+func TestRaisedImpactRecoversWithItsCheck(t *testing.T) {
+	for _, byHand := range []domain.Impact{domain.ImpactNone, domain.ImpactDegraded} {
+		t.Run(string(byHand), func(t *testing.T) {
+			each(t, func(f *fixture) {
+				photos := f.component("Photos")
+				inc, err := f.incidents.Open(f.ctx, operator, core.OpenIncident{Title: "Photos is slow"})
+				f.must(err)
+				_, err = f.incidents.SetComponentImpact(f.ctx, operator, inc.ID, photos, domain.ImpactDegraded)
+				f.must(err)
+				c := f.fire("web", photos)
+				f.tick(time.Minute)
+				_, err = f.incidents.SetComponentImpact(f.ctx, operator, inc.ID, photos, byHand)
+				f.must(err)
+				f.tick(0)
+				if got := f.part(f.list(1)[0], photos); got.Impact != domain.ImpactOutage || got.RecoveredAt != nil {
+					f.t.Fatal(got)
+				}
+				f.observe(&c, domain.CheckOK)
+				f.tick(0)
+				saved, err := f.db.Component(f.ctx, photos)
+				f.must(err)
+				if saved.Status != domain.StatusOperational {
+					f.t.Fatalf("Photos shows %s with every check clear, and nobody said so", saved.Status)
+				}
+			})
+		})
+	}
 }

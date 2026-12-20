@@ -127,7 +127,14 @@ func (p *pass) run(ctx context.Context) error {
 		}
 	}
 	for _, g := range pending {
-		p.result(ctx, g, p.apply(ctx, g))
+		action := "open an incident"
+		switch {
+		case g.reopen:
+			action = "reopen"
+		case g.incident.ID != "":
+			action = "attach checks to"
+		}
+		p.result(ctx, g, action, p.apply(ctx, g))
 	}
 	for _, g := range p.groups {
 		if !g.failed && len(g.checks) == 0 {
@@ -143,18 +150,20 @@ func (p *pass) schedule(at time.Time) {
 	}
 }
 
-func (p *pass) result(ctx context.Context, g *group, err error) {
+// result keeps one group's failure from stopping the others.
+func (p *pass) result(ctx context.Context, g *group, action string, err error) {
 	if err == nil {
 		return
 	}
 	g.failed = true
-	id := g.incident.ID
-	if id == "" {
-		id = g.checks[0].ID
+	if g.incident.ID == "" {
+		err = fmt.Errorf("%s for check %s: %w", action, g.checks[0].ID, err)
+	} else {
+		err = fmt.Errorf("%s incident #%d: %w", action, g.incident.Number, err)
 	}
 	if errors.Is(err, domain.ErrConflict) {
-		p.d.Log.DebugContext(ctx, "Incident changed during correlation, retrying next tick", "id", id)
+		p.d.Log.DebugContext(ctx, "Something changed during correlation, trying again on the next tick", "error", err)
 		return
 	}
-	p.errs = append(p.errs, fmt.Errorf("correlate %s: %w", id, err))
+	p.errs = append(p.errs, err)
 }
