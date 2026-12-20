@@ -64,7 +64,7 @@ type Overview struct {
 	LiveRuns    []domain.Run            `json:"liveRuns"`
 	Waiting     Waiting                 `json:"waiting"`
 	Unmapped    int                     `json:"unmapped" doc:"Checks that belong to no component"`
-	Responder   ResponderStatus         `json:"responder"`
+	Responder   core.ResponderStatus    `json:"responder"`
 }
 
 func (a *API) registerRoom() {

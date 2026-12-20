@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -62,23 +63,16 @@ type SourceService interface {
 type MonitorService interface {
 	List(ctx context.Context) ([]domain.Monitor, error)
 	// Create returns the monitor and, for heartbeats, the URL to ping.
-	Create(ctx context.Context, by domain.Actor, m domain.Monitor, check CheckSettings) (*domain.Monitor, string, error)
+	Create(ctx context.Context, by domain.Actor, m domain.Monitor, check core.CheckSettings) (*domain.Monitor, string, error)
 	Update(ctx context.Context, by domain.Actor, m domain.Monitor) (*domain.Monitor, error)
 	Rotate(ctx context.Context, by domain.Actor, monitorID string) (url string, err error)
 	RunNow(ctx context.Context, monitorID string) (*domain.Monitor, error)
 	Delete(ctx context.Context, by domain.Actor, monitorID string) error
 }
 
-// CheckSettings is how a check counts towards a component.
-type CheckSettings struct {
-	ComponentID  *string        `json:"componentId,omitempty"`
-	Impact       *domain.Impact `json:"impact,omitempty" enum:"none,degraded,outage"`
-	GraceSeconds *int64         `json:"graceSeconds,omitempty" minimum:"0" maximum:"86400"`
-}
-
 // ChannelService is paging.Channels.
 type ChannelService interface {
-	Kinds() []ChannelKindInfo
+	Kinds() []core.ChannelKindInfo
 	ForUser(ctx context.Context, userID string) ([]domain.Channel, error)
 	Create(ctx context.Context, by domain.Actor, ch domain.Channel, config json.RawMessage) (*domain.Channel, error)
 	// Update keeps the stored configuration when config is empty.
@@ -89,56 +83,16 @@ type ChannelService interface {
 	WebPushKey(ctx context.Context) (string, error)
 }
 
-// ChannelKindInfo lets the console build a form for a channel.
-type ChannelKindInfo struct {
-	Kind        domain.ChannelKind `json:"kind"`
-	Name        string             `json:"name"`
-	Description string             `json:"description"`
-	CanAck      bool               `json:"canAck" doc:"Can acknowledge from the notification itself"`
-	Available   bool               `json:"available" doc:"False when the server lacks settings it needs, such as SMTP"`
-	Unavailable string             `json:"unavailable,omitempty"`
-	Fields      []ChannelField     `json:"fields"`
-}
-
-type ChannelField struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Help     string   `json:"help,omitempty"`
-	Type     string   `json:"type" enum:"text,secret,url,email,phone,number,boolean,select"`
-	Options  []string `json:"options,omitempty"`
-	Default  string   `json:"default,omitempty"`
-	Required bool     `json:"required"`
-}
-
 // OnCallService is paging.Service.
 type OnCallService interface {
 	// Now says who would be paged at each step of each policy right now.
-	Now(ctx context.Context) ([]OnCallNow, error)
+	Now(ctx context.Context) ([]core.OnCallNow, error)
 	PutRota(ctx context.Context, by domain.Actor, r domain.Rota) (*domain.Rota, error)
 	DeleteRota(ctx context.Context, by domain.Actor, rotaID string) error
 	AddOverride(ctx context.Context, by domain.Actor, o domain.RotaOverride) (*domain.RotaOverride, error)
 	DeleteOverride(ctx context.Context, by domain.Actor, overrideID string) error
 	PutPolicy(ctx context.Context, by domain.Actor, p domain.EscalationPolicy) (*domain.EscalationPolicy, error)
 	DeletePolicy(ctx context.Context, by domain.Actor, policyID string) error
-}
-
-type OnCallNow struct {
-	PolicyID string       `json:"policyId"`
-	Steps    []OnCallStep `json:"steps"`
-	// HeldUntil is set when nobody in the policy is in hours.
-	HeldUntil *time.Time `json:"heldUntil"`
-}
-
-type OnCallStep struct {
-	People []OnCallPerson `json:"people"`
-}
-
-type OnCallPerson struct {
-	UserID    string     `json:"userId"`
-	ViaRotaID *string    `json:"viaRotaId"`
-	InHours   bool       `json:"inHours"`
-	NextHours *time.Time `json:"nextHours"`
-	Channels  int        `json:"channels" doc:"Enabled channels; none means they can't be reached"`
 }
 
 // RunnerAdmin is runnerhub.Hub.
@@ -151,32 +105,11 @@ type RunnerAdmin interface {
 
 // ResponderAdmin is responder.Admin.
 type ResponderAdmin interface {
-	Status(ctx context.Context) (ResponderStatus, error)
+	Status(ctx context.Context) (core.ResponderStatus, error)
 	// InstallClaudeCode runs Anthropic's installer in the background.
 	InstallClaudeCode(ctx context.Context, by domain.Actor) error
 	// TestEngine asks the configured engine for one short reply.
 	TestEngine(ctx context.Context) (reply string, err error)
-}
-
-type ResponderStatus struct {
-	Ready   bool           `json:"ready" doc:"The chosen engine could take an incident now"`
-	Problem string         `json:"problem,omitempty"`
-	Engines []EngineStatus `json:"engines"`
-	Running int            `json:"running"`
-}
-
-type EngineStatus struct {
-	Name             string   `json:"name"`
-	Title            string   `json:"title"`
-	Installed        bool     `json:"installed"`
-	Installing       bool     `json:"installing"`
-	InstallLog       string   `json:"installLog,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	SignedIn         bool     `json:"signedIn"`
-	SignInMethod     string   `json:"signInMethod,omitempty" doc:"api_key, account, or empty"`
-	Problem          string   `json:"problem,omitempty"`
-	Models           []string `json:"models"`
-	LoginCommandHint string   `json:"loginCommandHint,omitempty"`
 }
 
 // MCPAdmin is mcp.Client.
@@ -195,15 +128,8 @@ type Vault interface {
 
 // PublishService is publish.Service.
 type PublishService interface {
-	Status(ctx context.Context) ([]PublishTargetStatus, error)
+	Status(ctx context.Context) ([]core.PublishTargetStatus, error)
 	PublishNow(ctx context.Context) error
-}
-
-type PublishTargetStatus struct {
-	TargetID    string     `json:"targetId"`
-	LastSuccess *time.Time `json:"lastSuccess"`
-	LastAttempt *time.Time `json:"lastAttempt"`
-	LastError   string     `json:"lastError"`
 }
 
 // SubscriberService is subscribe.Service.

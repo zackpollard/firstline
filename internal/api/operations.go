@@ -53,7 +53,7 @@ type OnCall struct {
 	Rotas     []domain.Rota             `json:"rotas"`
 	Overrides []domain.RotaOverride     `json:"overrides"`
 	Policies  []domain.EscalationPolicy `json:"policies"`
-	Now       []OnCallNow               `json:"now"`
+	Now       []core.OnCallNow          `json:"now"`
 }
 
 // mine lets people manage their own channels, and admins everyone's.
@@ -66,7 +66,7 @@ func (a *API) mine(ctx context.Context, userID string) error {
 }
 
 func (a *API) registerPaging() {
-	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/channels/kinds", "listChannelKinds", "Ways to reach people, and what each needs", func(context.Context, *None) ([]ChannelKindInfo, error) {
+	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/channels/kinds", "listChannelKinds", "Ways to reach people, and what each needs", func(context.Context, *None) ([]core.ChannelKindInfo, error) {
 		return a.Channels.Kinds(), nil
 	})
 	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/channels/webpush-key", "getWebPushKey", "The key browsers subscribe with", func(ctx context.Context, _ *None) (WebPushKey, error) {
@@ -302,7 +302,7 @@ type EngineTest struct {
 }
 
 func (a *API) registerResponder() {
-	handle(a, domain.RoleViewer, tagResponder, http.MethodGet, "/responder", "getResponder", "Whether the responder is ready", func(ctx context.Context, _ *None) (ResponderStatus, error) {
+	handle(a, domain.RoleViewer, tagResponder, http.MethodGet, "/responder", "getResponder", "Whether the responder is ready", func(ctx context.Context, _ *None) (core.ResponderStatus, error) {
 		return a.Responder.Status(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodPost, "/responder/claude-code/install", "installClaudeCode", "Install Claude Code with Anthropic's installer", func(ctx context.Context, _ *None) (None, error) {

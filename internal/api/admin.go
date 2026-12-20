@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -153,7 +154,7 @@ func (a *API) registerAdmin() {
 	handle(a, domain.RoleAdmin, tagAdmin, http.MethodDelete, "/subscriptions/{id}", "deleteSubscription", "Remove a subscriber or webhook", func(ctx context.Context, in *ByID) (None, error) {
 		return None{}, a.Subscribers.Delete(ctx, actor(ctx), in.ID)
 	})
-	handle(a, domain.RoleAdmin, tagAdmin, http.MethodGet, "/publish", "getPublishStatus", "How the static copies are doing", func(ctx context.Context, _ *None) ([]PublishTargetStatus, error) {
+	handle(a, domain.RoleAdmin, tagAdmin, http.MethodGet, "/publish", "getPublishStatus", "How the static copies are doing", func(ctx context.Context, _ *None) ([]core.PublishTargetStatus, error) {
 		return a.Publish.Status(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagAdmin, http.MethodPost, "/publish", "publishNow", "Publish the static copies now", func(ctx context.Context, _ *None) (None, error) {

@@ -12,6 +12,7 @@ internal/
   id/ clock/ secretbox/ redact/   small pure helpers
   outbound/               HTTP clients and dialers for configured addresses
   mail/                   SMTP sending, shared by paging and subscribe
+  vault/                  settings with defaults, operator secrets, generated secrets
   loop/                   drives the tickers
   config/                 process settings from the environment
   store/                  all SQL. migrations/ holds one portable set for SQLite and Postgres

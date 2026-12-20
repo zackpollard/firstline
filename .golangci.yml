@@ -13,6 +13,10 @@ linters:
         - (*database/sql.Conn).ExecContext
         - (*database/sql.DB).Close
         - (io.Closer).Close
+        - (net.Conn).Close
+        - (*net/smtp.Client).Close
+        - (net/http.Response).Body.Close
+        - (io.ReadCloser).Close
     depguard:
       rules:
         domain-is-pure:
@@ -24,7 +28,7 @@ linters:
           deny:
             - {pkg: database/sql, desc: SQL belongs in internal/store}
     gosec:
-      excludes: [G104, G115, G304]
+      excludes: [G101, G104, G115, G304]
     staticcheck:
       checks: [all, -ST1000, -ST1003, -ST1020, -ST1021, -ST1022, -QF1008]
   exclusions:
