@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+// LockToolCalls makes the rest of the transaction the only one deciding on an
+// incident's tool calls, so two calls can't both take the last place under a limit.
+func (s *Store) LockToolCalls(ctx context.Context, incidentID string) error {
+	if s.dialect != dialectPostgres {
+		return nil // SQLite's immediate transactions already take turns
+	}
+	_, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602544, hashtext($1))`, incidentID)
+	return err
+}
+
+// InsertToolCall records a call. It fills in the ID and the time.
+func (s *Store) InsertToolCall(ctx context.Context, c *domain.ToolCall) error {
+	c.ID, c.RequestedAt = id.New("tcl"), s.clock.Now()
+	_, err := s.exec(ctx, `INSERT INTO tool_calls (`+toolCallCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.IncidentID, c.RunID, string(c.Actor.Kind), c.Actor.ID, c.Tool, string(c.Class), string(c.Args), c.Reason, c.RunnerID, string(c.Decision), c.DecisionWhy, c.RuleID, c.GrantID,
+		string(c.Status), c.Output, c.IsError, ms(c.RequestedAt), msPtr(c.ExpiresAt), msPtr(c.DecidedAt), c.DecidedBy, msPtr(c.StartedAt), msPtr(c.DeadlineAt), msPtr(c.FinishedAt))
+	return err
+}
+
+// PendingToolCall finds a call still waiting for approval with the same tool,
+// runner and arguments, or returns ErrNotFound.
+func (s *Store) PendingToolCall(ctx context.Context, incidentID, tool, runnerID, args string) (domain.ToolCall, error) {
+	return one(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls
+		WHERE incident_id = ? AND tool = ? AND COALESCE(runner_id, '') = ? AND args = ? AND status = 'pending_approval'
+		ORDER BY requested_at, id LIMIT 1`, incidentID, tool, runnerID, args)
+}
+
+// The functions below move a call from one status to the next. Each returns
+// ErrConflict when the call is no longer in the status it moves from.
+
+// ExpireToolCallAt starts the clock on a pending call that has none yet.
+func (s *Store) ExpireToolCallAt(ctx context.Context, callID string, at time.Time) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET expires_at = ? WHERE id = ? AND status = 'pending_approval' AND expires_at IS NULL`, ms(at), callID)
+}
+
+// ApproveToolCall records a person's yes. The call still has to be started.
+func (s *Store) ApproveToolCall(ctx context.Context, callID, userID string) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = 'approved', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending_approval'`,
+		userID, ms(s.clock.Now()), callID)
+}
+
+func (s *Store) RejectToolCall(ctx context.Context, callID, userID string) error {
+	now := ms(s.clock.Now())
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = 'rejected', decided_by = ?, decided_at = ?, finished_at = ? WHERE id = ? AND status = 'pending_approval'`,
+		userID, now, now, callID)
+}
+
+// DropToolCall ends a pending call nobody will decide, as expired or cancelled.
+func (s *Store) DropToolCall(ctx context.Context, callID string, status domain.ToolCallStatus) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, finished_at = ? WHERE id = ? AND status = 'pending_approval'`,
+		string(status), ms(s.clock.Now()), callID)
+}
+
+// StartToolCall claims an approved call for running.
+func (s *Store) StartToolCall(ctx context.Context, callID string, at, deadline time.Time) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = 'running', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'approved'`,
+		ms(at), ms(deadline), callID)
+}
+
+// FinishToolCall records the result of a running call.
+func (s *Store) FinishToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, output string, isError bool) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
+		string(status), output, isError, ms(s.clock.Now()), callID)
+}
+
+func (s *Store) moveToolCall(ctx context.Context, query string, args ...any) error {
+	err := s.execOne(ctx, query, args...)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrConflict
+	}
+	return err
+}
+
+// ToolCallRunnerResult returns what a runner sent back for a tool call, and false when
+// it hasn't. Inside a transaction it also holds the row, so a result that arrives at the
+// same moment is either seen here or written after the transaction, never overwritten by it.
+func (s *Store) ToolCallRunnerResult(ctx context.Context, callID string) (output string, isError, done bool, err error) {
+	if _, err := s.exec(ctx, `UPDATE runner_calls SET status = status WHERE id = ?`, callID); err != nil {
+		return "", false, false, err
+	}
+	type result struct {
+		output  string
+		isError bool
+	}
+	r, err := one(ctx, s, func(r scanner) (v result, err error) { err = r.Scan(&v.output, &v.isError); return v, err },
+		`SELECT output, is_error FROM runner_calls WHERE id = ? AND status = 'done'`, callID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", false, false, nil
+	}
+	return r.output, r.isError, err == nil, err
+}
+
+// DropToolCallRunnerOutput clears the copy of a result that the tool call now holds.
+func (s *Store) DropToolCallRunnerOutput(ctx context.Context, callID string) error {
+	_, err := s.exec(ctx, `UPDATE runner_calls SET output = '' WHERE id = ?`, callID)
+	return err
+}
+
+// SweepRunnerOutput clears results that arrived after their tool call had been settled
+// without them.
+func (s *Store) SweepRunnerOutput(ctx context.Context) error {
+	_, err := s.exec(ctx, `UPDATE runner_calls SET output = '' WHERE status = 'done' AND output <> ''
+		AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = runner_calls.id AND c.status <> 'running')`)
+	return err
+}

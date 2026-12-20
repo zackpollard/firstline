@@ -1,0 +1,231 @@
+package tools
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+const scriptPrefix = "script_"
+
+// externalName is <slug>__<tool>. Names that start like a script's belong to runners.
+var externalName = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*__[A-Za-z0-9_-]+$`)
+
+func isExternal(name string) bool {
+	return !strings.HasPrefix(name, scriptPrefix) && externalName.MatchString(name)
+}
+
+// tool is one entry of the registry. Exactly one of platform, runners and external says
+// where it runs.
+type tool struct {
+	spec     domain.ToolSpec // its own definition, without what the registry adds
+	platform *platformTool
+	runners  []domain.Runner // the connected ones that offer it
+	external bool
+}
+
+// all merges the platform's tools, those of connected runners and those of connected
+// servers. A name belongs to the first of these that has it.
+func (s *Service) all(ctx context.Context) ([]tool, error) {
+	found := make([]tool, 0, len(s.platform))
+	for i := range s.platform {
+		found = append(found, tool{spec: s.platform[i].spec, platform: &s.platform[i]})
+	}
+	onRunners, err := s.runnerTools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	external, err := s.External.Tools(ctx)
+	if err != nil {
+		s.Log.Warn("can't list the tools of connected servers", "error", err)
+	}
+	var rest []tool
+	rest = append(rest, onRunners...)
+	for _, spec := range external {
+		if isExternal(spec.Name) && spec.Class.Valid() && spec.Class != domain.ClassPlatform {
+			rest = append(rest, tool{spec: spec, external: true})
+		}
+	}
+	slices.SortStableFunc(rest, func(a, b tool) int { return cmp.Compare(a.spec.Name, b.spec.Name) })
+	rest = slices.CompactFunc(rest, func(a, b tool) bool { return a.spec.Name == b.spec.Name })
+	return append(found, rest...), nil
+}
+
+// find looks one tool up, asking only where a tool of that name can come from.
+func (s *Service) find(ctx context.Context, name string) (tool, error) {
+	for i := range s.platform {
+		if s.platform[i].spec.Name == name {
+			return tool{spec: s.platform[i].spec, platform: &s.platform[i]}, nil
+		}
+	}
+	var candidates []tool
+	if isExternal(name) {
+		specs, err := s.External.Tools(ctx)
+		if err != nil {
+			return tool{}, err
+		}
+		for _, spec := range specs {
+			if spec.Class.Valid() && spec.Class != domain.ClassPlatform {
+				candidates = append(candidates, tool{spec: spec, external: true})
+			}
+		}
+	} else {
+		var err error
+		if candidates, err = s.runnerTools(ctx); err != nil {
+			return tool{}, err
+		}
+	}
+	for _, t := range candidates {
+		if t.spec.Name == name {
+			return t, nil
+		}
+	}
+	return tool{}, domain.Invalid("tool", "%s doesn't exist, or nothing that offers it is connected now", quoted(name))
+}
+
+// runnerTools lists each tool of the connected runners once, however many offer it. If
+// they disagree about its class, which only scripts can, the strictest is listed.
+func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
+	runners, err := s.Store.OnlineRunners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var found []tool
+	at := map[string]int{}
+	for _, r := range runners {
+		for _, spec := range r.Tools {
+			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isExternal(spec.Name) {
+				continue
+			}
+			i, known := at[spec.Name]
+			if !known {
+				at[spec.Name] = len(found)
+				found = append(found, tool{spec: spec, runners: []domain.Runner{r}})
+				continue
+			}
+			found[i].runners = append(found[i].runners, r)
+			if stricter(spec.Class, found[i].spec.Class) {
+				found[i].spec.Class = spec.Class
+			}
+		}
+	}
+	return found, nil
+}
+
+func (s *Service) isPlatform(name string) bool {
+	return slices.ContainsFunc(s.platform, func(p platformTool) bool { return p.spec.Name == name })
+}
+
+var strictness = []domain.ToolClass{domain.ClassPlatform, domain.ClassRead, domain.ClassOperate, domain.ClassWrite, domain.ClassDangerous}
+
+func stricter(a, b domain.ToolClass) bool {
+	return slices.Index(strictness, a) > slices.Index(strictness, b)
+}
+
+// on returns the tool as one runner defines it.
+func (t tool) on(runnerName string) (domain.ToolSpec, domain.Runner, bool) {
+	for _, r := range t.runners {
+		if r.Name != runnerName {
+			continue
+		}
+		i := slices.IndexFunc(r.Tools, func(spec domain.ToolSpec) bool { return spec.Name == t.spec.Name })
+		return r.Tools[i], r, true
+	}
+	return domain.ToolSpec{}, domain.Runner{}, false
+}
+
+// Added arguments -------------------------------------------------------------
+
+const (
+	argRunner   = "runner"
+	argReason   = "reason"
+	argIncident = "incident"
+	extraPrefix = "firstline_"
+	maxReason   = 1000
+)
+
+// extraName is what an added argument is called on this tool. A tool's own argument of
+// the same name keeps it.
+func extraName(own map[string]any, name string) string {
+	if _, taken := own[name]; taken {
+		return extraPrefix + name
+	}
+	return name
+}
+
+// ownArgs returns the arguments a tool defines itself.
+func (t tool) ownArgs() (map[string]any, error) {
+	object, err := schemaObject(t.spec.Schema)
+	if err != nil {
+		return nil, err
+	}
+	own := properties(object)
+	for _, name := range []string{argRunner, argReason, argIncident} {
+		_, plain := own[name]
+		_, prefixed := own[extraPrefix+name]
+		if plain && prefixed {
+			return nil, fmt.Errorf("it uses both %s and %s, which leaves no name for the argument Firstline adds", name, extraPrefix+name)
+		}
+	}
+	return own, nil
+}
+
+func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
+	var extras []extraArg
+	if len(t.runners) > 0 {
+		names := make([]any, len(t.runners))
+		for i, r := range t.runners {
+			names[i] = r.Name
+		}
+		extras = append(extras, extraArg{name: extraName(own, argRunner), required: true, schema: map[string]any{
+			"type": "string", "enum": names, "description": "The host to run this on.",
+		}})
+	}
+	if t.spec.Class.Acts() {
+		extras = append(extras, extraArg{name: extraName(own, argReason), required: true, schema: map[string]any{
+			"type": "string", "minLength": 1, "maxLength": maxReason,
+			"description": "Why this is the right thing to do now, in a sentence or two. It goes on the timeline, and a person reads it if approval is needed.",
+		}})
+	}
+	if caller.RunID == "" {
+		extras = append(extras, extraArg{name: extraName(own, argIncident), required: true, schema: map[string]any{
+			"type": "integer", "minimum": 1, "description": "The number of the incident this is for.",
+		}})
+	}
+	return extras
+}
+
+// shown is the tool as a model sees it.
+func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
+	spec := t.spec
+	own, err := t.ownArgs()
+	if err != nil {
+		return spec, err
+	}
+	object, err := schemaObject(spec.Schema)
+	if err != nil {
+		return spec, err
+	}
+	if _, err := compileSchema(spec.Schema); err != nil {
+		return spec, err
+	}
+	if t.external {
+		server, _, _ := strings.Cut(spec.Name, "__")
+		source := "tool server " + server
+		object, _ = markForeign(object, source).(map[string]any)
+		spec.Description = "A tool of the connected server " + server + ". This is how the server describes it:\n" +
+			redact.Untrusted(source, visibleLines(spec.Description))
+	}
+	if caller.Mode == domain.ModeObserve && spec.Class.Acts() {
+		spec.Description += "\nThe responder is only observing now, so a person has to approve this first."
+	}
+	spec.Schema, err = withExtras(object, t.extras(own, caller))
+	return spec, err
+}

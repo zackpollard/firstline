@@ -1,0 +1,93 @@
+package policy
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
+	if len(r.Tools) > 0 && !anyGlob(r.Tools, req.Tool.Name) {
+		return false
+	}
+	if len(r.Classes) > 0 && !slices.Contains(r.Classes, req.Tool.Class) {
+		return false
+	}
+	// A rule about runners says nothing about tools that don't use one.
+	if len(r.Runners) > 0 && (req.RunnerID == "" || !anyGlob(r.Runners, req.RunnerName)) {
+		return false
+	}
+	if len(r.Components) > 0 && !slices.ContainsFunc(req.Components, func(c domain.Component) bool { return anyGlob(r.Components, c.Slug) }) {
+		return false
+	}
+	for name, pattern := range r.Args {
+		value, given := req.Args[name]
+		if !given || !wholeMatch(pattern, text(value)) {
+			return false
+		}
+	}
+	return true
+}
+
+// covers reports whether a standing approval applies: the same tool and runner, the
+// same set of arguments, and every value matching all of its pattern.
+func covers(g domain.Grant, req core.PolicyRequest) bool {
+	runnerID := ""
+	if g.RunnerID != nil {
+		runnerID = *g.RunnerID
+	}
+	if g.IncidentID != req.Incident.ID || g.Tool != req.Tool.Name || runnerID != req.RunnerID || len(g.Args) != len(req.Args) {
+		return false
+	}
+	for name, value := range req.Args {
+		pattern, ok := g.Args[name]
+		if !ok || !wholeMatch(pattern, text(value)) {
+			return false
+		}
+	}
+	return true
+}
+
+func anyGlob(globs []string, value string) bool {
+	return slices.ContainsFunc(globs, func(g string) bool { return domain.Glob(g, value) })
+}
+
+func wholeMatch(pattern, value string) bool {
+	re, err := domain.WholeMatch(pattern)
+	return err == nil && re.MatchString(value)
+}
+
+// text is what patterns are matched against: a string as it is, anything else as
+// compact JSON with sorted keys.
+func text(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return fmt.Sprint(v)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// argument reads one argument of a recorded call as text, or "" when it wasn't given.
+func argument(raw json.RawMessage, name string) (string, error) {
+	var args map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&args); err != nil {
+		return "", fmt.Errorf("recorded arguments: %w", err)
+	}
+	value, given := args[name]
+	if !given {
+		return "", nil
+	}
+	return text(value), nil
+}

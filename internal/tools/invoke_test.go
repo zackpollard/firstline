@@ -1,0 +1,369 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func TestAllowedCallRunsAndIsRecorded(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.runners.reply = func(_ context.Context, c runnerCall) (core.RunnerResult, error) {
+			during := e.row(c.callID)
+			if during.Status != domain.CallRunning || during.StartedAt == nil || !during.DeadlineAt.Equal(e.clk.Now().Add(actLimit)) {
+				t.Errorf("while it runs: %+v", during)
+			}
+			return core.RunnerResult{Output: "restarted"}, nil
+		}
+		out := e.call(e.agent(), "docker_restart", ` {"reason":" it\n hangs ","tail":1.0, "container":"photos","runner":"web-1"}`, domain.CallSucceeded)
+		if out.Output != "restarted" || out.IsError || !out.Untrusted {
+			t.Fatalf("%+v", out)
+		}
+		c := e.row(out.CallID)
+		if string(c.Args) != `{"container":"photos","tail":1}` || *c.RunnerID != e.web1.ID || c.Reason != "it hangs" || *c.IncidentID != e.incident.ID || *c.RunID != e.run.ID ||
+			c.Actor != domain.AgentActor(e.run.ID) || c.Class != domain.ClassOperate || c.Decision != domain.EffectAllow || c.RuleID == "" || c.DecisionWhy == "" || c.Output != "restarted" || c.FinishedAt == nil {
+			t.Fatalf("%+v", c)
+		}
+		if got := e.runners.seen(); !slices.Equal(got, []runnerCall{{e.web1.ID, out.CallID, "docker_restart", string(c.Args)}}) {
+			t.Fatalf("the runner got %+v", got)
+		}
+		e.wantTimeline(out.CallID, "docker_restart on web-1 finished")
+		if len(e.messages()) != 0 {
+			t.Fatal("the caller already has the result, so nobody needs a message")
+		}
+	})
+}
+
+func TestCallsThatMakeNoSense(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		for _, tc := range []struct{ tool, args, why string }{
+			{"nope", `{}`, `"nope" doesn't exist`},
+			{"docker_restart", `{"container":"photos","reason":"x"}`, "runner: is required"},
+			{"docker_restart", `{"runner":"db-9","container":"photos","reason":"x"}`, `"db-9" isn't connected`},
+			{"docker_restart", `{"runner":["web-1"],"container":"photos","reason":"x"}`, "runner: is required"},
+			{"docker_restart", `{"runner":"web-1","container":"photos"}`, "reason: is required"},
+			{"docker_restart", `{"runner":"web-1","container":"photos","reason":"  "}`, "reason: is required"},
+			{"docker_restart", `{"runner":"web-1","container":"photos","reason":5}`, "reason: must be text"},
+			{"docker_restart", `{"runner":"web-1","reason":"x"}`, "container"},
+			{"docker_restart", `{"runner":"web-1","container":"","reason":"x"}`, "container"},
+			{"docker_restart", `{"runner":"web-1","container":5,"reason":"x"}`, "container"},
+			{"docker_restart", `{"runner":"web-1","container":"photos","reason":"x","force":true}`, `"force" isn't an argument`},
+			{"docker_restart", `{"runner":"web-1","container":"photos","container":"db","reason":"x"}`, "twice"},
+			{"docker_logs", `{"runner":"web-1","container":"photos","tail":1e999}`, "out of range"},
+			{"docker_logs", `{"runner":"web-1","container":"photos","tail":1.5}`, "tail"},
+			{"docker_logs", `{"runner":"web-1","container":"photos","reason":"x"}`, `"reason" isn't an argument`},
+			{"docker_logs", `{"runner":"web-1","container":"photos","incident":1}`, `"incident" isn't an argument`},
+			{"set_status", `{"status":"resolved"}`, "status"},
+			{"set_status", `{"status":"identified","extra":1}`, `"extra" isn't an argument`},
+			{"schedule_followup", `{"minutes":1441,"note":"x"}`, "minutes"},
+			{"get_incident", `[]`, "must be a JSON object"},
+		} {
+			e.refused(e.agent(), tc.tool, tc.args, tc.why)
+		}
+		if n := len(e.runners.seen()); n != 0 {
+			t.Fatalf("%d calls reached a runner", n)
+		}
+	})
+}
+
+func TestArgumentsThatGrowTooLong(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.external.specs = []domain.ToolSpec{{Name: "ops__set", Class: domain.ClassWrite, Schema: json.RawMessage(`{"type":"object","properties":{"values":{"type":"array"}}}`)}}
+		short := `{"reason":"x","values":[` + strings.TrimSuffix(strings.Repeat("1e60,", 2000), ",") + `]}`
+		e.refused(e.agent(), "ops__set", short, "longer than 32 KiB")
+	})
+}
+
+func TestDeniedCall(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		out := e.call(e.agent(), "shell", `{"runner":"web-1","command":"id","reason":"look"}`, domain.CallDenied)
+		if !out.IsError || out.Untrusted || !strings.Contains(out.Output, "Arbitrary commands are turned off") {
+			t.Fatalf("%+v", out)
+		}
+		c := e.row(out.CallID)
+		if c.Decision != domain.EffectDeny || c.FinishedAt == nil || c.StartedAt != nil || string(c.Args) != `{"command":"id"}` {
+			t.Fatalf("%+v", c)
+		}
+		e.wantTimeline(out.CallID, "shell on web-1 was denied")
+		if len(e.runners.seen()) != 0 || len(e.pager.requests) != 0 {
+			t.Fatal("a denied call reached someone")
+		}
+	})
+}
+
+func TestTheChosenRunnersClassDecides(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode = domain.ModeObserve
+		// On web-1 the script only reads, on web-2 it acts.
+		read := e.call(e.agent(), "script_tidy", `{"runner":"web-1"}`, domain.CallSucceeded)
+		if c := e.row(read.CallID); c.Class != domain.ClassRead {
+			t.Fatal(c.Class)
+		}
+		e.call(e.agent(), "script_tidy", `{"runner":"web-1","reason":"the listing asks for one"}`, domain.CallSucceeded)
+		e.refused(e.agent(), "script_tidy", `{"runner":"web-2"}`, "reason: is required")
+		e.call(e.agent(), "script_tidy", `{"runner":"web-2","reason":"x"}`, domain.CallPendingApproval)
+	})
+}
+
+func TestEffectiveMode(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		logs := `{"runner":"web-1","container":"photos"}`
+		e.settings.mode = domain.ModeObserve
+		caller := e.agent()
+		caller.Mode = domain.ModeAutonomous // Invoke doesn't believe the caller
+		out := e.call(caller, "docker_restart", restart, domain.CallPendingApproval)
+		if !strings.Contains(out.Output, "observe mode") {
+			t.Fatal(out.Output)
+		}
+		e.call(caller, "docker_logs", logs, domain.CallSucceeded)
+		e.call(caller, "add_note", `{"title":"seen"}`, domain.CallSucceeded)
+
+		e.settings.mode = domain.ModeAutonomous
+		e.call(e.agent(), "docker_restart", `{"runner":"web-2","container":"photos","reason":"x"}`, domain.CallSucceeded)
+
+		e.takeOver()
+		out = e.call(e.agent(), "docker_restart", `{"runner":"web-1","container":"mail","reason":"x"}`, domain.CallPendingApproval)
+		if !strings.Contains(out.Output, "A person has taken this incident") {
+			t.Fatal(out.Output)
+		}
+		e.call(e.token(), "docker_restart", `{"runner":"web-1","container":"db","reason":"x","incident":1}`, domain.CallPendingApproval)
+		e.call(e.agent(), "docker_logs", logs, domain.CallSucceeded)
+	})
+}
+
+func TestActionsNeedAnOpenIncident(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode = domain.ModeAutonomous
+		out := e.call(e.token(), "docker_restart", restart, domain.CallDenied)
+		if !strings.Contains(out.Output, "open incident") || e.row(out.CallID).IncidentID != nil {
+			t.Fatalf("%+v", out)
+		}
+		e.call(e.token(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallSucceeded)
+		e.call(e.token(), "search_incidents", `{"query":"photos"}`, domain.CallSucceeded)
+		e.refused(e.token(), "get_incident", `{}`, "incident: is required")
+		e.refused(e.token(), "get_incident", `{"incident":99}`, "99 isn't the number")
+		e.refused(e.token(), "get_incident", `{"incident":"1"}`, "must be the incident's number")
+		e.call(e.token(), "get_incident", `{"incident":1}`, domain.CallSucceeded)
+		ok := e.call(e.token(), "docker_restart", `{"runner":"web-1","container":"photos","reason":"x","incident":1}`, domain.CallSucceeded)
+		if c := e.row(ok.CallID); *c.IncidentID != e.incident.ID || c.RunID != nil || strings.Contains(string(c.Args), "incident") {
+			t.Fatalf("%+v", c)
+		}
+
+		e.resolve()
+		for _, caller := range []core.ToolCaller{e.agent(), {Actor: e.token().Actor, IncidentID: e.incident.ID}} {
+			out := e.call(caller, "docker_restart", restart, domain.CallDenied)
+			if !strings.Contains(out.Output, "resolved") {
+				t.Fatal(out.Output)
+			}
+		}
+		// Nor can anything be asked about a resolved incident, whatever its class.
+		e.rules(domain.PolicyRule{Effect: domain.EffectAsk})
+		e.call(e.agent(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallDenied)
+		if len(e.pager.requests) != 0 {
+			t.Fatal("someone was paged about a resolved incident")
+		}
+	})
+}
+
+func TestPeopleApproveThemselvesButAreDeniedLikeAnyone(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode = domain.ModeObserve
+		out := e.call(e.person(), "docker_stop", restart, domain.CallSucceeded)
+		c := e.row(out.CallID)
+		if c.Decision != domain.EffectAllow || !strings.Contains(c.DecisionWhy, "signed in") || c.Actor != domain.UserActor(e.user.ID) {
+			t.Fatalf("%+v", c)
+		}
+		e.call(e.person(), "shell", `{"runner":"web-1","command":"id","reason":"x"}`, domain.CallDenied)
+		if len(e.pager.requests) != 0 || len(e.messages()) != 0 {
+			t.Fatal("nobody needs to hear about this")
+		}
+		e.call(e.person(), "docker_logs", `{"runner":"web-1","container":"photos","incident":1}`, domain.CallSucceeded)
+		other := e.addIncident("Mail is down")
+		_ = other
+		e.refused(e.person(), "docker_logs", `{"runner":"web-1","container":"photos","incident":2}`, "isn't the number")
+	})
+}
+
+func TestNobodyElseCanInvoke(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		for _, kind := range []domain.ActorKind{"", domain.ActorSystem, domain.ActorProvider} {
+			_, err := e.Invoke(bg, core.ToolCaller{Actor: domain.Actor{Kind: kind}, IncidentID: e.incident.ID}, "get_incident", nil)
+			if !errors.Is(err, domain.ErrForbidden) {
+				t.Errorf("%q: %v", kind, err)
+			}
+		}
+		e.endRun(domain.RunStopped)
+		if _, err := e.Invoke(bg, e.agent(), "docker_restart", json.RawMessage(restart)); !errors.Is(err, domain.ErrForbidden) {
+			t.Errorf("a run that was stopped still acts: %v", err)
+		}
+		if len(e.calls()) != 0 {
+			t.Error("something was recorded")
+		}
+	})
+}
+
+func TestRacingCallsCannotExceedTheLimit(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		const racers = 8
+		var wg sync.WaitGroup
+		outs := make([]core.ToolOutcome, racers)
+		errs := make([]error, racers)
+		for i := range racers {
+			svc := e.Service
+			if i%2 == 1 {
+				svc = e.fresh() // another replica
+			}
+			wg.Go(func() { outs[i], errs[i] = svc.Invoke(bg, e.agent(), "docker_restart", json.RawMessage(restart)) })
+		}
+		wg.Wait()
+		ran := 0
+		pending := map[string]bool{}
+		for i, out := range outs {
+			must(t, errs[i])
+			if out.Status == domain.CallSucceeded {
+				ran++
+			} else {
+				pending[out.CallID] = true
+			}
+		}
+		if ran != 3 || len(e.runners.seen()) != 3 {
+			t.Fatalf("%d ran, %d reached the runner, want 3", ran, len(e.runners.seen()))
+		}
+		if len(pending) != 1 || len(e.pager.requests) != 1 {
+			t.Fatalf("the same question was asked %d times and paged %d times", len(pending), len(e.pager.requests))
+		}
+		e.call(e.agent(), "docker_restart", `{"runner":"web-2","container":"photos","reason":"x"}`, domain.CallSucceeded)
+		e.call(e.agent(), "docker_restart", `{"runner":"web-1","container":"mail","reason":"x"}`, domain.CallSucceeded)
+	})
+}
+
+func TestOutputIsRedactedBeforeItIsWritten(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		const secret = "ghp_0123456789abcdefghijABCDEFGHIJ"
+		e.runners.reply = func(_ context.Context, c runnerCall) (core.RunnerResult, error) {
+			e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, created_at, deadline_at) VALUES (?, ?, ?, ?, 'done', 'kept for now', 0, 0)`, c.callID, c.runnerID, c.tool, c.args)
+			return core.RunnerResult{Output: "token " + secret + " password=hunter2 " + strings.Repeat("x", 100<<10)}, nil
+		}
+		out := e.call(e.agent(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallSucceeded)
+		c := e.row(out.CallID)
+		for where, text := range map[string]string{"row": c.Output, "outcome": out.Output} {
+			if strings.Contains(text, secret) || strings.Contains(text, "hunter2") || len(text) > 48<<10 {
+				t.Errorf("%s holds a secret or too much: %.80s", where, text)
+			}
+		}
+		copied, _, done, err := e.s.ToolCallRunnerResult(bg, out.CallID)
+		if err != nil || !done || copied != "" {
+			t.Errorf("the runner's copy wasn't cleared: %q %v %v", copied, done, err)
+		}
+	})
+}
+
+func TestFailuresAreReported(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			return core.RunnerResult{Output: "no such container", IsError: true}, nil
+		}
+		out := e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		if !out.IsError || out.Output != "no such container" {
+			t.Fatalf("%+v", out)
+		}
+		e.wantTimeline(out.CallID, "docker_restart on web-1 failed")
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			return core.RunnerResult{}, errors.New("web-1 went away")
+		}
+		out = e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		if !out.IsError || !strings.Contains(out.Output, "web-1 went away") || !strings.Contains(out.Output, "may have run") {
+			t.Fatalf("%+v", out)
+		}
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) { panic("boom") }
+		out = e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		if !strings.Contains(out.Output, "lost track") {
+			t.Fatalf("%+v", out)
+		}
+	})
+}
+
+func TestResultIsKeptWhenTheCallerHangsUp(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		ctx, hangUp := context.WithCancel(bg)
+		e.runners.reply = func(ctx context.Context, _ runnerCall) (core.RunnerResult, error) {
+			hangUp()
+			return core.RunnerResult{Output: "done anyway"}, ctx.Err()
+		}
+		out, err := e.Invoke(ctx, e.agent(), "docker_restart", json.RawMessage(restart))
+		must(t, err)
+		if c := e.row(out.CallID); c.Status != domain.CallSucceeded || c.Output != "done anyway" {
+			t.Fatalf("%+v", c)
+		}
+	})
+}
+
+func TestExternalCall(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.external.specs = []domain.ToolSpec{{Name: "grafana__query", Class: domain.ClassRead, Schema: target("q")}}
+		e.external.out = core.RunnerResult{Output: "42"}
+		out := e.call(e.agent(), "grafana__query", `{"q":"up"}`, domain.CallSucceeded)
+		if out.Output != "42" || !out.Untrusted || !slices.Equal(e.external.calls, []string{`grafana__query {"q":"up"}`}) || e.row(out.CallID).RunnerID != nil {
+			t.Fatalf("%+v %v", out, e.external.calls)
+		}
+	})
+}
+
+func TestPreviewRecordsNothing(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		system := core.ToolCaller{Actor: domain.System, IncidentID: e.incident.ID}
+		args := `{"runner":"web-1","container":"photos"}`
+		for mode, want := range map[domain.Mode]domain.Effect{domain.ModeObserve: domain.EffectAsk, domain.ModeAssist: domain.EffectAllow} {
+			system.Mode = mode
+			d, err := e.Preview(bg, system, "docker_restart", json.RawMessage(args))
+			if err != nil || d.Effect != want || d.Why == "" {
+				t.Errorf("%s: %+v %v", mode, d, err)
+			}
+		}
+		system.IncidentID = ""
+		if d, err := e.Preview(bg, system, "docker_stop", json.RawMessage(args)); err != nil || d.Effect != domain.EffectAsk {
+			t.Errorf("without an incident: %+v %v", d, err)
+		}
+		if _, err := e.Preview(bg, system, "docker_stop", json.RawMessage(`{"runner":"web-1"}`)); err == nil {
+			t.Error("arguments aren't checked")
+		}
+		if len(e.calls()) != 0 || len(e.runners.seen()) != 0 || len(e.pager.requests) != 0 {
+			t.Error("a preview did something")
+		}
+	})
+}
+
+func TestNothingIsRecordedWhenTheHandOffFails(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode, e.pager.fail = domain.ModeObserve, errors.New("paging is broken")
+		if _, err := e.Invoke(bg, e.agent(), "docker_restart", json.RawMessage(restart)); err == nil {
+			t.Fatal("an approval nobody was told about")
+		}
+		if n := len(e.calls()); n != 0 {
+			t.Fatalf("%d calls wait for an approval nobody heard of", n)
+		}
+	})
+}
+
+func TestTimeLimits(t *testing.T) {
+	for _, tc := range []struct {
+		tool  string
+		class domain.ToolClass
+		want  time.Duration
+	}{
+		{"set_status", domain.ClassPlatform, platformLimit}, {"grafana__query", domain.ClassDangerous, externalLimit}, {"docker_logs", domain.ClassRead, readLimit},
+		{"docker_restart", domain.ClassOperate, actLimit}, {"script_a__b", domain.ClassRead, scriptLimit},
+	} {
+		if got := timeLimit(tc.tool, tc.class); got != tc.want || got <= resultMargin {
+			t.Errorf("%s: %s", tc.tool, got)
+		}
+	}
+}

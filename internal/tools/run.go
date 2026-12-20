@@ -1,0 +1,283 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+const (
+	platformLimit = 30 * time.Second
+	externalLimit = 2 * time.Minute
+	readLimit     = time.Minute
+	actLimit      = 5 * time.Minute
+	scriptLimit   = 15 * time.Minute
+
+	// resultMargin is left at the end of a call's time for its result to travel back,
+	// so a slow tool is reported as slow rather than as lost.
+	resultMargin = 10 * time.Second
+	// saveLimit bounds writing a result down once the caller may be gone.
+	saveLimit = 15 * time.Second
+)
+
+const lostText = "Firstline lost track of this call. It may have run, so check before repeating it."
+
+// timeLimit is how long a call may take before it's given up as lost.
+func timeLimit(name string, class domain.ToolClass) time.Duration {
+	switch {
+	case class == domain.ClassPlatform:
+		return platformLimit
+	case isExternal(name):
+		return externalLimit
+	case strings.HasPrefix(name, scriptPrefix):
+		return scriptLimit
+	case class == domain.ClassRead:
+		return readLimit
+	default:
+		return actLimit
+	}
+}
+
+// result is how a call ended.
+type result struct {
+	status    domain.ToolCallStatus
+	output    string
+	untrusted bool
+	// unanswered means no answer came back, so this is only Firstline's side of it.
+	unanswered bool
+}
+
+func succeeded(output string, untrusted bool) result {
+	return result{status: domain.CallSucceeded, output: output, untrusted: untrusted}
+}
+
+func failed(output string, untrusted bool) result {
+	return result{status: domain.CallFailed, output: output, untrusted: untrusted}
+}
+
+// answered is a result that came back from a runner or a server.
+func answered(output string, isError bool) result {
+	if isError {
+		return failed(output, true)
+	}
+	return succeeded(output, true)
+}
+
+func lost() result {
+	res := failed(lostText, false)
+	res.unanswered = true
+	return res
+}
+
+// run carries out a call that has been recorded as running, and records how it ended.
+// When ctx ends first, the call is left as it is: the tick settles it later from what
+// the runner reports.
+func (s *Service) run(ctx context.Context, call domain.ToolCall, t tool) (domain.ToolCall, result, error) {
+	limit := call.DeadlineAt.Sub(s.Clock.Now()) - resultMargin
+	if t.platform != nil {
+		// Only the database is involved, so there is nothing to gain from stopping halfway.
+		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		defer cancel()
+		return s.runPlatform(detached, call, t.platform)
+	}
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	res := s.reach(limited, call, t)
+	if res.unanswered && ctx.Err() != nil {
+		return call, res, ctx.Err()
+	}
+	return s.finish(ctx, call, res)
+}
+
+// reach runs a call on a runner or a connected server.
+func (s *Service) reach(ctx context.Context, call domain.ToolCall, t tool) (res result) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.Log.Error("a tool call panicked", "call", call.ID, "tool", call.Tool, "panic", r, "stack", string(debug.Stack()))
+			res = lost()
+		}
+	}()
+	var out core.RunnerResult
+	var err error
+	if t.external {
+		out, err = s.External.Call(ctx, call.Tool, call.Args)
+	} else {
+		deadline, _ := ctx.Deadline()
+		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, time.Until(deadline))
+	}
+	if err != nil {
+		res = failed("The call didn't complete: "+err.Error()+"\nIt may have run, so check before repeating it.", true)
+		res.unanswered = true
+		return res
+	}
+	return answered(out.Output, out.IsError)
+}
+
+// runPlatform runs one of Firstline's own tools. What it changes and its result are
+// committed together, so a call that isn't recorded as done has changed nothing.
+func (s *Service) runPlatform(ctx context.Context, call domain.ToolCall, p *platformTool) (domain.ToolCall, result, error) {
+	var done domain.ToolCall
+	var res result
+	err := s.Store.Tx(ctx, func(ctx context.Context) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			}
+		}()
+		incident, err := s.incident(ctx, deref(call.IncidentID))
+		if err != nil {
+			return err
+		}
+		answer, err := p.run(ctx, platformCall{call: call, incident: incident})
+		if err != nil {
+			return err
+		}
+		res = succeeded(answer.text, answer.untrusted)
+		done, err = s.finishIn(ctx, call, &res)
+		return err
+	})
+	if err == nil {
+		return done, res, nil
+	}
+	return s.finish(ctx, call, s.platformFailure(call, err))
+}
+
+// platformFailure says what went wrong in a way the model can act on. Conflicts name
+// checks and other things outsiders named, so they count as data.
+func (s *Service) platformFailure(call domain.ToolCall, err error) result {
+	var invalid *domain.InvalidError
+	switch {
+	case errors.As(err, &invalid):
+		return failed(invalid.Error(), false)
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrForbidden):
+		return failed(err.Error(), true)
+	default:
+		s.Log.Error("a platform tool failed", "call", call.ID, "tool", call.Tool, "error", err)
+		return failed("Firstline couldn't do this because of a problem on its side. Nothing was changed.", false)
+	}
+}
+
+// finish records a result in its own transaction, which the caller going away doesn't
+// cancel. If the call was settled meanwhile, that stands.
+func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) (domain.ToolCall, result, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveLimit)
+	defer cancel()
+	var done domain.ToolCall
+	err := s.Store.Tx(ctx, func(ctx context.Context) (err error) {
+		done, err = s.finishIn(ctx, call, &res)
+		return err
+	})
+	if errors.Is(err, domain.ErrConflict) {
+		done, err = s.Store.ToolCall(ctx, call.ID)
+		return done, result{status: done.Status, output: done.Output, untrusted: true}, err
+	}
+	return done, res, err
+}
+
+// finishIn records a result in the transaction in ctx: the call, its timeline entry, and
+// for an approved call the message that tells the responder. If nobody heard an answer
+// but the runner has left one, that answer is the result.
+func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *result) (domain.ToolCall, error) {
+	// Always first, so that every transaction that ends a call takes its rows in the same order.
+	output, outputIsError, left, err := s.Store.ToolCallRunnerResult(ctx, call.ID)
+	if err != nil {
+		return call, err
+	}
+	if res.unanswered && left {
+		*res = answered(output, outputIsError)
+	}
+	res.output = cleanOutput(res.output)
+	isError := res.status != domain.CallSucceeded
+	if err := s.Store.FinishToolCall(ctx, call.ID, res.status, res.output, isError); err != nil {
+		return call, err
+	}
+	now := s.Clock.Now()
+	call.Status, call.Output, call.IsError, call.FinishedAt = res.status, res.output, isError, &now
+	if err := s.Store.DropToolCallRunnerOutput(ctx, call.ID); err != nil {
+		return call, err
+	}
+	if err := s.changed(ctx, call); err != nil {
+		return call, err
+	}
+	runner, err := s.runnerName(ctx, call)
+	if err != nil {
+		return call, err
+	}
+	approved := call.DecidedAt != nil
+	// What a platform tool did is already on the timeline, written by the service it used.
+	if call.Class != domain.ClassPlatform || approved {
+		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, callName(call.Tool, runner)+" "+endedAs(res.status), argLines(call.Args)); err != nil {
+			return call, err
+		}
+	}
+	if !approved {
+		return call, nil
+	}
+	return call, s.tellResult(ctx, call, runner, *res)
+}
+
+func endedAs(status domain.ToolCallStatus) string {
+	switch status {
+	case domain.CallSucceeded:
+		return "finished"
+	case domain.CallCancelled:
+		return "wasn't run"
+	default:
+		return "failed"
+	}
+}
+
+// runnerName is the name of a call's runner, or "" when it has none or it was deleted.
+func (s *Service) runnerName(ctx context.Context, call domain.ToolCall) (string, error) {
+	if call.RunnerID == nil {
+		return "", nil
+	}
+	r, err := s.Store.Runner(ctx, *call.RunnerID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
+	}
+	return r.Name, err
+}
+
+// tellResult queues the outcome of an approved call for the responder.
+func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner string, res result) error {
+	notice := fmt.Sprintf("%s (call %s) was approved", callName(call.Tool, runner), call.ID)
+	switch res.status {
+	case domain.CallSucceeded:
+		notice += " and finished."
+	case domain.CallCancelled:
+		notice += " but not run."
+	default:
+		notice += " but failed."
+	}
+	data := argumentsOf(call)
+	if res.untrusted {
+		data += "\n\n" + res.output
+	} else {
+		notice += " " + res.output
+	}
+	return s.tell(ctx, call, "", notice, data)
+}
+
+// tell sends the responder a notice about a call. The notice is Firstline's own words
+// and perhaps the author's comment; data, which is neither, goes in a block marked as
+// untrusted.
+func (s *Service) tell(ctx context.Context, call domain.ToolCall, author, notice, data string) error {
+	if call.IncidentID == nil {
+		return nil
+	}
+	if call.RunID == nil {
+		notice = "An API client asked for this, not you. " + notice
+	}
+	return s.Conversation.Send(ctx, domain.Message{
+		IncidentID: *call.IncidentID, Direction: domain.ToAgent, Kind: domain.MessageApproval,
+		AuthorID: author, RefID: call.ID, Body: notice + "\n" + redact.Untrusted("tool "+call.Tool, data),
+	})
+}

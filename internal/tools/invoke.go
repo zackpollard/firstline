@@ -1,0 +1,286 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+// Invoke checks a call, asks policy, records it, and runs it if it's allowed. Calls that
+// couldn't be understood return an error and leave no trace, because there is nothing
+// valid to record; everything else is recorded whatever the answer.
+func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (core.ToolOutcome, error) {
+	switch caller.Actor.Kind {
+	case domain.ActorAgent, domain.ActorToken, domain.ActorUser:
+	default:
+		return core.ToolOutcome{}, domain.ErrForbidden
+	}
+	p, err := s.prepare(ctx, caller, name, raw)
+	if err != nil {
+		return core.ToolOutcome{}, err
+	}
+	if p.spec.Class.Acts() && p.reason == "" {
+		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argReason), "is required: say why this is the right thing to do now")
+	}
+	if p.tool.platform != nil && p.tool.platform.needsIncident && p.incidentID == "" {
+		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argIncident), "is required")
+	}
+	call, held, err := s.record(ctx, caller, p)
+	if err != nil {
+		return core.ToolOutcome{}, err
+	}
+	switch call.Status {
+	case domain.CallDenied:
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: "This was denied. " + call.DecisionWhy, IsError: true}, nil
+	case domain.CallPendingApproval:
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: waitingText(call, held)}, nil
+	}
+	// From here on the call runs whether or not the caller is still there to hear about
+	// it, so that what it did is always written down.
+	done, res, err := s.run(context.WithoutCancel(ctx), call, p.tool)
+	if err != nil {
+		return core.ToolOutcome{}, err
+	}
+	return outcomeOf(done, res.untrusted), nil
+}
+
+// Preview says what policy would decide, without recording or running anything.
+func (s *Service) Preview(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (core.PolicyDecision, error) {
+	p, err := s.prepare(ctx, caller, name, raw)
+	if err != nil {
+		return core.PolicyDecision{}, err
+	}
+	incident, err := s.incident(ctx, p.incidentID)
+	if err != nil {
+		return core.PolicyDecision{}, err
+	}
+	return s.decide(ctx, caller.Actor, p, incident, caller.Mode)
+}
+
+// record decides on a call and writes the decision down, in one transaction that no
+// other call of the same incident can interleave with. That is what makes limits hold
+// when two calls race. held reports that the person asked won't see it until their
+// hours start.
+func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared) (call domain.ToolCall, held bool, err error) {
+	err = s.Store.Tx(ctx, func(ctx context.Context) error {
+		if p.incidentID != "" {
+			if err := s.Store.LockToolCalls(ctx, p.incidentID); err != nil {
+				return err
+			}
+		}
+		if err := s.runIsLive(ctx, caller.RunID); err != nil {
+			return err
+		}
+		incident, err := s.incident(ctx, p.incidentID)
+		if err != nil {
+			return err
+		}
+		mode, err := s.effectiveMode(ctx, incident)
+		if err != nil {
+			return err
+		}
+		decision, err := s.decide(ctx, caller.Actor, p, incident, mode)
+		if err != nil {
+			return err
+		}
+		// Even if it would be allowed by now: otherwise it could run here, and again once
+		// somebody approves the one that's waiting.
+		if incident != nil && caller.Actor.Kind != domain.ActorUser && decision.Effect != domain.EffectDeny {
+			waiting, found, err := s.alreadyWaiting(ctx, p)
+			if err != nil || found {
+				call = waiting
+				return err
+			}
+		}
+		call = s.newCall(caller, p, decision)
+		if err := s.Store.InsertToolCall(ctx, &call); err != nil {
+			return err
+		}
+		if err := s.changed(ctx, call); err != nil {
+			return err
+		}
+		switch decision.Effect {
+		case domain.EffectDeny:
+			return s.note(ctx, caller.Actor, call, domain.TimelineTool, callName(call.Tool, p.runnerName())+" was denied", decision.Why+"\n"+argLines(call.Args))
+		case domain.EffectAsk:
+			held, err = s.requestApproval(ctx, caller.Actor, call, p.runnerName())
+			return err
+		}
+		return nil
+	})
+	return call, held, err
+}
+
+// alreadyWaiting finds the same call waiting for approval. One that can't be approved any
+// more, such as a stopped run's, is ended here instead: the tick would soon do that, and
+// the new caller would wait for an answer that never comes.
+func (s *Service) alreadyWaiting(ctx context.Context, p prepared) (domain.ToolCall, bool, error) {
+	call, err := s.Store.PendingToolCall(ctx, p.incidentID, p.spec.Name, p.runnerID(), string(p.args))
+	if errors.Is(err, domain.ErrNotFound) {
+		return call, false, nil
+	}
+	if err != nil {
+		return call, false, err
+	}
+	err = s.over(ctx, call)
+	var no refused
+	if errors.As(err, &no) {
+		return call, false, s.cancel(ctx, call, no)
+	}
+	if err == nil && s.expired(call) {
+		return call, false, s.expire(ctx, call)
+	}
+	return call, err == nil, err
+}
+
+func (s *Service) newCall(caller core.ToolCaller, p prepared, d core.PolicyDecision) domain.ToolCall {
+	call := domain.ToolCall{
+		IncidentID: optional(p.incidentID), RunID: optional(caller.RunID), Actor: caller.Actor,
+		Tool: p.spec.Name, Class: p.spec.Class, Args: p.args, Reason: p.reason, RunnerID: optional(p.runnerID()),
+		Decision: d.Effect, DecisionWhy: d.Why, RuleID: d.RuleID, GrantID: d.GrantID,
+	}
+	now := s.Clock.Now()
+	switch d.Effect {
+	case domain.EffectAllow:
+		deadline := now.Add(timeLimit(p.spec.Name, p.spec.Class))
+		call.Status, call.StartedAt, call.DeadlineAt = domain.CallRunning, &now, &deadline
+	case domain.EffectAsk:
+		call.Status = domain.CallPendingApproval
+	default:
+		call.Status, call.FinishedAt = domain.CallDenied, &now
+	}
+	return call
+}
+
+// decide is policy plus the two rules that depend on who is asking.
+func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, incident *domain.Incident, mode domain.Mode) (core.PolicyDecision, error) {
+	machine := actor.Kind == domain.ActorAgent || actor.Kind == domain.ActorToken
+	open := incident != nil && incident.Status.Open()
+	if machine && !open && p.spec.Class.Acts() {
+		return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil
+	}
+	components, err := s.components(ctx, incident)
+	if err != nil {
+		return core.PolicyDecision{}, err
+	}
+	d, err := s.Policy.Evaluate(ctx, core.PolicyRequest{
+		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
+		Incident: incident, Components: components, Mode: mode,
+	})
+	if err != nil || d.Effect != domain.EffectAsk {
+		return d, err
+	}
+	if actor.Kind == domain.ActorUser {
+		d.Effect, d.Why = domain.EffectAllow, "You're signed in, so running it yourself is the approval."
+	}
+	if machine && !open {
+		d.Effect, d.Why = domain.EffectDeny, "This needs a person's approval. "+whyNoIncident(incident)
+	}
+	return d, nil
+}
+
+func whyNoIncident(incident *domain.Incident) string {
+	if incident != nil {
+		return fmt.Sprintf("Incident %d is resolved, so nobody is waiting to approve or check an action on it.", incident.Number)
+	}
+	return "Actions are only possible on an open incident, so name one."
+}
+
+// effectiveMode is how much freedom a machine has right now. A person who takes an
+// incident gets a say in every action, whatever the settings allow.
+func (s *Service) effectiveMode(ctx context.Context, incident *domain.Incident) (domain.Mode, error) {
+	if incident != nil && incident.OwnerKind == domain.OwnerUser {
+		return domain.ModeObserve, nil
+	}
+	settings, err := s.Settings.Settings(ctx)
+	return settings.Responder.Mode, err
+}
+
+// runIsLive refuses a run that ended while its call was on the way.
+func (s *Service) runIsLive(ctx context.Context, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	run, err := s.Store.Run(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !run.Status.Live() {
+		return fmt.Errorf("%w: this run has ended", domain.ErrForbidden)
+	}
+	return nil
+}
+
+// incident reads an incident, or returns nil when there is none to read.
+func (s *Service) incident(ctx context.Context, incidentID string) (*domain.Incident, error) {
+	if incidentID == "" {
+		return nil, nil
+	}
+	incident, err := s.Store.Incident(ctx, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	return &incident, nil
+}
+
+// components returns every component of an incident, recovered ones too: a rule that
+// protects one must not stop applying because its check went green.
+func (s *Service) components(ctx context.Context, incident *domain.Incident) ([]domain.Component, error) {
+	if incident == nil || len(incident.Components) == 0 {
+		return nil, nil
+	}
+	byID, err := s.componentsByID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]domain.Component, 0, len(incident.Components))
+	for _, ic := range incident.Components {
+		if c, ok := byID[ic.ComponentID]; ok {
+			list = append(list, c)
+		}
+	}
+	return list, nil
+}
+
+func (s *Service) componentsByID(ctx context.Context) (map[string]domain.Component, error) {
+	list, err := s.Store.Components(ctx)
+	byID := make(map[string]domain.Component, len(list))
+	for _, c := range list {
+		byID[c.ID] = c
+	}
+	return byID, err
+}
+
+// changed tells everyone watching that a call moved.
+func (s *Service) changed(ctx context.Context, c domain.ToolCall) error {
+	return s.Publisher.Publish(ctx, core.EventToolCallChanged, deref(c.IncidentID), c.ID, map[string]string{"status": string(c.Status)})
+}
+
+// note writes a timeline entry about a call. Calls outside an incident have no timeline.
+func (s *Service) note(ctx context.Context, by domain.Actor, c domain.ToolCall, kind domain.TimelineKind, title, body string) error {
+	if c.IncidentID == nil {
+		return nil
+	}
+	_, err := s.Incidents.Note(ctx, by, *c.IncidentID, core.TimelineNote{
+		Kind: kind, Title: title, Body: body, Data: map[string]any{"toolCallId": c.ID},
+	})
+	return err
+}
+
+func optional(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+func deref(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}

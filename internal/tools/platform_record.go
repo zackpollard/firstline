@@ -1,0 +1,235 @@
+package tools
+
+import (
+	"context"
+	"slices"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+const publicRules = " It's shown to the public, so write for the people who use the service: what they notice and what's being done, with no host names, addresses, file paths or internal names."
+
+// recordTools change the incident itself. incident.Service checks what may be said in
+// public and what only a person may do.
+func (s *Service) recordTools() []platformTool {
+	return []platformTool{
+		whileOpen("set_status",
+			"Move the incident on: investigating while you look for the cause, identified once you know it, monitoring once it's fixed and you're watching. To end it, use resolve_incident.",
+			`{"type":"object","properties":{"status":{"type":"string","enum":["investigating","identified","monitoring"]},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A message to post with the change.`+publicRules+`"}},"required":["status"],"additionalProperties":false}`,
+			s.setStatus),
+		whileOpen("post_update",
+			"Post a public update without changing the status. Post when there is something new to say, not to repeat yourself."+publicRules,
+			`{"type":"object","properties":{"body":{"type":"string","minLength":1,"maxLength":2000,"description":"One to three short sentences. Markdown works."}},"required":["body"],"additionalProperties":false}`,
+			s.postUpdate),
+		onIncident("set_public_title",
+			"Set the title the public sees. Without one, Firstline writes it from the names of the affected public components, which is usually fine."+publicRules,
+			`{"type":"object","properties":{"title":{"type":"string","minLength":3,"maxLength":120}},"required":["title"],"additionalProperties":false}`,
+			s.setPublicTitle),
+		whileOpen("set_severity",
+			"Change how serious the incident is: minor, major or critical. You can raise it when it's worse than the checks show, or lower it as far as the affected components allow. Critical may wake people up.",
+			`{"type":"object","properties":{"severity":{"type":"string","enum":["minor","major","critical"]},"why":{"type":"string","minLength":1,"maxLength":500,"description":"For the internal timeline."}},"required":["severity","why"],"additionalProperties":false}`,
+			s.setSeverity),
+		whileOpen("set_component_status",
+			"Say how badly a component is affected by this incident, when the checks have it wrong or don't cover it. outage means it doesn't work, degraded that it works badly, none that it's fine or has recovered. This shows on the status page if the component is public.",
+			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."},"impact":{"type":"string","enum":["outage","degraded","none"]}},"required":["component","impact"],"additionalProperties":false}`,
+			s.setComponentStatus),
+		onIncident("set_summary",
+			"Replace the internal summary: what's wrong, the cause as far as you know, what was done, what's next. Keep it current, because it's the first thing a person who joins will read.",
+			`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000,"description":"Markdown."}},"required":["summary"],"additionalProperties":false}`,
+			s.setSummary),
+		onIncident("add_note",
+			"Write something on the internal timeline: a finding, a theory you ruled out, the reason for a decision.",
+			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The finding in a few words."},"body":{"type":"string","maxLength":4000,"description":"Details, if they help. Markdown."}},"required":["title"],"additionalProperties":false}`,
+			s.addNote),
+		whileOpen("hold_resolve",
+			"Stop the incident from resolving by itself when its checks recover, or let it again. Hold it when a recovery wouldn't mean the problem is gone, such as a service that keeps failing every few minutes.",
+			`{"type":"object","properties":{"hold":{"type":"boolean"},"why":{"type":"string","minLength":1,"maxLength":500,"description":"For the internal timeline."}},"required":["hold","why"],"additionalProperties":false}`,
+			s.holdResolve),
+		whileOpen("resolve_incident",
+			"End the incident once the problem is fixed and you've checked that it is. It's refused while a check still reports a problem. Your work on the incident ends with it, so write_postmortem first if there is something to learn.",
+			`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000,"description":"Internal: what was wrong, what fixed it, and what should still be done."},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A closing message.`+publicRules+`"}},"required":["summary","public_update"],"additionalProperties":false}`,
+			s.resolveIncident),
+		onIncident("write_postmortem",
+			"Write or replace the internal postmortem: what happened with times, the cause, what fixed it, and what would prevent it. Future incidents are searched by it. Only a person can publish it.",
+			`{"type":"object","properties":{"body":{"type":"string","minLength":1,"maxLength":20000,"description":"Markdown."}},"required":["body"],"additionalProperties":false}`,
+			s.writePostmortem),
+		whileOpen("propose_fix",
+			"Describe a fix for a person to carry out, when you aren't allowed or able to do it yourself. It goes on the timeline for whoever picks this up. It doesn't page anyone; use ask_human or page_human if it can't wait.",
+			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The fix in a few words."},"steps":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1,"maxLength":1000},"description":"What to do, in order, with exact commands where you know them."},"risk":{"type":"string","maxLength":1000,"description":"What could go wrong, and how to undo it."}},"required":["title","steps"],"additionalProperties":false}`,
+			s.proposeFix),
+	}
+}
+
+type setStatusArgs struct {
+	Status       domain.IncidentStatus `json:"status"`
+	PublicUpdate string                `json:"public_update"`
+}
+
+func (s *Service) setStatus(ctx context.Context, c platformCall, a setStatusArgs) (answer, error) {
+	_, err := s.Incidents.SetStatus(ctx, c.call.Actor, c.incident.ID, core.StatusChange{To: a.Status, PublicBody: a.PublicUpdate})
+	if err != nil {
+		return answer{}, err
+	}
+	return confirm("The status is now %s.%s", a.Status, unpublished(c, a.PublicUpdate))
+}
+
+// unpublished warns that a public text went on the timeline instead.
+func unpublished(c platformCall, text string) string {
+	if text == "" || c.incident.Public {
+		return ""
+	}
+	return " This incident isn't public, so your message went on the internal timeline instead."
+}
+
+type bodyArgs struct {
+	Body string `json:"body"`
+}
+
+func (s *Service) postUpdate(ctx context.Context, c platformCall, a bodyArgs) (answer, error) {
+	if !c.incident.Public {
+		return answer{}, domain.Invalid("", "This incident isn't public, so there is nobody to update. Use add_note for the internal timeline.")
+	}
+	if _, err := s.Incidents.PostUpdate(ctx, c.call.Actor, c.incident.ID, a.Body); err != nil {
+		return answer{}, err
+	}
+	return confirm("The update is posted.")
+}
+
+type titleArgs struct {
+	Title string `json:"title"`
+}
+
+func (s *Service) setPublicTitle(ctx context.Context, c platformCall, a titleArgs) (answer, error) {
+	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{PublicTitle: &a.Title}); err != nil {
+		return answer{}, err
+	}
+	return confirm("The public title is set.")
+}
+
+type severityArgs struct {
+	Severity domain.Severity `json:"severity"`
+	Why      string          `json:"why"`
+}
+
+func (s *Service) setSeverity(ctx context.Context, c platformCall, a severityArgs) (answer, error) {
+	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Severity: &a.Severity, Reason: plainText(a.Why)}); err != nil {
+		return answer{}, err
+	}
+	return confirm("The severity is now %s.", a.Severity)
+}
+
+type impactArgs struct {
+	Component string        `json:"component"`
+	Impact    domain.Impact `json:"impact"`
+}
+
+func (s *Service) setComponentStatus(ctx context.Context, c platformCall, a impactArgs) (answer, error) {
+	component, err := s.componentBySlug(ctx, a.Component)
+	if err != nil {
+		return answer{}, err
+	}
+	known := slices.ContainsFunc(c.incident.Components, func(ic domain.IncidentComponent) bool { return ic.ComponentID == component.ID })
+	if !known {
+		if err := s.mayAdd(ctx, component); err != nil {
+			return answer{}, err
+		}
+	}
+	if _, err := s.Incidents.SetComponentImpact(ctx, c.call.Actor, c.incident.ID, component.ID, a.Impact); err != nil {
+		return answer{}, err
+	}
+	return confirm("The component's impact on this incident is now %s.", a.Impact)
+}
+
+// mayAdd stops a machine from changing which policy rules apply to it. Rules can match
+// on the components of the incident, so adding one to it could unlock an action.
+func (s *Service) mayAdd(ctx context.Context, component domain.Component) error {
+	rules, err := s.Store.PolicyRules(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rules {
+		if r.Enabled && slices.ContainsFunc(r.Components, func(glob string) bool { return domain.Glob(glob, component.Slug) }) {
+			return domain.Invalid("component", "a policy rule depends on this component, so only a person can add it to an incident; ask_human if it belongs here")
+		}
+	}
+	return nil
+}
+
+type summaryArgs struct {
+	Summary string `json:"summary"`
+}
+
+func (s *Service) setSummary(ctx context.Context, c platformCall, a summaryArgs) (answer, error) {
+	summary := plainText(a.Summary)
+	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Summary: &summary}); err != nil {
+		return answer{}, err
+	}
+	return confirm("The summary is saved.")
+}
+
+type noteArgs struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answer, error) {
+	return s.write(ctx, c, plainText(a.Title), plainText(a.Body), "The note is on the timeline.")
+}
+
+// write puts a note on the timeline that links back to the call.
+func (s *Service) write(ctx context.Context, c platformCall, title, body, done string) (answer, error) {
+	if err := s.note(ctx, c.call.Actor, c.call, domain.TimelineNote, title, body); err != nil {
+		return answer{}, err
+	}
+	return confirm("%s", done)
+}
+
+type holdArgs struct {
+	Hold bool   `json:"hold"`
+	Why  string `json:"why"`
+}
+
+func (s *Service) holdResolve(ctx context.Context, c platformCall, a holdArgs) (answer, error) {
+	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{HoldResolve: &a.Hold, Reason: plainText(a.Why)}); err != nil {
+		return answer{}, err
+	}
+	if a.Hold {
+		return confirm("The incident stays open until you or a person resolves it.")
+	}
+	return confirm("The incident can resolve by itself again once its checks have recovered.")
+}
+
+type resolveArgs struct {
+	Summary      string `json:"summary"`
+	PublicUpdate string `json:"public_update"`
+}
+
+func (s *Service) resolveIncident(ctx context.Context, c platformCall, a resolveArgs) (answer, error) {
+	summary := plainText(a.Summary)
+	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Summary: &summary}); err != nil {
+		return answer{}, err
+	}
+	_, err := s.Incidents.SetStatus(ctx, c.call.Actor, c.incident.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: a.PublicUpdate})
+	if err != nil {
+		return answer{}, err
+	}
+	return confirm("The incident is resolved.%s", unpublished(c, a.PublicUpdate))
+}
+
+func (s *Service) writePostmortem(ctx context.Context, c platformCall, a bodyArgs) (answer, error) {
+	if _, err := s.Incidents.SetPostmortem(ctx, c.call.Actor, c.incident.ID, plainText(a.Body), false); err != nil {
+		return answer{}, err
+	}
+	return confirm("The postmortem is saved. A person can publish it.")
+}
+
+type fixArgs struct {
+	Title string   `json:"title"`
+	Steps []string `json:"steps"`
+	Risk  string   `json:"risk"`
+}
+
+func (s *Service) proposeFix(ctx context.Context, c platformCall, a fixArgs) (answer, error) {
+	return s.write(ctx, c, "Proposed fix: "+plainText(a.Title), fixText(a), "The proposal is on the timeline.")
+}

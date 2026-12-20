@@ -1,0 +1,555 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+const noArgs = `{"type":"object","properties":{},"additionalProperties":false}`
+
+const (
+	timelineShown = 40
+	callsShown    = 20
+	checksShown   = 50
+	alertsShown   = 5
+	changesShown  = 50
+	historyShown  = 20
+	historyDays   = 7
+)
+
+// lookupTools read Firstline's own records.
+func (s *Service) lookupTools() []platformTool {
+	return []platformTool{
+		onIncident("get_incident",
+			"The incident as it stands: status, severity, who owns it, affected components, public updates, questions and their answers, recent actions with their results, and the latest timeline entries. Call it first, and again when you need to know what changed or whether something you asked for was decided.",
+			noArgs, s.getIncident),
+		define("list_components",
+			"Every component Firstline knows, with its slug, status, and what it depends on. Use it to find slugs for other tools and to see what else is broken.",
+			noArgs, s.listComponents),
+		define("get_component",
+			"One component in detail: what it depends on and what depends on it, its checks, the open incidents it's in, and how its status changed over the last 7 days. Use it to judge whether the cause is upstream.",
+			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
+			s.getComponent),
+		onIncident("get_checks",
+			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. Use it to see exactly what was reported and when.",
+			noArgs, s.getChecks),
+		define("list_runners",
+			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
+			noArgs, s.listRunners),
+		define("recent_changes",
+			"Deploys and other changes people or pipelines recorded, newest first. A change shortly before the problem started is often the cause.",
+			`{"type":"object","properties":{"hours":{"type":"integer","minimum":1,"maximum":720,"description":"How far back to look. 24 if left out."}},"additionalProperties":false}`,
+			s.recentChanges),
+		define("search_incidents",
+			"Search past and open incidents by words in their title, summary or postmortem. Use it early: the same thing may have happened before, and its postmortem says what fixed it.",
+			`{"type":"object","properties":{"query":{"type":"string","minLength":2,"maxLength":200,"description":"A word or short phrase, matched as written. Try a component or error name."},"limit":{"type":"integer","minimum":1,"maximum":20,"description":"10 if left out."}},"required":["query"],"additionalProperties":false}`,
+			s.searchIncidents),
+		define("list_runbooks",
+			"The operator's runbooks by slug and title, and whether each applies to this incident.",
+			noArgs, s.listRunbooks),
+		define("get_runbook",
+			"One runbook in full. Runbooks are written by the operator of this system, so follow them.",
+			`{"type":"object","properties":{"slug":{"type":"string","minLength":1,"maxLength":100,"description":"From list_runbooks."}},"required":["slug"],"additionalProperties":false}`,
+			s.getRunbook),
+	}
+}
+
+type none struct{}
+
+type componentView struct {
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	Impact   string `json:"impact"`
+	Root     bool   `json:"believedCause,omitempty"`
+	Cleared  bool   `json:"recovered,omitempty"`
+	Public   bool   `json:"public"`
+	Critical bool   `json:"critical,omitempty"`
+}
+
+type entryView struct {
+	At    time.Time `json:"at"`
+	By    string    `json:"by"`
+	Kind  string    `json:"kind,omitempty"`
+	Title string    `json:"title,omitempty"`
+	Body  string    `json:"body,omitempty"`
+}
+
+type questionView struct {
+	Question string `json:"question"`
+	Status   string `json:"status"`
+	Answer   string `json:"answer,omitempty"`
+}
+
+type callView struct {
+	ID     string          `json:"id"`
+	Tool   string          `json:"tool"`
+	Runner string          `json:"runner,omitempty"`
+	Args   json.RawMessage `json:"args"`
+	By     string          `json:"by"`
+	Status string          `json:"status"`
+	Output string          `json:"output,omitempty"`
+}
+
+type incidentView struct {
+	Number      int64           `json:"number"`
+	Title       string          `json:"title"`
+	PublicTitle string          `json:"publicTitle"`
+	Status      string          `json:"status"`
+	Severity    string          `json:"severity"`
+	Public      bool            `json:"public"`
+	Owner       string          `json:"owner"`
+	HoldResolve bool            `json:"holdResolve"`
+	OpenedAt    time.Time       `json:"openedAt"`
+	ActiveSince time.Time       `json:"activeSince"`
+	ResolvedAt  *time.Time      `json:"resolvedAt,omitempty"`
+	Now         time.Time       `json:"now"`
+	Summary     string          `json:"summary,omitempty"`
+	Components  []componentView `json:"components"`
+	Updates     []entryView     `json:"publicUpdates"`
+	Questions   []questionView  `json:"questions"`
+	Calls       []callView      `json:"recentActions"`
+	Timeline    []entryView     `json:"timeline"`
+}
+
+func (s *Service) getIncident(ctx context.Context, c platformCall, _ none) (answer, error) {
+	i := c.incident
+	byID, err := s.componentsByID(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	who, err := s.people(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	v := incidentView{
+		Number: i.Number, Title: i.Title, PublicTitle: domain.PublicTitle(*i, byID), Status: string(i.Status), Severity: string(i.Severity),
+		Public: i.Public, Owner: string(i.OwnerKind), HoldResolve: i.HoldResolve, OpenedAt: i.OpenedAt, ActiveSince: i.ActiveSince, ResolvedAt: i.ResolvedAt,
+		Now: s.Clock.Now(), Summary: i.Summary, Components: componentViews(*i, byID), Updates: []entryView{}, Questions: []questionView{}, Timeline: []entryView{},
+	}
+	if i.OwnerKind == domain.OwnerUser {
+		v.Owner = who.name(domain.UserActor(i.OwnerID))
+	}
+	updates, err := s.Store.IncidentUpdates(ctx, i.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	for _, u := range updates {
+		v.Updates = append(v.Updates, entryView{At: u.CreatedAt, By: who.name(u.Actor), Kind: u.Status, Body: u.Body})
+	}
+	questions, err := s.Store.IncidentQuestions(ctx, i.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	for _, q := range questions {
+		v.Questions = append(v.Questions, questionView{Question: q.Body, Status: string(q.Status), Answer: q.Answer})
+	}
+	if v.Calls, err = s.recentCalls(ctx, i.ID, who); err != nil {
+		return answer{}, err
+	}
+	timeline, err := s.Store.TimelineTail(ctx, i.ID, timelineShown)
+	if err != nil {
+		return answer{}, err
+	}
+	for _, e := range timeline {
+		v.Timeline = append(v.Timeline, entryView{At: e.CreatedAt, By: who.name(e.Actor), Kind: string(e.Kind), Title: e.Title, Body: short(e.Body, 500)})
+	}
+	return data(v)
+}
+
+func componentViews(i domain.Incident, byID map[string]domain.Component) []componentView {
+	views := []componentView{}
+	for _, ic := range i.Components {
+		if c, ok := byID[ic.ComponentID]; ok {
+			views = append(views, componentView{Slug: c.Slug, Name: c.Name, Impact: string(ic.Impact), Root: ic.Root, Cleared: ic.RecoveredAt != nil, Public: c.Public, Critical: c.Critical})
+		}
+	}
+	return views
+}
+
+// recentCalls returns the newest calls that did or looked at something outside Firstline.
+func (s *Service) recentCalls(ctx context.Context, incidentID string, who people) ([]callView, error) {
+	calls, err := s.Store.IncidentToolCalls(ctx, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	runners, err := s.Store.Runners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, r := range runners {
+		names[r.ID] = r.Name
+	}
+	views := []callView{}
+	for _, c := range calls {
+		if c.Class == domain.ClassPlatform && c.Decision == domain.EffectAllow {
+			continue
+		}
+		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Output: short(c.Output, 1000)})
+	}
+	return views[max(0, len(views)-callsShown):], nil
+}
+
+func (s *Service) listComponents(ctx context.Context, _ platformCall, _ none) (answer, error) {
+	byID, err := s.componentsByID(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	list, err := s.Store.Components(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	type view struct {
+		Slug        string    `json:"slug"`
+		Name        string    `json:"name"`
+		Description string    `json:"description,omitempty"`
+		Status      string    `json:"status"`
+		Since       time.Time `json:"since"`
+		Public      bool      `json:"public"`
+		DependsOn   []string  `json:"dependsOn,omitempty"`
+	}
+	views := []view{}
+	for _, c := range list {
+		views = append(views, view{Slug: c.Slug, Name: c.Name, Description: short(c.Description, 200), Status: string(c.Status), Since: c.StatusSince, Public: c.Public, DependsOn: slugs(c.DependsOn, byID)})
+	}
+	return data(views)
+}
+
+type componentArgs struct {
+	Component string `json:"component"`
+}
+
+func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentArgs) (answer, error) {
+	c, err := s.componentBySlug(ctx, a.Component)
+	if err != nil {
+		return answer{}, err
+	}
+	byID, err := s.componentsByID(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	deps, err := s.Store.Dependencies(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	var downstream []string
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		for _, up := range domain.Upstream(deps, id) {
+			if up == c.ID {
+				downstream = append(downstream, id)
+			}
+		}
+	}
+	checks, err := s.Store.Checks(ctx, store.CheckFilter{ComponentIDs: []string{c.ID}})
+	if err != nil {
+		return answer{}, err
+	}
+	now := s.Clock.Now()
+	intervals, err := s.Store.StatusIntervals(ctx, now.AddDate(0, 0, -historyDays), now.Add(time.Second), c.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	open, err := s.Store.Incidents(ctx, store.IncidentFilter{Open: true, ComponentID: c.ID})
+	if err != nil {
+		return answer{}, err
+	}
+	type checkView struct {
+		Name    string    `json:"name"`
+		State   string    `json:"state"`
+		Since   time.Time `json:"since"`
+		Summary string    `json:"summary,omitempty"`
+	}
+	type intervalView struct {
+		Status string     `json:"status"`
+		From   time.Time  `json:"from"`
+		To     *time.Time `json:"to"`
+	}
+	v := struct {
+		Slug        string         `json:"slug"`
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Status      string         `json:"status"`
+		Since       time.Time      `json:"since"`
+		Public      bool           `json:"public"`
+		Critical    bool           `json:"critical"`
+		Needs       []string       `json:"dependsOn"`
+		NeededBy    []string       `json:"neededBy"`
+		Incidents   []int64        `json:"openIncidents"`
+		Checks      []checkView    `json:"checks"`
+		History     []intervalView `json:"history"`
+	}{
+		Slug: c.Slug, Name: c.Name, Description: c.Description, Status: string(c.Status), Since: c.StatusSince, Public: c.Public, Critical: c.Critical,
+		Needs: slugs(domain.Upstream(deps, c.ID), byID), NeededBy: slugs(downstream, byID), Incidents: []int64{}, Checks: []checkView{}, History: []intervalView{},
+	}
+	for _, i := range open {
+		v.Incidents = append(v.Incidents, i.Number)
+	}
+	for _, k := range checks[:min(len(checks), checksShown)] {
+		v.Checks = append(v.Checks, checkView{Name: k.Name, State: string(k.State), Since: k.StateSince, Summary: short(k.Summary, 300)})
+	}
+	for _, h := range intervals[max(0, len(intervals)-historyShown):] {
+		v.History = append(v.History, intervalView{Status: string(h.Status), From: h.StartedAt, To: h.EndedAt})
+	}
+	return data(v)
+}
+
+func (s *Service) getChecks(ctx context.Context, c platformCall, _ none) (answer, error) {
+	joined, err := s.Store.IncidentChecks(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	type alertView struct {
+		At      time.Time `json:"at"`
+		State   string    `json:"state"`
+		Title   string    `json:"title"`
+		Summary string    `json:"summary,omitempty"`
+		Payload string    `json:"payload,omitempty"`
+	}
+	type view struct {
+		Name    string            `json:"name"`
+		State   string            `json:"state"`
+		Since   time.Time         `json:"since"`
+		Cleared *time.Time        `json:"clearedAt,omitempty"`
+		Impact  string            `json:"impact"`
+		Summary string            `json:"summary,omitempty"`
+		Labels  map[string]string `json:"labels,omitempty"`
+		URL     string            `json:"url,omitempty"`
+		Alerts  []alertView       `json:"alerts"`
+	}
+	views := []view{}
+	for _, j := range joined[max(0, len(joined)-checksShown):] {
+		k, err := s.Store.Check(ctx, j.CheckID)
+		if err != nil {
+			return answer{}, err
+		}
+		v := view{Name: k.Name, State: string(k.State), Since: k.StateSince, Cleared: j.ClearedAt, Impact: string(k.EffectiveImpact()), Summary: k.Summary, Labels: k.Labels, URL: k.URL, Alerts: []alertView{}}
+		alerts, err := s.Store.Alerts(ctx, alertsShown, k.ID)
+		if err != nil {
+			return answer{}, err
+		}
+		for _, a := range alerts {
+			v.Alerts = append(v.Alerts, alertView{At: a.OccurredAt, State: string(a.State), Title: a.Title, Summary: a.Summary, Payload: short(a.Payload, 1500)})
+		}
+		views = append(views, v)
+	}
+	return data(views)
+}
+
+func (s *Service) listRunners(ctx context.Context, _ platformCall, _ none) (answer, error) {
+	runners, err := s.Store.Runners(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	online, err := s.Store.OnlineRunners(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	connected := map[string]bool{}
+	for _, r := range online {
+		connected[r.ID] = true
+	}
+	type view struct {
+		Name      string            `json:"name"`
+		Connected bool              `json:"connected"`
+		LastSeen  *time.Time        `json:"lastSeenAt,omitempty"`
+		OS        string            `json:"os,omitempty"`
+		Labels    map[string]string `json:"labels,omitempty"`
+		Tools     []string          `json:"tools"`
+	}
+	views := []view{}
+	for _, r := range runners {
+		if r.RevokedAt != nil {
+			continue
+		}
+		v := view{Name: r.Name, Connected: connected[r.ID], LastSeen: r.LastSeenAt, OS: r.OS, Labels: r.Labels, Tools: []string{}}
+		for _, spec := range r.Tools {
+			v.Tools = append(v.Tools, spec.Name)
+		}
+		views = append(views, v)
+	}
+	return data(views)
+}
+
+type changesArgs struct {
+	Hours int `json:"hours"`
+}
+
+func (s *Service) recentChanges(ctx context.Context, _ platformCall, a changesArgs) (answer, error) {
+	if a.Hours == 0 {
+		a.Hours = 24
+	}
+	now := s.Clock.Now()
+	changes, err := s.Store.Changes(ctx, now.Add(-time.Duration(a.Hours)*time.Hour), now.Add(time.Second), changesShown)
+	if err != nil {
+		return answer{}, err
+	}
+	type view struct {
+		At         time.Time `json:"at"`
+		Kind       string    `json:"kind"`
+		Title      string    `json:"title"`
+		Body       string    `json:"body,omitempty"`
+		Author     string    `json:"author,omitempty"`
+		Components []string  `json:"components,omitempty"`
+		URL        string    `json:"url,omitempty"`
+	}
+	views := []view{}
+	for _, c := range changes {
+		views = append(views, view{At: c.OccurredAt, Kind: c.Kind, Title: c.Title, Body: short(c.Body, 500), Author: c.Author, Components: c.Components, URL: c.URL})
+	}
+	return data(views)
+}
+
+type searchArgs struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit"`
+}
+
+func (s *Service) searchIncidents(ctx context.Context, _ platformCall, a searchArgs) (answer, error) {
+	if a.Limit == 0 {
+		a.Limit = 10
+	}
+	found, err := s.Store.Incidents(ctx, store.IncidentFilter{Search: storable(a.Query), Limit: a.Limit})
+	if err != nil {
+		return answer{}, err
+	}
+	type view struct {
+		Number     int64      `json:"number"`
+		Title      string     `json:"title"`
+		Status     string     `json:"status"`
+		Severity   string     `json:"severity"`
+		OpenedAt   time.Time  `json:"openedAt"`
+		ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+		Summary    string     `json:"summary,omitempty"`
+		Postmortem string     `json:"postmortem,omitempty"`
+	}
+	views := []view{}
+	for _, i := range found {
+		views = append(views, view{Number: i.Number, Title: i.Title, Status: string(i.Status), Severity: string(i.Severity), OpenedAt: i.OpenedAt, ResolvedAt: i.ResolvedAt, Summary: short(i.Summary, 1000), Postmortem: short(i.Postmortem, 3000)})
+	}
+	return data(views)
+}
+
+func (s *Service) listRunbooks(ctx context.Context, c platformCall, _ none) (answer, error) {
+	books, err := s.Store.Runbooks(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	applies := map[string]bool{}
+	if c.incident != nil {
+		if applies, err = s.relevantRunbooks(ctx, *c.incident); err != nil {
+			return answer{}, err
+		}
+	}
+	type view struct {
+		Slug    string `json:"slug"`
+		Title   string `json:"title"`
+		Applies bool   `json:"appliesHere"`
+	}
+	views := []view{}
+	for _, b := range books {
+		views = append(views, view{Slug: b.Slug, Title: b.Title, Applies: applies[b.ID]})
+	}
+	return data(views)
+}
+
+func (s *Service) relevantRunbooks(ctx context.Context, i domain.Incident) (map[string]bool, error) {
+	components, err := s.components(ctx, &i)
+	if err != nil {
+		return nil, err
+	}
+	var componentSlugs, checkNames []string
+	for _, c := range components {
+		componentSlugs = append(componentSlugs, c.Slug)
+	}
+	joined, err := s.Store.IncidentChecks(ctx, i.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range joined {
+		k, err := s.Store.Check(ctx, j.CheckID)
+		if err != nil {
+			return nil, err
+		}
+		checkNames = append(checkNames, k.Name)
+	}
+	books, err := s.Store.RunbooksFor(ctx, componentSlugs, checkNames)
+	applies := map[string]bool{}
+	for _, b := range books {
+		applies[b.ID] = true
+	}
+	return applies, err
+}
+
+type runbookArgs struct {
+	Slug string `json:"slug"`
+}
+
+func (s *Service) getRunbook(ctx context.Context, _ platformCall, a runbookArgs) (answer, error) {
+	b, err := s.Store.RunbookBySlug(ctx, a.Slug)
+	if errors.Is(err, domain.ErrNotFound) {
+		return answer{}, domain.Invalid("slug", "there is no runbook with that slug; list_runbooks shows them all")
+	}
+	if err != nil {
+		return answer{}, err
+	}
+	return answer{text: "# " + b.Title + "\n\n" + b.Body}, nil
+}
+
+// Helpers ---------------------------------------------------------------------
+
+func (s *Service) componentBySlug(ctx context.Context, slug string) (domain.Component, error) {
+	c, err := s.Store.ComponentBySlug(ctx, slug)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c, domain.Invalid("component", "there is no component with that slug; list_components shows them all")
+	}
+	return c, err
+}
+
+// people names whoever did something.
+type people map[string]string
+
+func (s *Service) people(ctx context.Context) (people, error) {
+	users, err := s.Store.Users(ctx)
+	names := people{}
+	for _, u := range users {
+		names[u.ID] = u.Name
+	}
+	return names, err
+}
+
+func (p people) name(a domain.Actor) string {
+	if a.Kind == domain.ActorUser && p[a.ID] != "" {
+		return p[a.ID]
+	}
+	if a.Kind == domain.ActorAgent {
+		return "responder"
+	}
+	return string(a.Kind)
+}
+
+func slugs(ids []string, byID map[string]domain.Component) []string {
+	list := []string{}
+	for _, id := range ids {
+		if c, ok := byID[id]; ok {
+			list = append(list, c.Slug)
+		}
+	}
+	return list
+}
+
+// short keeps the start of a text, masking secrets before a cut could hide what they are.
+func short(s string, most int) string {
+	r := []rune(redact.Secrets(s))
+	if len(r) <= most {
+		return string(r)
+	}
+	return string(r[:most]) + "…"
+}

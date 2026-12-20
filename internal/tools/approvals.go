@@ -1,0 +1,317 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+const (
+	approvalWindow = 60 * time.Minute
+	maxComment     = 4000
+)
+
+// refused is why a call can't go ahead, worded to follow "because". It's a conflict,
+// not a fault: something changed since the call was made.
+type refused string
+
+func (r refused) Error() string { return string(r) }
+func (refused) Unwrap() error   { return domain.ErrConflict }
+
+// requestApproval asks for a person, in the transaction that records the call. held
+// reports that everyone is out of hours, so nobody will see it yet.
+func (s *Service) requestApproval(ctx context.Context, by domain.Actor, call domain.ToolCall, runner string) (held bool, err error) {
+	text := approvalText(call, runner)
+	title := "Approval needed for " + callName(call.Tool, runner)
+	if err := s.note(ctx, by, call, domain.TimelineApproval, title, text+"\n"+call.DecisionWhy); err != nil {
+		return false, err
+	}
+	page, err := s.Pager.Page(ctx, by, core.PageRequest{IncidentID: *call.IncidentID, Kind: domain.ReasonApproval, Text: text, RefID: call.ID})
+	return isHeld(page), err
+}
+
+func isHeld(p *domain.Page) bool { return p != nil && p.Status == domain.PageHeld }
+
+// waitingText tells the caller that a person has to decide.
+func waitingText(call domain.ToolCall, held bool) string {
+	text := call.DecisionWhy + " It's waiting for approval as call " + call.ID + "."
+	if held {
+		text += " Nobody is in working hours, so it may be a while."
+	}
+	if call.RunID == nil {
+		return text + " get_incident shows when it's decided."
+	}
+	return text + " The result will arrive as a message, so don't ask again: carry on with something else or end your turn."
+}
+
+// Decide records a person's answer. The tick runs the call if they said yes.
+func (s *Service) Decide(ctx context.Context, userID, callID string, decision core.ApprovalDecision) (*domain.ToolCall, error) {
+	decision.Comment = strings.TrimSpace(storable(decision.Comment))
+	if utf8.RuneCountInString(decision.Comment) > maxComment {
+		return nil, domain.Invalid("comment", "is longer than %d characters", maxComment)
+	}
+	call, err := s.Store.ToolCall(ctx, callID)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.Store.LockToolCalls(ctx, deref(call.IncidentID)); err != nil {
+			return err
+		}
+		// Everything the decision rests on is read from here on, after the lock.
+		user, err := s.approver(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if call, err = s.Store.ToolCall(ctx, callID); err != nil {
+			return err
+		}
+		if call.Status != domain.CallPendingApproval {
+			return refused("this call is no longer waiting for approval; it's " + string(call.Status))
+		}
+		if decision.Approve {
+			err = s.approve(ctx, user, call, decision)
+		} else {
+			err = s.reject(ctx, user, call, decision.Comment)
+		}
+		if err != nil {
+			return err
+		}
+		if call, err = s.Store.ToolCall(ctx, callID); err != nil {
+			return err
+		}
+		return s.changed(ctx, call)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &call, nil
+}
+
+// approver checks that the ID belongs to a person who may approve. An API token's ID
+// isn't a user's, so a token never gets past here.
+func (s *Service) approver(ctx context.Context, userID string) (domain.User, error) {
+	user, err := s.Store.User(ctx, userID)
+	if errors.Is(err, domain.ErrNotFound) || err == nil && (user.Disabled || !user.Role.Can(domain.RoleResponder)) {
+		return user, fmt.Errorf("%w: only a signed-in responder or admin can approve actions", domain.ErrForbidden)
+	}
+	return user, err
+}
+
+func (s *Service) approve(ctx context.Context, user domain.User, call domain.ToolCall, decision core.ApprovalDecision) error {
+	if s.expired(call) {
+		return refused("this call expired before anyone decided")
+	}
+	p, err := s.stillAllowed(ctx, call)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.ApproveToolCall(ctx, call.ID, user.ID); err != nil {
+		return err
+	}
+	name := callName(call.Tool, p.runnerName())
+	body := decision.Comment
+	if decision.Grant != nil {
+		grant, err := s.grant(ctx, user, call, p, *decision.Grant)
+		if err != nil {
+			return err
+		}
+		body = strings.TrimSpace(body + "\n" + grantText(grant))
+	}
+	if err := s.note(ctx, domain.UserActor(user.ID), call, domain.TimelineApproval, "Approved "+name, body); err != nil {
+		return err
+	}
+	if decision.Comment == "" {
+		return nil // the result is all the responder needs to hear
+	}
+	return s.tell(ctx, call, user.ID, fmt.Sprintf("%s (call %s) was approved and its result will follow. The person who approved it says: %s", name, call.ID, decision.Comment),
+		"Approved by: "+user.Name+"\n"+argumentsOf(call))
+}
+
+func (s *Service) reject(ctx context.Context, user domain.User, call domain.ToolCall, comment string) error {
+	if err := s.Store.RejectToolCall(ctx, call.ID, user.ID); err != nil {
+		return err
+	}
+	runner, err := s.runnerName(ctx, call)
+	if err != nil {
+		return err
+	}
+	name := callName(call.Tool, runner)
+	if err := s.note(ctx, domain.UserActor(user.ID), call, domain.TimelineApproval, "Rejected "+name, comment); err != nil {
+		return err
+	}
+	text := fmt.Sprintf("%s (call %s) was rejected, so it wasn't run. Don't ask for the same thing again unless something has changed.", name, call.ID)
+	if comment != "" {
+		text += " The person who rejected it says: " + comment
+	}
+	return s.tell(ctx, call, user.ID, text, "Rejected by: "+user.Name+"\n"+argumentsOf(call))
+}
+
+// stillAllowed checks a recorded call once more before it's approved, and again before it
+// runs. Approval settles an ask, so it's refused only if policy denies it now, nobody
+// needs it any more, or it's no longer the same thing the approver was shown. It asks
+// nobody outside, so it's quick and works inside a transaction.
+func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepared, error) {
+	if err := s.over(ctx, call); err != nil {
+		return prepared{}, err
+	}
+	p, err := s.recall(ctx, call)
+	if err != nil {
+		return prepared{}, err
+	}
+	if stricter(p.spec.Class, call.Class) {
+		return prepared{}, refused(fmt.Sprintf("%s was a tool of class %s when this was asked for and is %s now", call.Tool, call.Class, p.spec.Class))
+	}
+	incident, err := s.incident(ctx, p.incidentID)
+	if err != nil {
+		return prepared{}, err
+	}
+	mode, err := s.effectiveMode(ctx, incident)
+	if err != nil {
+		return prepared{}, err
+	}
+	d, err := s.decide(ctx, call.Actor, p, incident, mode)
+	if err == nil && d.Effect == domain.EffectDeny {
+		return prepared{}, refused("policy doesn't allow it any more: " + strings.TrimSuffix(d.Why, "."))
+	}
+	return p, err
+}
+
+// recall rebuilds a call from its row. The arguments are exactly the stored ones.
+func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, error) {
+	p := prepared{args: call.Args, reason: call.Reason, incidentID: deref(call.IncidentID)}
+	var err error
+	if isExternal(call.Tool) {
+		p.tool = tool{spec: domain.ToolSpec{Name: call.Tool, Class: call.Class}, external: true}
+		p.spec, err = p.tool.spec, s.sameServer(ctx, call)
+	} else {
+		err = s.recallLocal(ctx, call, &p)
+	}
+	if err != nil {
+		return prepared{}, err
+	}
+	args, err := parseArgs(call.Args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if p.texts, err = argTexts(args); err != nil {
+		return prepared{}, err
+	}
+	p.target = p.targetText()
+	return p, nil
+}
+
+// recallLocal finds a platform tool, or the tool on the runner the call is for.
+func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prepared) error {
+	t, err := s.find(ctx, call.Tool)
+	var invalid *domain.InvalidError
+	if errors.As(err, &invalid) || err == nil && t.platform != nil && call.RunnerID != nil {
+		return refused(call.Tool + " isn't available any more")
+	}
+	if err != nil {
+		return err
+	}
+	p.tool, p.spec = t, t.spec
+	if t.platform != nil {
+		return nil
+	}
+	i := slices.IndexFunc(t.runners, func(r domain.Runner) bool { return r.ID == deref(call.RunnerID) })
+	if i < 0 {
+		return refused("the runner isn't connected or no longer offers " + call.Tool)
+	}
+	p.runner = &t.runners[i]
+	p.spec, _, _ = t.on(p.runner.Name)
+	return nil
+}
+
+// sameServer refuses a call to a connected server that was edited since, because it
+// might now reach another address or mean something else.
+func (s *Service) sameServer(ctx context.Context, call domain.ToolCall) error {
+	slug, _, _ := strings.Cut(call.Tool, "__")
+	servers, err := s.Store.MCPServers(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(servers, func(m domain.MCPServer) bool { return m.Slug == slug && m.Enabled })
+	if i < 0 {
+		return refused("the tool server " + slug + " isn't connected any more")
+	}
+	if servers[i].UpdatedAt.After(call.RequestedAt) {
+		return refused("the settings of the tool server " + slug + " changed since this was asked for")
+	}
+	return nil
+}
+
+// over returns a refused error when nobody needs a call any more.
+func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
+	incident, err := s.incident(ctx, deref(call.IncidentID))
+	if err != nil {
+		return err
+	}
+	if incident != nil && !incident.Status.Open() {
+		return refused("the incident is resolved")
+	}
+	if incident != nil && call.RequestedAt.Before(incident.ActiveSince) {
+		return refused("the incident was resolved and opened again since")
+	}
+	if call.RunID == nil {
+		return nil
+	}
+	run, err := s.Store.Run(ctx, *call.RunID)
+	if err == nil && run.Status == domain.RunStopped {
+		return refused("a person stopped the responder that asked for it")
+	}
+	return err
+}
+
+// argumentsOf is the part of a notice that repeats what the caller sent.
+func argumentsOf(call domain.ToolCall) string { return "Arguments: " + string(call.Args) }
+
+// Grants ----------------------------------------------------------------------
+
+// grant stores a standing approval with a pattern for every argument of the call. The
+// ones the approver didn't widen match only the approved value.
+func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolCall, p prepared, patterns map[string]string) (domain.Grant, error) {
+	g := domain.Grant{IncidentID: p.incidentID, Tool: call.Tool, RunnerID: call.RunnerID, Args: map[string]string{}, CreatedBy: user.ID}
+	for name := range patterns {
+		if _, ok := p.texts[name]; !ok {
+			return g, domain.Invalid("grant", "%s isn't an argument of the approved call", quoted(name))
+		}
+	}
+	for name, value := range p.texts {
+		text, _ := value.(string)
+		pattern, widened := patterns[name]
+		if !widened {
+			g.Args[name] = regexp.QuoteMeta(text)
+			continue
+		}
+		re, err := domain.WholeMatch(pattern)
+		if err != nil {
+			return g, domain.Invalid("grant", "the pattern for %s isn't valid: %v", name, err)
+		}
+		if !re.MatchString(text) {
+			return g, domain.Invalid("grant", "the pattern for %s doesn't match the value being approved", name)
+		}
+		g.Args[name] = pattern
+	}
+	return g, s.Store.InsertGrant(ctx, &g)
+}
+
+func grantText(g domain.Grant) string {
+	lines := []string{"Calls like this are allowed for the rest of the incident, when every argument matches:"}
+	for _, name := range slices.Sorted(maps.Keys(g.Args)) {
+		pattern, _ := json.Marshal(g.Args[name])
+		lines = append(lines, visible(name)+": "+visible(string(pattern)))
+	}
+	return strings.Join(lines, "\n")
+}

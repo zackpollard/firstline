@@ -1,0 +1,63 @@
+// Package tools is the only way anything is done on behalf of the responder: one
+// registry of tools, one path that checks, decides, records and runs a call, and the
+// approvals people give.
+package tools
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+type Deps struct {
+	Store        *store.Store
+	Publisher    core.Publisher
+	Policy       core.Policy
+	Runners      core.Runners
+	External     core.ToolSource
+	Incidents    core.Incidents
+	Pager        core.Pager
+	Conversation core.Conversation
+	Settings     core.SettingsReader
+	Clock        clock.Clock
+	Log          *slog.Logger
+}
+
+type Service struct {
+	Deps
+	platform []platformTool
+}
+
+var (
+	_ core.Tools  = (*Service)(nil)
+	_ core.Ticker = (*Service)(nil)
+)
+
+func New(d Deps) *Service {
+	s := &Service{Deps: d}
+	s.platform = s.platformTools()
+	return s
+}
+
+// List returns the tools a caller may see, in an order that doesn't change between
+// calls, so a model's prompt cache stays useful.
+func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.ToolSpec, error) {
+	found, err := s.all(ctx)
+	if err != nil {
+		return nil, err
+	}
+	specs := make([]domain.ToolSpec, 0, len(found))
+	for _, t := range found {
+		spec, err := t.shown(caller)
+		if err != nil {
+			s.Log.Warn("a tool is left out because its schema doesn't work", "tool", t.spec.Name, "error", err)
+			continue
+		}
+		specs = append(specs, spec)
+	}
+	return specs, nil
+}
