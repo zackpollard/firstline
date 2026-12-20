@@ -1,0 +1,32 @@
+# Adds Postgres: docker compose -f compose.yaml -f postgres.yaml up -d
+# Create the two secrets first:
+#   mkdir -p secrets && openssl rand -hex 24 > secrets/postgres_password && openssl rand -hex 32 > secrets/secret_key
+#   printf 'postgres://firstline:%s@postgres:5432/firstline?sslmode=disable' "$(cat secrets/postgres_password)" > secrets/database_url
+services:
+  firstline:
+    environment:
+      FIRSTLINE_DATABASE_URL_FILE: /run/secrets/database_url
+      FIRSTLINE_SECRET_KEY_FILE: /run/secrets/secret_key
+    secrets: [database_url, secret_key]
+    depends_on:
+      postgres: {condition: service_healthy}
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: firstline
+      POSTGRES_DB: firstline
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "firstline"]
+      interval: 10s
+      start_period: 1m
+      start_interval: 1s
+secrets:
+  database_url: {file: ./secrets/database_url}
+  secret_key: {file: ./secrets/secret_key}
+  postgres_password: {file: ./secrets/postgres_password}
+volumes:
+  postgres:

@@ -1,0 +1,91 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/configfile"
+	"github.com/zackpollard/firstline/internal/ingest"
+	"github.com/zackpollard/firstline/internal/status"
+)
+
+// ApplyCommand applies config files without a running server.
+func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
+	flags.SetOutput(out)
+	dryRun := flags.Bool("dry-run", false, "show what would change without changing it")
+	dir := flags.String("dir", cfg.ConfigDir, "directory of config files (default $FIRSTLINE_CONFIG_DIR)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *dir == "" {
+		return errors.New("say where the files are with --dir or FIRSTLINE_CONFIG_DIR")
+	}
+	c, err := Open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer c.Store.Close()
+	projector := status.New(status.Deps{Store: c.Store, Publisher: c.Bus, Settings: c.Vault, Clock: c.Clock, Log: log})
+	signals := ingest.New(ingest.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log, PublicURL: cfg.PublicURL})
+	if err := signals.EnsureBuiltin(ctx); err != nil {
+		return err
+	}
+	files := configfile.New(configfile.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Box: c.Box, Clock: c.Clock, Log: log, PublicURL: cfg.PublicURL, Lookup: os.LookupEnv})
+	plan, err := files.Apply(ctx, *dir, *dryRun)
+	if err != nil {
+		return err
+	}
+	lines := plan.Lines()
+	for _, line := range lines {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+	if len(lines) == 0 {
+		_, err = fmt.Fprintln(out, "Nothing to change.")
+	}
+	return err
+}
+
+// ResetPasswordCommand sets a password for someone who's locked out. The new
+// password is read from standard input.
+func ResetPasswordCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: firstline reset-password <email>  (the new password is read from standard input)")
+	}
+	c, err := Open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer c.Store.Close()
+	user, err := c.Store.UserByEmail(ctx, args[0])
+	if err != nil {
+		return fmt.Errorf("no account for %s: %w", args[0], err)
+	}
+	if _, err := fmt.Fprint(out, "New password: "); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	accounts := auth.New(auth.Deps{Store: c.Store, Config: cfg, Secrets: c.Vault, Clock: c.Clock, Log: log})
+	if err := accounts.ResetPassword(ctx, commandLine, user.ID, strings.TrimRight(line, "\r\n")); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "\nPassword changed for %s. They've been signed out everywhere.\n", user.Email)
+	return err
+}

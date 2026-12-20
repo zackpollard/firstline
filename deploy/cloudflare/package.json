@@ -1,0 +1,16 @@
+{
+  "name": "firstline-watchdog",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types src/*.test.ts",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

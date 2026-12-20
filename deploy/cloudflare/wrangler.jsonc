@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "firstline-watchdog",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "kv_namespaces": [{ "binding": "STATE" }],
+  "vars": {
+    "FIRSTLINE_URL": "https://firstline.example.com",
+    "AFTER_MINUTES": "3",
+    "REPEAT_MINUTES": "10"
+  }
+  // Secrets, set with `wrangler secret put NAME`:
+  //   WATCH_TOKEN                        the server's FIRSTLINE_WATCH_TOKEN
+  //   PUSHOVER_TOKEN and PUSHOVER_USER   to page through Pushover
+  //   NTFY_URL (and NTFY_TOKEN)          to page through ntfy, such as https://ntfy.sh/my-topic
+  //   TELEGRAM_TOKEN and TELEGRAM_CHAT   to page through Telegram
+}

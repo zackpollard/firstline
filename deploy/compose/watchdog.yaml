@@ -1,0 +1,19 @@
+# The watchdog belongs on another machine, ideally on another internet connection.
+# It pages you itself when Firstline stops answering.
+name: firstline-watchdog
+services:
+  watchdog:
+    image: ghcr.io/zackpollard/firstline:latest
+    command: [watchdog]
+    restart: unless-stopped
+    environment:
+      FIRSTLINE_WATCHDOG_URL: ${FIRSTLINE_WATCHDOG_URL:?the address of your Firstline}
+      # The same value as FIRSTLINE_WATCH_TOKEN on the server.
+      FIRSTLINE_WATCHDOG_TOKEN: ${FIRSTLINE_WATCHDOG_TOKEN:?}
+      FIRSTLINE_WATCHDOG_CONFIG: /etc/firstline/watchdog.yaml
+      FIRSTLINE_HEALTH_URL: http://127.0.0.1:8082/healthz
+    volumes:
+      - data:/data
+      - ./watchdog.example.yaml:/etc/firstline/watchdog.yaml:ro
+volumes:
+  data:

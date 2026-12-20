@@ -1,0 +1,344 @@
+// Package app puts the services together and runs them.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/api"
+	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/bus"
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/configfile"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/correlate"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/incident"
+	"github.com/zackpollard/firstline/internal/ingest"
+	"github.com/zackpollard/firstline/internal/leader"
+	"github.com/zackpollard/firstline/internal/loop"
+	"github.com/zackpollard/firstline/internal/mail"
+	"github.com/zackpollard/firstline/internal/mcp"
+	"github.com/zackpollard/firstline/internal/monitor"
+	"github.com/zackpollard/firstline/internal/paging"
+	"github.com/zackpollard/firstline/internal/policy"
+	"github.com/zackpollard/firstline/internal/publish"
+	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/responder/anthropic"
+	"github.com/zackpollard/firstline/internal/responder/claudecode"
+	"github.com/zackpollard/firstline/internal/runnerhub"
+	"github.com/zackpollard/firstline/internal/secretbox"
+	"github.com/zackpollard/firstline/internal/status"
+	"github.com/zackpollard/firstline/internal/statuspage"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/subscribe"
+	"github.com/zackpollard/firstline/internal/tools"
+	"github.com/zackpollard/firstline/internal/vault"
+	"github.com/zackpollard/firstline/internal/webui"
+)
+
+// App is one running Firstline server.
+type App struct {
+	cfg     *config.Config
+	log     *slog.Logger
+	clock   clock.Clock
+	store   *store.Store
+	bus     *bus.Bus
+	elector *leader.Elector
+	health  *loop.Health
+	tickers []core.Ticker
+	handler http.Handler
+	unlock  func()
+
+	replica string
+	started time.Time
+
+	auth    *auth.Service
+	sources *ingest.Service
+	policy  *policy.Engine
+	hub     *runnerhub.Hub
+	files   *configfile.Service
+	paging  *paging.Service
+}
+
+// The responder, paging and tools all call each other. These are filled in once
+// everything exists.
+type lateConversation struct{ core.Conversation }
+type lateRunners struct{ core.Runners }
+
+// Core is the part of the app that commands such as `apply` need too.
+type Core struct {
+	Config *config.Config
+	Log    *slog.Logger
+	Clock  clock.Clock
+	Store  *store.Store
+	Bus    *bus.Bus
+	Box    *secretbox.Box
+	Vault  *vault.Vault
+}
+
+// Open connects to the database, brings its schema up to date and loads the key.
+func Open(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Core, error) {
+	clk := clock.System
+	s, err := store.Open(ctx, cfg.DatabaseURL, clk)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Migrate(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	var box *secretbox.Box
+	if cfg.SecretKey != "" {
+		box, err = secretbox.New(cfg.SecretKey)
+	} else {
+		box, err = secretbox.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
+	}
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return &Core{
+		Config: cfg, Log: log, Clock: clk, Store: s, Bus: bus.New(s, log), Box: box,
+		Vault: vault.New(s, box, map[string]string{core.SecretAnthropicAPIKey: cfg.AnthropicAPIKey, core.SecretSetupToken: cfg.SetupToken}),
+	}, nil
+}
+
+// New builds a server. Call Close when Run returns.
+func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
+	unlock, err := lockData(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c, err := Open(ctx, cfg, log)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	a := &App{cfg: cfg, log: log, clock: c.Clock, store: c.Store, bus: c.Bus, health: loop.NewHealth(), unlock: unlock, replica: id.New("rep"), started: c.Clock.Now()}
+	a.elector = leader.New(c.Store, a.replica, log)
+	a.build(c)
+	if err := a.prepare(ctx); err != nil {
+		a.Close()
+		return nil, err
+	}
+	return a, nil
+}
+
+func (a *App) build(c *Core) {
+	cfg, log, clk, s := a.cfg, a.log, a.clock, c.Store
+	conversation, runners := &lateConversation{}, &lateRunners{}
+	mailer := mail.New(cfg.SMTP, clk)
+	statusURL := statusURL(cfg)
+
+	projector := status.New(status.Deps{Store: s, Publisher: c.Bus, Settings: c.Vault, Clock: clk, Log: log})
+	incidentDeps := incident.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, AllowedHosts: []string{statusURL.Hostname()}}
+	incidents := incident.New(incidentDeps)
+	maintenance := incident.NewMaintenance(incidentDeps)
+
+	a.sources = ingest.New(ingest.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
+	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
+	correlator := correlate.New(correlate.Deps{Store: s, Incidents: incidents, Projector: projector, Settings: c.Vault, Publisher: c.Bus, Clock: clk, Log: log})
+
+	var agent *responder.Service
+	a.paging = paging.New(paging.Deps{
+		Store: s, Publisher: c.Bus, Incidents: incidents, Conversation: conversation, Settings: c.Vault, Secrets: c.Vault, Box: c.Box, Mailer: mailer,
+		Clock: clk, Log: log, PublicURL: cfg.PublicURL, OutboundAllow: cfg.OutboundAllow,
+		ResponderReady: func(ctx context.Context) bool { return agent.Ready(ctx) },
+	})
+
+	a.policy = policy.New(policy.Deps{Store: s, Clock: clk, Log: log})
+	external := mcp.NewClient(mcp.ClientDeps{Store: s, Publisher: c.Bus, Box: c.Box, Clock: clk, Log: log})
+	toolbox := tools.New(tools.Deps{
+		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Incidents: incidents, Pager: a.paging,
+		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
+	})
+	a.hub = runnerhub.New(runnerhub.Deps{Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
+	runners.Runners = a.hub
+
+	agent = responder.New(responder.Deps{
+		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Settings: c.Vault, Clock: clk, Log: log,
+		Engines: []responder.Engine{
+			claudecode.New(claudecode.Config{Bin: cfg.ClaudeBin, Version: cfg.ClaudeVersion, DataDir: cfg.DataDir, Secrets: c.Vault, Log: log}),
+			anthropic.New(anthropic.Config{Store: s, Tools: toolbox, Secrets: c.Vault, Log: log}),
+		},
+		MCPURL: loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
+	})
+	conversation.Conversation = agent
+
+	subscribers := subscribe.New(subscribe.Deps{Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL})
+	page := statuspage.New(statuspage.Deps{
+		Store: s, Uptime: projector, Settings: c.Vault, Clock: clk, Log: log, BaseURL: statusURL,
+		SubscribeEnabled: func(ctx context.Context) bool {
+			v, err := c.Vault.Settings(ctx)
+			return err == nil && v.StatusPage.Subscriptions && mailer.Enabled()
+		},
+	})
+	publisher := publish.New(publish.Deps{Store: s, Renderer: page, Settings: c.Vault, Secrets: c.Vault, Clock: clk, Log: log})
+	a.auth = auth.New(auth.Deps{Store: s, Config: cfg, Secrets: c.Vault, Clock: clk, Log: log})
+	a.files = configfile.New(configfile.Deps{Store: s, Publisher: c.Bus, Projector: projector, Signals: a.sources, Box: c.Box, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Lookup: os.LookupEnv})
+
+	a.tickers = []core.Ticker{projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
+
+	mux := http.NewServeMux()
+	api.New(mux, api.Deps{
+		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
+		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
+		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,
+		RunnerAdmin: a.hub, Responder: agent, MCP: external, Vault: c.Vault, Publish: publisher, Subscribers: subscribers, Uptime: projector,
+	})
+	surface := api.Surface{
+		Config: cfg, Clock: clk, Log: log, Store: s, Subscriber: c.Bus, Middleware: a.auth.Middleware,
+		Console: webui.Handler("/app"), Status: page.Handler(), Subscribe: subscribers.Handler(), OIDC: a.auth.OIDCHandler(),
+		Ingest: a.sources.Handler(), Heartbeat: monitors.Handler(), Ack: a.paging.AckHandler(), Hooks: a.paging.HookHandler(),
+		Runner: a.hub.Handler(), MCP: mcp.NewServer(mcp.ServerDeps{Store: s, Tools: toolbox, Log: log, Version: api.Version}),
+		Watch: a.watch, Metrics: http.HandlerFunc(a.metrics),
+	}
+	a.handler = surface.Mount(mux)
+}
+
+func statusURL(cfg *config.Config) *url.URL {
+	if cfg.StatusHost == "" {
+		return cfg.PublicURL
+	}
+	return &url.URL{Scheme: cfg.PublicURL.Scheme, Host: cfg.StatusHost}
+}
+
+// loopback is how a process on this machine reaches the server.
+func loopback(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// prepare writes what a new installation starts with.
+func (a *App) prepare(ctx context.Context) error {
+	if err := a.store.TouchReplica(ctx, a.replica, api.Version); err != nil {
+		return err
+	}
+	if err := a.sources.EnsureBuiltin(ctx); err != nil {
+		return fmt.Errorf("built-in source: %w", err)
+	}
+	if err := a.policy.EnsureDefaults(ctx); err != nil {
+		return fmt.Errorf("default policy: %w", err)
+	}
+	if a.cfg.ConfigDir != "" {
+		plan, err := a.files.Apply(ctx, a.cfg.ConfigDir, false)
+		if err != nil {
+			return fmt.Errorf("config files: %w", err)
+		}
+		a.log.Info("config files applied", "changes", len(plan.Lines()))
+	}
+	return a.auth.AnnounceSetup(ctx)
+}
+
+// Handler is the whole HTTP surface, for tests.
+func (a *App) Handler() http.Handler { return a.handler }
+
+// Run serves until the context ends, then shuts down cleanly.
+func (a *App) Run(ctx context.Context) error {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	return a.Serve(ctx, listener)
+}
+
+// Serve is Run on a listener that's already open.
+func (a *App) Serve(ctx context.Context, listener net.Listener) error {
+	server := &http.Server{Handler: a.handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: slog.NewLogLogger(a.log.Handler(), slog.LevelDebug)}
+	background, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	var wg sync.WaitGroup
+	run := func(name string, f func(ctx context.Context) error) {
+		wg.Go(func() {
+			if err := f(background); err != nil && background.Err() == nil {
+				a.log.Error("background work stopped", "what", name, "error", err)
+			}
+		})
+	}
+	run("events", a.bus.Run)
+	run("runners", a.hub.Run)
+	run("presence", a.presence)
+	run("leader", func(ctx context.Context) error { return a.elector.Run(ctx, a.lead) })
+	if a.cfg.ConfigDir != "" {
+		run("config files", func(ctx context.Context) error { return a.files.Watch(ctx, a.cfg.ConfigDir) })
+	}
+
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(listener) }()
+	a.log.Info("Firstline is up", "version", api.Version, "listening", listener.Addr().String(), "url", a.cfg.PublicURL.String())
+
+	var result error
+	select {
+	case <-ctx.Done():
+		a.log.Info("shutting down")
+	case err := <-failed:
+		if !errors.Is(err, http.ErrServerClosed) {
+			result = err
+		}
+	}
+	// Background work goes first, while the server can still answer an engine's last calls.
+	stop()
+	wg.Wait()
+	grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(grace); err != nil {
+		_ = server.Close() // live streams and runner connections don't end by themselves
+	}
+	return result
+}
+
+// lead runs the reconcilers while this replica is the leader.
+func (a *App) lead(ctx context.Context, _ int64) {
+	loop.Run(ctx, a.clock, a.bus, a.log, a.health, a.tickers...)
+}
+
+// presence tells the other replicas this one is alive.
+func (a *App) presence(ctx context.Context) error {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			gone, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			return a.store.RemoveReplica(gone, a.replica)
+		case <-ticker.C:
+			if err := a.store.TouchReplica(ctx, a.replica, api.Version); err != nil && ctx.Err() == nil {
+				a.log.Warn("couldn't report presence", "error", err)
+			}
+		}
+	}
+}
+
+func (a *App) Close() {
+	if err := a.store.Close(); err != nil {
+		a.log.Warn("closing the database", "error", err)
+	}
+	a.unlock()
+}
+
+// Actor for changes made from the command line.
+var commandLine = domain.Actor{Kind: domain.ActorSystem, ID: "command-line"}
+
+func isSQLite(databaseURL string) (path string, ok bool) {
+	return strings.CutPrefix(databaseURL, "sqlite://")
+}

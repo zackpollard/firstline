@@ -1,0 +1,145 @@
+// Command firstline is the server, the host runner, the watchdog and their tools.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/api"
+	"github.com/zackpollard/firstline/internal/app"
+	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/responder/claudecode"
+	"github.com/zackpollard/firstline/internal/runner"
+	"github.com/zackpollard/firstline/internal/watchdog"
+)
+
+const usage = `Firstline: AI-first incident response.
+
+Usage: firstline <command>
+
+  serve            run the server (the default)
+  runner           run on a host, so the responder can look at it and act on it
+  watchdog         watch a Firstline server from another machine
+  apply            apply config files now; --dry-run shows what would change
+  reset-password   set a new password for an account: reset-password <email>
+  claude           run the installed Claude Code; "claude login" signs it in
+  healthcheck      exit 0 when the local server is healthy
+  version          print the version
+
+Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "firstline:", err)
+		os.Exit(1) //nolint:gocritic // nothing left to clean up
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	command := "serve"
+	if len(args) > 0 {
+		command, args = args[0], args[1:]
+	}
+	switch command {
+	case "serve":
+		cfg, log, err := load()
+		if err != nil {
+			return err
+		}
+		server, err := app.New(ctx, cfg, log)
+		if err != nil {
+			return err
+		}
+		defer server.Close()
+		return server.Run(ctx)
+	case "runner":
+		return runner.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT")))
+	case "watchdog":
+		return watchdog.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT")))
+	case "apply", "reset-password":
+		cfg, log, err := load()
+		if err != nil {
+			return err
+		}
+		if command == "apply" {
+			return app.ApplyCommand(ctx, cfg, log, args, out)
+		}
+		return app.ResetPasswordCommand(ctx, cfg, log, args, os.Stdin, out)
+	case "claude":
+		return claudecode.Main(ctx, args, os.LookupEnv)
+	case "healthcheck":
+		return healthcheck(ctx)
+	case "version", "--version", "-v":
+		_, err := fmt.Fprintln(out, api.Version)
+		return err
+	case "help", "--help", "-h":
+		_, err := fmt.Fprint(out, usage)
+		return err
+	default:
+		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
+	}
+}
+
+func load() (*config.Config, *slog.Logger, error) {
+	cfg, err := config.Load(os.LookupEnv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("settings need fixing:\n%w", err)
+	}
+	return cfg, logger(cfg.LogLevel, cfg.LogFormat), nil
+}
+
+func logger(level, format string) *slog.Logger {
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(level)); err != nil {
+		l = slog.LevelInfo
+	}
+	options := &slog.HandlerOptions{Level: l}
+	if format == "json" {
+		return slog.New(slog.NewJSONHandler(os.Stderr, options))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, options))
+}
+
+// healthcheck asks the process in this container how it is. It works for the
+// server, and for the watchdog and runner through FIRSTLINE_HEALTH_URL.
+func healthcheck(ctx context.Context) error {
+	target := os.Getenv("FIRSTLINE_HEALTH_URL")
+	if target == "" {
+		listen := os.Getenv("FIRSTLINE_LISTEN")
+		if listen == "" {
+			listen = ":8080"
+		}
+		_, port, err := net.SplitHostPort(listen)
+		if err != nil {
+			return err
+		}
+		target = "http://127.0.0.1:" + port + "/readyz"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unhealthy: %s", resp.Status)
+	}
+	return nil
+}

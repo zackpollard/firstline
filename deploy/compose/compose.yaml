@@ -1,0 +1,17 @@
+# One container with SQLite. Start it with: docker compose up -d
+# Then open the address below and use the setup token from: docker compose logs firstline
+name: firstline
+services:
+  firstline:
+    image: ghcr.io/zackpollard/firstline:latest
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    environment:
+      # The address people use in a browser. Links in pages and emails start with it.
+      FIRSTLINE_PUBLIC_URL: ${FIRSTLINE_PUBLIC_URL:-http://localhost:8080}
+      # Set these two if a reverse proxy is in front:
+      # FIRSTLINE_TRUSTED_PROXIES: 172.16.0.0/12
+      # FIRSTLINE_STATUS_HOST: status.example.com
+    volumes: ["data:/data"]
+volumes:
+  data:

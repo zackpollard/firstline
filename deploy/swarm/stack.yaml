@@ -1,0 +1,32 @@
+# Several replicas on Docker Swarm with Postgres.
+#   openssl rand -hex 32 | docker secret create firstline_secret_key -
+#   printf 'postgres://user:password@host:5432/firstline' | docker secret create firstline_database_url -
+#   FIRSTLINE_PUBLIC_URL=https://firstline.example.com docker stack deploy -c stack.yaml firstline
+# Any replica can answer any request. One leads the background work; another takes
+# over within about 15 seconds if it goes.
+services:
+  firstline:
+    image: ghcr.io/zackpollard/firstline:latest
+    ports:
+      - {target: 8080, published: 8080, protocol: tcp, mode: ingress}
+    environment:
+      FIRSTLINE_PUBLIC_URL: ${FIRSTLINE_PUBLIC_URL:?}
+      FIRSTLINE_DATABASE_URL_FILE: /run/secrets/firstline_database_url
+      FIRSTLINE_SECRET_KEY_FILE: /run/secrets/firstline_secret_key
+      # Names where an agent's session files are. Keep it the same across restarts.
+      FIRSTLINE_REPLICA_ID: "{{.Node.Hostname}}"
+    secrets: [firstline_database_url, firstline_secret_key]
+    volumes:
+      # Holds Claude Code and its sign-in. Each node has its own, so use an API key
+      # (the anthropic_api_key secret in the console) when there are several.
+      - data:/data
+    deploy:
+      replicas: 2
+      placement: {max_replicas_per_node: 1}
+      update_config: {order: start-first, failure_action: rollback}
+      restart_policy: {condition: any}
+secrets:
+  firstline_database_url: {external: true}
+  firstline_secret_key: {external: true}
+volumes:
+  data:

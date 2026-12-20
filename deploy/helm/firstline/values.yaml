@@ -1,0 +1,74 @@
+image:
+  repository: ghcr.io/zackpollard/firstline
+  tag: ""            # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The address people use in a browser. Required.
+publicUrl: ""
+# Serve the public status page on a host of its own.
+statusHost: ""
+# Ranges your ingress controller connects from, so client addresses are right.
+trustedProxies: ""
+
+# More than one replica needs Postgres.
+replicas: 1
+
+database:
+  # Leave existingSecret empty to use SQLite on the volume below.
+  existingSecret: ""
+  key: database-url
+# Seals stored secrets. Required with Postgres. At least 32 characters.
+secretKey:
+  existingSecret: ""
+  key: secret-key
+
+persistence:
+  enabled: true
+  size: 2Gi
+  storageClass: ""
+  existingClaim: ""
+
+# Any other FIRSTLINE_* settings.
+env: {}
+#  FIRSTLINE_OIDC_ISSUER: https://sso.example.com/application/o/firstline/
+# Secrets whose keys are FIRSTLINE_* names.
+envFrom: []
+
+# Config as code: a ConfigMap of YAML files, applied whenever it changes.
+configMap: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls: []
+  # Hosts come from publicUrl and statusHost.
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 1Gi}   # Claude Code runs inside this pod while an incident is open
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}

@@ -1,0 +1,73 @@
+# Configuration
+
+Firstline has two kinds of settings. What the process needs to start comes from environment variables, listed here. Everything else (components, people, hours, policy, the responder, the status page) is set in the console, or in [config files](config-files.md) if you prefer it in git.
+
+Any variable can be given as `NAME_FILE` instead, naming a file that holds the value. That's how Docker and Kubernetes secrets work. Setting both is an error.
+
+## Server
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_PUBLIC_URL` | `http://localhost:8080` | The address people use in a browser, with no path. Links in pages and emails start with it, and it decides whether cookies are HTTPS-only. |
+| `FIRSTLINE_LISTEN` | `:8080` | Address and port to listen on. |
+| `FIRSTLINE_STATUS_HOST` | | Serve the public status page on this host name, and the console on every other one. Without it, the status page is at `/` and the console at `/app/`. |
+| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which sign-in limits use. |
+| `FIRSTLINE_DATA_DIR` | `/data` | Holds the SQLite database, the generated key, Claude Code and its sign-in. |
+| `FIRSTLINE_DATABASE_URL` | `sqlite://<data>/firstline.db` | `sqlite:///path/file.db` or `postgres://user:password@host/db`. |
+| `FIRSTLINE_SECRET_KEY` | generated in the data directory | Seals stored credentials. At least 32 characters. Required with Postgres. If you lose it, stored credentials have to be entered again. |
+| `FIRSTLINE_CONFIG_DIR` | | Directory of [config files](config-files.md), applied at start and when they change. |
+| `FIRSTLINE_SETUP_TOKEN` | generated and logged | Needed once, to create the first admin. |
+| `FIRSTLINE_WATCH_TOKEN` | | Lets the watchdog read `/watch`. Without it, that's off. |
+| `FIRSTLINE_METRICS_TOKEN` | | Bearer token for Prometheus at `/metrics`. |
+| `FIRSTLINE_METRICS_PUBLIC` | `false` | Serve `/metrics` without a token. |
+| `FIRSTLINE_OUTBOUND_ALLOW` | | Private hosts that people who aren't admins may point their own paging channels at, such as a home ntfy server. |
+| `FIRSTLINE_REPLICA_ID` | host name | Names the machine an agent's session files are on. Keep it stable across restarts. |
+| `FIRSTLINE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `FIRSTLINE_LOG_FORMAT` | `text` | `text` or `json`. |
+
+## Responder
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_ANTHROPIC_API_KEY` | | API key for either engine. It can also be stored in the console. |
+| `FIRSTLINE_CLAUDE_VERSION` | the version this release was tested with | Which Claude Code release the console installs. |
+| `FIRSTLINE_CLAUDE_BIN` | | Use a Claude Code you installed yourself, with its own sign-in. |
+
+## Single sign-on
+
+Works with any OpenID Connect provider. Register `<public URL>/api/v1/auth/oidc/callback` as the redirect address.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_OIDC_ISSUER` | | The provider's issuer URL. Setting it turns single sign-on on. |
+| `FIRSTLINE_OIDC_CLIENT_ID`, `FIRSTLINE_OIDC_CLIENT_SECRET` | | From the provider. |
+| `FIRSTLINE_OIDC_NAME` | `single sign-on` | Text on the sign-in button. |
+| `FIRSTLINE_OIDC_SCOPES` | `openid profile email` | Add `groups` if your provider needs it. |
+| `FIRSTLINE_OIDC_ROLE_CLAIM` | `groups` | The claim that lists a person's groups or roles. Dots reach into nested claims. |
+| `FIRSTLINE_OIDC_ADMIN_ROLE` | `firstline-admin` | Value that makes someone an admin. |
+| `FIRSTLINE_OIDC_RESPONDER_ROLE` | `firstline-responder` | Value that makes someone a responder. |
+| `FIRSTLINE_OIDC_VIEWER_ROLE` | `firstline-viewer` | Value that makes someone a viewer. |
+| `FIRSTLINE_OIDC_DEFAULT_ROLE` | | Role for people whose claim has none of those. Without it they're refused. |
+
+## Email
+
+Used for email paging and status page subscribers.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_SMTP_HOST`, `FIRSTLINE_SMTP_PORT` | port `587` | The mail server. |
+| `FIRSTLINE_SMTP_USERNAME`, `FIRSTLINE_SMTP_PASSWORD` | | Leave out if it needs no sign-in. |
+| `FIRSTLINE_SMTP_FROM` | | Sender, such as `Firstline <firstline@example.com>`. |
+| `FIRSTLINE_SMTP_TLS` | `starttls` | `starttls`, `tls` or `none`. |
+
+## Runner
+
+Set on each host that runs `firstline runner`. See [runners](runners.md).
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_RUNNER_URL` | | Your Firstline's address. |
+| `FIRSTLINE_RUNNER_TOKEN` | | Enrolment token from the console. Needed once. |
+| `FIRSTLINE_RUNNER_DATA` | `/data` | Holds the runner's key and state. |
+| `FIRSTLINE_RUNNER_CONFIG` | | YAML file saying what's allowed on this host. |
+| `FIRSTLINE_RUNNER_HOST_ROOT` | `/` | Where the host's filesystem is mounted, when the runner is in a container. |

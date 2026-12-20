@@ -1,0 +1,4 @@
+Firstline is starting at {{ .Values.publicUrl }}
+
+Create the first account with the setup token from its log:
+  kubectl -n {{ .Release.Namespace }} logs {{ include "firstline.name" . }}-0 | grep -i setup
