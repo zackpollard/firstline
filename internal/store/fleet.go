@@ -104,6 +104,15 @@ func (s *Store) MCPServer(ctx context.Context, serverID string) (domain.MCPServe
 	return one(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers WHERE id = ?`, serverID)
 }
 
+// MCPServerForChange reads a server and holds its row until the transaction ends.
+func (s *Store) MCPServerForChange(ctx context.Context, serverID string) (domain.MCPServer, error) {
+	query := `SELECT ` + mcpCols + ` FROM mcp_servers WHERE id = ?`
+	if s.Replicated() {
+		query += ` FOR UPDATE`
+	}
+	return one(ctx, s, scanMCP, query, serverID)
+}
+
 // PutMCPServer inserts or updates a server. Set the ID beforehand when the sealed
 // headers are bound to it.
 func (s *Store) PutMCPServer(ctx context.Context, v *domain.MCPServer) error {

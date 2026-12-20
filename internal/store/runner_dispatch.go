@@ -52,8 +52,11 @@ func (s *Store) WithdrawRunnerCall(ctx context.Context, callID, reason string) e
 	return err
 }
 
+// ClaimRunnerCall takes a queued call to send it. One whose tool call has ended stays
+// where it is: somebody may be repeating it by now.
 func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE runner_calls SET status='sent',claimed_by=? WHERE id=? AND status='queued' AND deadline_at>?
+ AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE id=runner_calls.id AND finished_at IS NOT NULL)
  AND EXISTS (SELECT 1 FROM runners WHERE id=runner_calls.runner_id AND replica_id=? AND connected_at=? AND revoked_at IS NULL)`,
 		replica, callID, ms(s.clock.Now()), replica, ms(at))
 	return n > 0, err

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -372,6 +373,67 @@ func TestTickerBasics(t *testing.T) {
 		}
 		if next := e.tick(); !next.IsZero() {
 			t.Fatal(next)
+		}
+	})
+}
+
+// The call was queued, but Firstline only heard that something went wrong. Once it's
+// recorded as failed a person may repeat it, so the runner must never get this one.
+func TestAFailedCallCannotBeSentLater(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		at := e.clk.Now()
+		e.exec(`UPDATE runners SET connected_at = ?`, at.UnixMilli())
+		queue := func(callID string) {
+			must(t, e.s.QueueRunnerCall(bg, domain.RunnerCall{ID: callID, RunnerID: e.web1.ID, Tool: "docker_restart", Args: []byte(`{}`), DeadlineAt: at.Add(time.Minute)}))
+		}
+		unsent := func(callID string) {
+			t.Helper()
+			if sent, err := e.s.ClaimRunnerCall(bg, callID, "rep_1", at); sent || err != nil {
+				t.Fatalf("the runner got a call that was recorded as failed: %v", err)
+			}
+		}
+		e.runners.reply = func(_ context.Context, c runnerCall) (core.RunnerResult, error) {
+			queue(c.callID)
+			return core.RunnerResult{}, errors.New("the connection to the database was lost")
+		}
+		out := e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		if !strings.Contains(out.Output, "It didn't run") || strings.Contains(out.Output, "may have run") {
+			t.Errorf("nothing was sent, and yet: %s", out.Output)
+		}
+		unsent(out.CallID)
+
+		// Or the commit that queues it lands after the failure was recorded.
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			return core.RunnerResult{}, errors.New("the connection to the database was lost")
+		}
+		out = e.call(e.agent(), "docker_restart", restart, domain.CallFailed)
+		queue(out.CallID)
+		unsent(out.CallID)
+	})
+}
+
+// slowRunner stops a tool when its time is up, and only then says how far it got.
+type slowRunner struct{}
+
+func (slowRunner) Call(ctx context.Context, _, _, _ string, _ json.RawMessage, limit time.Duration) (core.RunnerResult, error) {
+	select {
+	case <-time.After(limit + 100*time.Millisecond):
+		return core.RunnerResult{Output: "it took too long", IsError: true}, nil
+	case <-ctx.Done():
+		return core.RunnerResult{}, ctx.Err()
+	}
+}
+
+func TestASlowToolIsReportedAsSlowNotLost(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.Runners = slowRunner{}
+		now := e.clk.Now()
+		deadline := now.Add(resultMargin + 200*time.Millisecond)
+		call := domain.ToolCall{IncidentID: &e.incident.ID, Actor: domain.AgentActor(e.run.ID), Tool: "docker_restart", Class: domain.ClassOperate,
+			Args: []byte(`{}`), RunnerID: &e.web1.ID, Decision: domain.EffectAllow, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &deadline}
+		must(t, e.s.InsertToolCall(bg, &call))
+		if _, res, err := e.Service.run(bg, call, tool{}); err != nil || res.output != "it took too long" {
+			t.Fatalf("%+v %v", res, err)
 		}
 	})
 }

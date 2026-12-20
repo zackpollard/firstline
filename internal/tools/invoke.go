@@ -12,7 +12,8 @@ import (
 
 // Invoke checks a call, asks policy, records it, and runs it if it's allowed. Calls that
 // couldn't be understood return an error and leave no trace, because there is nothing
-// valid to record; everything else is recorded whatever the answer.
+// valid to record; everything else is recorded whatever the answer. An error always means
+// that nothing ran.
 func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (core.ToolOutcome, error) {
 	switch caller.Actor.Kind {
 	case domain.ActorAgent, domain.ActorToken, domain.ActorUser:
@@ -43,7 +44,8 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	// it, so that what it did is always written down.
 	done, res, err := s.run(context.WithoutCancel(ctx), call, p.tool)
 	if err != nil {
-		return core.ToolOutcome{}, err
+		s.Log.Error("a call's result couldn't be saved, so it will be settled at its deadline", "call", call.ID, "tool", call.Tool, "error", err)
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Output: lostText, IsError: true}, nil
 	}
 	return outcomeOf(done, res.untrusted), nil
 }
@@ -130,6 +132,12 @@ func (s *Service) alreadyWaiting(ctx context.Context, p prepared) (domain.ToolCa
 	if err == nil && s.expired(call) {
 		return call, false, s.expire(ctx, call)
 	}
+	if err == nil {
+		_, err = s.recall(ctx, call)
+	}
+	if errors.As(err, &no) {
+		return call, false, s.replace(ctx, call, no)
+	}
 	return call, err == nil, err
 }
 
@@ -186,7 +194,10 @@ func whyNoIncident(incident *domain.Incident) string {
 	return "Actions are only possible on an open incident, so name one."
 }
 
-const actionLimit = "You've reached the action limit for this run. A person has been asked to take over."
+const (
+	actionLimit  = "You've reached the action limit for this run. A person has been asked to take over."
+	actionsTaken = "The last actions you may take in this run are already approved or running. Wait for their results first."
+)
 
 // currentDecision reads the limits and mode together. A call already approved
 // has reserved its place, so only new calls and pending approvals pass a run ID.
@@ -201,7 +212,16 @@ func (s *Service) currentDecision(ctx context.Context, actor domain.Actor, runID
 			return core.PolicyDecision{}, err
 		}
 		if n >= set.Responder.MaxActions {
-			return core.PolicyDecision{Effect: domain.EffectDeny, Why: actionLimit}, nil
+			// The responder hands over once that many have finished, and one of these may yet
+			// be dropped before it runs.
+			why := actionLimit
+			if n, err = s.Store.CountRunActions(ctx, runID); err != nil {
+				return core.PolicyDecision{}, err
+			}
+			if n < set.Responder.MaxActions {
+				why = actionsTaken
+			}
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: why}, nil
 		}
 	}
 	mode := set.Responder.Mode

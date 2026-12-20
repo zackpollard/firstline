@@ -198,9 +198,6 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 	if err != nil {
 		return prepared{}, err
 	}
-	if stricter(p.spec.Class, call.Class) {
-		return prepared{}, refused(fmt.Sprintf("%s was a tool of class %s when this was asked for and is %s now", call.Tool, call.Class, p.spec.Class))
-	}
 	incident, err := s.incident(ctx, p.incidentID)
 	if err != nil {
 		return prepared{}, err
@@ -211,7 +208,7 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 	}
 	d, err := s.currentDecision(ctx, call.Actor, runID, p, incident)
 	if err == nil && d.Effect == domain.EffectDeny {
-		if d.Why == actionLimit {
+		if d.Why == actionLimit || d.Why == actionsTaken {
 			return prepared{}, refused("the responder has reached its action limit")
 		}
 		return prepared{}, refused("policy doesn't allow it any more: " + strings.TrimSuffix(d.Why, "."))
@@ -219,7 +216,8 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 	return p, err
 }
 
-// recall rebuilds a call from its row. The arguments are exactly the stored ones.
+// recall rebuilds a call from its row, or refuses if its tool is no longer the one that
+// was asked for. The arguments are exactly the stored ones.
 func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, error) {
 	p := prepared{args: call.Args, reason: call.Reason, incidentID: deref(call.IncidentID)}
 	var err error
@@ -231,6 +229,10 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	}
 	if err != nil {
 		return prepared{}, err
+	}
+	// Not even a milder class: the runner only takes the one that was recorded.
+	if p.spec.Class != call.Class {
+		return prepared{}, refused(fmt.Sprintf("%s was a tool of class %s when this was asked for and is %s now", call.Tool, call.Class, p.spec.Class))
 	}
 	args, err := parseArgs(call.Args)
 	if err != nil {

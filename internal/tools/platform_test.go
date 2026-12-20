@@ -297,6 +297,37 @@ func TestFollowUp(t *testing.T) {
 	})
 }
 
+// Only a run gets messages. Anyone else has to look.
+func TestAnAPIClientIsToldWhereToLook(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		for tool, args := range map[string]string{
+			"ask_human":  `{"question":"Fail over?","incident":1}`,
+			"page_human": `{"reason":"The disk is dying.","incident":1}`,
+		} {
+			if out := e.call(e.token(), tool, args, domain.CallSucceeded); strings.Contains(out.Output, "message") || !strings.Contains(out.Output, "get_incident shows") {
+				t.Errorf("%s: %s", tool, out.Output)
+			}
+		}
+	})
+}
+
+// A follow-up belongs to the run it was left for, so without one it never arrives.
+func TestAFollowUpNeedsSomebodyToGetIt(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		args := `{"minutes":30,"note":"Is it still up?","incident":1}`
+		e.call(e.token(), "schedule_followup", args, domain.CallSucceeded)
+		e.endRun(domain.RunHandedOver)
+		for _, caller := range []core.ToolCaller{e.token(), e.person()} {
+			if out := e.call(caller, "schedule_followup", args, domain.CallFailed); !strings.Contains(out.Output, "The responder isn't working on incident 1") || out.Untrusted {
+				t.Fatalf("%+v", out)
+			}
+		}
+		if n := len(e.messages()); n != 1 {
+			t.Fatalf("%d messages", n)
+		}
+	})
+}
+
 func TestTheResponderCannotUnlockARule(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		photos, sandbox, mail := e.addComponent("photos", true), e.addComponent("sandbox", false), e.addComponent("mail", true)

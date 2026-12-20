@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 const (
 	listLimit = 15 * time.Second
 	callLimit = 2 * time.Minute
+	noteLimit = 2 * time.Second // an answer waits for this, and it's only a note
 
 	// How long a server's tool list is reused. A server that failed is left alone for a
 	// while too, so one that's down doesn't slow every call.
@@ -115,7 +117,9 @@ func (c *Client) remember(ctx context.Context, srv domain.MCPServer, problem err
 	if text == srv.LastError {
 		return
 	}
-	if err := c.Store.NoteMCPServerError(context.WithoutCancel(ctx), srv.ID, text); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noteLimit)
+	defer cancel()
+	if err := c.Store.NoteMCPServerError(ctx, srv.ID, text); err != nil {
 		c.Log.Error("can't save a tool server's last error", "server", srv.Slug, "error", err)
 	}
 }
@@ -176,12 +180,21 @@ func specOf(srv domain.MCPServer, name, description string, schema json.RawMessa
 	return spec, true
 }
 
-// argumentsFit checks that the schema is an object whose arguments have usable names.
+// inputSchema is as much of a tool's schema as decides whether it fits.
+type inputSchema struct {
+	Type       any                        `json:"type"`
+	Ref        string                     `json:"$ref"`
+	Properties map[string]json.RawMessage `json:"properties"`
+	AllOf      []inputSchema              `json:"allOf"`
+	AnyOf      []inputSchema              `json:"anyOf"`
+	OneOf      []inputSchema              `json:"oneOf"`
+}
+
+// argumentsFit checks that the schema is an object whose arguments have usable names. It
+// has to list them all itself: a model isn't shown, and may not use, any that only appear
+// behind a reference or in a combination.
 func argumentsFit(schema json.RawMessage) bool {
-	var object struct {
-		Type       any                        `json:"type"`
-		Properties map[string]json.RawMessage `json:"properties"`
-	}
+	var object inputSchema
 	if err := json.Unmarshal(schema, &object); err != nil || object.Type != nil && object.Type != "object" {
 		return false
 	}
@@ -190,5 +203,15 @@ func argumentsFit(schema json.RawMessage) bool {
 			return false
 		}
 	}
-	return true
+	return !object.namesOthers(object.Properties)
+}
+
+// namesOthers reports whether a schema may name arguments besides the listed ones.
+func (s inputSchema) namesOthers(listed map[string]json.RawMessage) bool {
+	for name := range s.Properties {
+		if _, ok := listed[name]; !ok {
+			return true
+		}
+	}
+	return s.Ref != "" || slices.ContainsFunc(slices.Concat(s.AllOf, s.AnyOf, s.OneOf), func(part inputSchema) bool { return part.namesOthers(listed) })
 }

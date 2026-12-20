@@ -299,6 +299,28 @@ func TestFailuresAreReported(t *testing.T) {
 	})
 }
 
+// The action happened, and only writing that down failed. Told that it couldn't be run,
+// the responder would do it again.
+func TestAResultThatCannotBeSavedIsNotAFailureToRun(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			e.incidents.noteFail = errors.New("the database went away")
+			return core.RunnerResult{Output: "restarted"}, nil
+		}
+		out, err := e.Invoke(bg, e.agent(), "docker_restart", json.RawMessage(restart))
+		if err != nil {
+			t.Fatalf("an error means that nothing ran: %v", err)
+		}
+		if out.CallID == "" || out.Status != domain.CallRunning || !out.IsError || out.Untrusted || out.Output != lostText {
+			t.Fatalf("%+v", out)
+		}
+		e.incidents.noteFail = nil
+		e.clk.Set(*e.row(out.CallID).DeadlineAt)
+		e.tick()
+		e.settled(out.CallID, domain.CallFailed)
+	})
+}
+
 func TestResultIsKeptWhenTheCallerHangsUp(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		ctx, hangUp := context.WithCancel(bg)
@@ -403,21 +425,43 @@ func TestRunLimitReservesTheLastAction(t *testing.T) {
 		close(release)
 		must(t, <-done)
 		must(t, err)
-		if out.Status != domain.CallDenied || !out.IsError || !strings.Contains(out.Output, "limit") || !strings.Contains(out.Output, "person has been asked") || e.row(out.CallID).Decision != domain.EffectDeny {
+		if out.Status != domain.CallDenied || !out.IsError || !strings.Contains(out.Output, "already approved or running") || e.row(out.CallID).Decision != domain.EffectDeny {
 			t.Fatal(out)
 		}
 		if _, err := e.Decide(bg, e.user.ID, waiting.CallID, core.ApprovalDecision{Approve: true}); !isConflict(err, "limit") {
 			t.Fatal(err)
 		}
 		e.call(e.agent(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallSucceeded)
-		e.call(e.agent(), "docker_restart", restart, domain.CallDenied)
+		if out := e.call(e.agent(), "docker_restart", restart, domain.CallDenied); !strings.Contains(out.Output, "person has been asked") {
+			t.Fatal(out)
+		}
+	})
+}
+
+// An approved call can still be dropped before it runs. Then the limit isn't reached, the
+// run carries on, and nobody was asked to take over.
+func TestAReservedActionIsNotAHandover(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		limit := 1
+		e.settings.maxActions = &limit
+		waiting := e.ask()
+		e.decide(waiting.CallID, core.ApprovalDecision{Approve: true})
+		if out := e.call(e.agent(), "docker_restart", restart, domain.CallDenied); strings.Contains(out.Output, "person has been asked") {
+			t.Fatal(out.Output)
+		}
+		e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`)
+		e.tick()
+		e.settled(waiting.CallID, domain.CallCancelled)
+		e.call(e.agent(), "docker_restart", `{"runner":"web-2","container":"photos","reason":"x"}`, domain.CallSucceeded)
 	})
 }
 
 func TestZeroActionsAllowsOnlyInvestigation(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.settings.maxActions = new(int)
-		e.call(e.agent(), "docker_restart", restart, domain.CallDenied)
+		if out := e.call(e.agent(), "docker_restart", restart, domain.CallDenied); !strings.Contains(out.Output, "person has been asked") {
+			t.Fatal(out)
+		}
 		e.call(e.agent(), "list_components", "{}", domain.CallSucceeded)
 		e.call(e.person(), "docker_restart", restart, domain.CallSucceeded)
 	})
@@ -429,6 +473,8 @@ func TestTargetVariantsShareOneLimit(t *testing.T) {
 			{"docker_restart", "container", "photos", " /photos "},
 			{"systemd_restart", "unit", "photos.service", " photos "},
 			{"systemd_restart", "unit", "php8.2-fpm.service", "php8.2-fpm"},
+			{"systemd_restart", "unit", "php8.3-fpm.service", "php8.3-fpm"},
+			{"systemd_restart", "unit", "photos.timer", "photos.timer "},
 		} {
 			for i, target := range []string{tc.name, tc.variant, tc.name, tc.variant} {
 				want := domain.CallSucceeded
@@ -473,5 +519,16 @@ func TestPathVariantsMeetTheSameRule(t *testing.T) {
 		if got := string(e.row(out.CallID).Args); got != `{"path":"/srv/app/log"}` {
 			t.Fatal(got)
 		}
+	})
+}
+
+// The runner takes both spellings for the same directory, so a rule has to as well.
+func TestATrailingSlashDoesNotGetPastARule(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(domain.PolicyRule{Args: map[string]string{"path": "/srv/secrets"}, Effect: domain.EffectDeny})
+		for _, path := range []string{"/srv/secrets", "/srv/secrets/"} {
+			e.call(e.agent(), "list_dir", `{"runner":"web-1","path":"`+path+`"}`, domain.CallDenied)
+		}
+		e.call(e.agent(), "list_dir", `{"runner":"web-1","path":"/"}`, domain.CallSucceeded)
 	})
 }

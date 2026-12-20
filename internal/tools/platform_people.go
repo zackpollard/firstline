@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -71,6 +72,9 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 		return answer{}, err
 	}
 	done := "The question is asked. The answer will arrive as a message, so carry on with what you can or end your turn."
+	if c.call.RunID == nil {
+		done = "The question is asked. get_incident shows the answer."
+	}
 	if isHeld(page) {
 		done += nobodyYet
 	}
@@ -90,6 +94,9 @@ func (s *Service) pageHuman(ctx context.Context, c platformCall, a pageArgs) (an
 	if isHeld(page) {
 		return confirm("The page is waiting.%s", nobodyYet)
 	}
+	if c.call.RunID == nil {
+		return confirm("People are being paged. get_incident shows when someone acknowledges.")
+	}
 	return confirm("People are being paged. You'll get a message when someone acknowledges.")
 }
 
@@ -99,7 +106,14 @@ type followupArgs struct {
 }
 
 func (s *Service) scheduleFollowup(ctx context.Context, c platformCall, a followupArgs) (answer, error) {
-	err := s.Conversation.Send(ctx, domain.Message{
+	_, err := s.Store.LiveRun(ctx, c.incident.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return answer{}, domain.Invalid("", "The responder isn't working on incident %d, so nobody would get the follow-up.", c.incident.Number)
+	}
+	if err != nil {
+		return answer{}, err
+	}
+	err = s.Conversation.Send(ctx, domain.Message{
 		IncidentID: c.incident.ID, Direction: domain.ToAgent, Kind: domain.MessageFollowup, RefID: c.call.ID,
 		Body:         "This is the follow-up that was scheduled, with the note left for it.\n" + redact.Untrusted("follow-up note", plainText(a.Note)),
 		DeliverAfter: s.Clock.Now().Add(time.Duration(a.Minutes) * time.Minute),
@@ -107,7 +121,7 @@ func (s *Service) scheduleFollowup(ctx context.Context, c platformCall, a follow
 	if err != nil {
 		return answer{}, err
 	}
-	return confirm("The follow-up will arrive as a message in %d minutes.", a.Minutes)
+	return confirm("The responder will get the follow-up as a message in %d minutes.", a.Minutes)
 }
 
 func fixText(a fixArgs) string {

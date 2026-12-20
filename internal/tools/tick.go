@@ -117,6 +117,16 @@ func (s *Service) cancel(ctx context.Context, call domain.ToolCall, why refused)
 	return err
 }
 
+// replace ends a pending call for a tool that has changed, to make way for a new request.
+// Whoever made the first may not be the one asking now.
+func (s *Service) replace(ctx context.Context, call domain.ToolCall, why refused) error {
+	name, err := s.drop(ctx, call, domain.CallCancelled, "A new request took its place, because "+why.Error()+".")
+	if err != nil {
+		return err
+	}
+	return s.tell(ctx, call, "", fmt.Sprintf("%s (call %s) wasn't run, because %s. A new request for the same thing has taken its place.", name, call.ID, why), argumentsOf(call))
+}
+
 // drop ends a pending call without a decision, and returns the name it goes by.
 func (s *Service) drop(ctx context.Context, call domain.ToolCall, status domain.ToolCallStatus, why string) (name string, err error) {
 	if err := s.Store.DropToolCall(ctx, call.ID, status); err != nil {

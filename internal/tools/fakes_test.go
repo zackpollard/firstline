@@ -51,6 +51,7 @@ func runnerTools(script domain.ToolClass) []domain.ToolSpec {
 	return []domain.ToolSpec{
 		{Name: "docker_logs", Description: "Read logs", Class: domain.ClassRead, Schema: target("container"), TargetArg: "container"},
 		{Name: "read_file", Description: "Read a file", Class: domain.ClassRead, Schema: target("path"), TargetArg: "path"},
+		{Name: "list_dir", Description: "List a directory", Class: domain.ClassRead, Schema: target("path"), TargetArg: "path"},
 		{Name: "systemd_restart", Description: "Restart a unit", Class: domain.ClassOperate, Schema: target("unit"), TargetArg: "unit"},
 		{Name: "docker_restart", Description: "Restart a container", Class: domain.ClassOperate, Schema: target("container"), TargetArg: "container"},
 		{Name: "docker_stop", Description: "Stop a container", Class: domain.ClassWrite, Schema: target("container"), TargetArg: "container"},
@@ -286,6 +287,8 @@ type fakeIncidents struct {
 	firing string // makes resolving a conflict
 	bodies []string
 	fail   error
+
+	noteFail error
 }
 
 func (f *fakeIncidents) edit(ctx context.Context, id string, fn func(*domain.Incident)) (*domain.Incident, error) {
@@ -351,6 +354,9 @@ func (f *fakeIncidents) PostUpdate(ctx context.Context, by domain.Actor, id, bod
 }
 
 func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, id string, n core.TimelineNote) (*domain.TimelineEntry, error) {
+	if f.noteFail != nil {
+		return nil, f.noteFail
+	}
 	raw, err := json.Marshal(n.Data)
 	if err != nil {
 		return nil, err

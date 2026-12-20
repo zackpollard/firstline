@@ -13,6 +13,7 @@ import (
 type platformTool struct {
 	spec          domain.ToolSpec
 	needsIncident bool
+	needsOpen     bool // the incident has to be open, and stays so while the tool runs
 	run           func(ctx context.Context, c platformCall) (answer, error)
 }
 
@@ -64,12 +65,9 @@ func onIncident[A any](name, description, schema string, run func(ctx context.Co
 
 // whileOpen is onIncident for a tool that makes no sense once the incident is resolved.
 func whileOpen[A any](name, description, schema string, run func(ctx context.Context, c platformCall, a A) (answer, error)) platformTool {
-	return onIncident(name, description, schema, func(ctx context.Context, c platformCall, a A) (answer, error) {
-		if !c.incident.Status.Open() {
-			return answer{}, domain.Invalid("", "Incident %d is resolved, so this no longer applies.", c.incident.Number)
-		}
-		return run(ctx, c, a)
-	})
+	t := onIncident(name, description, schema, run)
+	t.needsOpen = true
+	return t
 }
 
 func (s *Service) platformTools() []platformTool {

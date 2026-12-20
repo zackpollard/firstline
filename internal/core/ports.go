@@ -173,6 +173,8 @@ type ApprovalDecision struct {
 type Tools interface {
 	// List returns the tools this caller may see.
 	List(ctx context.Context, caller ToolCaller) ([]domain.ToolSpec, error)
+	// Invoke checks, records and runs a call. An error means it didn't run. If it ran, or
+	// may have, the outcome says so.
 	Invoke(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (ToolOutcome, error)
 	// Preview says what policy would decide, without recording or running anything.
 	Preview(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (PolicyDecision, error)

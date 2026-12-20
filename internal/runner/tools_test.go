@@ -199,7 +199,7 @@ func TestCommands(t *testing.T) {
 	h := testHost(t, "")
 	work := filepath.Join(h.root, "work")
 	put(t, filepath.Join(work, "compose.yml"), "services: {}")
-	put(t, h.configFile, "tools: {enable: [compose_up, systemd_restart]}\nunits: ['web*']\npaths: [/dev]\nprojects: ["+work+"]")
+	put(t, h.configFile, "tools: {enable: [compose_up, systemd_restart]}\nunits: ['web*', php8.3-fpm, backup.timer]\npaths: [/dev]\nprojects: ["+work+"]")
 	t.Setenv("PATH", h.root)
 	for _, name := range []string{"docker", "journalctl", "systemctl", "smartctl", "zpool"} {
 		file := filepath.Join(h.root, name)
@@ -212,6 +212,7 @@ func TestCommands(t *testing.T) {
 		{"compose_up", fmt.Sprintf(`{"project":%q}`, work), "compose\nup\n-d\n"},
 		{"systemd_status", `{"unit":"web.service"}`, "status\n--\nweb.service"},
 		{"systemd_restart", `{"unit":"web.service"}`, "restart\n--\nweb.service"},
+		{"systemd_restart", `{"unit":"php8.3-fpm.service"}`, "restart\n--\nphp8.3-fpm.service"},
 		{"journal", `{"unit":"web","tail":5,"since":"1m"}`, "--unit\nweb\n--lines\n5\n--root\n" + h.root + "\n--since\n@940"},
 		{"journal", `{"unit":"web","grep":"web"}`, "web\n"},
 		{"smart_status", `{"device":"/dev/sda"}`, "-a\n/dev/sda"},
@@ -223,6 +224,7 @@ func TestCommands(t *testing.T) {
 	}
 	execute(t, h, "compose_up", `{"project":"/unknown"}`, true)
 	execute(t, h, "systemd_restart", `{"unit":"other"}`, true)
+	execute(t, h, "systemd_restart", `{"unit":"backup.timer.service"}`, true)
 	execute(t, h, "systemd_restart", `{"unit":"--help"}`, true)
 	execute(t, h, "journal", `{"unit":"web","since":"--follow"}`, true)
 	execute(t, h, "smart_status", `{"device":"--all"}`, true)

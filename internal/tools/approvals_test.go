@@ -241,6 +241,42 @@ func TestApprovalIsForTheServerTheApproverSaw(t *testing.T) {
 	}
 }
 
+// A request nobody can approve any more must not stand in the way of one they can.
+func TestAskingAgainAfterTheToolChanged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tool, args string
+		change     func(e *env, m *domain.MCPServer)
+		why        string
+	}{
+		"edited server": {"ops__set", `{"key":"a","reason":"x"}`, func(e *env, m *domain.MCPServer) { must(e.t, e.s.PutMCPServer(bg, m)) }, "the settings of the tool server ops changed"},
+		"other class":   {"docker_stop", stop, func(e *env, _ *domain.MCPServer) { e.setClass("docker_stop", domain.ClassOperate) }, "is operate now"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, e *env) {
+				server := e.connect("ops")
+				e.external.specs = []domain.ToolSpec{{Name: "ops__set", Class: domain.ClassWrite, Schema: target("key")}}
+				old := e.call(e.agent(), tc.tool, tc.args, domain.CallPendingApproval)
+				e.clk.Advance(time.Second)
+				tc.change(e, server)
+				fresh := e.call(e.agent(), tc.tool, tc.args, domain.CallPendingApproval)
+				if fresh.CallID == old.CallID || len(e.pager.requests) != 2 {
+					t.Fatal("it waits for an approval nobody can give")
+				}
+				if c := e.row(old.CallID); c.Status != domain.CallCancelled {
+					t.Fatalf("%+v", c)
+				}
+				// Whoever made the first request may not be the one asking now.
+				if msgs := e.messages(); len(msgs) != 1 || msgs[0].RefID != old.CallID || !strings.Contains(msgs[0].Body, tc.why) {
+					t.Fatalf("%+v", msgs)
+				}
+				e.decide(fresh.CallID, core.ApprovalDecision{Approve: true})
+				e.tick()
+				e.settled(fresh.CallID, domain.CallSucceeded)
+			})
+		})
+	}
+}
+
 func TestDecidingDoesNotWaitForServers(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.connect("ops")
@@ -293,6 +329,7 @@ func TestPolicyIsAskedAgainWhenApproving(t *testing.T) {
 		"revoked runner":       {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1`) }, "was revoked"},
 		"one revoked runner":   {func(e *env) { e.exec(`UPDATE runners SET revoked_at = 1 WHERE name = 'web-1'`) }, "was revoked"},
 		"stricter class":       {func(e *env) { e.setClass("docker_stop", domain.ClassDangerous) }, "was a tool of class write when this was asked for and is dangerous now"},
+		"laxer class":          {func(e *env) { e.setClass("docker_stop", domain.ClassOperate) }, "was a tool of class write when this was asked for and is operate now"},
 		"deleted runner":       {func(e *env) { must(e.t, e.s.DeleteRunner(bg, e.web1.ID)) }, "the runner isn't connected"},
 		"resolved incident":    {func(e *env) { e.resolve() }, "the incident is resolved"},
 		"reopened": {func(e *env) {

@@ -68,7 +68,7 @@ func (a *Admin) Put(ctx context.Context, by domain.Actor, s domain.MCPServer, he
 
 // keep carries over what an edit can't change, from the stored row and not the caller.
 func (a *Admin) keep(ctx context.Context, s *domain.MCPServer, address *url.URL, newHeaders bool) error {
-	have, err := a.c.Store.MCPServer(ctx, s.ID)
+	have, err := a.c.Store.MCPServerForChange(ctx, s.ID)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func (a *Admin) changed(ctx context.Context, by domain.Actor, action, serverID s
 
 func (a *Admin) Delete(ctx context.Context, by domain.Actor, serverID string) error {
 	err := a.c.Store.Tx(ctx, func(ctx context.Context) error {
-		have, err := a.c.Store.MCPServer(ctx, serverID)
+		have, err := a.c.Store.MCPServerForChange(ctx, serverID)
 		if err != nil {
 			return err
 		}

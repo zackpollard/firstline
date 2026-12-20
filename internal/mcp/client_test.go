@@ -372,6 +372,111 @@ func TestSavingAServer(t *testing.T) {
 	})
 }
 
+// changing starts an edit while somebody else's change to the row isn't committed yet. The
+// pause is for the edit to get as far as that lets it.
+func (e *clientEnv) changing(other func(ctx context.Context) error, edit domain.MCPServer) (saved *domain.MCPServer, err error) {
+	e.t.Helper()
+	if !e.s.Replicated() {
+		e.t.Skip("SQLite transactions don't overlap")
+	}
+	done := make(chan struct{})
+	if err := e.s.Tx(context.Background(), func(ctx context.Context) error {
+		if err := other(ctx); err != nil {
+			return err
+		}
+		go func() {
+			defer close(done)
+			saved, err = e.Admin().Put(context.Background(), admin, edit, nil)
+		}()
+		time.Sleep(200 * time.Millisecond)
+		return nil
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	<-done
+	return saved, err
+}
+
+func TestAnEditDoesNotBringADeletedServerBack(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		s := e.connect()
+		_, err := e.changing(func(ctx context.Context) error { return e.Admin().Delete(ctx, admin, s.ID) }, *s)
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("got %v", err)
+		}
+		if list, err := e.s.MCPServers(context.Background()); err != nil || len(list) != 0 {
+			t.Fatalf("%+v %v", list, err)
+		}
+	})
+}
+
+func TestAnEditKeepsTheNewestHeaders(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		s := e.connect()
+		var rotated *domain.MCPServer
+		saved, err := e.changing(func(ctx context.Context) (err error) {
+			rotated, err = e.Admin().Put(ctx, admin, *s, &map[string]string{"X-Key": "rotated"})
+			return err
+		}, *s)
+		if err != nil || saved.HeadersEnc != rotated.HeadersEnc {
+			t.Fatalf("the edit put the old credential back: %v", err)
+		}
+	})
+}
+
+// The answer is already here, so a busy settings row must not keep it.
+func TestARowThatIsLockedDoesNotHoldUpAnAnswer(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		if !e.s.Replicated() {
+			t.Skip("SQLite transactions don't overlap")
+		}
+		ctx := context.Background()
+		s := e.connect()
+		if err := e.s.NoteMCPServerError(ctx, s.ID, "it answered 500"); err != nil {
+			t.Fatal(err)
+		}
+		answered := make(chan error, 1)
+		if err := e.s.Tx(ctx, func(ctx context.Context) error {
+			if err := e.s.NoteMCPServerError(ctx, s.ID, "it answered 500"); err != nil {
+				return err
+			}
+			go func() {
+				res, err := e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`))
+				if err == nil && res.Output != "42" {
+					err = fmt.Errorf("got %+v", res)
+				}
+				answered <- err
+			}()
+			select {
+			case err := <-answered:
+				return err
+			case <-time.After(noteLimit + 5*time.Second):
+				return errors.New("still waiting for the row")
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A model is only shown the arguments a schema names itself, and a call may only use those.
+func TestAToolWithArgumentsOutOfSightIsLeftOut(t *testing.T) {
+	const own = `"type":"object","properties":{"q":{"type":"string"},"id":{"type":"string"}}`
+	for schema, want := range map[string]bool{
+		`{` + own + `,"anyOf":[{"required":["q"]},{"required":["id"]}]}`:                            true,
+		`{` + own + `,"allOf":[{"properties":{"q":{"minLength":1}}}]}`:                              true,
+		`{"type":"object","properties":{"q":{"$ref":"#/$defs/q"}},"$defs":{"q":{"type":"string"}}}`: true,
+		`{"type":"object","$ref":"#/$defs/args","$defs":{"args":{` + own + `}}}`:                    false,
+		`{"type":"object","allOf":[{` + own + `}]}`:                                                 false,
+		`{` + own + `,"oneOf":[{"properties":{"kind":{"const":"a"}}}]}`:                             false,
+		`{"type":"object","anyOf":[{"$ref":"#/$defs/args"}],"$defs":{"args":{` + own + `}}}`:        false,
+	} {
+		if _, fits := specOf(domain.MCPServer{Slug: "ops", Class: domain.ClassWrite}, "set", "", json.RawMessage(schema)); fits != want {
+			t.Errorf("%s: offered %v, want %v", schema, fits, want)
+		}
+	}
+}
+
 func TestManagedServersAreLeftAlone(t *testing.T) {
 	eachClient(t, func(t *testing.T, e *clientEnv) {
 		ctx := context.Background()

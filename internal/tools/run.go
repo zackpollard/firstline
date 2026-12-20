@@ -27,7 +27,10 @@ const (
 	saveLimit = 15 * time.Second
 )
 
-const lostText = "Firstline lost track of this call. It may have run, so check before repeating it."
+const (
+	lostText   = "Firstline lost track of this call. It may have run, so check before repeating it."
+	unsentText = "It didn't run. Firstline gave up on it before it reached the runner."
+)
 
 // timeLimit is how long a call may take before it's given up as lost.
 func timeLimit(name string, class domain.ToolClass) time.Duration {
@@ -87,17 +90,15 @@ func (s *Service) run(ctx context.Context, call domain.ToolCall, t tool) (domain
 		defer cancel()
 		return s.runPlatform(detached, call, t.platform)
 	}
-	limited, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	res := s.reach(limited, call, t)
+	res := s.reach(ctx, limit, call, t)
 	if res.unanswered && ctx.Err() != nil {
 		return call, res, ctx.Err()
 	}
 	return s.finish(ctx, call, res)
 }
 
-// reach runs a call on a runner or a connected server.
-func (s *Service) reach(ctx context.Context, call domain.ToolCall, t tool) (res result) {
+// reach runs a call on a runner or a connected server. limit is how long the tool may take.
+func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.ToolCall, t tool) (res result) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.Log.Error("a tool call panicked", "call", call.ID, "tool", call.Tool, "panic", r, "stack", string(debug.Stack()))
@@ -107,10 +108,14 @@ func (s *Service) reach(ctx context.Context, call domain.ToolCall, t tool) (res 
 	var out core.RunnerResult
 	var err error
 	if t.external {
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
 		out, err = s.External.Call(ctx, call.Tool, call.Args)
 	} else {
-		deadline, _ := ctx.Deadline()
-		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, time.Until(deadline))
+		// The runner stops the tool at its limit, and what it says then still has to get here.
+		ctx, cancel := context.WithTimeout(ctx, limit+resultMargin)
+		defer cancel()
+		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, limit)
 	}
 	if err != nil {
 		if out.NotSent {
@@ -128,13 +133,17 @@ func (s *Service) reach(ctx context.Context, call domain.ToolCall, t tool) (res 
 func (s *Service) runPlatform(ctx context.Context, call domain.ToolCall, p *platformTool) (domain.ToolCall, result, error) {
 	var done domain.ToolCall
 	var res result
-	err := s.Store.Tx(ctx, func(ctx context.Context) (err error) {
+	err := s.Store.RetryTx(ctx, func(ctx context.Context) (err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
 			}
 		}()
-		incident, err := s.incident(ctx, deref(call.IncidentID))
+		read := s.incident
+		if p.needsOpen {
+			read = s.holdOpen
+		}
+		incident, err := read(ctx, deref(call.IncidentID))
 		if err != nil {
 			return err
 		}
@@ -150,6 +159,22 @@ func (s *Service) runPlatform(ctx context.Context, call domain.ToolCall, p *plat
 		return done, res, nil
 	}
 	return s.finish(ctx, call, s.platformFailure(call, err))
+}
+
+// holdOpen reads an incident that has to stay open until the transaction ends. It takes the
+// checks first, as everyone does, because resolving needs those too.
+func (s *Service) holdOpen(ctx context.Context, incidentID string) (*domain.Incident, error) {
+	if _, err := s.Store.IncidentChecksForChange(ctx, incidentID, nil); err != nil {
+		return nil, err
+	}
+	incident, err := s.Store.IncidentForChange(ctx, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	if !incident.Status.Open() {
+		return nil, domain.Invalid("", "Incident %d is resolved, so this no longer applies.", incident.Number)
+	}
+	return &incident, nil
 }
 
 // platformFailure says what went wrong in a way the model can act on. Conflicts name
@@ -188,7 +213,14 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 // for an approved call the message that tells the responder. If nobody heard an answer
 // but the runner has left one, that answer is the result.
 func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *result) (domain.ToolCall, error) {
-	// Always first, so that every transaction that ends a call takes its rows in the same order.
+	// The runner's row always comes first, so that every transaction that ends a call takes
+	// its rows in the same order.
+	if res.unanswered {
+		// If it was never sent, it must not be from now on: somebody may repeat it.
+		if err := s.Store.WithdrawRunnerCall(ctx, call.ID, unsentText); err != nil {
+			return call, err
+		}
+	}
 	output, outputIsError, left, err := s.Store.ToolCallRunnerResult(ctx, call.ID)
 	if err != nil {
 		return call, err
