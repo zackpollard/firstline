@@ -1,0 +1,8 @@
+{
+ "receiver":"firstline","status":"firing","orgId":1,"version":"1","state":"alerting",
+ "title":"[FIRING:1] DiskSpace","message":"DiskSpace firing","externalURL":"https://grafana.example.org","truncatedAlerts":0,
+ "alerts":[
+ {"status":"firing","fingerprint":"1b42d55c1b33d627","labels":{"grafana_folder":"Storage","alertname":"DiskSpace","instance":"nas","severity":"info"},"annotations":{"description":"Low disk space"},"startsAt":"2026-12-20T12:00:00Z","endsAt":"0001-01-01T00:00:00Z","dashboardURL":"https://grafana.example.org/d/storage","panelURL":"https://grafana.example.org/d/storage?viewPanel=2","values":{"B":1}},
+ {"status":"resolved","fingerprint":"cb6c225deadebc84","labels":{"alertname":"DiskSpace","instance":"db"},"annotations":{},"startsAt":"2026-12-20T11:00:01Z","endsAt":"2026-12-20T12:02:03Z"}
+ ]
+}

@@ -1,0 +1,179 @@
+package monitor
+
+import (
+	"encoding/binary"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store/storetest"
+)
+
+func TestHTTPProbe(t *testing.T) {
+	clk := clock.NewFake(storetest.Start)
+	s := New(Deps{Clock: clk})
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") != "" {
+			t.Error("configured header crossed origin")
+		}
+		w.WriteHeader(201)
+		w.Write([]byte("completed"))
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") != "private" {
+			t.Error("configured header missing")
+		}
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, target.URL, http.StatusFound)
+		case "/local":
+			http.Redirect(w, r, "/ok", http.StatusTemporaryRedirect)
+		case "/head":
+			if r.Method != "HEAD" {
+				t.Error(r.Method)
+			}
+		default:
+			w.Write([]byte(strings.Repeat("x", 32765) + "expected text"))
+		}
+	}))
+	defer origin.Close()
+	for _, tc := range []struct {
+		path, method string
+		statuses     []string
+		body         string
+		stop, fail   bool
+	}{
+		{"/ok", "GET", nil, "expected text", false, false},
+		{"/ok", "GET", []string{"201", "300-400"}, "", false, true},
+		{"/ok", "GET", nil, "missing", false, true},
+		{"/local", "GET", []string{"200-204"}, "", false, false},
+		{"/redirect", "GET", []string{"201"}, "completed", false, false},
+		{"/redirect", "GET", []string{"302"}, "", true, false},
+		{"/redirect", "GET", nil, "", true, true},
+		{"/head", "HEAD", nil, "", false, false},
+	} {
+		m := httpMonitor(origin.URL + tc.path)
+		m.Config.Method = tc.method
+		m.Config.Headers = map[string]string{"X-Key": "private"}
+		m.Config.ExpectStatus = tc.statuses
+		m.Config.ExpectBody = tc.body
+		m.Config.NoRedirects = tc.stop
+		must(t, validate(&m))
+		err := s.probe(t.Context(), m)
+		if (err != nil) != tc.fail {
+			t.Errorf("%+v got %v", tc, err)
+		}
+	}
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer tlsServer.Close()
+	m := httpMonitor(tlsServer.URL)
+	m.Config.SkipTLSVerify = true
+	m.Config.CertDaysLeft = 10
+	must(t, validate(&m))
+	clk.Set(tlsServer.Certificate().NotAfter.Add(-10 * 24 * time.Hour))
+	must(t, s.probe(t.Context(), m))
+	clk.Advance(time.Millisecond)
+	if err := s.probe(t.Context(), m); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatal(err)
+	}
+}
+
+func TestTCPProbe(t *testing.T) {
+	s := New(Deps{Clock: clock.NewFake(storetest.Start)})
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer l.Close()
+	m := heartbeat()
+	m.Kind = domain.MonitorTCP
+	m.Config = domain.MonitorConfig{Address: l.Addr().String()}
+	must(t, validate(&m))
+	must(t, s.probe(t.Context(), m))
+	must(t, l.Close())
+	if err := s.probe(t.Context(), m); err == nil {
+		t.Fatal("closed TCP port accepted")
+	}
+}
+
+func TestDNSProbe(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	must(t, err)
+	defer conn.Close()
+	go serveDNS(conn)
+	s := New(Deps{Clock: clock.NewFake(storetest.Start)})
+	for _, tc := range []struct {
+		kind, expect string
+		fail         bool
+	}{
+		{"A", "192.0.2.1", false}, {"AAAA", "2001:0db8::1", false}, {"CNAME", "ALIAS.example", false}, {"MX", "mail.example.", false}, {"TXT", "a=b", false},
+		{"TXT", "A=B", true}, {"A", "192.0.2.2", true}, {"AAAA", "", false}, {"MX", "other.example", true},
+	} {
+		m := heartbeat()
+		m.Kind = domain.MonitorDNS
+		m.Config = domain.MonitorConfig{Resolver: conn.LocalAddr().String(), RecordType: tc.kind, ExpectRecord: tc.expect, Hostname: "fl.example."}
+		if tc.kind == "CNAME" {
+			m.Config.Hostname = "cn.example."
+		}
+		must(t, validate(&m))
+		if err := s.probe(t.Context(), m); (err != nil) != tc.fail {
+			t.Errorf("%+v got %v", tc, err)
+		}
+	}
+}
+
+// The test resolver echoes one question and answers it without recursion.
+func serveDNS(conn net.PacketConn) {
+	records := map[uint16][]byte{
+		1: {192, 0, 2, 1}, 28: net.ParseIP("2001:db8::1"),
+		5: []byte("\x05alias\x07example\x00"), 15: []byte("\x00\x0a\x04mail\x07example\x00"), 16: []byte("\x03a=b"),
+	}
+	for {
+		buf := make([]byte, 1500)
+		n, addr, err := conn.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		end := 12 + len("\x02fl\x07example\x00") + 4
+		if n < end {
+			continue
+		}
+		packet := buf[:end]
+		kind := binary.BigEndian.Uint16(packet[end-4:])
+		// A CNAME owner cannot also have address records.
+		if string(packet[13:15]) == "cn" {
+			kind = 5
+		}
+		data := records[kind]
+		copy(packet[2:12], []byte{0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0})
+		packet = append(packet, 0xc0, 12, 0, byte(kind), 0, 1, 0, 0, 0, 5, 0, byte(len(data)))
+		conn.WriteTo(append(packet, data...), addr)
+	}
+}
+
+func TestInvalidConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		kind domain.MonitorKind
+		cfg  domain.MonitorConfig
+	}{
+		{domain.MonitorHeartbeat, domain.MonitorConfig{HeartbeatGrace: -1}},
+		{domain.MonitorHTTP, domain.MonitorConfig{URL: "file:///etc/hosts"}},
+		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"500-400"}}},
+		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", ExpectStatus: []string{"abc"}}},
+		{domain.MonitorHTTP, domain.MonitorConfig{URL: "http://example.org", CertDaysLeft: 5}},
+		{domain.MonitorHTTP, domain.MonitorConfig{URL: "https://example.org", Headers: map[string]string{"key": "x\ny"}}},
+		{domain.MonitorTCP, domain.MonitorConfig{Address: "localhost"}},
+		{domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", RecordType: "NS"}},
+		{domain.MonitorDNS, domain.MonitorConfig{Hostname: "internal", Resolver: "localhost:bad"}},
+	} {
+		m := heartbeat()
+		m.Kind, m.Config = tc.kind, tc.cfg
+		if err := validate(&m); err == nil {
+			t.Error(tc)
+		}
+	}
+}

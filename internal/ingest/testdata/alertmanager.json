@@ -1,0 +1,9 @@
+{
+ "version":"4","receiver":"firstline","status":"firing","groupLabels":{"alertname":"InstanceDown"},
+ "groupKey":"{}:{alertname=\"InstanceDown\"}","truncatedAlerts":0,"externalURL":"https://alerts.example.org",
+ "commonLabels":{"job":"node"},"commonAnnotations":{},
+ "alerts":[
+ {"status":"firing","labels":{"alertname":"InstanceDown","job":"node","instance":"atlas:9100","severity":"warning"},"annotations":{"summary":"Target missing"},"startsAt":"2026-12-20T12:00:00Z","endsAt":"0001-01-01T00:00:00Z","generatorURL":"https://prom.example.org/graph","fingerprint":"31e36e8dfc2d012a"},
+ {"status":"resolved","labels":{"alertname":"InstanceDown","job":"node","instance":"europa:9100"},"annotations":{},"startsAt":"2026-12-20T11:59:12Z","endsAt":"2026-12-20T12:02:03Z","fingerprint":"b22d267bc4dfe315"}
+ ]
+}

@@ -1,0 +1,5 @@
+--KumaForm
+Content-Disposition: form-data; name="data"
+
+{"heartbeat":{"monitorID":17,"status":0,"time":"2026-12-20 12:00:00.321","msg":"connect ECONNREFUSED","ping":null,"important":true,"duration":60},"monitor":{"id":17,"name":"Photos","url":"https://photos.example.org","type":"http","interval":60},"msg":"[Photos] [Down] connect ECONNREFUSED"}
+--KumaForm--

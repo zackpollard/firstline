@@ -1,0 +1,1 @@
+{"message":"Memory pressure on atlas","host":"atlas","alert":"ram_available","info":"Available memory","chart":"system.ram","context":"system.ram","space":"Home","family":"ram","class":"Utilization","severity":"critical","date":"2026-12-20T12:00:00Z","alert_url":"https://app.netdata.cloud/alerts"}

@@ -1,0 +1,1 @@
+host=atlas&chart=system.ram&name=ram_available&status=WARNING&when=1797768000&info=Available%20memory&goto_url=https%3A%2F%2Fapp.netdata.cloud%2Falerts&alarm_id=1234
