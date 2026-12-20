@@ -43,6 +43,10 @@ func isPerson(ctx context.Context, userID string) bool {
 }
 
 func (s *Service) authorize(ctx context.Context, by domain.Actor, self string) error {
+	// The command line acts as the system. Every request has a principal, if only nobody.
+	if by.Kind == domain.ActorSystem && ctx.Value(principalKey{}) == nil {
+		return nil
+	}
 	if by.Kind != domain.ActorUser || !isPerson(ctx, by.ID) {
 		return domain.ErrForbidden
 	}

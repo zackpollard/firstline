@@ -42,11 +42,12 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	_, err := Load(env(map[string]string{
 		"FIRSTLINE_PUBLIC_URL": "fl.example.com", "FIRSTLINE_DATABASE_URL": "postgres://db/x", "FIRSTLINE_OIDC_ISSUER": "https://sso",
 		"FIRSTLINE_LOG_FORMAT": "xml", "FIRSTLINE_SMTP_HOST": "mail", "FIRSTLINE_SETUP_TOKEN_FILE": "/does/not/exist",
+		"FIRSTLINE_STATUS_HOST": "https://status.example.com",
 	}))
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"PUBLIC_URL", "SECRET_KEY", "OIDC_CLIENT_ID", "LOG_FORMAT", "SMTP_FROM", "SETUP_TOKEN_FILE"} {
+	for _, want := range []string{"PUBLIC_URL", "SECRET_KEY", "OIDC_CLIENT_ID", "LOG_FORMAT", "SMTP_FROM", "SETUP_TOKEN_FILE", "STATUS_HOST"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%s isn't mentioned in %v", want, err)
 		}

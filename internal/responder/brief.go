@@ -114,7 +114,7 @@ func (s *Service) briefHead(ctx context.Context, b briefing) (string, error) {
 	inc := b.inc
 	head := []string{
 		fmt.Sprintf("You're the responder for incident #%d. It's %s now.", inc.Number, b.now.UTC().Format("Monday 2 January 2006, 15:04 UTC")),
-		redact.Untrusted("incident title", inc.Title),
+		redact.Untrusted("incident title", cut(oneLine(inc.Title), nameLimit)),
 		fmt.Sprintf("- Severity: %s. Status: %s.", inc.Severity, inc.Status),
 		fmt.Sprintf("- Opened: %s, %s ago.", stamp(inc.OpenedAt), ago(b.now.Sub(inc.OpenedAt))),
 	}
@@ -154,7 +154,7 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 			continue
 		}
 		if len(firing) >= briefChecks {
-			firing = append(firing, "- "+c.Name)
+			firing = append(firing, "- "+cut(oneLine(c.Name), nameLimit))
 			continue
 		}
 		alerts, err := s.d.Store.Alerts(ctx, 1, c.ID)
@@ -177,7 +177,7 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 		return "## Checks\nNo check is attached. Someone opened this by hand.", nil
 	}
 	text := "## Checks\n" + fmt.Sprintf("%d firing, %d recovered.", len(firing), len(cleared))
-	return text + "\n" + redact.Untrusted("checks", strings.Join(append(firing, cleared...), "\n")), nil
+	return text + "\n" + quoteList("checks", append(firing, cleared...)), nil
 }
 
 func (s *Service) briefComponents(_ context.Context, b briefing) (string, error) {
@@ -221,7 +221,7 @@ func (s *Service) briefComponents(_ context.Context, b briefing) (string, error)
 		}
 		lines = append(lines, line)
 	}
-	return "## Affected components\n" + redact.Untrusted("components", strings.Join(lines, "\n")), nil
+	return "## Affected components\n" + quoteList("components", lines), nil
 }
 
 func (s *Service) placement(b briefing, c domain.Component) string {
@@ -278,7 +278,7 @@ func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) 
 		}
 		line := fmt.Sprintf("- %s, %s: %s: %s", stamp(c.OccurredAt), when, c.Kind, oneLine(c.Title))
 		if len(c.Components) > 0 {
-			line += " [" + strings.Join(c.Components, ", ") + "]"
+			line += " [" + cut(oneLine(strings.Join(c.Components, ", ")), nameLimit) + "]"
 		}
 		if slices.ContainsFunc(c.Components, func(slug string) bool { return slices.Contains(b.affected, slug) }) {
 			line += " <- an affected component"
@@ -287,7 +287,7 @@ func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) 
 			line += ", by " + c.Author
 		}
 		if c.URL != "" {
-			line += ", " + c.URL
+			line += ", " + cut(oneLine(c.URL), 300)
 		}
 		if c.Body != "" {
 			line += "\n  " + cut(oneLine(c.Body), 300)
@@ -298,7 +298,7 @@ func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) 
 	if len(changes) > briefChanges {
 		head += fmt.Sprintf(" %d more are left out.", len(changes)-briefChanges)
 	}
-	return head + "\n" + redact.Untrusted("changes", strings.Join(lines, "\n")), nil
+	return head + "\n" + quoteList("changes", lines), nil
 }
 
 func (s *Service) briefRunbooks(ctx context.Context, b briefing) (string, error) {
@@ -327,7 +327,7 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 	}
 	var lines []string
 	for _, inc := range past {
-		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), oneLine(inc.Title))
+		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), cut(oneLine(inc.Title), nameLimit))
 		if inc.ResolvedAt != nil {
 			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)))
 		}
@@ -339,7 +339,7 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 		lines = append(lines, line)
 	}
 	return "## Similar incidents before\nThey share checks or components with this one. A matching symptom doesn't prove the same cause.\n" +
-		redact.Untrusted("past incidents", strings.Join(lines, "\n")), nil
+		quoteList("past incidents", lines), nil
 }
 
 // briefOnCall says who a page would reach now, when paging can tell.
@@ -389,7 +389,7 @@ func (s *Service) briefOnCall(ctx context.Context, b briefing) (string, error) {
 	if len(people) == 0 {
 		return "## Who's on call\nNobody can be paged: no one is set up.", nil
 	}
-	return head + "\n" + redact.Untrusted("on call", strings.Join(people, "\n")), nil
+	return head + "\n" + quoteList("on call", people), nil
 }
 
 // ago is a duration in the largest units that matter.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -396,7 +397,7 @@ func TestMappedHTTPBatch(t *testing.T) {
 		_, err = s.Update(ctx, domain.System, src.ID, nil, json.RawMessage(`{"arrayPath":"items","key":"id","state":"result","ok":["passed"],"firing":["failed"]}`), nil)
 		must(t, err)
 		for i, status := range []string{"invalid", "passed", "passed"} {
-			body := `{"items":[{"id":1,"result":"failed","time":"2026-12-20T12:00:00Z"},{"id":1,"result":"failed","time":"2026-12-20T12:00:00Z"},{"id":2,"result":"` + status + `","time":"2026-12-20T12:00:00Z"}]}`
+			body := `{"items":[{"id":1,"result":"failed","time":"2026-12-20T12:00:00Z"},{"id":1,"result":"failed","time":"2026-12-20T12:00:00Z"},{"time":"2026-12-20T12:00:00Z", "id":2,"result":"` + status + `","note":"<b>"}]}`
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, httptest.NewRequest("POST", link, strings.NewReader(body)))
 			alerts, err := db.Alerts(ctx, 10)
@@ -407,7 +408,7 @@ func TestMappedHTTPBatch(t *testing.T) {
 				}
 				continue
 			}
-			if len(alerts) != 2 || alerts[0].Payload != body || w.Code != 202 {
+			if len(alerts) != 2 || alerts[0].Payload != `{"time":"2026-12-20T12:00:00Z", "id":2,"result":"passed","note":"<b>"}` || w.Code != 202 {
 				t.Fatal(w.Code, alerts)
 			}
 			clk.Advance(time.Minute)
@@ -641,6 +642,54 @@ func TestFirstSourceMessage(t *testing.T) {
 			}
 			if changes != 1 {
 				t.Errorf("%s: got %d first messages, want 1", name, changes)
+			}
+		}
+	})
+}
+
+// A request can carry thousands of alerts. If each kept a copy of all of them, one
+// request would fill the disk.
+func TestAlertsKeepOnlyTheirOwnPayload(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		const count = 200
+		pad := strings.Repeat("x", 300)
+		list := func(format string) string {
+			entries := make([]string, count)
+			for i := range entries {
+				entries[i] = fmt.Sprintf(format, i, pad)
+			}
+			return strings.Join(entries, ",")
+		}
+		for _, tc := range []struct {
+			kind         domain.SourceKind
+			config, body string
+		}{
+			{domain.SourceAlertmanager, `{}`, `{"alerts":[` + list(`{"fingerprint":"id-%d-","status":"firing","annotations":{"summary":"%s"}}`) + `]}`},
+			{domain.SourceWebhook, `{"arrayPath":"events"}`, `{"events":[` + list(`{"key":"id-%d-","status":"down","summary":"%s"}`) + `]}`},
+		} {
+			src, link, err := s.Create(ctx, domain.System, tc.kind, string(tc.kind), json.RawMessage(tc.config))
+			must(t, err)
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequest("POST", link, strings.NewReader(tc.body)))
+			if w.Code != http.StatusAccepted {
+				t.Fatal(w.Code, w.Body)
+			}
+			checks, err := db.Checks(ctx, store.CheckFilter{SourceID: src.ID})
+			must(t, err)
+			stored := 0
+			for _, c := range checks {
+				alerts, err := db.Alerts(ctx, 2, c.ID)
+				must(t, err)
+				if len(alerts) != 1 || !strings.Contains(alerts[0].Payload, c.ExternalKey) {
+					t.Errorf("%s: what was said about %s is gone", tc.kind, c.ExternalKey)
+					break
+				}
+				stored += len(alerts[0].Payload)
+			}
+			if len(checks) != count || stored > 2*len(tc.body) {
+				t.Errorf("%s: a request of %d bytes stored %d for %d checks", tc.kind, len(tc.body), stored, len(checks))
 			}
 		}
 	})

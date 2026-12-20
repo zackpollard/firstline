@@ -3,10 +3,16 @@
 package redact
 
 import (
+	"bytes"
 	"fmt"
+	"html"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // escaped is a line break or tab as JSON writes it. A word or line can start after one.
@@ -21,18 +27,20 @@ var secretShapes = []*regexp.Regexp{
 
 const (
 	credential = `(?:pass(?:w(?:or)?d|phrase)|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)`
+	blank      = `[\s\p{Z}\p{Cf}]*`
 	value      = `(?:\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s,;&"'}]+)`
 )
 
 var (
-	assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*` + credential + `[A-Z0-9_]*(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
+	assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*(?:` + credential + `[A-Z0-9_]*|[_-]pass|[_-]pwd)(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
 	flag       = regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + value)
 	// Elsewhere -p is a port, or makes parent directories.
-	shortFlag    = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + value)
-	cookie       = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
-	authHeader   = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
-	urlUser      = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
-	untrustedTag = regexp.MustCompile(`(?i)<\s*/?\s*u\s*n\s*t\s*r\s*u\s*s\s*t\s*e\s*d`)
+	shortFlag  = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + value)
+	cookie     = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
+	authHeader = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
+	urlUser    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
+	// Spaces and invisible characters of every kind, because a model reads past them.
+	untrustedTag = regexp.MustCompile(`(?i)<` + blank + `/?` + blank + strings.Join(strings.Split("untrusted", ""), blank))
 )
 
 const mask = "[redacted]"
@@ -65,9 +73,35 @@ var (
 	portLike = regexp.MustCompile(`(?i)\b(?:localhost|port)\s*:?\s*\d{2,5}\b`)
 )
 
-// Public checks text meant for outsiders. It returns the problems in plain
-// words, or nothing when the text is fine.
+var (
+	markdown  = goldmark.New(goldmark.WithExtensions(extension.Strikethrough, extension.Table))
+	htmlTag   = regexp.MustCompile(`<[^>]*>`)
+	invisible = regexp.MustCompile(`\p{Cf}`)
+)
+
+// shown is Markdown as people read it on a page. An escape, an entity or a bit of
+// emphasis inside a name would otherwise hide it from the checks and not from the reader.
+func shown(text string) string {
+	var page bytes.Buffer
+	if err := markdown.Convert([]byte(text), &page); err != nil {
+		return text
+	}
+	return invisible.ReplaceAllString(html.UnescapeString(htmlTag.ReplaceAllString(page.String(), "")), "")
+}
+
+// Public checks text meant for outsiders, as it's written and as it's shown. It
+// returns the problems in plain words, or nothing when the text is fine.
 func Public(text string, private Private) []string {
+	problems := check(text, private)
+	for _, p := range check(shown(text), private) {
+		if !slices.Contains(problems, p) {
+			problems = append(problems, p)
+		}
+	}
+	return problems
+}
+
+func check(text string, private Private) []string {
 	var problems []string
 	add := func(format string, args ...any) {
 		p := fmt.Sprintf(format, args...)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -54,14 +53,10 @@ func (s *Service) signup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Enter a valid email address", 400)
 		return
 	}
-	client, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		client = r.RemoteAddr
-	}
 	components := append(r.PostForm["components"], r.PostForm["component"]...)
 	ctx := r.Context()
 	err = s.Store.Tx(ctx, func(ctx context.Context) error {
-		ok, err := s.Store.AllowSignup(ctx, "client:"+client, 20)
+		ok, err := s.Store.AllowSignup(ctx, "client:"+s.Client(r), 20)
 		if err != nil || !ok {
 			return err
 		}

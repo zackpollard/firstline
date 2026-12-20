@@ -62,7 +62,6 @@ func (s *Service) record(ctx context.Context, src domain.Source, payload string,
 	if err := s.touch(ctx, src); err != nil {
 		return err
 	}
-	payload = strings.ToValidUTF8(payload[:min(len(payload), 64<<10)], "")
 	signals = slices.DeleteFunc(slices.Clone(signals), func(sig domain.Signal) bool { return sig.Heartbeat })
 	keys := make([]string, len(signals))
 	for i, sig := range signals {
@@ -153,7 +152,7 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 	if sig.IdempotencyKey != last.IdempotencyKey {
 		inserted, err := s.Store.InsertAlert(ctx, &domain.Alert{
 			SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey, State: sig.State,
-			Title: cmp.Or(sig.Name, c.Name), Summary: sig.Summary, Payload: payload, OccurredAt: sig.OccurredAt,
+			Title: cmp.Or(sig.Name, c.Name), Summary: sig.Summary, Payload: short(cmp.Or(sig.Payload, payload)), OccurredAt: sig.OccurredAt,
 		})
 		// A late repeat, or a message that was held up on the way.
 		if err != nil || !inserted || sig.OccurredAt.Before(last.OccurredAt) {
@@ -176,6 +175,10 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 	}
 	c.Summary, c.URL = sig.Summary, sig.URL
 	return s.Store.ObserveCheck(ctx, c)
+}
+
+func short(payload string) string {
+	return strings.ToValidUTF8(payload[:min(len(payload), 64<<10)], "")
 }
 
 func (s *Service) transition(ctx context.Context, c *domain.Check, sig domain.Signal) error {

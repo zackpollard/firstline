@@ -3,6 +3,7 @@ package runnerproto
 import (
 	"encoding/json"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -102,6 +103,16 @@ func builtins() map[string]Tool {
 		out[t.Name] = t
 	}
 	return out
+}
+
+// UnitName is a systemd unit's full name. As systemctl does, it takes a name without one
+// of systemd's own endings for a service: the dot in php8.2-fpm doesn't make it a type.
+func UnitName(name string) string {
+	switch path.Ext(name) {
+	case ".service", ".socket", ".device", ".mount", ".automount", ".swap", ".target", ".path", ".timer", ".slice", ".scope":
+		return name
+	}
+	return name + ".service"
 }
 
 var scriptName = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)

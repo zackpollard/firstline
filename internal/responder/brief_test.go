@@ -2,6 +2,8 @@ package responder
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +100,49 @@ func TestBrief(t *testing.T) {
 		}
 		if i, j := strings.Index(brief, "Upgrade photos"), strings.Index(brief, "Upgrade mail"); i > j {
 			t.Error("the nearest change should come first")
+		}
+	})
+}
+
+// An alert source, or a token that may only record changes, mustn't be able to fill the
+// model's context and so put the responder out of action.
+func TestOutsidersCannotFlood(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		flood := strings.Repeat("spam ", 100_000)
+		must(t, h.store.InsertChange(h.ctx, &domain.Change{Kind: "deploy", Title: "flood", Components: []string{flood}, OccurredAt: h.clock.Now().Add(-time.Second)}))
+		must(t, h.store.InsertChange(h.ctx, &domain.Change{Kind: "deploy", Title: "Upgrade photos", OccurredAt: h.clock.Now().Add(-time.Minute)}))
+		inc := h.incident(func(i *domain.Incident) { i.Title = flood })
+		n := 0
+		join := func(name string) {
+			n++
+			c := domain.Check{SourceID: h.source.ID, ExternalKey: fmt.Sprint("flood", n), Name: name, ComponentID: &h.photos.ID, State: domain.CheckFiring}
+			must(t, h.store.CreateCheck(h.ctx, &c))
+			h.join(inc, c)
+		}
+		join(flood)
+		join("the database")
+		for range 200 {
+			join(flood[:2000])
+		}
+		h.settled()
+		h.clock.Advance(time.Minute)
+		join(flood)
+		join("the proxy")
+		h.clock.Advance(maxSettle)
+		h.settled()
+		brief, news := h.messages(inc.ID, domain.MessageBrief)[0].Body, h.messages(inc.ID, domain.MessageAlert)[0].Body
+		if len(brief) > 80<<10 || len(news) > 30<<10 {
+			t.Errorf("the brief is %d bytes and the news %d", len(brief), len(news))
+		}
+		wantContains(t, brief, "the database: firing", "Upgrade photos")
+		wantContains(t, news, "the proxy: firing")
+		if !regexp.MustCompile(`\n- \d+ more, left out`).MatchString(brief) {
+			t.Error("the brief doesn't say that checks are left out")
+		}
+		for _, text := range []string{brief, news} {
+			if strings.Count(text, "<untrusted ") != strings.Count(text, "</untrusted>") {
+				t.Error("a block was cut open")
+			}
 		}
 	})
 }

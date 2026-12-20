@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -194,6 +195,9 @@ func (s *Service) upload(ctx context.Context, t domain.PublishTarget) error {
 	}
 	if t.SecretName == "" || s.Secrets == nil {
 		return errors.New("set secretName to the stored secret that holds the credential")
+	}
+	if slices.Contains(core.GeneratedSecrets, t.SecretName) {
+		return fmt.Errorf("%s belongs to Firstline and can't be sent anywhere", t.SecretName)
 	}
 	secret, err := s.Secrets.Secret(ctx, t.SecretName)
 	if err != nil {

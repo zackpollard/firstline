@@ -84,7 +84,8 @@ var reserved = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can wrap a private IPv4 address
-	netip.MustParsePrefix("2002::/16"),    // so can 6to4
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"), // so can 6to4
 }
 
 // Client returns an HTTP client that follows the options. It ignores proxy

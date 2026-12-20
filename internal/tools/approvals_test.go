@@ -78,7 +78,7 @@ func TestApprovedCallRunsExactlyWhatWasStored(t *testing.T) {
 		if len(e.messages()) != 0 {
 			t.Fatal("the responder was told before anything happened")
 		}
-		if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{}); !isConflict(err, "Zack already approved") {
+		if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{}); !isConflict(err, "Ada already approved") {
 			t.Fatal(err)
 		}
 		e.tick()
@@ -145,12 +145,12 @@ func TestRejecting(t *testing.T) {
 		// Only the comment is trusted; a name is whatever somebody typed in their profile.
 		notice, quoted, _ := strings.Cut(msgs[0].Body, "<untrusted")
 		if !strings.HasPrefix(notice, "docker_stop on web-1 (call "+out.CallID+") was rejected") || !strings.HasSuffix(notice, "says: Not while it's backing up.\n") ||
-			strings.Contains(notice, "Zack") || !strings.Contains(quoted, "Rejected by: Zack") {
+			strings.Contains(notice, "Ada") || !strings.Contains(quoted, "Rejected by: Ada") {
 			t.Fatal(msgs[0].Body)
 		}
 		e.wantTimeline(out.CallID, "Rejected docker_stop on web-1")
 		for _, approve := range []bool{true, false} {
-			if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: approve}); !isConflict(err, "Zack already rejected") {
+			if _, err := e.Decide(bg, e.user.ID, out.CallID, core.ApprovalDecision{Approve: approve}); !isConflict(err, "Ada already rejected") {
 				t.Errorf("decided twice: %v", err)
 			}
 		}

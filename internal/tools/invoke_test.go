@@ -428,6 +428,7 @@ func TestTargetVariantsShareOneLimit(t *testing.T) {
 		for _, tc := range []struct{ tool, arg, name, variant string }{
 			{"docker_restart", "container", "photos", " /photos "},
 			{"systemd_restart", "unit", "photos.service", " photos "},
+			{"systemd_restart", "unit", "php8.2-fpm.service", "php8.2-fpm"},
 		} {
 			for i, target := range []string{tc.name, tc.variant, tc.name, tc.variant} {
 				want := domain.CallSucceeded
@@ -446,13 +447,31 @@ func TestTargetVariantsShareOneLimit(t *testing.T) {
 func TestARuleMayLeaveOutTheUnitSuffix(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.rules(
-			domain.PolicyRule{Args: map[string]string{"unit": "sshd"}, Effect: domain.EffectDeny},
+			domain.PolicyRule{Args: map[string]string{"unit": `sshd|php8\.2-fpm`}, Effect: domain.EffectDeny},
 			domain.PolicyRule{Effect: domain.EffectAllow},
 		)
 		for unit, want := range map[string]domain.ToolCallStatus{
 			"sshd": domain.CallDenied, "sshd.service": domain.CallDenied, "sshd.socket": domain.CallSucceeded, "photos": domain.CallSucceeded,
+			"php8.2-fpm": domain.CallDenied, "php8.2-fpm.service": domain.CallDenied,
 		} {
 			e.call(e.agent(), "systemd_restart", `{"runner":"web-1","reason":"recover","unit":"`+unit+`"}`, want)
+		}
+	})
+}
+
+// A host reads each of these as the same file, so a rule about it has to see one spelling.
+func TestPathVariantsMeetTheSameRule(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(
+			domain.PolicyRule{Tools: []string{"read_file"}, Args: map[string]string{"path": `/srv/app/\.env`}, Effect: domain.EffectDeny},
+			domain.PolicyRule{Effect: domain.EffectAllow},
+		)
+		for _, path := range []string{"/srv/app/.env", "/srv/app/.env/", "/srv/app/.env//", "/srv//app/.env", "/srv/app/../app/./.env"} {
+			e.call(e.agent(), "read_file", `{"runner":"web-1","path":"`+path+`"}`, domain.CallDenied)
+		}
+		out := e.call(e.agent(), "read_file", `{"runner":"web-1","path":"/srv/app/log/"}`, domain.CallSucceeded)
+		if got := string(e.row(out.CallID).Args); got != `{"path":"/srv/app/log"}` {
+			t.Fatal(got)
 		}
 	})
 }

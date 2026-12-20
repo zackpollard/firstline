@@ -50,6 +50,7 @@ func target(prop string) json.RawMessage {
 func runnerTools(script domain.ToolClass) []domain.ToolSpec {
 	return []domain.ToolSpec{
 		{Name: "docker_logs", Description: "Read logs", Class: domain.ClassRead, Schema: target("container"), TargetArg: "container"},
+		{Name: "read_file", Description: "Read a file", Class: domain.ClassRead, Schema: target("path"), TargetArg: "path"},
 		{Name: "systemd_restart", Description: "Restart a unit", Class: domain.ClassOperate, Schema: target("unit"), TargetArg: "unit"},
 		{Name: "docker_restart", Description: "Restart a container", Class: domain.ClassOperate, Schema: target("container"), TargetArg: "container"},
 		{Name: "docker_stop", Description: "Stop a container", Class: domain.ClassWrite, Schema: target("container"), TargetArg: "container"},
@@ -68,7 +69,7 @@ func each(t *testing.T, fn func(t *testing.T, e *env)) {
 		must(t, policy.New(policy.Deps{Store: s, Clock: clk, Log: slog.New(slog.DiscardHandler)}).EnsureDefaults(bg))
 		must(t, s.TouchReplica(bg, "rep_1", "test"))
 		e.web1, e.web2 = e.addRunner("web-1", domain.ClassRead), e.addRunner("web-2", domain.ClassOperate)
-		e.user = &domain.User{Email: "zack@example.com", Name: "Zack", Role: domain.RoleResponder}
+		e.user = &domain.User{Email: "ada@example.com", Name: "Ada", Role: domain.RoleResponder}
 		must(t, s.PutUser(bg, e.user))
 		e.incident = e.addIncident("Photos is down")
 		e.run = &domain.Run{IncidentID: e.incident.ID, Engine: "claude-code", Model: "m", Mode: domain.ModeAssist, Status: domain.RunWorking}

@@ -126,6 +126,10 @@ func Load(lookup Lookup) (*Config, error) {
 	} else {
 		c.PublicURL = u
 	}
+	// One that matches no request would serve the console where only the status page should be.
+	if u, err := url.Parse("//" + c.StatusHost); err != nil || u.Host != c.StatusHost {
+		r.fail("STATUS_HOST", "must be a host name on its own, such as status.example.com")
+	}
 	for _, p := range strings.Fields(strings.ReplaceAll(r.str("TRUSTED_PROXIES", ""), ",", " ")) {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {

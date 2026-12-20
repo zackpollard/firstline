@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
@@ -39,7 +40,7 @@ func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
 func ruleMatches(name, pattern, value string) bool {
 	short, service := strings.CutSuffix(value, ".service")
 	return wholeMatch(pattern, value) ||
-		name == "unit" && service && !strings.Contains(short, ".") && wholeMatch(pattern, short)
+		name == "unit" && service && runnerproto.UnitName(short) == value && wholeMatch(pattern, short)
 }
 
 // covers reports whether a standing approval applies: the same tool and runner, the

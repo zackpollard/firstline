@@ -55,7 +55,7 @@ func setup(t *testing.T, db *store.Store, clk *clock.Fake) (Deps, *mailbox) {
 	must(t, err)
 	u, _ := url.Parse("https://status.example.org")
 	m := &mailbox{}
-	d := Deps{Store: db, Clock: clk, StatusURL: u, Settings: vault.New(db, box, nil), Box: box, Mailer: m}
+	d := Deps{Store: db, Clock: clk, StatusURL: u, Settings: vault.New(db, box, nil), Box: box, Mailer: m, Client: func(r *http.Request) string { return r.RemoteAddr }}
 	must(t, db.PutSetting(t.Context(), "statusPage", map[string]bool{"subscriptions": true}, false))
 	return d, m
 }

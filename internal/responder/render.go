@@ -65,6 +65,24 @@ func (s *Service) name(ctx context.Context, userID string) (string, error) {
 	return redact.Untrusted("their name", oneLine(u.Name)), nil
 }
 
+const (
+	nameLimit  = 200      // bytes of a name that comes from outside
+	quoteLimit = 24 << 10 // bytes of one block in a message Firstline writes
+)
+
+// quoteList marks a list from outside as data, and keeps whoever wrote it from filling
+// the model's context. It says how many items didn't fit.
+func quoteList(source string, items []string) string {
+	size := 0
+	for i, item := range items {
+		if size += len(item) + 1; size > quoteLimit {
+			items = append(slices.Clone(items[:i]), fmt.Sprintf("- %d more, left out", len(items)-i))
+			break
+		}
+	}
+	return redact.Untrusted(source, strings.Join(items, "\n"))
+}
+
 // lines joins the parts that aren't empty.
 func lines(parts ...string) string {
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")

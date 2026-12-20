@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 // prepared is a call whose arguments have been checked, before anyone decided on it.
@@ -90,6 +92,8 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	return p, nil
 }
 
+// normalizeTarget gives a target the one spelling that policy, limits and grants compare.
+// The host would read any of them as the same thing.
 func normalizeTarget(tool string, args map[string]any) {
 	switch {
 	case strings.HasPrefix(tool, "docker_"):
@@ -98,11 +102,14 @@ func normalizeTarget(tool string, args map[string]any) {
 		}
 	case strings.HasPrefix(tool, "systemd_"), tool == "journal":
 		if unit, ok := args["unit"].(string); ok {
-			unit = strings.TrimSpace(unit)
-			if unit != "" && !strings.Contains(unit, ".") {
-				unit += ".service"
+			if unit = strings.TrimSpace(unit); unit != "" {
+				unit = runnerproto.UnitName(unit)
 			}
 			args["unit"] = unit
+		}
+	case tool == "read_file", tool == "list_dir":
+		if name, ok := args["path"].(string); ok && name != "" {
+			args["path"] = path.Clean(name)
 		}
 	}
 }

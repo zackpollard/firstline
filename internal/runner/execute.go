@@ -142,7 +142,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 
 func (c config) allowsUnit(unit string) bool {
 	short, service := strings.CutSuffix(unit, ".service")
-	return matches(c.Units, unit) || service && !strings.Contains(short, ".") && matches(c.Units, short)
+	return matches(c.Units, unit) || service && runnerproto.UnitName(short) == unit && matches(c.Units, short)
 }
 
 var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}

@@ -55,6 +55,11 @@ func checkArgs(spec domain.ToolSpec, args map[string]any) error {
 			return domain.Invalid("arguments", "%s isn't an argument of %s", quoted(name), spec.Name)
 		}
 	}
+	// With references, a few lines can ask for more checks than would ever finish. The
+	// server they came from has to check its own arguments anyway.
+	if isExternal(spec.Name) && refers(object) {
+		return nil
+	}
 	schema, err := compileSchema(spec.Schema)
 	if err != nil {
 		return err
@@ -66,6 +71,21 @@ func checkArgs(spec domain.ToolSpec, args map[string]any) error {
 		return err
 	}
 	return nil
+}
+
+// refers reports whether a schema has references in it.
+func refers(node any) bool {
+	switch node := node.(type) {
+	case []any:
+		return slices.ContainsFunc(node, refers)
+	case map[string]any:
+		for key, v := range node {
+			if key == "$ref" || key == "$dynamicRef" || key == "$recursiveRef" || refers(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // declares reports whether a schema knows an argument. Extra ones pass only when the

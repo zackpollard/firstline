@@ -29,6 +29,8 @@ type Deps struct {
 	Clock     clock.Clock
 	Log       *slog.Logger
 	StatusURL *url.URL
+	// Client names whoever sent a request, whatever proxies it came through.
+	Client func(*http.Request) string
 }
 
 type Service struct {

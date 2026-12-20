@@ -86,7 +86,7 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 
 	signedIn := s.Middleware(mux)
 	return s.recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.Config.StatusHost != "" && strings.EqualFold(hostOnly(r.Host), s.Config.StatusHost) {
+		if s.Config.StatusHost != "" && strings.EqualFold(hostOnly(r.Host), hostOnly(s.Config.StatusHost)) {
 			statusOnly.ServeHTTP(w, r)
 			return
 		}
@@ -108,11 +108,12 @@ func (s *Surface) root() http.Handler {
 	})
 }
 
+// hostOnly leaves out the port, and the final dot that a full DNS name may end in.
 func hostOnly(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
-		return h
+		host = h
 	}
-	return host
+	return strings.TrimSuffix(host, ".")
 }
 
 func consoleHeaders(next http.Handler) http.Handler {

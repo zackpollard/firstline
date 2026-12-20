@@ -68,23 +68,33 @@ func webhook(body []byte, _ http.Header, config json.RawMessage) ([]domain.Signa
 	if err != nil {
 		return nil, err
 	}
-	var root any
-	if err := jsonBody(body, &root); err != nil {
-		return nil, err
+	if !json.Valid(body) {
+		return nil, domain.Invalid("body", "expected a valid JSON payload")
 	}
-	entries := []any{root}
+	entries := []json.RawMessage{body}
 	if m.ArrayPath != "" {
-		var ok bool
-		entries, ok = lookup(root, m.ArrayPath).([]any)
-		if !ok {
+		raw := json.RawMessage(body)
+		for key := range strings.SplitSeq(m.ArrayPath, ".") {
+			var obj map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &obj) // what isn't an object has nothing at the path
+			raw = obj[key]
+		}
+		if entries = nil; json.Unmarshal(raw, &entries) != nil || entries == nil {
 			return nil, domain.Invalid("arrayPath", "expected an array at the configured path")
 		}
 	}
 	out := make([]domain.Signal, 0, len(entries))
-	for _, v := range entries {
+	for _, raw := range entries {
+		var v any
+		if err := jsonBody(raw, &v); err != nil {
+			return nil, err
+		}
 		sig, err := m.signal(v)
 		if err != nil {
 			return nil, err
+		}
+		if len(entries) > 1 {
+			sig.Payload = string(raw)
 		}
 		out = append(out, sig)
 	}

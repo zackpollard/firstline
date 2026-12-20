@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/redact"
 )
 
 // Checks often change in a burst, when a whole host goes down or comes back. A run
@@ -204,7 +202,7 @@ func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.Mes
 	for _, c := range group {
 		list = append(list, c.line(names))
 	}
-	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + "\n" + redact.Untrusted("checks", strings.Join(list, "\n"))}
+	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + "\n" + quoteList("checks", list)}
 	if len(group) == 1 {
 		m.RefID = group[0].CheckID
 	}
@@ -226,7 +224,7 @@ func (m member) line(components map[string]string) string {
 			state = "dismissed, or no longer watched,"
 		}
 	}
-	line := fmt.Sprintf("- %s: %s since %s, %s %s", c.Name, state, stamp(m.changedAt()), means, c.EffectiveImpact())
+	line := fmt.Sprintf("- %s: %s since %s, %s %s", cut(oneLine(c.Name), nameLimit), state, stamp(m.changedAt()), means, c.EffectiveImpact())
 	if c.ComponentID != nil {
 		line += " of " + components[*c.ComponentID]
 	}

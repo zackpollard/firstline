@@ -22,7 +22,7 @@ func alertmanager(body []byte, _ http.Header, _ json.RawMessage) ([]domain.Signa
 }
 
 func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
-	var p struct{ Alerts []groupedAlert }
+	var p struct{ Alerts []json.RawMessage }
 	if err := jsonBody(body, &p); err != nil {
 		return nil, err
 	}
@@ -30,7 +30,11 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 		return nil, domain.Invalid("alerts", "expected an array")
 	}
 	var out []domain.Signal
-	for _, a := range p.Alerts {
+	for _, raw := range p.Alerts {
+		var a groupedAlert
+		if err := jsonBody(raw, &a); err != nil {
+			return nil, err
+		}
 		// Grafana's test button sends this, and never resolves it.
 		if isGrafana && len(a.Labels) == 2 && a.Labels["alertname"] == "TestAlert" && a.Labels["instance"] == "Grafana" {
 			out = append(out, domain.Signal{Heartbeat: true})
@@ -41,6 +45,9 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 		}
 		sig := domain.Signal{ExternalKey: a.Fingerprint, Name: alertName(a.Labels), Labels: a.Labels, URL: a.GeneratorURL,
 			Summary: cmp.Or(a.Annotations["summary"], a.Annotations["description"])}
+		if len(p.Alerts) > 1 {
+			sig.Payload = string(raw)
+		}
 		if isGrafana {
 			sig.URL = cmp.Or(a.PanelURL, a.DashboardURL, a.GeneratorURL)
 		}

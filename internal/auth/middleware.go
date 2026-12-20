@@ -154,3 +154,8 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	}
 	return addr
 }
+
+// ClientNetwork names whoever sent a request, for limits on what one visitor may do.
+func ClientNetwork(r *http.Request, trusted []netip.Prefix) string {
+	return network(ClientIP(r, trusted))
+}

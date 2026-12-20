@@ -300,7 +300,9 @@ func all[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), qu
 // one returns a single row or ErrNotFound.
 func one[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), query string, args ...any) (T, error) {
 	v, err := scan(s.q(ctx).QueryRowContext(ctx, s.rebind(query), args...))
-	if errors.Is(err, sql.ErrNoRows) {
+	// Postgres can't hold a null character or broken UTF-8, so no row has such a key.
+	pg, refused := errors.AsType[*pgconn.PgError](err)
+	if errors.Is(err, sql.ErrNoRows) || refused && pg.Code == "22021" {
 		return v, domain.ErrNotFound
 	}
 	return v, err

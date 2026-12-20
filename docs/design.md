@@ -70,7 +70,7 @@ watchdog (same binary, --mode=watchdog, on another machine or as a tiny edge wor
 
 ### Core services, one process
 
-- **Ingest.** One endpoint per source with an adapter per type, plus a generic JSON adapter with a field mapping. Every payload is stored raw and marked untrusted. Idempotency keys stop duplicate alerts.
+- **Ingest.** One endpoint per source with an adapter per type, plus a generic JSON adapter with a field mapping. Every alert keeps its raw payload, marked untrusted: its own entry, when a request carries several. Idempotency keys stop duplicate alerts.
 - **Heartbeats and light checks.** Push heartbeats (`/hb/<id>`, Healthchecks-style) and simple pull checks (HTTP, TCP, DNS). Their main job is watching the other monitors.
 - **Correlation.** Turns alerts into incidents:
   - Grace periods per check, so a 60-second container recreate never opens an incident.

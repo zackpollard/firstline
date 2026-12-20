@@ -1,17 +1,22 @@
 package publish
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -185,5 +190,27 @@ func TestS3ManifestFailureAndRestart(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(effects, []string{"partial.css", "index.html", "index.html", "delete partial.css"}) {
 		t.Fatal(effects)
+	}
+}
+
+type everySecret struct{ core.Secrets }
+
+func (everySecret) Secret(_ context.Context, name string) (string, error) {
+	return "value of " + name, nil
+}
+
+func TestGeneratedSecretsStayHere(t *testing.T) {
+	sent := 0
+	s := New(Deps{Secrets: everySecret{}, Renderer: render(func(context.Context) (fs.FS, error) {
+		return fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil
+	})})
+	s.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("offline")
+	})
+	for _, name := range core.GeneratedSecrets {
+		if err := s.upload(t.Context(), domain.PublishTarget{Kind: "github", Repository: "team/pages", SecretName: name}); err == nil || sent != 0 {
+			t.Errorf("%s was sent to GitHub: %v", name, err)
+		}
 	}
 }

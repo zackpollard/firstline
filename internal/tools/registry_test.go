@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -272,4 +273,32 @@ func TestSchemasCannotReadFiles(t *testing.T) {
 			t.Errorf("%s was loaded", ref)
 		}
 	}
+}
+
+// Each level names the next one twice, so checking all of them would take longer than
+// there is time.
+func TestSchemasCannotKeepUsBusy(t *testing.T) {
+	const levels = 64
+	defs := map[string]any{"a64": map[string]any{"type": "string"}}
+	for i := range levels {
+		next := map[string]any{"$ref": fmt.Sprintf("#/$defs/a%d", i+1)}
+		defs[fmt.Sprintf("a%d", i)] = map[string]any{"allOf": []any{next, next}}
+	}
+	raw, err := json.Marshal(map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"$ref": "#/$defs/a0"}}, "$defs": defs})
+	must(t, err)
+	each(t, func(t *testing.T, e *env) {
+		e.external.specs = []domain.ToolSpec{{Name: "ops__find", Class: domain.ClassRead, Schema: raw}}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.list(e.agent())
+			e.call(e.agent(), "ops__find", `{"q":"x"}`, domain.CallSucceeded)
+			e.refused(e.agent(), "ops__find", `{"z":"x"}`, "isn't an argument")
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("still checking the arguments")
+		}
+	})
 }

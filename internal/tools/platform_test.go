@@ -55,7 +55,7 @@ func TestGetIncident(t *testing.T) {
 		e.done("ask_human", `{"question":"Delete the old logs?"}`, "asked")
 		e.takeOver()
 		v := read[object](e, e.agent(), "get_incident", ``)
-		if v["number"] != 1.0 || v["title"] != "Photos is down" || v["publicTitle"] != "Photos is unavailable" || v["owner"] != "Zack" || v["summary"] != "Full disk. api_key=[redacted]" {
+		if v["number"] != 1.0 || v["title"] != "Photos is down" || v["publicTitle"] != "Photos is unavailable" || v["owner"] != "Ada" || v["summary"] != "Full disk. api_key=[redacted]" {
 			t.Fatalf("%v", v)
 		}
 		if c := v["components"].([]any)[0].(object); c["slug"] != "photos" || c["impact"] != "outage" {

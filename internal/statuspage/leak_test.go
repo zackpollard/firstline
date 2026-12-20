@@ -111,7 +111,7 @@ func TestInternalIsTheSameAsMissing(t *testing.T) {
 			f.t.Fatal(missing.Code)
 		}
 		for _, path := range []string{
-			"/" + incidentPage(hidden.Number), "/" + maintenancePage(hiddenWindow.ID), "/maintenance/mnt_none",
+			"/" + incidentPage(hidden.Number), "/" + maintenancePage(hiddenWindow.ID), "/maintenance/mnt_none", "/maintenance/%00", "/maintenance/%ff",
 			"/history/2020-01", "/incidents/x", "/incidents/0" + fmt.Sprint(hidden.Number), "/incidents/-1", "/nope", "/assets/nope.css",
 		} {
 			got := f.get(path)

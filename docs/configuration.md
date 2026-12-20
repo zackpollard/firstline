@@ -11,7 +11,7 @@ Any variable can be given as `NAME_FILE` instead, naming a file that holds the v
 | `FIRSTLINE_PUBLIC_URL` | `http://localhost:8080` | The address people use in a browser, with no path. Links in pages and emails start with it, and it decides whether cookies are HTTPS-only. |
 | `FIRSTLINE_LISTEN` | `:8080` | Address and port to listen on. |
 | `FIRSTLINE_STATUS_HOST` | | Serve the public status page on this host name, and the console on every other one. Without it, the status page is at `/` and the console at `/app/`. |
-| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which sign-in limits use. |
+| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which the limits on sign-in and on status page sign-ups use. |
 | `FIRSTLINE_DATA_DIR` | `/data` | Holds the SQLite database, the generated key, Claude Code and its sign-in. |
 | `FIRSTLINE_DATABASE_URL` | `sqlite://<data>/firstline.db` | `sqlite:///path/file.db` or `postgres://user:password@host/db`. |
 | `FIRSTLINE_SECRET_KEY` | generated in the data directory | Seals stored credentials. At least 32 characters. Required with Postgres. If you lose it, stored credentials have to be entered again. |

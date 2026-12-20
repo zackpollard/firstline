@@ -180,7 +180,10 @@ func (a *App) build(c *Core) {
 	})
 	conversation.Conversation = agent
 
-	subscribers := subscribe.New(subscribe.Deps{Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL})
+	subscribers := subscribe.New(subscribe.Deps{
+		Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL,
+		Client: func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) },
+	})
 	page := statuspage.New(statuspage.Deps{
 		Store: s, Uptime: projector, Settings: c.Vault, Clock: clk, Log: log, BaseURL: statusURL,
 		SubscribeEnabled: func(ctx context.Context) bool {

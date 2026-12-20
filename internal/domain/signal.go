@@ -83,6 +83,8 @@ type Signal struct {
 	Impact Impact
 	// Heartbeat marks a signal that only proves the source is alive.
 	Heartbeat bool
+	// Payload is this signal's own part of a request that carried several.
+	Payload string
 }
 
 // Alert is one state change as a source reported it. Payload is untrusted.

@@ -89,6 +89,18 @@ func TestConfig(t *testing.T) {
 	execute(t, h, "shell", `{"command":"echo ok"}`, true)
 }
 
+func TestUnitNames(t *testing.T) {
+	c := config{Units: []string{"nginx", "php8.2-fpm", "backup.timer"}}
+	for unit, want := range map[string]bool{
+		"nginx.service": true, "php8.2-fpm.service": true, "backup.timer": true,
+		"backup.timer.service": false, "nginx.socket": false, "php8.2.service": false,
+	} {
+		if c.allowsUnit(unit) != want {
+			t.Errorf("%s: allowed is %v", unit, !want)
+		}
+	}
+}
+
 func TestFilesAndReload(t *testing.T) {
 	h := testHost(t, "paths: [/allowed]")
 	put(t, filepath.Join(h.root, "allowed/file"), "abcdef")
