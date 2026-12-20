@@ -1,0 +1,25 @@
+package store_test
+
+import (
+	"testing"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
+)
+
+func TestCorrelationBlockedByPendingApproval(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, _ *clock.Fake) {
+		for _, status := range []domain.ToolCallStatus{domain.CallPendingApproval, domain.CallApproved, domain.CallRunning, domain.CallRejected} {
+			inc := domain.Incident{Status: domain.IncidentMonitoring, Automatic: true, Severity: domain.SeverityMinor}
+			must(t, s.CreateIncident(t.Context(), &inc))
+			must(t, s.InsertCorrelationCallForTest(t.Context(), inc.ID, status))
+			got, err := s.CorrelationBlocked(t.Context(), inc.ID)
+			must(t, err)
+			if got != (status == domain.CallPendingApproval) {
+				t.Errorf("%s blocked resolution: %v", status, got)
+			}
+		}
+	})
+}
