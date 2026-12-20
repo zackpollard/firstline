@@ -50,6 +50,18 @@ Works with any OpenID Connect provider. Register `<public URL>/api/v1/auth/oidc/
 | `FIRSTLINE_OIDC_VIEWER_ROLE` | `firstline-viewer` | Value that makes someone a viewer. |
 | `FIRSTLINE_OIDC_DEFAULT_ROLE` | | Role for people whose claim has none of those. Without it they're refused. |
 
+When a sign-in fails, the page says what to do and the server's log says why. The address ends in `?error=` and one of:
+
+| Code | Meaning |
+| --- | --- |
+| `provider` | Firstline couldn't reach the provider, or its settings are wrong. |
+| `state` | The sign-in took too long, finished already, or came back to another browser or address than it started from. Check `FIRSTLINE_PUBLIC_URL`. |
+| `code` | The provider refused, for example because the person isn't allowed to use this application. |
+| `exchange` | The provider rejected Firstline's client ID, secret or redirect address. |
+| `identity` | The provider's answer was missing something or couldn't be verified. |
+| `account` | Nobody here matches, the account is disabled, or the person has no role. |
+| `link` | Linking has to start from your profile, in a session that's still signed in. |
+
 ## Email
 
 Used for email paging and status page subscribers.

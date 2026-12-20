@@ -268,3 +268,27 @@ func TestResolvedIncidentStillSaysWhatItHit(t *testing.T) {
 		title("Photos and Files were unavailable")
 	})
 }
+
+func TestAutomaticTitleFollowsTheCauseUntilSomeoneNamesIt(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		sso, files, host := f.component(t, "Single sign-on", true), f.component(t, "Files", true), f.component(t, "Atlas", false)
+		i := f.automatic(t, f.firing(t, "Login", &sso.ID, domain.ImpactOutage))
+		title := func(want string) {
+			t.Helper()
+			got, err := db.Incident(f.ctx, i.ID)
+			require(t, err)
+			if got.Title != want {
+				t.Fatalf("got %q, want %q", got.Title, want)
+			}
+		}
+		_, err := f.AttachChecks(f.ctx, i.ID, []domain.Check{f.firing(t, "Ping", &host.ID, domain.ImpactOutage)}, host.ID)
+		require(t, err)
+		title("Atlas is down, affecting Single sign-on")
+		_, err = f.Edit(f.ctx, user, i.ID, core.IncidentEdit{Title: new("Atlas lost power")})
+		require(t, err)
+		_, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{f.firing(t, "Sync", &files.ID, domain.ImpactOutage)}, "")
+		require(t, err)
+		title("Atlas lost power")
+	})
+}

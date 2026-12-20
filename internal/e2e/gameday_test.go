@@ -199,6 +199,9 @@ func TestHostOutageIsOneIncident(t *testing.T) {
 		}
 		return false
 	})
+	if title := w.incidents("open")[0].Title; !strings.HasPrefix(title, "atlas is down, affecting ") {
+		t.Errorf("the incident is called %q", title)
+	}
 	w.eventually("someone is paged", func() bool { return len(w.phone.messages()) > 0 })
 	for _, n := range append(names, "atlas") {
 		send(n, "up")
@@ -284,6 +287,10 @@ func TestStreamResumes(t *testing.T) {
 	if missed[0] <= first[0] || missed[1] <= missed[0] {
 		t.Fatalf("%v then %v", first, missed)
 	}
+	// Someone else's change to a list of settings reaches open consoles too.
+	_, last = read(last, 2)
+	w.call("POST", "/users", map[string]any{"email": "bob@example.com", "name": "Bob", "role": "viewer"}, nil)
+	read(last, 1)
 	if status, _ := w.get("/api/v1/stream"); status != http.StatusUnauthorized {
 		t.Fatalf("a stranger got %d", status)
 	}

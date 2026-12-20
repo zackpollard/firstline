@@ -33,6 +33,7 @@ func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.I
 				*field.dest = *field.value
 			}
 		}
+		c.TitleLocked = c.TitleLocked || e.Title != nil
 		if e.HoldResolve != nil && *e.HoldResolve != c.HoldResolve {
 			title := "Automatic resolution resumed"
 			if *e.HoldResolve {

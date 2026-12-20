@@ -8,6 +8,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -99,8 +102,14 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]
 	component.Required = append(component.Required, "impact")
-	manual := component.Properties["manualImpact"]
-	manual.Enum = append(manual.Enum, nil)
+	for _, schema := range a.OpenAPI().Components.Schemas.Map() {
+		for _, p := range schema.Properties {
+			// Huma marks these nullable but leaves null out of the values it allows.
+			if p.Nullable && len(p.Enum) > 0 && !slices.Contains(p.Enum, nil) {
+				p.Enum = append(p.Enum, nil)
+			}
+		}
+	}
 	return a
 }
 
@@ -158,6 +167,9 @@ func handle[I, O any](a *API, role domain.Role, tag, method, path, id, summary s
 				return nil, err
 			}
 			_, err := h(ctx, in)
+			if err == nil {
+				a.announce(ctx, method, path, id)
+			}
 			return nil, a.httpError(ctx, id, err)
 		})
 		return
@@ -170,8 +182,22 @@ func handle[I, O any](a *API, role domain.Role, tag, method, path, id, summary s
 		if err != nil {
 			return nil, a.httpError(ctx, id, err)
 		}
+		a.announce(ctx, method, path, id)
 		return &Reply[O]{Body: out}, nil
 	})
+}
+
+// People, rotas, sources and the like are written by their own packages, which don't
+// say so. Other open consoles need to hear.
+var announced = regexp.MustCompile(`^/(users|channels|rotas|escalation|runner-tokens|runners|sources|monitors|tokens|secrets|webhooks)\b`)
+
+func (a *API) announce(ctx context.Context, method, path, operation string) {
+	if method == http.MethodGet || !announced.MatchString(path) || strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/run") {
+		return
+	}
+	if err := a.Publisher.Publish(ctx, core.EventSettingsChanged, "", "", map[string]string{"operation": operation}); err != nil {
+		a.Log.WarnContext(ctx, "couldn't tell open consoles about a change", "operation", operation, "error", err)
+	}
 }
 
 var errNotBuilt = errors.New("not built yet")

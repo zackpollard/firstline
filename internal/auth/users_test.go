@@ -31,9 +31,11 @@ func TestSetup(t *testing.T) {
 			t.Fatal("replica used a different token")
 		}
 		f.cfg.SetupToken = "configured"
-		for _, bad := range []string{"", token, "wrong"} {
+		_, err = f.Setup(f.ctx, "", u, password)
+		wantError(t, err, domain.ErrForbidden)
+		for _, bad := range []string{token, "wrong"} {
 			_, err = f.Setup(f.ctx, bad, u, password)
-			wantError(t, err, domain.ErrForbidden)
+			invalid(t, err, "token")
 		}
 		results := make(chan error, 2)
 		for _, email := range []string{"a@example.org", "b@example.org"} {

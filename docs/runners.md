@@ -47,6 +47,17 @@ Scripts are the best way to allow something unusual. You write exactly what runs
 
 There's also a `shell` tool for running any command. It's off unless the file enables it, runs only commands that match a pattern you list, and the default policy refuses it as well.
 
+## Kubernetes
+
+A runner in a pod talks to its own cluster's API. The Helm chart adds one when you set `runner.enabled=true` and put its token in a Secret:
+
+```sh
+kubectl create secret generic firstline-runner --from-literal=token=<token from the console>
+helm upgrade firstline deploy/helm/firstline --reuse-values --set runner.enabled=true
+```
+
+It can list and describe workloads and read their logs, in the namespaces under `runner.namespaces`: the release's own unless you say otherwise. It never reads Secrets. `runner.operate=true` also lets it restart a workload and delete a pod.
+
 ## If a host is compromised
 
 Choose **Revoke** on the runner in the console. Its connection is cut at once and its key never works again. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.

@@ -102,6 +102,13 @@ func TestNoHistoryYet(t *testing.T) {
 	for i := range days {
 		days[i].HasData = false
 	}
+	today := history(90, map[int]domain.DayUptime{0: day(domain.StatusOutage, 60)})
+	for i := range 89 {
+		today[i].HasData = false
+	}
+	if v := newUptime(domain.Uptime{Percent: new(33.17), Days: today}, nil); v.Caption != "History starts today" || v.Percent != nil {
+		t.Errorf("a few minutes of data gave %q", v.Caption)
+	}
 	if v := newUptime(domain.Uptime{Days: days}, nil); v.Caption != "No history yet" || v.BadDays() != 0 {
 		t.Fatalf("%+v", v)
 	}

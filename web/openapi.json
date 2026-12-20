@@ -542,7 +542,8 @@
             "enum": [
               "none",
               "degraded",
-              "outage"
+              "outage",
+              null
             ],
             "type": [
               "string",
@@ -719,7 +720,8 @@
             "enum": [
               "none",
               "degraded",
-              "outage"
+              "outage",
+              null
             ],
             "type": [
               "string",
@@ -906,7 +908,8 @@
               "operational",
               "maintenance",
               "degraded",
-              "outage"
+              "outage",
+              null
             ],
             "type": [
               "string",
@@ -1777,6 +1780,10 @@
           "title": {
             "type": "string"
           },
+          "titleLocked": {
+            "description": "Someone named it, so it no longer follows the likely cause",
+            "type": "boolean"
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -1793,6 +1800,7 @@
           "publicTitle",
           "status",
           "severity",
+          "titleLocked",
           "severityLocked",
           "public",
           "publicLocked",
@@ -2812,7 +2820,8 @@
               "operational",
               "maintenance",
               "degraded",
-              "outage"
+              "outage",
+              null
             ],
             "type": [
               "string",
@@ -3328,7 +3337,8 @@
             "enum": [
               "allow",
               "ask",
-              "deny"
+              "deny",
+              null
             ],
             "type": [
               "string",

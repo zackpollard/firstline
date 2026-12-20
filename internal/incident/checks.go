@@ -96,7 +96,15 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 			c.record(domain.TimelineComponent, byID[root].Name+" is the likely cause", "", transition(old, root))
 		}
 	}
+	c.retitle(byID)
 	return nil
+}
+
+// retitle keeps an incident's own title true as it grows, until someone names it.
+func (c *change) retitle(byID map[string]domain.Component) {
+	if title := domain.AutomaticTitle(c.Components, byID); c.Automatic && !c.TitleLocked && title != "" {
+		c.Title = title
+	}
 }
 
 func (c *change) checkImpacts(byID map[string]domain.Component) {
@@ -259,6 +267,7 @@ func (s *Service) RefreshComponents(ctx context.Context, ids []string) error {
 				return nil
 			}
 			c.checkImpacts(byID)
+			c.retitle(byID)
 			return s.refresh(ctx, c, byID)
 		})
 		if err != nil {

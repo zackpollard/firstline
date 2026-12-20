@@ -59,7 +59,7 @@ Use an API token with the `changes` scope. It can't do anything else.
 
 ## Limits
 
-Each incident has a limit on the agent's working time, its actions and its cost. When it reaches one, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. An incident never waits silently for an agent that isn't coming.
+Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. An incident never waits silently for an agent that isn't coming.
 
 ## More tools
 

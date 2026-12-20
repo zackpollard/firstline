@@ -56,7 +56,7 @@ func (s *Service) Setup(ctx context.Context, setupToken string, user domain.User
 		return nil, err
 	}
 	if subtle.ConstantTimeCompare([]byte(id.Hash(token)), []byte(id.Hash(setupToken))) != 1 {
-		return nil, domain.ErrForbidden
+		return nil, domain.Invalid("token", "isn't the setup token. It's in the server's log, unless FIRSTLINE_SETUP_TOKEN sets it.")
 	}
 	user.Role = domain.RoleAdmin
 	u, err := newUser(user)

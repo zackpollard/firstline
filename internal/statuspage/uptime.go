@@ -80,7 +80,11 @@ func newUptime(u domain.Uptime, public map[int64]bool) *uptimeView {
 		}
 		v.Problems = append(v.Problems, p)
 	}
-	if u.Percent != nil && firstData < len(u.Days) {
+	switch {
+	case firstData == len(u.Days)-1:
+		// Minutes of data make any percentage look absurd.
+		v.Percent, v.Caption = nil, "History starts today"
+	case u.Percent != nil && firstData < len(u.Days):
 		v.Caption = percent(*u.Percent) + " uptime over " + count(len(u.Days)-firstData, "day")
 	}
 	v.draw(u.Days)

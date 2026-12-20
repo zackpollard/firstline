@@ -13,11 +13,11 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-const incidentCols = `id, number, title, public_title, status, severity, severity_locked, public, public_locked, automatic, hold_resolve,
+const incidentCols = `id, number, title, public_title, status, severity, title_locked, severity_locked, public, public_locked, automatic, hold_resolve,
 	owner_kind, owner_id, summary, postmortem, postmortem_public, opened_at, active_since, acknowledged_at, stable_since, resolved_at, updated_at, version`
 
 func scanIncident(r scanner) (v domain.Incident, err error) {
-	err = r.Scan(&v.ID, &v.Number, &v.Title, &v.PublicTitle, &v.Status, &v.Severity, &v.SeverityLocked, &v.Public, &v.PublicLocked, &v.Automatic, &v.HoldResolve,
+	err = r.Scan(&v.ID, &v.Number, &v.Title, &v.PublicTitle, &v.Status, &v.Severity, &v.TitleLocked, &v.SeverityLocked, &v.Public, &v.PublicLocked, &v.Automatic, &v.HoldResolve,
 		&v.OwnerKind, &v.OwnerID, &v.Summary, &v.Postmortem, &v.PostmortemPublic, timeCol{&v.OpenedAt}, timeCol{&v.ActiveSince}, timePtrCol{&v.AcknowledgedAt},
 		timePtrCol{&v.StableSince}, timePtrCol{&v.ResolvedAt}, timeCol{&v.UpdatedAt}, &v.Version)
 	v.Components = []domain.IncidentComponent{}
@@ -43,8 +43,8 @@ func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 			return err
 		}
 		v.Number = number
-		_, err = s.exec(ctx, `INSERT INTO incidents (`+incidentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			v.ID, v.Number, v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked, v.Automatic, v.HoldResolve,
+		_, err = s.exec(ctx, `INSERT INTO incidents (`+incidentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			v.ID, v.Number, v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.TitleLocked, v.SeverityLocked, v.Public, v.PublicLocked, v.Automatic, v.HoldResolve,
 			string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.OpenedAt), ms(v.ActiveSince), msPtr(v.AcknowledgedAt),
 			msPtr(v.StableSince), msPtr(v.ResolvedAt), ms(v.UpdatedAt), v.Version)
 		if err != nil {
@@ -59,11 +59,11 @@ func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		now := s.clock.Now()
-		err := s.execOne(ctx, `UPDATE incidents SET title = ?, public_title = ?, status = ?, severity = ?, severity_locked = ?, public = ?, public_locked = ?,
+		err := s.execOne(ctx, `UPDATE incidents SET title = ?, public_title = ?, status = ?, severity = ?, title_locked = ?, severity_locked = ?, public = ?, public_locked = ?,
 				hold_resolve = ?, owner_kind = ?, owner_id = ?, summary = ?, postmortem = ?, postmortem_public = ?, active_since = ?, acknowledged_at = ?, stable_since = ?,
 				resolved_at = ?, updated_at = ?, version = version + 1
 			WHERE id = ? AND version = ?`,
-			v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked,
+			v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.TitleLocked, v.SeverityLocked, v.Public, v.PublicLocked,
 			v.HoldResolve, string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.ActiveSince), msPtr(v.AcknowledgedAt), msPtr(v.StableSince),
 			msPtr(v.ResolvedAt), ms(now), v.ID, v.Version)
 		if errors.Is(err, domain.ErrNotFound) {

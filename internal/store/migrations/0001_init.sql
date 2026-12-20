@@ -157,6 +157,7 @@ CREATE TABLE incidents (
     public_title      TEXT NOT NULL DEFAULT '',
     status            TEXT NOT NULL,
     severity          TEXT NOT NULL,
+    title_locked      BOOLEAN NOT NULL DEFAULT FALSE,
     severity_locked   BOOLEAN NOT NULL DEFAULT FALSE,
     public            BOOLEAN NOT NULL DEFAULT FALSE,
     public_locked     BOOLEAN NOT NULL DEFAULT FALSE,

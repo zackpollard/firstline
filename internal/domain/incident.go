@@ -86,6 +86,7 @@ type Incident struct {
 	PublicTitle      string              `json:"publicTitle"`
 	Status           IncidentStatus      `json:"status" enum:"triggered,investigating,identified,monitoring,resolved"`
 	Severity         Severity            `json:"severity" enum:"minor,major,critical"`
+	TitleLocked      bool                `json:"titleLocked" doc:"Someone named it, so it no longer follows the likely cause"`
 	SeverityLocked   bool                `json:"severityLocked"`
 	Public           bool                `json:"public"`
 	PublicLocked     bool                `json:"publicLocked"`
@@ -125,10 +126,14 @@ func (c IncidentComponent) EffectiveImpact() Impact {
 
 // RememberWorst keeps the worst impact so far. Recovery takes the current one away.
 func (c *IncidentComponent) RememberWorst() {
+	c.WorstImpact = c.worst()
+}
+
+func (c IncidentComponent) worst() Impact {
 	if now := c.EffectiveImpact(); now.Status().Worse(c.WorstImpact.Status()) {
-		c.WorstImpact = now
+		return now
 	}
-	c.WorstImpact = cmp.Or(c.WorstImpact, ImpactNone)
+	return cmp.Or(c.WorstImpact, ImpactNone)
 }
 
 func (c IncidentComponent) MarshalJSON() ([]byte, error) {

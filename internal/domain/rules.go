@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +50,32 @@ func (i Incident) HasPublicComponent(byID map[string]Component) bool {
 		}
 	}
 	return false
+}
+
+// AutomaticTitle names an incident nobody has named: the likely cause first, then what
+// it takes down. It's empty without components.
+func AutomaticTitle(components []IncidentComponent, byID map[string]Component) string {
+	if len(components) == 0 {
+		return ""
+	}
+	root := max(0, slices.IndexFunc(components, func(ic IncidentComponent) bool { return ic.Root }))
+	title := byID[components[root].ComponentID].Name + " is degraded"
+	if components[root].worst() == ImpactOutage {
+		title = byID[components[root].ComponentID].Name + " is down"
+	}
+	var names []string
+	for i, ic := range components {
+		if i != root && ic.worst() != ImpactNone {
+			names = append(names, byID[ic.ComponentID].Name)
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return title
+	case len(names) > 3:
+		return fmt.Sprintf("%s, affecting %s and %d others", title, strings.Join(names[:2], ", "), len(names)-2)
+	}
+	return title + ", affecting " + JoinNames(names)
 }
 
 // PublicTitle is what outsiders see as an incident's title. It never reveals the

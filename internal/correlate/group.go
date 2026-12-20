@@ -1,9 +1,8 @@
 package correlate
 
 import (
+	"cmp"
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -172,26 +171,5 @@ func (p *pass) openInput(g *group) core.OpenIncident {
 }
 
 func (p *pass) title(g *group) string {
-	components := g.incident.Components
-	if len(components) == 0 {
-		return g.checks[0].Name
-	}
-	root := components[0]
-	title := p.graph.components[root.ComponentID].Name
-	if root.EffectiveImpact() == domain.ImpactOutage {
-		title += " is down"
-	} else {
-		title += " is degraded"
-	}
-	if len(components) == 1 {
-		return title
-	}
-	names := make([]string, 0, len(components)-1)
-	for _, ic := range components[1:] {
-		names = append(names, p.graph.components[ic.ComponentID].Name)
-	}
-	if len(names) > 3 {
-		return fmt.Sprintf("%s, affecting %s and %d others", title, strings.Join(names[:2], ", "), len(names)-2)
-	}
-	return title + ", affecting " + domain.JoinNames(names)
+	return cmp.Or(domain.AutomaticTitle(g.incident.Components, p.graph.components), g.checks[0].Name)
 }
