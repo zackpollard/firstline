@@ -1,7 +1,7 @@
 [tools]
 go = "1.26"
 node = "24"
-"aqua:golangci/golangci-lint" = "2"
+"aqua:golangci/golangci-lint" = "2.13.2"
 
 [tasks.test]
 description = "Go tests. Set FIRSTLINE_TEST_POSTGRES_DSN to cover Postgres too"

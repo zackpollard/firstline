@@ -22,7 +22,7 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
       - run: go mod tidy -diff
       - uses: golangci/golangci-lint-action@v10.0.0
-        with: { version: latest }
+        with: { version: v2.13.2 } # the same as in mise.toml
 
   test:
     runs-on: ubuntu-latest
