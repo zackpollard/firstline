@@ -1,0 +1,268 @@
+package configfile
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+type position struct {
+	file string
+	line int
+}
+
+type item[T any] struct {
+	pos    position
+	fields map[string]position
+	v      T
+}
+
+func (x item[T]) field(key string) position {
+	if p, ok := x.fields[key]; ok {
+		return p
+	}
+	return x.pos
+}
+
+type files struct {
+	groups      []item[group]
+	components  []item[component]
+	sources     []item[source]
+	checks      []item[checkRule]
+	monitors    []item[monitor]
+	users       []item[user]
+	rotas       []item[rota]
+	escalations []item[escalation]
+	policies    []item[policyRule]
+	books       []item[runbook]
+	settings    map[string]any
+	errors      []error
+}
+
+func (f *files) bad(pos position, msg string, args ...any) {
+	f.errors = append(f.errors, fmt.Errorf("%s:%d: %s", pos.file, pos.line, fmt.Sprintf(msg, args...)))
+}
+
+func readDir(dir string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, sub := range []string{"", "runbooks"} {
+		entries, err := os.ReadDir(filepath.Join(dir, sub))
+		if sub != "" && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			ext := filepath.Ext(e.Name())
+			if e.IsDir() || strings.HasPrefix(e.Name(), ".") || sub == "" && ext != ".yaml" && ext != ".yml" || sub != "" && ext != ".md" {
+				continue
+			}
+			name := filepath.Join(sub, e.Name())
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return nil, err
+			}
+			out[name] = strings.ReplaceAll(string(b), "\r\n", "\n")
+		}
+	}
+	return out, nil
+}
+
+func parse(data map[string]string) *files {
+	f := &files{settings: map[string]any{}}
+	var names []string
+	for name := range data {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		f.load(name, data[name])
+	}
+	return f
+}
+
+func (f *files) load(name, text string) {
+	md := filepath.Ext(name) == ".md"
+	var body string
+	if md {
+		rest, ok := strings.CutPrefix(text, "---\n")
+		head, tail, closed := strings.Cut(rest, "\n---\n")
+		if !ok || !closed {
+			f.bad(position{name, 1}, "Expected YAML front matter between two --- lines")
+			return
+		}
+		text, body = "\n"+head, tail
+	}
+	doc, err := parser.ParseBytes([]byte(text), 0)
+	if err != nil {
+		pos := position{name, 1}
+		if e, ok := errors.AsType[yaml.Error](err); ok && e.GetToken() != nil {
+			pos.line = e.GetToken().Position.Line
+			f.bad(pos, "%s", e.GetMessage())
+		} else {
+			f.bad(pos, "Invalid YAML")
+		}
+		return
+	}
+	if md && len(doc.Docs) != 1 {
+		f.bad(position{name, 1}, "Expected one runbook header")
+		return
+	}
+	for _, d := range doc.Docs {
+		if d.Body == nil {
+			continue
+		}
+		root, ok := d.Body.(*ast.MappingNode)
+		if !ok {
+			f.bad(at(name, d.Body), "Expected a mapping")
+			continue
+		}
+		if md {
+			book := decode[runbook](f, name, root)
+			book.v.Body = body
+			f.books = append(f.books, book)
+			continue
+		}
+		for _, kv := range root.Values {
+			key := kv.Key.GetToken().Value
+			if key == "settings" {
+				f.sections(name, kv.Value)
+				continue
+			}
+			seq, ok := kv.Value.(*ast.SequenceNode)
+			if !ok {
+				f.bad(at(name, kv.Key), "Unknown key or missing list for %s", key)
+				continue
+			}
+			switch key {
+			case "groups":
+				loadList(f, name, seq, &f.groups)
+			case "components":
+				loadList(f, name, seq, &f.components)
+			case "sources":
+				loadList(f, name, seq, &f.sources)
+			case "checkRules":
+				loadList(f, name, seq, &f.checks)
+			case "monitors":
+				loadList(f, name, seq, &f.monitors)
+			case "users":
+				loadList(f, name, seq, &f.users)
+			case "rotas":
+				loadList(f, name, seq, &f.rotas)
+			case "escalationPolicies":
+				loadList(f, name, seq, &f.escalations)
+			case "policyRules":
+				loadList(f, name, seq, &f.policies)
+			default:
+				f.bad(at(name, kv.Key), "Unknown key %s", key)
+			}
+		}
+	}
+}
+
+func at(name string, n ast.Node) position { return position{name, n.GetToken().Position.Line} }
+func loadList[T any](f *files, name string, seq *ast.SequenceNode, target *[]item[T]) {
+	for _, node := range seq.Values {
+		*target = append(*target, decode[T](f, name, node))
+	}
+}
+
+func decode[T any](f *files, name string, n ast.Node) item[T] {
+	x := item[T]{pos: at(name, n), fields: map[string]position{}}
+	if m, ok := n.(*ast.MappingNode); ok {
+		for _, kv := range m.Values {
+			x.fields[kv.Key.GetToken().Value] = at(name, kv.Key)
+		}
+	}
+	f.keys(name, n, reflect.TypeFor[T]())
+	data, err := asJSON(n)
+	if err != nil || json.Unmarshal(data, &x.v) != nil {
+		f.bad(x.pos, "Invalid field type or value")
+	}
+	return x
+}
+
+func asJSON(n ast.Node) ([]byte, error) {
+	var value any
+	if err := yaml.NodeToValue(n, &value); err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+// Check the syntax tree before decoding so every misspelled key gets its own line.
+func (f *files) keys(name string, n ast.Node, t reflect.Type) {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch node := n.(type) {
+	case *ast.MappingNode:
+		if t.Kind() != reflect.Struct {
+			return
+		}
+		fields := map[string]reflect.Type{}
+		for field := range t.Fields() {
+			key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if key != "" && key != "-" {
+				fields[key] = field.Type
+			}
+		}
+		for _, kv := range node.Values {
+			key := kv.Key.GetToken().Value
+			if typ, ok := fields[key]; ok {
+				f.keys(name, kv.Value, typ)
+			} else {
+				f.bad(at(name, kv.Key), "Unknown key %s", key)
+			}
+		}
+	case *ast.SequenceNode:
+		if t.Kind() == reflect.Slice {
+			for _, v := range node.Values {
+				f.keys(name, v, t.Elem())
+			}
+		}
+	case *ast.NullNode:
+		f.bad(at(name, n), "A value is required")
+	}
+}
+
+func (f *files) sections(name string, node ast.Node) {
+	m, ok := node.(*ast.MappingNode)
+	if !ok {
+		f.bad(at(name, node), "Expected settings sections")
+		return
+	}
+	f.keys(name, node, reflect.TypeFor[domain.Settings]())
+	for _, kv := range m.Values {
+		key := kv.Key.GetToken().Value
+		pos := at(name, kv.Key)
+		if _, exists := f.settings[key]; exists {
+			f.bad(pos, "Duplicate settings section %s", key)
+			continue
+		}
+		data, err := asJSON(kv.Value)
+		if err != nil || bytes.Equal(data, []byte("null")) {
+			f.bad(pos, "Invalid settings")
+			continue
+		}
+		value, err := domain.DefaultSettings().Replace(key, data)
+		if err != nil {
+			f.bad(pos, "%s: %v", key, err)
+			continue
+		}
+		f.settings[key] = value
+	}
+}
