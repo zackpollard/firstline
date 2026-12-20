@@ -11,7 +11,7 @@ Firstline listens to the monitoring you already have. When something breaks, it 
 - **One incident, not forty alerts.** Tell it what depends on what. When a host dies, you get one incident that names the host.
 - **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. Everything it does is in the incident's timeline.
 - **A status page that keeps itself honest.** It opens, updates and closes with your checks. It never shows alert text, hostnames or addresses. A copy can be published elsewhere, so it stays up when you don't.
-- **Paging that respects your evenings.** You set your hours and say what's worth waking up for. Pushover, ntfy, Telegram, email, web push and webhooks, with rotas and escalation.
+- **Paging that respects your evenings.** You set your hours and say what's worth waking up for. Phone calls and texts through Twilio, Pushover, ntfy, Telegram, Discord, Slack, email, web push and webhooks, with rotas and escalation.
 - **A watchdog.** A second, tiny process on another machine pages you when Firstline itself goes quiet.
 
 ## Try it
