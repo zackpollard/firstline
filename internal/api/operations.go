@@ -191,7 +191,7 @@ func (a *API) registerRunners() {
 		if err != nil {
 			return CreatedRunnerToken{}, err
 		}
-		return CreatedRunnerToken{Token: *t, Secret: secret, Command: a.runnerCommand(in.Body.Name, secret)}, nil
+		return CreatedRunnerToken{Token: *t, Secret: secret, Command: a.runnerCommand(secret)}, nil
 	})
 	handle(a, domain.RoleAdmin, tagRunners, http.MethodPost, "/runners/{id}/revoke", "revokeRunner", "Cut a host off for good", func(ctx context.Context, in *ByID) (None, error) {
 		return None{}, a.RunnerAdmin.Revoke(ctx, actor(ctx), in.ID)
@@ -201,7 +201,7 @@ func (a *API) registerRunners() {
 	})
 }
 
-func (a *API) runnerCommand(name, secret string) string {
+func (a *API) runnerCommand(secret string) string {
 	return "docker run -d --name firstline-runner --restart unless-stopped \\\n" +
 		"  -v /var/run/docker.sock:/var/run/docker.sock \\\n" +
 		"  -v firstline-runner:/data \\\n" +

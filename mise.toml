@@ -1,0 +1,30 @@
+[tools]
+go = "1.26"
+node = "24"
+"aqua:golangci/golangci-lint" = "2"
+
+[tasks.test]
+description = "Go tests. Set FIRSTLINE_TEST_POSTGRES_DSN to cover Postgres too"
+run = "go test -race ./..."
+
+[tasks.lint]
+description = "Formatting, vet and linters"
+run = ["test -z \"$(gofmt -l cmd internal)\" || { gofmt -l cmd internal; exit 1; }", "golangci-lint run"]
+
+[tasks.web]
+description = "Build the console into the binary's embed directory"
+dir = "web"
+run = ["npm ci", "npm run build"]
+
+[tasks.api]
+description = "Regenerate the OpenAPI document and the web client's types"
+run = ["UPDATE_OPENAPI=1 go test ./internal/api -run OpenAPI", "npm --prefix web run api"]
+
+[tasks.build]
+description = "Build the binary with the console inside"
+depends = ["web"]
+run = "CGO_ENABLED=0 go build -trimpath -o dist/firstline ./cmd/firstline"
+
+[tasks.postgres]
+description = "Start a throwaway Postgres for tests"
+run = "docker run --rm -d --name firstline-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql postgres:18-alpine -c fsync=off -c max_connections=400"
