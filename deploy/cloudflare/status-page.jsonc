@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "firstline-status-page",
+  "main": "src/site.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  // Your status page's address. Its zone has to be on this Cloudflare account.
+  "routes": [{ "pattern": "status.example.com", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "PAGES", "bucket_name": "firstline-status" }]
+}

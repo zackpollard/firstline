@@ -1,11 +1,12 @@
 {
-  "name": "firstline-watchdog",
+  "name": "firstline-cloudflare",
   "private": true,
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test --experimental-strip-types src/*.test.ts",
-    "deploy": "wrangler deploy"
+    "deploy:status-page": "wrangler deploy -c status-page.jsonc",
+    "deploy:watchdog": "wrangler deploy -c watchdog.jsonc"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",

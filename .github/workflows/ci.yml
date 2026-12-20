@@ -69,6 +69,6 @@ jobs:
       - run: deploy/check.sh
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: deploy/cloudflare/package-lock.json }
-      - name: Cloudflare watchdog
+      - name: Cloudflare workers
         working-directory: deploy/cloudflare
         run: npm ci && npm run check && npm test

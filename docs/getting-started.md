@@ -60,6 +60,6 @@ Do this again whenever you change the policy. It's the only test that counts.
 
 ## 7. Watch the watcher
 
-Firstline can't tell you that it's down itself. Run [the watchdog](../deploy/compose/watchdog.yaml) on another machine, or [on Cloudflare](../deploy/cloudflare) if you don't have one.
+Firstline can't tell you that it's down itself. Run [the watchdog](../deploy/compose/watchdog.yaml) on another machine, or [on Cloudflare](../deploy/cloudflare) if you don't have one. The same place has a Worker that keeps your status page up when Firstline's own machine isn't.
 
 To keep the status page up when Firstline isn't, publish a static copy of it to S3, Cloudflare R2, GitHub Pages or a folder, under **Settings > Publishing**, and point the public address at the copy.
