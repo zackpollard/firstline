@@ -17,6 +17,15 @@ func (s *Store) IncidentChecksForChange(ctx context.Context, incidentID string, 
 	return all(ctx, s, scanCheck, query, append([]any{incidentID}, args...)...)
 }
 
+// IncidentForChange reads an incident and holds its row until the transaction ends.
+func (s *Store) IncidentForChange(ctx context.Context, id string) (domain.Incident, error) {
+	where := "id = ?"
+	if s.Replicated() {
+		where += " FOR NO KEY UPDATE"
+	}
+	return s.incident(ctx, where, id)
+}
+
 // MaintenanceForChange prevents a tick from completing a window on an old
 // deadline after someone extended it without changing its status.
 func (s *Store) MaintenanceForChange(ctx context.Context, id string) (domain.Maintenance, error) {

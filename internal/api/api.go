@@ -174,6 +174,7 @@ func (a *API) httpError(ctx context.Context, op string, err error) error {
 		return nil
 	}
 	var invalid *domain.InvalidError
+	var conflict *domain.ConflictError
 	var already huma.StatusError
 	switch {
 	case errors.As(err, &already):
@@ -184,6 +185,8 @@ func (a *API) httpError(ctx context.Context, op string, err error) error {
 		return huma.Error404NotFound("not found")
 	case errors.Is(err, domain.ErrManaged):
 		return huma.Error409Conflict("this comes from your config files, so change it there")
+	case errors.As(err, &conflict):
+		return huma.Error409Conflict(conflict.Message)
 	case errors.Is(err, domain.ErrConflict):
 		return huma.Error409Conflict("it clashes with something that already exists, or it changed since you loaded it")
 	case errors.Is(err, domain.ErrForbidden):

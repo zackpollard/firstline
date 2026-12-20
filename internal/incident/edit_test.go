@@ -248,30 +248,52 @@ func TestJoinedTransactionRollsBack(t *testing.T) {
 	})
 }
 
-func TestVersionRetryBeforeEffects(t *testing.T) {
+// A check that makes things worse than a person said owns the impact from then on. If
+// it stayed the person's, the component would be down until someone noticed.
+func TestCheckTakesOverHandSetImpact(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		f := setup(t, db, clk)
-		i := f.automatic(t)
-		attempts := 0
-		got, err := f.change(f.ctx, user, i.ID, 0, func(ctx context.Context, c *change) error {
-			attempts++
-			if attempts == 1 {
-				i.Title = "Concurrent edit"
-				if err := db.UpdateIncident(ctx, i); err != nil {
-					return err
-				}
+		for _, by := range []domain.Impact{domain.ImpactNone, domain.ImpactDegraded} {
+			p := f.component(t, "Photos-"+string(by), true)
+			a := f.firing(t, "Web-"+string(by), &p.ID, domain.ImpactOutage)
+			i := f.automatic(t, a)
+			_, err := f.SetComponentImpact(f.ctx, agent, i.ID, p.ID, by)
+			require(t, err)
+			i, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{a}, "")
+			require(t, err)
+			if i.Components[0].Impact != domain.ImpactOutage || i.Components[0].RecoveredAt != nil {
+				t.Fatal(i.Components)
 			}
-			c.record(domain.TimelineNote, "One note", "", nil)
-			return nil
-		})
-		require(t, err)
-		if got.Title != "Concurrent edit" || attempts != 2 {
-			t.Fatal(got, attempts)
+			f.observe(t, &a, domain.CheckOK)
+			i, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{a})
+			require(t, err)
+			if i.Components[0].RecoveredAt == nil {
+				t.Error(by, i.Components)
+			}
+			f.status(t, p.ID, domain.StatusOperational)
 		}
-		entries, err := db.Timeline(f.ctx, i.ID, 0, 10)
+	})
+}
+
+// An outage that recovered doesn't make a later slowdown an outage.
+func TestReturningComponentHasItsNewImpact(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		p := f.component(t, "Photos", true)
+		a := f.firing(t, "Web", &p.ID, domain.ImpactOutage)
+		i := f.automatic(t, a)
+		f.observe(t, &a, domain.CheckOK)
+		_, err := f.ClearChecks(f.ctx, i.ID, []domain.Check{a})
 		require(t, err)
-		if len(entries) != 2 || entries[1].Title != "One note" {
-			t.Fatal(entries)
+		a.ReportedImpact = domain.ImpactDegraded
+		f.observe(t, &a, domain.CheckFiring)
+		i, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{a}, "")
+		require(t, err)
+		f.status(t, p.ID, domain.StatusDegraded)
+		if i.Components[0].Impact != domain.ImpactDegraded || i.Severity != domain.SeverityMajor {
+			t.Fatal(i)
 		}
+		_, err = f.Edit(f.ctx, agent, i.ID, core.IncidentEdit{Severity: new(domain.SeverityMinor)})
+		require(t, err)
 	})
 }

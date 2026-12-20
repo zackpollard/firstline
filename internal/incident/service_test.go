@@ -210,7 +210,7 @@ func TestAttachAndRecover(t *testing.T) {
 		if saved.Components[0].ComponentID != p.ID || !saved.Components[0].Root || saved.Components[0].RecoveredAt != nil || saved.Components[1].Root {
 			t.Fatal(saved)
 		}
-		f.updates(t, i.ID, 2)
+		f.updates(t, i.ID, 3)
 	})
 }
 

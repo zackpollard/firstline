@@ -3,9 +3,13 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -47,6 +51,20 @@ func TestOnlyKnownOperationsAreOpen(t *testing.T) {
 			if len(op.Security) == 0 && !open[op.OperationID] {
 				t.Errorf("%s %s (%s) has no role", method, path, op.OperationID)
 			}
+		}
+	}
+}
+
+// A conflict with a reason shows it. Others carry names from the database, which mean nothing to people.
+func TestConflictReasons(t *testing.T) {
+	a := New(http.NewServeMux(), Deps{})
+	for want, err := range map[string]error{
+		"checks are firing: Web": fmt.Errorf("resolve: %w", domain.Conflict("checks are firing: %s", "Web")),
+		"it clashes with something that already exists, or it changed since you loaded it": fmt.Errorf("%w: components_slug_key", domain.ErrConflict),
+	} {
+		got, ok := errors.AsType[huma.StatusError](a.httpError(t.Context(), "test", err))
+		if !ok || got.GetStatus() != http.StatusConflict || got.Error() != want {
+			t.Errorf("got %v, want %s", got, want)
 		}
 	}
 }

@@ -2,7 +2,6 @@ package incident
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -18,9 +17,9 @@ func checkIDs(checks []domain.Check) []string {
 }
 
 func (s *Service) AttachChecks(ctx context.Context, id string, checks []domain.Check, root string) (*domain.Incident, error) {
-	return s.change(ctx, domain.System, id, 0, func(ctx context.Context, c *change) error {
+	return s.changeWithChecks(ctx, domain.System, id, 0, checkIDs(checks), func(ctx context.Context, c *change) error {
 		if !c.Status.Open() {
-			return domain.ErrConflict
+			return domain.Conflict("the incident is resolved")
 		}
 		byID, err := s.components(ctx)
 		if err != nil {
@@ -35,23 +34,22 @@ func (s *Service) AttachChecks(ctx context.Context, id string, checks []domain.C
 			return nil
 		}
 		c.StableSince = nil
-		if c.Status == domain.IncidentMonitoring {
+		relapsed := c.Status == domain.IncidentMonitoring
+		if relapsed {
 			c.move(domain.IncidentInvestigating, "")
 		}
-		return s.refresh(ctx, c, byID)
+		if err := s.refresh(ctx, c, byID); err != nil || !relapsed {
+			return err
+		}
+		return s.relapseUpdate(ctx, c)
 	})
 }
 
+// attach adds the checks that count to the incident and raises the impact on their
+// components. root, when set, becomes the likely cause.
 func (s *Service) attach(ctx context.Context, c *change, ids []string, root string, byID map[string]domain.Component) error {
-	if len(ids) == 0 && root == "" {
-		return nil
-	}
-	checks, err := s.d.Store.IncidentChecksForChange(ctx, c.ID, ids)
-	if err != nil {
-		return err
-	}
 	current := map[string]domain.Check{}
-	for _, v := range checks {
+	for _, v := range c.checks {
 		current[v.ID] = v
 	}
 	active := map[string]bool{}
@@ -73,7 +71,7 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 			continue
 		}
 		if v.IncidentID != nil && *v.IncidentID != c.ID {
-			return domain.ErrConflict
+			return domain.Conflict("check %s already belongs to another incident", v.Name)
 		}
 		if !active[id] {
 			active[id] = true
@@ -93,11 +91,10 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 		if ic.RecoveredAt == nil && !impact.Status().Worse(ic.Impact.Status()) {
 			continue
 		}
+		// From here on the impact is the check's, even where a person had set another,
+		// so it has to go away when the check recovers.
 		before := *ic
-		if impact.Status().Worse(ic.Impact.Status()) {
-			ic.Impact = impact
-		}
-		ic.RecoveredAt = nil
+		ic.Impact, ic.Manual, ic.RecoveredAt = impact, false, nil
 		c.impactEntry(before, *ic, byID[componentID].Name)
 	}
 	if root != "" {
@@ -119,11 +116,11 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 }
 
 func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Check) (*domain.Incident, error) {
-	return s.change(ctx, domain.System, id, 0, func(ctx context.Context, c *change) error {
+	return s.changeWithChecks(ctx, domain.System, id, 0, nil, func(ctx context.Context, c *change) error {
 		if !c.Status.Open() {
-			return domain.ErrConflict
+			return domain.Conflict("the incident is resolved")
 		}
-		attached, err := s.d.Store.IncidentChecksForChange(ctx, id, nil)
+		byID, err := s.components(ctx)
 		if err != nil {
 			return err
 		}
@@ -141,7 +138,7 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 		}
 		remaining := false
 		affected := map[string]bool{}
-		for _, v := range attached {
+		for _, v := range c.checks {
 			if requested[v.ID] && !clear[v.ID] && !v.Counts() {
 				c.clear = append(c.clear, v.ID)
 				clear[v.ID] = true
@@ -158,12 +155,8 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 			if ic.Manual || ic.RecoveredAt != nil || affected[ic.ComponentID] {
 				continue
 			}
-			component, err := s.d.Store.Component(ctx, ic.ComponentID)
-			if err != nil {
-				return err
-			}
 			c.Components[j].RecoveredAt = &c.now
-			c.impactEntry(ic, c.Components[j], component.Name)
+			c.impactEntry(ic, c.Components[j], byID[ic.ComponentID].Name)
 		}
 		if remaining || !c.Automatic || c.StableSince != nil {
 			return nil
@@ -178,13 +171,10 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 	})
 }
 
-func (s *Service) resolve(ctx context.Context, c *change, override bool) error {
-	checks, err := s.d.Store.IncidentChecksForChange(ctx, c.ID, nil)
-	if err != nil {
-		return err
-	}
+// resolve refuses while attached checks count, unless a user overrides them.
+func (c *change) resolve(override bool) error {
 	var firing []string
-	for _, v := range checks {
+	for _, v := range c.checks {
 		if !v.Counts() {
 			continue
 		}
@@ -195,7 +185,7 @@ func (s *Service) resolve(ctx context.Context, c *change, override bool) error {
 		}
 	}
 	if len(firing) > 0 && len(c.forget) == 0 {
-		return fmt.Errorf("%w: checks still firing include %s", domain.ErrConflict, strings.Join(firing, ", "))
+		return domain.Conflict("it can't be resolved while checks are firing: %s", strings.Join(firing, ", "))
 	}
 	c.ResolvedAt = &c.now
 	c.event = core.EventIncidentResolved

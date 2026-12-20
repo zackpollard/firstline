@@ -16,7 +16,7 @@ func (s *Service) Open(ctx context.Context, by domain.Actor, in core.OpenInciden
 		return nil, domain.Invalid("severity", "must be minor, major or critical")
 	}
 	c := &change{by: by, event: core.EventIncidentOpened, Incident: domain.Incident{
-		Title: in.Title, PublicTitle: in.PublicTitle, Automatic: in.Automatic, Status: domain.IncidentTriggered,
+		Title: in.Title, PublicTitle: strings.TrimSpace(in.PublicTitle), Automatic: in.Automatic, Status: domain.IncidentTriggered,
 		Severity: in.Severity, SeverityLocked: by.Kind == domain.ActorUser && in.Severity != "",
 		PublicLocked: in.Public != nil, Components: []domain.IncidentComponent{},
 	}}
@@ -45,17 +45,21 @@ func (s *Service) Open(ctx context.Context, by domain.Actor, in core.OpenInciden
 			if !ic.Impact.Valid() {
 				return domain.Invalid("impact", "must be none, degraded or outage")
 			}
-			ic.AddedAt, ic.RecoveredAt = c.now, nil
+			// As in SetComponentImpact, no impact means it isn't part of the incident.
 			if ic.Impact == domain.ImpactNone {
-				ic.RecoveredAt = &c.now
+				continue
 			}
+			ic.AddedAt, ic.RecoveredAt = c.now, nil
 			c.Components = append(c.Components, ic)
+		}
+		if c.checks, err = s.d.Store.IncidentChecksForChange(ctx, "", in.CheckIDs); err != nil {
+			return err
 		}
 		if err := s.attach(ctx, c, in.CheckIDs, "", byID); err != nil {
 			return err
 		}
 		if len(in.CheckIDs) > 0 && len(c.join) == 0 {
-			return domain.ErrConflict
+			return domain.Conflict("none of the checks are firing any more")
 		}
 		c.affected(c.Components, byID)
 		floor := domain.SeverityFor(c.Components, byID)
@@ -89,6 +93,8 @@ func (s *Service) components(ctx context.Context) (map[string]domain.Component, 
 	return out, nil
 }
 
+// visibility makes the incident public when any of its components is, unless
+// someone chose.
 func (c *change) visibility(byID map[string]domain.Component) {
 	if c.PublicLocked {
 		return
@@ -102,6 +108,7 @@ func (c *change) visibility(byID map[string]domain.Component) {
 	}
 }
 
+// affected records components that joined the incident.
 func (c *change) affected(added []domain.IncidentComponent, byID map[string]domain.Component) {
 	if len(added) == 0 {
 		return
@@ -127,6 +134,7 @@ func (c *change) component(id string) *domain.IncidentComponent {
 	return nil
 }
 
+// refresh works severity and visibility out again after the components changed.
 func (s *Service) refresh(ctx context.Context, c *change, byID map[string]domain.Component) error {
 	floor := domain.SeverityFor(c.Components, byID)
 	if !c.SeverityLocked && !c.Severity.AtLeast(floor) {

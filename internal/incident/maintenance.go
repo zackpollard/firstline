@@ -2,7 +2,6 @@ package incident
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -44,10 +43,10 @@ func (m *Maintenance) save(ctx context.Context, by domain.Actor, in domain.Maint
 			case domain.MaintenanceScheduled:
 			case domain.MaintenanceActive:
 				if !old.StartsAt.Equal(in.StartsAt) || !slices.Equal(old.ComponentIDs, in.ComponentIDs) || old.Public != in.Public {
-					return fmt.Errorf("%w: only the end time, title and description can change during maintenance", domain.ErrConflict)
+					return domain.Conflict("only the end time, title and description can change during maintenance")
 				}
 			default:
-				return fmt.Errorf("%w: maintenance has ended", domain.ErrConflict)
+				return domain.Conflict("this maintenance is over")
 			}
 			w, action = old, "edit"
 			if w.Title == in.Title && w.Description == in.Description && w.Public == in.Public && w.StartsAt.Equal(in.StartsAt) && w.EndsAt.Equal(in.EndsAt) && slices.Equal(w.ComponentIDs, in.ComponentIDs) {
@@ -125,12 +124,21 @@ func (m *Maintenance) transition(ctx context.Context, by domain.Actor, id string
 			return err
 		}
 		if current.Status != from {
-			return fmt.Errorf("%w: maintenance is %s", domain.ErrConflict, current.Status)
+			return domain.Conflict("this maintenance is %s, not %s", current.Status, from)
 		}
 		w = current
 		now := m.d.Clock.Now()
-		if to == domain.MaintenanceActive && !w.EndsAt.After(now) {
-			return fmt.Errorf("%w: the end time has passed", domain.ErrConflict)
+		if to == domain.MaintenanceActive {
+			if !w.EndsAt.After(now) {
+				return domain.Conflict("the end time has passed; move it before starting")
+			}
+			// Started early, it also has to be able to end before its planned start.
+			if w.StartsAt.After(now) {
+				w.StartsAt = now
+				if err := m.d.Store.PutMaintenance(ctx, &w); err != nil {
+					return err
+				}
+			}
 		}
 		if err := m.move(ctx, by, &w, to, now); err != nil {
 			return err

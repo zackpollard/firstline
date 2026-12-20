@@ -28,6 +28,17 @@ func (e *InvalidError) Error() string {
 	return e.Field + ": " + e.Message
 }
 
+// ConflictError is an ErrConflict with a reason a person can act on.
+type ConflictError struct{ Message string }
+
+func (e *ConflictError) Error() string { return e.Message }
+func (e *ConflictError) Unwrap() error { return ErrConflict }
+
+// Conflict reports that the state of something doesn't allow a change, and why.
+func Conflict(format string, args ...any) error {
+	return &ConflictError{Message: fmt.Sprintf(format, args...)}
+}
+
 // Invalid reports a validation failure on field.
 func Invalid(field, format string, args ...any) error {
 	return &InvalidError{Field: field, Message: fmt.Sprintf(format, args...)}

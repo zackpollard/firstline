@@ -14,8 +14,11 @@ func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.I
 		if e.Title != nil && strings.TrimSpace(*e.Title) == "" {
 			return domain.Invalid("title", "is required")
 		}
-		if e.PublicTitle != nil {
-			if err := s.d.publicText(ctx, by, "publicTitle", *e.PublicTitle); err != nil {
+		publicTitle := e.PublicTitle
+		if publicTitle != nil {
+			// Only an empty title gets a rendered one. Spaces would show as a blank heading.
+			publicTitle = new(strings.TrimSpace(*publicTitle))
+			if err := s.d.publicText(ctx, by, "publicTitle", *publicTitle); err != nil {
 				return err
 			}
 		}
@@ -23,7 +26,7 @@ func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.I
 			label       string
 			value, dest *string
 		}{
-			{"Title", e.Title, &c.Title}, {"Public title", e.PublicTitle, &c.PublicTitle}, {"Summary", e.Summary, &c.Summary},
+			{"Title", e.Title, &c.Title}, {"Public title", publicTitle, &c.PublicTitle}, {"Summary", e.Summary, &c.Summary},
 		} {
 			if field.value != nil && *field.value != *field.dest {
 				c.record(domain.TimelineSettings, field.label+" changed", e.Reason, transition(*field.dest, *field.value))
@@ -102,7 +105,7 @@ func (s *Service) SetComponentImpact(ctx context.Context, by domain.Actor, id, c
 	}
 	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
 		if !c.Status.Open() {
-			return domain.ErrConflict
+			return domain.Conflict("the incident is resolved; reopen it before changing what it affects")
 		}
 		byID, err := s.components(ctx)
 		if err != nil {

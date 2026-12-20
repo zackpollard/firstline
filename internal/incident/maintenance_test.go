@@ -190,6 +190,30 @@ func TestMaintenanceActions(t *testing.T) {
 	})
 }
 
+func TestMaintenanceStartedEarlyCanEndEarly(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		m := NewMaintenance(f.d)
+		p := f.component(t, "Photos", true)
+		w, err := m.Schedule(f.ctx, user, domain.Maintenance{Title: "Upgrade", ComponentIDs: []string{p.ID}, StartsAt: clk.Now().Add(time.Hour), EndsAt: clk.Now().Add(2 * time.Hour)})
+		require(t, err)
+		_, err = m.StartNow(f.ctx, user, w.ID)
+		require(t, err)
+		started, err := db.Maintenance(f.ctx, w.ID)
+		require(t, err)
+		if !started.StartsAt.Equal(clk.Now()) || !started.EndsAt.Equal(w.EndsAt) || started.Status != domain.MaintenanceActive {
+			t.Fatal(started)
+		}
+		started.EndsAt = clk.Now().Add(30 * time.Minute)
+		_, err = m.Edit(f.ctx, user, started)
+		require(t, err)
+		clk.Advance(30 * time.Minute)
+		_, err = m.Tick(f.ctx)
+		require(t, err)
+		f.status(t, p.ID, domain.StatusOperational)
+	})
+}
+
 type failedProjection struct{}
 
 func (failedProjection) Recompute(context.Context, ...string) error {

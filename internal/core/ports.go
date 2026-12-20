@@ -69,7 +69,7 @@ type Incidents interface {
 	// AttachChecks adds checks, and the components they affect, to an open incident. It
 	// raises component impact and severity, clears stable_since, takes a monitoring
 	// incident back to investigating, and posts the first public update if this makes
-	// an automatic incident public. root, when set, is the component now believed to be the cause.
+	// an automatic incident public, or a correction if the last one said we're only monitoring. root, when set, is the component now believed to be the cause.
 	AttachChecks(ctx context.Context, incidentID string, checks []domain.Check, root string) (*domain.Incident, error)
 	// ClearChecks marks checks as clear and their components as recovered. In the same
 	// transaction, when an automatic incident has no uncleared check and stable_since is

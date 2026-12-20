@@ -22,14 +22,14 @@ func (s *Service) SetStatus(ctx context.Context, by domain.Actor, id string, in 
 	if !in.To.Valid() {
 		return nil, domain.Invalid("status", "isn't an incident status")
 	}
-	return s.change(ctx, by, id, in.IfVersion, func(ctx context.Context, c *change) error {
+	prepare := func(ctx context.Context, c *change) error {
 		if !c.Status.Open() && c.Status != in.To {
-			return fmt.Errorf("%w: reopen the incident first", domain.ErrConflict)
+			return domain.Conflict("the incident is resolved; reopen it to change its status")
 		}
 		moved := c.Status != in.To
 		if moved {
 			if in.To == domain.IncidentResolved {
-				if err := s.resolve(ctx, c, in.ClearFiring); err != nil {
+				if err := c.resolve(in.ClearFiring); err != nil {
 					return err
 				}
 			}
@@ -46,13 +46,17 @@ func (s *Service) SetStatus(ctx context.Context, by domain.Actor, id string, in 
 			return s.automaticUpdate(ctx, c)
 		}
 		return nil
-	})
+	}
+	if in.To == domain.IncidentResolved {
+		return s.changeWithChecks(ctx, by, id, in.IfVersion, nil, prepare)
+	}
+	return s.change(ctx, by, id, in.IfVersion, prepare)
 }
 
 func (s *Service) Reopen(ctx context.Context, by domain.Actor, id, reason string) (*domain.Incident, error) {
 	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
 		if c.Status.Open() {
-			return fmt.Errorf("%w: the incident is already open", domain.ErrConflict)
+			return domain.Conflict("the incident is already open")
 		}
 		c.record(domain.TimelineReopened, "Incident reopened", reason, transition(c.Status, domain.IncidentInvestigating))
 		c.Status, c.ActiveSince, c.ResolvedAt, c.StableSince = domain.IncidentInvestigating, c.now, nil, nil

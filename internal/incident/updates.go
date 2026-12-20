@@ -2,7 +2,7 @@ package incident
 
 import (
 	"context"
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -46,14 +46,23 @@ func (c *change) message(by domain.Actor, body string) {
 	c.update = &domain.Update{Body: body, Actor: by, Status: string(c.Status.Public())}
 }
 
+// firstUpdate says what the incident is about. Someone can publish an incident late,
+// so it has to fit the status too.
 func (c *change) firstUpdate(byID map[string]domain.Component) {
 	text := "We're investigating a problem"
+	switch c.Status {
+	case domain.IncidentMonitoring:
+		text = "We're monitoring a problem"
+	case domain.IncidentResolved:
+		text = "We've resolved a problem"
+	}
 	if names := domain.PublicNames(c.Incident, byID); len(names) > 0 {
 		text += " with " + domain.JoinNames(names)
 	}
 	c.message(domain.System, text+".")
 }
 
+// announce posts the first update of an automatic incident that became public.
 func (s *Service) announce(ctx context.Context, c *change, byID map[string]domain.Component) error {
 	if !c.Public || !c.Automatic {
 		return nil
@@ -68,6 +77,25 @@ func (s *Service) announce(ctx context.Context, c *change, byID map[string]domai
 	return nil
 }
 
+// relapseUpdate corrects the public record when a check fires again and the last thing
+// the public read is that we're only watching. A flapping check doesn't get a post
+// each time, because automaticUpdate doesn't announce the same recovery twice.
+func (s *Service) relapseUpdate(ctx context.Context, c *change) error {
+	if !c.Public {
+		return nil
+	}
+	updates, err := s.d.Store.IncidentUpdates(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(updates) > 0 && updates[0].Status == string(domain.IncidentMonitoring) {
+		c.message(domain.System, "We're seeing problems again and are looking into them.")
+	}
+	return nil
+}
+
+// automaticUpdate tells the public that an automatic incident moved on by itself,
+// once for each status since it opened or reopened.
 func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 	if !c.Public || !c.Automatic {
 		return nil
@@ -76,6 +104,16 @@ func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 	switch c.Status {
 	case domain.IncidentMonitoring:
 		body = "Affected services have recovered. We're keeping an eye on them."
+		byID, err := s.components(ctx)
+		if err != nil {
+			return err
+		}
+		// Impact set by hand outlasts the checks.
+		if slices.ContainsFunc(c.Components, func(ic domain.IncidentComponent) bool {
+			return ic.RecoveredAt == nil && byID[ic.ComponentID].Public
+		}) {
+			body = "Some services are still affected. We're keeping an eye on them."
+		}
 	case domain.IncidentResolved:
 		body = "This is resolved."
 	default:
@@ -96,7 +134,7 @@ func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 
 func (d Deps) validateUpdate(ctx context.Context, by domain.Actor, body string, public bool) error {
 	if !public {
-		return fmt.Errorf("%w: only public incidents and maintenance windows can have updates", domain.ErrConflict)
+		return domain.Conflict("it isn't public, and only public incidents and maintenance can have updates")
 	}
 	if strings.TrimSpace(body) == "" {
 		return domain.Invalid("body", "is required")

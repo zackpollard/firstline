@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -76,10 +78,14 @@ func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
 }
 
 func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident) error {
-	for _, c := range v.Components {
-		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual, root, added_at, recovered_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual = excluded.manual, root = excluded.root, recovered_at = excluded.recovered_at`,
-			v.ID, c.ComponentID, string(c.Impact), c.Manual, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+	for batch := range slices.Chunk(v.Components, 500) {
+		var args []any
+		for _, c := range batch {
+			args = append(args, v.ID, c.ComponentID, string(c.Impact), c.Manual, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+		}
+		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
+		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual, root, added_at, recovered_at) VALUES `+rows+`
+			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual = excluded.manual, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
 		if err != nil {
 			return err
 		}

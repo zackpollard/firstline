@@ -51,7 +51,7 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 - **IDs** are `id.New("inc")`: prefix, underscore, 26-character lowercase ULID. They sort by creation time.
 - **Time** is `time.Time` in UTC at millisecond precision. The database stores unix milliseconds in `BIGINT`. JSON uses RFC 3339. Packages take a `clock.Clock`; nothing outside `clock` calls `time.Now` to decide anything that's stored or tested.
 - **JSON** field names are camelCase. Enums are lowercase strings.
-- **Errors:** `domain.ErrNotFound`, `ErrConflict`, `ErrForbidden`, and `domain.Invalid("field", "message")`. Wrap with `%w`. The API maps them to 404, 409, 403 and 422. Anything else is a 500 with a generic body and a logged cause.
+- **Errors:** `domain.ErrNotFound`, `ErrConflict`, `ErrForbidden`, and `domain.Invalid("field", "message")`. Wrap with `%w`. The API maps them to 404, 409, 403 and 422. `domain.Conflict("message")` is an `ErrConflict` whose message the API shows; use it whenever there is something to tell the person. Anything else is a 500 with a generic body and a logged cause.
 - **Logging** is `log/slog`, passed in. Never log tokens, channel configuration, payloads or tool output. The one exception is the setup token (section 13).
 - **Tests** use `storetest.Each`, which runs the same test on SQLite and, when `FIRSTLINE_TEST_POSTGRES_DSN` is set, on Postgres. Time is a `clock.Fake`.
 
@@ -110,7 +110,7 @@ A change closes the open row in `status_intervals` and opens another, in one tra
 
 Each tick, on the leader, in one pass:
 
-1. Skip checks that don't count, and checks already attached and not cleared. A cleared check that counts again goes back to its own incident through `AttachChecks`, which clears `stable_since` and moves `monitoring` to `investigating`. If an attached check's effective impact is now worse than its component's impact in the incident, attach it again so component impact and severity rise.
+1. Skip checks that don't count, and checks already attached and not cleared. A cleared check that counts again goes back to its own incident through `AttachChecks`, which clears `stable_since` and moves `monitoring` to `investigating`. If an attached check's effective impact is now worse than its component's impact in the incident, attach it again so component impact and severity rise. The impact is then the check's, even if someone had set it by hand, and goes when the check recovers.
 2. If the check's component, or anything upstream of it, is in active maintenance, set `suppressed_by` and skip. When the window ends, lift it and set `suppressed_until`.
 3. Process due checks upstream-first, so a host's own check opens the incident that its services then join.
 4. Attach to the first match. Rules 1 to 3 ignore incident components whose `recovered_at` is more than `correlation.reopenSeconds` ago.
@@ -126,13 +126,13 @@ Each tick, on the leader, in one pass:
 
 **Severity** on attach, only ever raised automatically, and never after a user set it (`severity_locked`): `critical` if a component marked critical is in outage or at least 5 public components are; `major` if a public component is in outage; otherwise `minor`. `domain.SeverityFor` is the one definition.
 
-**Public face.** An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. When an automatic incident becomes public and has no public update yet, `incident.Service` posts the first one in the same transaction, whether it became public on opening or because a public component joined. The text comes from the names of its public components alone: "We're investigating a problem with Photos." `public_title` is stored only when a person or the responder sets it. Empty means it's rendered by `domain.PublicTitle`, which every public surface uses; none of them ever falls back to `title`.
+**Public face.** An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. When an automatic incident becomes public and has no public update yet, `incident.Service` posts the first one in the same transaction, whether it became public on opening or because a public component joined. The text comes from its status and the names of its public components alone: "We're investigating a problem with Photos." `public_title` is stored only when a person or the responder sets it. Empty means it's rendered by `domain.PublicTitle`, which every public surface uses; none of them ever falls back to `title`.
 
 ## 6. Incidents
 
 `triggered -> investigating -> identified -> monitoring -> resolved`. Any open state can move to any other open state or to resolved. `resolved` goes back to `investigating` only through reopen. Publicly, `triggered` reads as "Investigating".
 
-`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. Writes use optimistic concurrency through `incidents.version`. Automatic `monitoring` and `resolved` changes pass the version they decided on.
+`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. It holds the row while it decides, so changes queue and never clash. A caller that decided on an earlier version passes it and gets `ErrConflict` if the incident moved on; automatic `resolved` changes do. Locks are taken in one order everywhere: checks, then the incident, then the projector's.
 
 **Resolving.** Resolving detaches every check in the same transaction: `checks.incident_id` becomes null and `incident_checks.cleared_at` is set. While an attached check counts, moving to `resolved` returns `ErrConflict` naming those checks. Only a user can override that, by sending `ClearFiring`, which says the checks are wrong: they become `unknown` with `state_since` = now, and the timeline records who did it. The responder, tokens and the system never can. Only a new firing signal opens or reopens an incident after that.
 
@@ -144,7 +144,7 @@ Resolving ends whatever was waiting on the incident. Each owner closes its own r
 
 **What only people can do.** For any actor that isn't a user, `SetSeverity` never sets `severity_locked` and can't go below `domain.SeverityFor` the incident's current components. The responder's `set_component_status` tool calls `SetComponentImpact`; it never writes `components.override_status`. Only a user can publish a postmortem or change one that's public.
 
-**Updates are public text.** `PostUpdate` on an incident that isn't public returns `ErrConflict`, and a `PublicBody` given while it isn't public is written to the timeline as a note instead. Nothing written while an incident was internal is published when it becomes public.
+**Updates are public text.** `PostUpdate` on an incident that isn't public returns `ErrConflict`, and a `PublicBody` given while it isn't public is written to the timeline as a note instead. Nothing written while an incident was internal is published when it becomes public. What Firstline posts by itself has to be true when it's posted: it doesn't announce a recovery while a public component still has an impact set by hand, and when a check takes an incident back out of `monitoring`, and that's the last thing the public read, it says so. It announces a recovery only once per opening, so a flapping check doesn't post again and again.
 
 **Owner** is `none`, `agent` or a user. Taking ownership as a human stops automatic resolution, and every `operate`, `write` or `dangerous` call by the responder or a token then asks first, whatever the mode (section 8).
 

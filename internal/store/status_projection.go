@@ -7,9 +7,17 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// ProjectionComponents serializes projectors before they read the inputs, so the
-// previous status in each event is the one whose interval actually closed.
+// ProjectionComponents makes projectors take turns, until the end of the
+// transaction, before they read anything. So the previous status in each event is
+// the one whose interval actually closed. It's one lock and not a lock on each
+// component, because a transaction can project twice, and the second set of
+// components could deadlock with a projector working through all of them in order.
 func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domain.Component, error) {
+	if s.Replicated() {
+		if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602545)`); err != nil {
+			return nil, err
+		}
+	}
 	query := "SELECT " + componentCols + " FROM components"
 	var args []any
 	if len(ids) > 0 {
@@ -17,11 +25,7 @@ func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domai
 		query += " WHERE id IN " + marks
 		args = a
 	}
-	query += " ORDER BY id"
-	if s.Replicated() {
-		query += " FOR NO KEY UPDATE"
-	}
-	return all(ctx, s, scanComponent, query, args...)
+	return all(ctx, s, scanComponent, query+" ORDER BY id", args...)
 }
 
 func (s *Store) LastResolutions(ctx context.Context, checks []domain.Check) (map[string]time.Time, error) {

@@ -22,8 +22,8 @@ func (s *Service) Uptime(ctx context.Context, days int, componentIDs ...string) 
 		return nil, err
 	}
 	now := s.d.Clock.Now()
-	year, month, day := now.In(loc).Date()
-	first := time.Date(year, month, day-days+1, 0, 0, 0, 0, loc)
+	boundaries := dayBoundaries(now, days, loc)
+	first := boundaries[0]
 	components, err := s.d.Store.Components(ctx)
 	if err != nil {
 		return nil, err
@@ -54,11 +54,6 @@ func (s *Service) Uptime(ctx context.Context, days int, componentIDs ...string) 
 	for _, v := range intervals {
 		history[v.ComponentID] = append(history[v.ComponentID], v)
 	}
-	boundaries := make([]time.Time, days+1)
-	for n := range days {
-		boundaries[n] = first.AddDate(0, 0, n)
-	}
-	boundaries[days] = now
 	out := make([]domain.Uptime, 0, len(componentIDs))
 	for _, id := range componentIDs {
 		u := componentUptime(created[id], boundaries, history[id], touched[id])
@@ -66,6 +61,22 @@ func (s *Service) Uptime(ctx context.Context, days int, componentIDs ...string) 
 		out = append(out, u)
 	}
 	return out, nil
+}
+
+// dayBoundaries returns when each of the last days began, today last, and then now.
+func dayBoundaries(now time.Time, days int, loc *time.Location) []time.Time {
+	year, month, today := now.In(loc).Date()
+	out := make([]time.Time, 0, days+1)
+	for day := today - days + 1; day <= today; day++ {
+		start := time.Date(year, month, day, 0, 0, 0, 0, loc)
+		// Where the clocks go forward at midnight, as in Santiago, the day has no 00:00
+		// and Date gives 23:00 the evening before. It begins when the clocks change.
+		if start.Hour() > 12 {
+			_, start = start.ZoneBounds()
+		}
+		out = append(out, start)
+	}
+	return append(out, now)
 }
 
 func componentUptime(created time.Time, boundaries []time.Time, intervals []domain.StatusInterval, incidents []store.ComponentIncident) domain.Uptime {

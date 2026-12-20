@@ -52,6 +52,34 @@ func TestCalendarDays(t *testing.T) {
 	}
 }
 
+// In these places the clocks go forward at midnight, so one day a year has no 00:00.
+func TestDaysWithoutMidnight(t *testing.T) {
+	for zone, date := range map[string]string{
+		"America/Santiago": "2026-09-06", "America/Havana": "2026-03-08", "Atlantic/Azores": "2026-03-29", "Africa/Cairo": "2026-04-24",
+	} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			require(t, err)
+			short, err := time.Parse(time.DateOnly, date)
+			require(t, err)
+			for days := 1; days <= 4; days++ {
+				now := time.Date(short.Year(), short.Month(), short.Day()+2, 12, 0, 0, 0, loc)
+				got := dayBoundaries(now, days, loc)
+				if len(got) != days+1 || !got[days].Equal(now) {
+					t.Fatal(got)
+				}
+				for n, start := range got[:days] {
+					want := short.AddDate(0, 0, 3-days+n).Format(time.DateOnly)
+					before := start.Add(-time.Millisecond).Format(time.DateOnly)
+					if start.Format(time.DateOnly) != want || before >= want {
+						t.Errorf("day %d of %d starts at %s, want the start of %s", n, days, start, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestUptimeWeightsAndIncidentDays(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

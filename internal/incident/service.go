@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -30,13 +31,15 @@ func New(d Deps) *Service { return &Service{d: d} }
 
 var _ core.Incidents = (*Service)(nil)
 
-// Prepare changes in memory. A nested Tx has no savepoint, so a version
-// retry must happen before writing links, notes, updates or events.
+// change is one method's work on an incident. Methods only fill it in: nothing is
+// written until the incident's row is saved, because there is no way back from a
+// half-written change inside a caller's transaction.
 type change struct {
 	domain.Incident
 	by                  domain.Actor
 	now                 time.Time
 	event               string
+	checks              []domain.Check // only from changeWithChecks and Open
 	entries             []pendingEntry
 	join, clear, forget []string
 	update              *domain.Update
@@ -48,40 +51,75 @@ type pendingEntry struct {
 	data map[string]any
 }
 
+// change holds the incident, lets prepare decide what to do with it, and writes that.
+// With a version, it's ErrConflict if the incident moved on since.
 func (s *Service) change(ctx context.Context, by domain.Actor, id string, version int64, prepare func(context.Context, *change) error) (*domain.Incident, error) {
-	var result *domain.Incident
-	err := s.d.Store.Tx(ctx, func(ctx context.Context) error {
-		for range 4 {
-			i, err := s.d.Store.Incident(ctx, id)
-			if err != nil {
-				return err
-			}
-			if version != 0 && version != i.Version {
-				return domain.ErrConflict
-			}
-			c := &change{Incident: i, by: by, now: s.d.Clock.Now(), event: core.EventIncidentUpdated}
-			if err := prepare(ctx, c); err != nil {
-				return err
-			}
-			result = &c.Incident
-			if len(c.entries) == 0 && c.update == nil {
-				return nil
-			}
-			err = s.d.Store.UpdateIncident(ctx, result)
-			if version == 0 && errors.Is(err, domain.ErrConflict) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			return s.finish(ctx, c)
+	c := &change{by: by, event: core.EventIncidentUpdated}
+	err := s.d.Store.Tx(ctx, func(ctx context.Context) (err error) {
+		if c.Incident, err = s.d.Store.IncidentForChange(ctx, id); err != nil {
+			return err
 		}
-		return domain.ErrConflict
+		if version != 0 && version != c.Version {
+			return domain.Conflict("the incident changed in the meantime")
+		}
+		c.now = s.d.Clock.Now()
+		if err := prepare(ctx, c); err != nil {
+			return err
+		}
+		if len(c.entries) == 0 && c.update == nil {
+			return nil
+		}
+		if err := s.d.Store.UpdateIncident(ctx, &c.Incident); err != nil {
+			return err
+		}
+		return s.finish(ctx, c)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
+	return &c.Incident, nil
+}
+
+var errChecksJoined = domain.Conflict("checks keep joining the incident; try again")
+
+// changeWithChecks is change for decisions that rest on the state of checks: those
+// attached to the incident, and any others given. They're in c.checks and stay as they
+// are until the transaction ends.
+//
+// It locks checks before the incident, as the correlator does, because the other way
+// round the two could deadlock. If more checks joined while it waited for the incident,
+// it lets go of everything and starts again. Inside a caller's transaction it can't let
+// go, and only looks again.
+func (s *Service) changeWithChecks(ctx context.Context, by domain.Actor, id string, version int64, others []string, prepare func(context.Context, *change) error) (i *domain.Incident, err error) {
+	for range 3 {
+		err = s.d.Store.Tx(ctx, func(ctx context.Context) error {
+			checks, err := s.d.Store.IncidentChecksForChange(ctx, id, others)
+			if err != nil {
+				return err
+			}
+			i, err = s.change(ctx, by, id, version, func(ctx context.Context, c *change) error {
+				c.checks = checks
+				attached, err := s.d.Store.Checks(ctx, store.CheckFilter{IncidentID: id})
+				if err != nil {
+					return err
+				}
+				for _, v := range attached {
+					if !slices.ContainsFunc(checks, func(held domain.Check) bool { return held.ID == v.ID }) {
+						return errChecksJoined
+					}
+				}
+				return prepare(ctx, c)
+			})
+			return err
+		})
+		if err == nil {
+			return i, nil
+		}
+		if !errors.Is(err, errChecksJoined) {
+			break
+		}
+	}
+	return nil, err
 }
 
 func (s *Service) finish(ctx context.Context, c *change) error {
@@ -113,14 +151,21 @@ func (s *Service) finish(ctx context.Context, c *change) error {
 			return err
 		}
 	}
-	ids := make([]string, 0, len(c.Components))
-	for _, ic := range c.Components {
-		ids = append(ids, ic.ComponentID)
-	}
-	if len(ids) == 0 {
+	if len(c.Components) == 0 || !c.affectsStatus() {
 		return nil
 	}
+	ids := make([]string, len(c.Components))
+	for n, ic := range c.Components {
+		ids[n] = ic.ComponentID
+	}
 	return s.d.Projector.Recompute(ctx, ids...)
+}
+
+// affectsStatus reports whether components may now show something else. Notes are
+// most of what's written to an incident, and they can't.
+func (c *change) affectsStatus() bool {
+	return c.event != core.EventIncidentUpdated || len(c.join) > 0 || len(c.clear) > 0 ||
+		slices.ContainsFunc(c.entries, func(e pendingEntry) bool { return e.Kind == domain.TimelineComponent })
 }
 
 func (c *change) record(kind domain.TimelineKind, title, body string, data map[string]any) {

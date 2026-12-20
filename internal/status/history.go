@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -24,60 +25,66 @@ func (s *Service) incidentHistory(ctx context.Context, from, now time.Time, ids 
 	if err != nil {
 		return nil, err
 	}
-	byIncident := map[string][]domain.TimelineEntry{}
+	// Decode each entry once. Every component of an incident looks through all of them.
+	byIncident := map[string][]impactChange{}
 	for _, e := range events {
-		byIncident[e.IncidentID] = append(byIncident[e.IncidentID], e)
+		change := impactChange{at: e.CreatedAt, kind: e.Kind}
+		if e.Kind == domain.TimelineComponent {
+			if err := json.Unmarshal(e.Data, &change); err != nil {
+				return nil, fmt.Errorf("read the timeline of incident %s: %w", e.IncidentID, err)
+			}
+		}
+		byIncident[e.IncidentID] = append(byIncident[e.IncidentID], change)
 	}
 	out := map[string][]store.ComponentIncident{}
 	for _, v := range rows {
-		spans, err := affectedSpans(v, byIncident[v.IncidentID])
-		if err != nil {
-			return nil, err
-		}
-		out[v.ComponentID] = append(out[v.ComponentID], spans...)
+		out[v.ComponentID] = append(out[v.ComponentID], affectedSpans(v, byIncident[v.IncidentID])...)
 	}
 	return out, nil
 }
 
-// Resolution pauses every component. Reopening only restores those that
-// hadn't already recovered independently.
-func affectedSpans(v store.ComponentIncident, events []domain.TimelineEntry) ([]store.ComponentIncident, error) {
+// impactChange is a timeline entry that can start or end an incident's effect on
+// one component, or on all of them when the incident itself ended or reopened.
+type impactChange struct {
+	at          time.Time
+	kind        domain.TimelineKind
+	ComponentID string     `json:"componentId"`
+	RecoveredAt *time.Time `json:"recoveredAt"`
+}
+
+// affectedSpans splits the time since v.AddedAt into the stretches when the incident
+// affected the component. Resolution pauses every component. Reopening only
+// restores those that hadn't already recovered independently.
+func affectedSpans(v store.ComponentIncident, changes []impactChange) []store.ComponentIncident {
 	var spans []store.ComponentIncident
 	open, affected := true, true
-	for _, e := range events {
-		if e.CreatedAt.Before(v.AddedAt) {
+	for _, e := range changes {
+		if e.at.Before(v.AddedAt) {
 			continue
 		}
 		wasActive := open && affected
-		switch e.Kind {
+		switch e.kind {
 		case domain.TimelineResolved:
 			open = false
 		case domain.TimelineReopened:
 			open = true
-		case domain.TimelineComponent:
-			var data struct {
-				ComponentID string     `json:"componentId"`
-				RecoveredAt *time.Time `json:"recoveredAt"`
-			}
-			if err := json.Unmarshal(e.Data, &data); err != nil {
-				return nil, err
-			}
-			if data.ComponentID != v.ComponentID {
+		default:
+			if e.ComponentID != v.ComponentID {
 				continue
 			}
-			affected = data.RecoveredAt == nil
+			affected = e.RecoveredAt == nil
 		}
 		active := open && affected
 		if wasActive && !active {
 			span := v
-			span.EndedAt = &e.CreatedAt
+			span.EndedAt = &e.at
 			spans = append(spans, span)
 		} else if !wasActive && active {
-			v.AddedAt = e.CreatedAt
+			v.AddedAt = e.at
 		}
 	}
 	if open && affected {
 		spans = append(spans, v)
 	}
-	return spans, nil
+	return spans
 }
