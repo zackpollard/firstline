@@ -45,6 +45,8 @@ jobs:
       - run: go test -race ./...
         env:
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: /dev/shm # hundreds of small databases, on a disk that syncs slowly
 
   web:
     runs-on: ubuntu-latest

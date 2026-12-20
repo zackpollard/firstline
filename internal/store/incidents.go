@@ -277,9 +277,10 @@ func (s *Store) AppendTimeline(ctx context.Context, e *domain.TimelineEntry) err
 	if len(e.Data) == 0 {
 		e.Data = json.RawMessage(`{}`)
 	}
-	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`INSERT INTO timeline (id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`),
-		e.ID, e.IncidentID, string(e.Kind), string(e.Actor.Kind), e.Actor.ID, e.Title, e.Body, string(e.Data), ms(e.CreatedAt)).Scan(&e.Seq)
+	seq, err := one(ctx, s, scanInt64, `INSERT INTO timeline (id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+		e.ID, e.IncidentID, string(e.Kind), string(e.Actor.Kind), e.Actor.ID, e.Title, e.Body, string(e.Data), ms(e.CreatedAt))
+	e.Seq = seq
 	return translate(err)
 }
 

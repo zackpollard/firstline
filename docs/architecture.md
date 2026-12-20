@@ -62,6 +62,8 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 
 **Retries.** Signal intake (including HTTP), platform tools, config-file apply and console API edits to checks, rules, components, groups, runbooks, settings and policy use `Store.RetryTx`. Those edits hold the same lock as an apply, so that files can't take something over between the check that it isn't managed and the write. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
 
+**Writers on SQLite** queue inside the process and go in the order they came. SQLite itself lets whoever asks at the right moment go next, so in a burst on a slow disk one writer could lose until it gave up.
+
 **Lock order.** On Postgres, transactions take their locks in one order, each leaving out what it doesn't need. Otherwise two of them can deadlock. Where there are several rows of a kind, they're taken in ID order. SQLite has one writer at a time.
 
 1. the lock for edits (`LockConfigApply`), which a config-file apply and the console edits above hold;

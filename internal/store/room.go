@@ -77,9 +77,10 @@ func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
 	if m.DeliverAfter.IsZero() {
 		m.DeliverAfter = m.CreatedAt
 	}
-	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`INSERT INTO responder_messages (id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`),
-		m.ID, m.IncidentID, m.RunID, string(m.Direction), string(m.Kind), m.AuthorID, m.Body, m.RefID, ms(m.CreatedAt), ms(m.DeliverAfter), msPtr(m.DeliveredAt)).Scan(&m.Seq)
+	seq, err := one(ctx, s, scanInt64, `INSERT INTO responder_messages (id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+		m.ID, m.IncidentID, m.RunID, string(m.Direction), string(m.Kind), m.AuthorID, m.Body, m.RefID, ms(m.CreatedAt), ms(m.DeliverAfter), msPtr(m.DeliveredAt))
+	m.Seq = seq
 	return translate(err)
 }
 

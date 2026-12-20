@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,6 +46,7 @@ type Store struct {
 	db      *sql.DB
 	dialect dialect
 	clock   clock.Clock
+	writing chan struct{} // holds one token while somebody writes to SQLite; nil for Postgres
 }
 
 // Open connects to a database URL: sqlite:///path/to/file.db or postgres://...
@@ -81,6 +83,7 @@ func Open(ctx context.Context, databaseURL string, clk clock.Clock) (*Store, err
 			return nil, fmt.Errorf("open sqlite: %w", err)
 		}
 		db.SetMaxOpenConns(8)
+		s.writing = make(chan struct{}, 1)
 		s.db, s.dialect = db, dialectSQLite
 	default:
 		return nil, domain.Invalid("database", "must start with sqlite:// or postgres://")
@@ -173,12 +176,46 @@ type txState struct {
 	after  []func()
 }
 
+// turn waits until this writer may go. SQLite has one writer at a time and lets
+// whoever asks at the right moment go next, so on a slow disk somebody can lose every
+// time. A channel hands out turns in the order they were asked for.
+func (s *Store) turn(ctx context.Context) (done func(), err error) {
+	if s.writing == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.writing <- struct{}{}:
+		return sync.OnceFunc(func() { <-s.writing }), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(30 * time.Second):
+		return nil, errors.New("the database has been busy for 30 seconds")
+	}
+}
+
+// turnFor is turn for a statement on its own. Reads and statements inside a
+// transaction need none.
+func (s *Store) turnFor(ctx context.Context, query string) (done func(), err error) {
+	if strings.HasPrefix(strings.TrimSpace(query), "SELECT") {
+		return func() {}, nil
+	}
+	if _, inside := ctx.Value(txKey{}).(*txState); inside {
+		return func() {}, nil
+	}
+	return s.turn(ctx)
+}
+
 // Tx runs fn in a transaction carried by the context. Inside fn, use only the
 // context fn was given. A nested Tx joins the outer one.
 func (s *Store) Tx(ctx context.Context, fn func(ctx context.Context) error) error {
 	if _, ok := ctx.Value(txKey{}).(*txState); ok {
 		return fn(ctx)
 	}
+	done, err := s.turn(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer done()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -195,6 +232,7 @@ func (s *Store) Tx(ctx context.Context, fn func(ctx context.Context) error) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
+	done() // before the hooks, which may write
 	for _, f := range state.after {
 		f()
 	}
@@ -273,6 +311,11 @@ func (s *Store) rebind(query string) string {
 }
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) (int64, error) {
+	done, err := s.turnFor(ctx, query)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	res, err := s.q(ctx).ExecContext(ctx, s.rebind(query), args...)
 	if err != nil {
 		return 0, translate(err)
@@ -296,6 +339,11 @@ type scanner interface{ Scan(dest ...any) error }
 
 // all collects every row.
 func all[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), query string, args ...any) ([]T, error) {
+	done, err := s.turnFor(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	rows, err := s.q(ctx).QueryContext(ctx, s.rebind(query), args...)
 	if err != nil {
 		return nil, translate(err)
@@ -314,6 +362,12 @@ func all[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), qu
 
 // one returns a single row or ErrNotFound.
 func one[T any](ctx context.Context, s *Store, scan func(scanner) (T, error), query string, args ...any) (T, error) {
+	done, err := s.turnFor(ctx, query)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer done()
 	v, err := scan(s.q(ctx).QueryRowContext(ctx, s.rebind(query), args...))
 	// Postgres can't hold a null character or broken UTF-8, so no row has such a key.
 	pg, refused := errors.AsType[*pgconn.PgError](err)

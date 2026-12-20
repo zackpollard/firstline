@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -122,22 +121,28 @@ func (s *Store) FailCursor(ctx context.Context, name, lastError string) error {
 // each time the holder changes, and whether holder has the lease now.
 func (s *Store) AcquireLease(ctx context.Context, name, holder string, ttl time.Duration) (term int64, held bool, err error) {
 	now := s.clock.Now()
-	var current string
-	err = s.q(ctx).QueryRowContext(ctx, s.rebind(`
+	type lease struct {
+		term   int64
+		holder string
+	}
+	got, err := one(ctx, s, func(r scanner) (l lease, err error) {
+		err = r.Scan(&l.term, &l.holder)
+		return l, err
+	}, `
 		INSERT INTO leases (name, holder, term, expires_at) VALUES (?, ?, 1, ?)
 		ON CONFLICT (name) DO UPDATE SET
 			term = leases.term + CASE WHEN leases.holder = excluded.holder THEN 0 ELSE 1 END,
 			holder = excluded.holder,
 			expires_at = excluded.expires_at
 		WHERE leases.holder = excluded.holder OR leases.expires_at < ?
-		RETURNING term, holder`), name, holder, ms(now.Add(ttl)), ms(now)).Scan(&term, &current)
-	if errors.Is(err, sql.ErrNoRows) {
+		RETURNING term, holder`, name, holder, ms(now.Add(ttl)), ms(now))
+	if errors.Is(err, domain.ErrNotFound) {
 		return 0, false, nil
 	}
 	if err != nil {
 		return 0, false, translate(err)
 	}
-	return term, current == holder, nil
+	return got.term, got.holder == holder, nil
 }
 
 // ReleaseLease gives a lease up early.
