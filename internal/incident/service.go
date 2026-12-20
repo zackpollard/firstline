@@ -63,10 +63,11 @@ func (s *Service) change(ctx context.Context, by domain.Actor, id string, versio
 			return domain.Conflict("the incident changed in the meantime")
 		}
 		c.now = s.d.Clock.Now()
+		title := c.Title
 		if err := prepare(ctx, c); err != nil {
 			return err
 		}
-		if len(c.entries) == 0 && c.update == nil {
+		if len(c.entries) == 0 && c.update == nil && c.Title == title {
 			return nil
 		}
 		if err := s.d.Store.UpdateIncident(ctx, &c.Incident); err != nil {

@@ -168,7 +168,7 @@ func componentViews(i domain.Incident, byID map[string]domain.Component) []compo
 	views := []componentView{}
 	for _, ic := range i.Components {
 		if c, ok := byID[ic.ComponentID]; ok {
-			views = append(views, componentView{Slug: c.Slug, Name: c.Name, Impact: string(ic.EffectiveImpact()), Root: ic.Root, Cleared: ic.RecoveredAt != nil, Public: c.Public, Critical: c.Critical})
+			views = append(views, componentView{Slug: c.Slug, Name: c.Name, Impact: string(ic.ImpactSoFar()), Root: ic.Root, Cleared: ic.RecoveredAt != nil, Public: c.Public, Critical: c.Critical})
 		}
 	}
 	return views

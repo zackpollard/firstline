@@ -1,32 +1,37 @@
 package correlate
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/auth"
+	"github.com/zackpollard/firstline/internal/configfile"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/incident"
 	"github.com/zackpollard/firstline/internal/ingest"
 )
 
-// halfway stops the first transaction that publishes a check change, with that
-// check locked and the rest of its checks still to do.
+// halfway stops the first transaction that publishes a check change, or another kind
+// of event, with that check locked and the rest of its checks still to do.
 type halfway struct {
 	core.Publisher
+	kind             string
 	reached, carryOn chan struct{}
 	stopped          bool
 }
 
 func (h *halfway) Publish(ctx context.Context, kind, incidentID, objectID string, data any) error {
-	if kind == core.EventCheckChanged && !h.stopped {
+	if kind == cmp.Or(h.kind, core.EventCheckChanged) && !h.stopped {
 		h.stopped = true
 		close(h.reached)
 		<-h.carryOn
@@ -246,6 +251,114 @@ func TestSourceDeletionAndRulesNeverDeadlock(t *testing.T) {
 			if err := <-done; err != nil {
 				f.t.Errorf("%s: %v", name, err)
 			}
+		}
+	})
+}
+
+// An edit that's halfway holds what it changed, and still has the incidents to refresh.
+func TestEditsAndPeopleNeverDeadlock(t *testing.T) {
+	for _, tc := range []struct{ name, pauseOn, method, path, body string }{
+		{"component renamed", core.EventComponentsChanged, http.MethodPut, "/components/PHOTOS", `{"slug":"photos","name":"Gallery","public":true}`},
+		{"component pinned", core.EventComponentsChanged, http.MethodPut, "/components/PHOTOS/override", `{"status":"degraded"}`},
+		{"rules replaced", core.EventSettingsChanged, http.MethodPut, "/check-rules", `[]`},
+		{"check moved", core.EventCheckChanged, http.MethodPatch, "/checks", `{"ids":["LAST"],"edit":{"componentId":"MAIL"}}`},
+		{"files applied", core.EventCheckChanged, "", "", `components: [{slug: photos, name: Gallery, public: true}]`},
+	} {
+		for _, resolve := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/resolve=%t", tc.name, resolve), func(t *testing.T) {
+				each(t, func(f *fixture) {
+					if !f.db.Replicated() {
+						f.t.Skip("SQLite has one writer at a time")
+					}
+					c := domain.Component{Name: "Photos", Slug: "photos", Public: true}
+					f.must(f.db.PutComponent(f.ctx, &c))
+					f.must(f.db.ReplaceCheckRules(f.ctx, []domain.CheckRule{{ComponentID: &c.ID}}))
+					f.must(f.ingest.Record(f.ctx, f.source, "", []domain.Signal{
+						{ExternalKey: "first", State: domain.CheckFiring, Impact: domain.ImpactDegraded},
+						{ExternalKey: "last", State: domain.CheckFiring, Impact: domain.ImpactDegraded},
+					}))
+					first, err := f.db.CheckByKey(f.ctx, f.source, "first")
+					f.must(err)
+					last, err := f.db.CheckByKey(f.ctx, f.source, "last")
+					f.must(err)
+					f.tick(time.Minute)
+					inc := f.only(domain.IncidentTriggered)
+
+					ids := strings.NewReplacer("PHOTOS", c.ID, "MAIL", f.component("Mail"), "LAST", last.ID)
+					pub := &halfway{Publisher: f.deps.Publisher, kind: tc.pauseOn, reached: make(chan struct{}), carryOn: make(chan struct{})}
+					edit, person := make(chan error, 1), make(chan error, 1)
+					go func() {
+						if tc.method != "" {
+							edit <- f.call(pub, tc.method, ids.Replace(tc.path), ids.Replace(tc.body))
+							return
+						}
+						d, dir := f.fileDeps(), f.t.TempDir()
+						d.Signals = ingest.New(ingest.Deps{Store: f.db, Publisher: pub, Projector: f.status, Settings: f.deps.Settings, Clock: f.clk, Log: f.deps.Log})
+						err := os.WriteFile(filepath.Join(dir, "firstline.yaml"), []byte(tc.body), 0600)
+						if err == nil {
+							_, err = configfile.New(d).Apply(f.ctx, dir, false)
+						}
+						edit <- err
+					}()
+					<-pub.reached
+					go func() {
+						var err error
+						if resolve {
+							_, err = f.incidents.SetStatus(f.ctx, operator, inc.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{first.ID, last.ID}})
+						} else {
+							_, err = f.incidents.SetComponentImpact(f.ctx, operator, inc.ID, c.ID, domain.ImpactOutage)
+						}
+						person <- err
+					}()
+					time.Sleep(200 * time.Millisecond) // until the person waits for a lock
+					close(pub.carryOn)
+					if err := <-edit; err != nil {
+						f.t.Error("edit:", err)
+					}
+					if err := <-person; err != nil {
+						f.t.Error("person:", err)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestResolvingAndFilesNeverDeadlock(t *testing.T) {
+	each(t, func(f *fixture) {
+		if !f.db.Replicated() {
+			f.t.Skip("SQLite has one writer at a time")
+		}
+		f.must(f.ingest.Record(f.ctx, f.source, "", []domain.Signal{{ExternalKey: "web", State: domain.CheckFiring}}))
+		f.tick(time.Minute)
+		inc := f.only(domain.IncidentTriggered)
+		web, err := f.db.CheckByKey(f.ctx, f.source, "web")
+		f.must(err)
+		pub := &halfway{Publisher: f.deps.Publisher, reached: make(chan struct{}), carryOn: make(chan struct{})}
+		slow := incident.New(incident.Deps{Store: f.db, Publisher: pub, Projector: f.status, Settings: f.deps.Settings, Clock: f.clk, Log: f.deps.Log})
+		person, edit := make(chan error, 1), make(chan error, 1)
+		go func() {
+			_, err := slow.SetStatus(f.ctx, operator, inc.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{web.ID}})
+			person <- err
+		}()
+		<-pub.reached
+		go func() {
+			dir := f.t.TempDir()
+			err := os.WriteFile(filepath.Join(dir, "firstline.yaml"), []byte(`components: [{slug: photos, name: Photos}]`), 0600)
+			if err == nil {
+				_, err = configfile.New(f.fileDeps()).Apply(f.ctx, dir, false)
+			}
+			edit <- err
+		}()
+		// Postgres fails whoever notices a deadlock first. Wait until the files have looked, a second
+		// after they began to wait, so that it would be the person.
+		time.Sleep(1200 * time.Millisecond)
+		close(pub.carryOn)
+		if err := <-person; err != nil {
+			f.t.Error("person:", err)
+		}
+		if err := <-edit; err != nil {
+			f.t.Error("edit:", err)
 		}
 	})
 }

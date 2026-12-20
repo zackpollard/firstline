@@ -71,7 +71,7 @@ func TestGroups(t *testing.T) {
 			t.Fatalf("%v %v", signals, err)
 		}
 		a, b := signals[0], signals[1]
-		if a.State != domain.CheckFiring || a.Impact != domain.ImpactDegraded || !strings.Contains(a.Summary, storetest.Start.Format(time.RFC3339)) || !a.OccurredAt.IsZero() || a.IdempotencyKey != "" || a.Name == b.Name || !strings.Contains(a.Name, a.Labels["instance"]) || !strings.HasPrefix(a.Name, a.Labels["alertname"]) {
+		if a.State != domain.CheckFiring || a.Impact != domain.ImpactDegraded || !strings.HasSuffix(a.Summary, " (started 2026-12-20T12:00:00Z)") || !a.OccurredAt.IsZero() || a.IdempotencyKey != "" || a.Name == b.Name || !strings.Contains(a.Name, a.Labels["instance"]) || !strings.HasPrefix(a.Name, a.Labels["alertname"]) {
 			t.Fatal(a)
 		}
 		if a.ExternalKey == b.ExternalKey || b.State != domain.CheckOK || !b.OccurredAt.IsZero() || b.IdempotencyKey != "" {

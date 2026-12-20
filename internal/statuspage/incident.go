@@ -18,7 +18,7 @@ func (b base) incident(v domain.Incident, updates []domain.Update) incidentView 
 	out := incidentView{
 		Number: v.Number, Page: incidentPage(v.Number), Title: domain.PublicTitle(v, b.byID),
 		Status: string(status), Word: incidentWords[status], State: b.incidentState(v),
-		Affects: domain.PublicNames(v, b.byID), Steps: steps(status), manualImpact: v.HasManualImpact(),
+		Affects: domain.PublicNames(v, b.byID), Steps: steps(status), hiddenImpact: b.hiddenImpact(v),
 		Opened: b.moment(v.OpenedAt), Updates: b.incidentUpdates(v, updates),
 	}
 	if v.PostmortemPublic {
@@ -28,6 +28,13 @@ func (b base) incident(v domain.Incident, updates []domain.Update) incidentView 
 		out.Resolved, out.Lasted = b.momentPtr(v.ResolvedAt), lasting(v.ResolvedAt.Sub(v.OpenedAt))
 	}
 	return out
+}
+
+// hiddenImpact reports whether someone set an impact that no status on the page shows.
+func (b base) hiddenImpact(v domain.Incident) bool {
+	return slices.ContainsFunc(v.Components, func(ic domain.IncidentComponent) bool {
+		return ic.ManualImpact != nil && !b.byID[ic.ComponentID].Public
+	})
 }
 
 // incidentState is the worst thing the incident is doing to a public component now.

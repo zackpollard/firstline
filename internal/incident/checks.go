@@ -96,7 +96,6 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 			c.record(domain.TimelineComponent, byID[root].Name+" is the likely cause", "", transition(old, root))
 		}
 	}
-	c.retitle(byID)
 	return nil
 }
 
@@ -274,7 +273,6 @@ func (s *Service) RefreshComponents(ctx context.Context, ids []string) error {
 				return nil
 			}
 			c.checkImpacts(byID)
-			c.retitle(byID)
 			return s.refresh(ctx, c, byID)
 		})
 		if err != nil {

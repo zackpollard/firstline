@@ -216,6 +216,25 @@ func TestThreeDayOldDegradedHostDoesNotSwallowServiceOutage(t *testing.T) {
 	})
 }
 
+// A reboot outlasts the grouping window, and what doesn't come back with the host is
+// still the host's doing.
+func TestServiceThatFailsAsItsHostRecovers(t *testing.T) {
+	each(t, func(f *fixture) {
+		host := f.component("atlas")
+		c := f.fire("host", host)
+		f.tick(time.Minute)
+		f.clk.Advance(10 * time.Minute)
+		f.observe(&c, domain.CheckOK)
+		f.tick(0)
+		f.only(domain.IncidentMonitoring)
+		f.fire("web", f.component("Photos", host))
+		f.tick(time.Minute)
+		if got := f.only(domain.IncidentInvestigating); got.Title != "atlas is down, affecting Photos" {
+			f.t.Fatal(got)
+		}
+	})
+}
+
 func TestCycleAndTransitiveUpstreamOrdering(t *testing.T) {
 	each(t, func(f *fixture) {
 		a := f.component("A")

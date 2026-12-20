@@ -26,6 +26,27 @@ func (s *Store) IncidentForChange(ctx context.Context, id string) (domain.Incide
 	return s.incident(ctx, where, id)
 }
 
+// LockForEdit holds everything an edit of checks, rules or components can reach, in the
+// order everyone takes it: monitors, sources, checks, open incidents, the projector. An
+// edit writes its own rows before it refreshes incidents, so without this it can deadlock
+// with someone working on one, and Postgres may pick them to fail.
+func (s *Store) LockForEdit(ctx context.Context) error {
+	if !s.Replicated() {
+		return nil
+	}
+	for _, rows := range []string{
+		"monitors ORDER BY id FOR UPDATE",
+		"sources ORDER BY id" + s.signalRowLock(),
+		"checks ORDER BY id FOR UPDATE",
+		"incidents WHERE status <> 'resolved' ORDER BY id FOR NO KEY UPDATE",
+	} {
+		if _, err := s.exec(ctx, "SELECT id FROM "+rows); err != nil {
+			return err
+		}
+	}
+	return s.lockProjector(ctx)
+}
+
 // MaintenanceForChange prevents a tick from completing a window on an old
 // deadline after someone extended it without changing its status.
 func (s *Store) MaintenanceForChange(ctx context.Context, id string) (domain.Maintenance, error) {

@@ -71,6 +71,13 @@ func TestGetIncident(t *testing.T) {
 		if len(v["timeline"].([]any)) == 0 {
 			t.Fatal("no timeline")
 		}
+		e.change(func(i *domain.Incident) {
+			i.Components[0].Impact, i.Components[0].RecoveredAt = domain.ImpactNone, new(e.clk.Now())
+		})
+		v = read[object](e, e.agent(), "get_incident", ``)
+		if c := v["components"].([]any)[0].(object); c["impact"] != "outage" || c["recovered"] != true {
+			t.Fatalf("says nothing about what it hit: %v", c)
+		}
 	})
 }
 

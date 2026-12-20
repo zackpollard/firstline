@@ -76,7 +76,8 @@ func TestRecoveryCutoffOnlyAppliesToFirstThreeRules(t *testing.T) {
 			web := "web"
 			c := domain.Check{ComponentID: &web}
 			at := p.reopenSince
-			g.incident.Components[0].RecoveredAt = &at
+			ic := &g.incident.Components[0]
+			ic.Impact, ic.WorstImpact, ic.RecoveredAt = domain.ImpactNone, ic.Impact, &at
 			if got := p.match(g, c); got != tc.want {
 				t.Fatal(got)
 			}

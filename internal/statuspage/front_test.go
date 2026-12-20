@@ -266,3 +266,17 @@ func TestMonitoringWithPrivateManualImpact(t *testing.T) {
 		}
 	})
 }
+
+// The page already shows what's wrong with a public component, unless maintenance or a
+// pinned status says otherwise, and then the headline has to agree with it.
+func TestHandSetImpactDuringMaintenance(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos := f.component("Photos", true, domain.StatusMaintenance)
+		v := f.incident(domain.Incident{Public: true}, domain.ImpactNone, photos)
+		v.Components[0].ManualImpact = new(domain.ImpactOutage)
+		must(f.t, f.store.UpdateIncident(ctx, &v))
+		if state, text, _ := signalOf(f.t, f.page("/")); state != "maintenance" || text != "Photos is under maintenance" {
+			f.t.Fatal(state, text)
+		}
+	})
+}

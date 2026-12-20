@@ -46,7 +46,7 @@ func (p *pass) match(g *group, c domain.Check) rule {
 			if id == other {
 				return sameComponent
 			}
-			if recent || ic.EffectiveImpact() == domain.ImpactOutage {
+			if recent || ic.ImpactSoFar() == domain.ImpactOutage {
 				if p.graph.upstream(id)[other] {
 					best = min(best, upstream)
 				}

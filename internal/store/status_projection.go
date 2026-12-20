@@ -13,10 +13,8 @@ import (
 // component, because a transaction can project twice, and the second set of
 // components could deadlock with a projector working through all of them in order.
 func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domain.Component, error) {
-	if s.Replicated() {
-		if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602545)`); err != nil {
-			return nil, err
-		}
+	if err := s.lockProjector(ctx); err != nil {
+		return nil, err
 	}
 	query := "SELECT " + componentCols + " FROM components"
 	var args []any
@@ -26,6 +24,14 @@ func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domai
 		args = a
 	}
 	return all(ctx, s, scanComponent, query+" ORDER BY id", args...)
+}
+
+func (s *Store) lockProjector(ctx context.Context) error {
+	if !s.Replicated() {
+		return nil
+	}
+	_, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602545)`)
+	return err
 }
 
 func (s *Store) LastResolutions(ctx context.Context, checks []domain.Check) (map[string]time.Time, error) {

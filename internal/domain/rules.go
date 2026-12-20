@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -58,6 +59,10 @@ func AutomaticTitle(components []IncidentComponent, byID map[string]Component) s
 	if len(components) == 0 {
 		return ""
 	}
+	// The order they're stored in, so that the title only changes when they do.
+	components = slices.SortedFunc(slices.Values(components), func(a, b IncidentComponent) int {
+		return cmp.Or(a.AddedAt.Compare(b.AddedAt), cmp.Compare(a.ComponentID, b.ComponentID))
+	})
 	root := max(0, slices.IndexFunc(components, func(ic IncidentComponent) bool { return ic.Root }))
 	title := byID[components[root].ComponentID].Name + " is degraded"
 	if components[root].worst() == ImpactOutage {

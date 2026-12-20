@@ -7,9 +7,8 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-// LockConfigApply lets one apply run at a time. It also holds everything an alert or a
-// probe writes to, in the order they take it and before any component, so that neither
-// can deadlock with the apply or add history to a check that's about to go.
+// LockConfigApply lets one apply run at a time. Like any edit it takes its other locks
+// before it writes, which also keeps a check that's about to go from gaining history.
 func (s *Store) LockConfigApply(ctx context.Context) error {
 	if !s.Replicated() {
 		return nil
@@ -17,12 +16,7 @@ func (s *Store) LockConfigApply(ctx context.Context) error {
 	if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602544)`); err != nil {
 		return err
 	}
-	for _, table := range []string{"monitors", "sources", "checks"} {
-		if _, err := s.exec(ctx, `SELECT id FROM `+table+` ORDER BY id FOR UPDATE`); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.LockForEdit(ctx)
 }
 
 // ConfigComponentHistory holds the component, so it can't gain history before the

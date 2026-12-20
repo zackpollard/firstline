@@ -159,14 +159,14 @@ func (a *API) registerComponents() {
 		return putComponent(ctx, domain.Component{}, in.Body)
 	})
 	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPut, "/components/{id}", "updateComponent", "Change a component", func(ctx context.Context, in *ByIDSent[componentBody]) (*domain.Component, error) {
-		c, err := a.Store.ComponentForChange(ctx, in.ID)
+		c, err := a.Store.Component(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
 		return putComponent(ctx, c, in.Body)
 	})
 	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodDelete, "/components/{id}", "deleteComponent", "Remove a component and its history", func(ctx context.Context, in *ByID) (None, error) {
-		c, err := a.Store.ComponentForChange(ctx, in.ID)
+		c, err := a.Store.Component(ctx, in.ID)
 		if err != nil {
 			return None{}, err
 		}
@@ -187,7 +187,7 @@ func (a *API) registerComponents() {
 	})
 	// Config files own a component's definition, not its override, so this works on managed ones too.
 	handleEdit(a, domain.RoleResponder, tagComponents, http.MethodPut, "/components/{id}/override", "overrideComponent", "Pin a component's status by hand", func(ctx context.Context, in *ByIDSent[overrideBody]) (*domain.Component, error) {
-		c, err := a.Store.ComponentForChange(ctx, in.ID)
+		c, err := a.Store.Component(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -254,10 +254,14 @@ func (a *API) reprojected(ctx context.Context, componentID string) (*domain.Comp
 
 // Start each attempt with fresh reads, including the managed flag and any
 // generated IDs. The audit, events and projection all belong to that attempt.
+// Config files take turns with edits, or they could take over what one is about to change.
 func handleEdit[I, O any](a *API, role domain.Role, tag, method, path, id, summary string, edit func(context.Context, *I) (O, error)) {
 	handle(a, role, tag, method, path, id, summary, func(ctx context.Context, in *I) (O, error) {
 		var out O
 		err := a.Store.RetryTx(ctx, func(ctx context.Context) (err error) {
+			if err := a.Store.LockConfigApply(ctx); err != nil {
+				return err
+			}
 			out, err = edit(ctx, in)
 			return err
 		})

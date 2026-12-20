@@ -78,14 +78,6 @@ func (s *Store) Component(ctx context.Context, componentID string) (domain.Compo
 	return s.component(ctx, `id = ?`, componentID)
 }
 
-func (s *Store) ComponentForChange(ctx context.Context, componentID string) (domain.Component, error) {
-	where := "id = ?"
-	if s.Replicated() {
-		where += " FOR UPDATE"
-	}
-	return s.component(ctx, where, componentID)
-}
-
 func (s *Store) ComponentBySlug(ctx context.Context, slug string) (domain.Component, error) {
 	return s.component(ctx, `slug = ?`, slug)
 }

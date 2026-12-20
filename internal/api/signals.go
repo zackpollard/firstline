@@ -109,10 +109,6 @@ func (a *API) registerSignals() {
 	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/checks", "updateChecks", "Change several checks at once", func(ctx context.Context, in *Sent[checksEdit]) ([]domain.Check, error) {
 		out := make([]domain.Check, 0, len(in.Body.IDs))
 		ids := []string{}
-		// Lock them in ID order first, whatever order they were sent in.
-		if _, err := a.Store.IncidentChecksForChange(ctx, "", in.Body.IDs); err != nil {
-			return nil, err
-		}
 		for _, id := range in.Body.IDs {
 			c, err := a.Store.Check(ctx, id)
 			if err != nil {
@@ -177,14 +173,10 @@ func (a *API) registerSignals() {
 		return a.Store.Alerts(ctx, 100, in.ID)
 	})
 	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/checks/{id}", "deleteCheck", "Forget a check until its source mentions it again", func(ctx context.Context, in *ByID) (None, error) {
-		checks, err := a.Store.IncidentChecksForChange(ctx, "", []string{in.ID})
+		c, err := a.Store.Check(ctx, in.ID)
 		if err != nil {
 			return None{}, err
 		}
-		if len(checks) == 0 {
-			return None{}, domain.ErrNotFound
-		}
-		c := checks[0]
 		if c.SourceID == domain.BuiltinSourceID {
 			return None{}, domain.Invalid("id", "this check belongs to a monitor; delete the monitor instead")
 		}

@@ -57,7 +57,7 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 			return nil, err
 		}
 		if !start.IsZero() {
-			sig.Summary = strings.TrimSpace(sig.Summary + " Started at " + start.Format(time.RFC3339Nano) + ".")
+			sig.Summary = strings.TrimSpace(sig.Summary + " (started " + start.Format(time.RFC3339Nano) + ")")
 		}
 		end, err := eventTime(a.EndsAt)
 		if err != nil {

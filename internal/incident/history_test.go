@@ -292,3 +292,46 @@ func TestAutomaticTitleFollowsTheCauseUntilSomeoneNamesIt(t *testing.T) {
 		title("Atlas lost power")
 	})
 }
+
+func TestAutomaticTitleKeepsUpWithItsComponents(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		mail, photos, host := f.component(t, "Mail", true), f.component(t, "Photos", true), f.component(t, "Atlas", false)
+		i := f.automatic(t, f.firing(t, "Ping", &host.ID, domain.ImpactOutage))
+		_, err := f.AttachChecks(f.ctx, i.ID, []domain.Check{f.firing(t, "Web", &photos.ID, domain.ImpactOutage), f.firing(t, "IMAP", &mail.ID, domain.ImpactOutage)}, host.ID)
+		require(t, err)
+		refreshed := func(want string) int64 {
+			t.Helper()
+			require(t, f.RefreshComponents(f.ctx, nil))
+			got, err := db.Incident(f.ctx, i.ID)
+			require(t, err)
+			if got.Title != want {
+				t.Fatalf("got %q, want %q", got.Title, want)
+			}
+			return got.Version
+		}
+		joined, err := db.Incident(f.ctx, i.ID)
+		require(t, err)
+		if version := refreshed("Atlas is down, affecting Mail and Photos"); joined.Title != "Atlas is down, affecting Mail and Photos" || version != joined.Version {
+			t.Fatalf("%q changed though nothing else did", joined.Title)
+		}
+		files := f.component(t, "Files", true)
+		clk.Advance(time.Minute)
+		i, err = f.SetComponentImpact(f.ctx, agent, i.ID, files.ID, domain.ImpactDegraded)
+		require(t, err)
+		if i.Title != "Atlas is down, affecting Mail, Photos and Files" {
+			t.Fatal(i.Title)
+		}
+		host.Name = "Titan"
+		require(t, db.PutComponent(f.ctx, &host))
+		refreshed("Titan is down, affecting Mail, Photos and Files")
+
+		// Someone can settle for the title it has.
+		_, err = f.Edit(f.ctx, user, i.ID, core.IncidentEdit{Title: new("Titan is down, affecting Mail, Photos and Files")})
+		require(t, err)
+		f.entry(t, i.ID, "Title locked")
+		host.Name = "Atlas"
+		require(t, db.PutComponent(f.ctx, &host))
+		refreshed("Titan is down, affecting Mail, Photos and Files")
+	})
+}

@@ -109,7 +109,7 @@ A change closes the open row in `status_intervals` and opens another, in one tra
 
 Rules from config files run first. `PUT /check-rules` replaces only console rules in the order supplied, ignores entries with managed IDs and returns the whole ordered list. Check rules and runbooks use `domain.Glob` on check names, ignoring case and letting `*` match across slashes.
 
-**Incident impact.** `incident_components.impact` is the worst impact of the attached checks that count on that component, or `none` if none count. A person or the responder can also set a floor in `manual_impact`. Setting it to `none` removes it (null). Checks never change it. `IncidentComponent.EffectiveImpact()` takes the worse of the two. This is the impact used for status and uptime, grouping, severity, names, titles and public text. Incident JSON exposes it as `impact`, with the two inputs in `checkImpact` and `manualImpact`.
+**Incident impact.** `incident_components.impact` is the worst impact of the attached checks that count on that component, or `none` if none count. A person or the responder can also set a floor in `manual_impact`. Setting it to `none` removes it (null). Checks never change it. `IncidentComponent.EffectiveImpact()` takes the worse of the two. This is the impact used for status and uptime, grouping, severity, names, titles and public text. Incident JSON exposes it as `impact`, with the two inputs in `checkImpact` and `manualImpact`. A component that has recovered counts by `worst_impact` instead when grouping, in the responder's view of the incident, and for subscribers to that component, who hear how the incident ends.
 
 **Counting.** A check *counts* while it is `firing`, isn't muted and its effective impact isn't `none`. Only checks that count affect component status, incidents or severity. Disabling a source or monitor sets its checks to `unknown`, which isn't firing.
 
@@ -121,7 +121,7 @@ Rules from config files run first. `PUT /check-rules` replaces only console rule
 
 **Repeats.** A signal whose idempotency key is already logged adds no alert. If that alert is still the newest one for its check, its state is applied to the check again; otherwise it's ignored. So a source that repeats itself brings back a check someone cleared too early, and a late duplicate can't undo a recovery. Built-in monitors call `Record` with their current state on every run, using one idempotency key per run of the same state. An untimed signal counts as newer than anything logged. It reuses the last key for the same state and gets a fresh key on each transition. Alertmanager and Grafana use this rule for both firing and resolved alerts. They can fire again with the original `startsAt` after a disconnect. The summary keeps that start time for readers. Healthchecks uses `now`, Kuma the heartbeat time and Netdata the alarm event time. Map a generic webhook's `time` to a distinct event time or leave it empty for untimed transitions. `check.changed` is published only when something about the check changed, so repeats wake nobody.
 
-**Locks.** A transaction that changes several checks locks them in ID order first. Intake, incidents and the correlator all meet there. The retry rules in section 2 apply if Postgres aborts a transaction.
+**Locks.** A transaction that changes several checks locks them in ID order first. Intake, incidents and the correlator all meet there. An edit to checks, rules or components, from the console or from files, writes its own rows before it refreshes incidents. So it starts with `Store.LockForEdit`, which takes everything it can reach in the usual order: monitors, sources, checks, open incidents, the projector's lock. Otherwise someone working on an incident could lose a deadlock to it, and only the edit would be retried. The retry rules in section 2 apply if Postgres aborts a transaction.
 
 Each tick, on the leader, in one pass:
 
@@ -130,7 +130,7 @@ Each tick, on the leader, in one pass:
 3. Process due checks upstream-first, so a host's own check opens the incident that its services then join.
 4. Attach to the first match. Rules 1 to 3 ignore incident components whose `recovered_at` is more than `correlation.reopenSeconds` ago.
    1. an open incident containing the same component;
-   2. an open incident containing something upstream of the component, if that upstream component's impact there is `outage` or the incident opened within `correlation.groupSeconds` (default 300);
+   2. an open incident containing something upstream of the component, if that upstream component's impact there is `outage`, or was before it recovered, or the incident opened within `correlation.groupSeconds` (default 300);
    3. an open incident containing something downstream of it, under the same condition (the check names the root cause; it becomes the root component);
    4. an open incident, opened within `correlation.groupSeconds`, whose component shares an upstream component with this one;
    5. an incident resolved within `correlation.reopenSeconds` that contained this check: reopen it;
@@ -145,7 +145,7 @@ When an automatic incident has no uncleared checks, `ClearChecks` sets `stable_s
 
 **Severity.** `domain.SeverityFor` uses effective impact. An outage of a critical component or at least five public components is `critical`. Any other public outage is `major`. Otherwise severity is `minor`. Automatic changes only raise severity and respect `severity_locked`.
 
-**Title.** `domain.AutomaticTitle` names an automatic incident after its likely cause and what that takes down: "Atlas is down, affecting Photos, Mail and 5 others". It's rendered again as components join, the cause changes or a component is renamed, until a person or the responder names the incident, which sets `title_locked`.
+**Title.** `domain.AutomaticTitle` names an automatic incident after its likely cause and what that takes down: "Atlas is down, affecting Photos, Mail and 5 others". It's rendered again as components join, the cause changes or a component is renamed, until someone names the incident, which sets `title_locked`. Sending the title it already has locks that one.
 
 **Public face.** An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. When an automatic incident becomes public and has no public update yet, `incident.Service` posts the first one in the same transaction, whether it became public on opening or because a public component joined. The text comes from its status and the names of its public components alone: "We're investigating a problem with Photos." `public_title` is stored only when a person or the responder sets it. Empty means it's rendered by `domain.PublicTitle`, from the components affected now ("Photos is unavailable") or, once none is, from `worst_impact`, which remembers the worst each one got ("Photos was unavailable"), which every public surface uses; none of them ever falls back to `title`.
 

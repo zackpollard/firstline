@@ -284,3 +284,31 @@ func TestNeighbouringNewsIsntSwallowed(t *testing.T) {
 		}
 	})
 }
+
+func TestSubscriberToOneServiceHearsHowItEnds(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		photos, mail := domain.Component{Slug: "photos", Name: "Photos", Public: true}, domain.Component{Slug: "mail", Name: "Mail", Public: true}
+		must(t, db.PutComponent(ctx, &photos))
+		must(t, db.PutComponent(ctx, &mail))
+		now := clk.Now()
+		for _, c := range []domain.Component{photos, mail} {
+			_, err := db.CreateSubscription(ctx, domain.Subscription{ID: c.Slug, Kind: domain.SubscribeEmail, Target: c.Slug + "@example.org", TokenHash: c.Slug, Components: []string{c.ID}, ConfirmedAt: &now, CreatedAt: now})
+			must(t, err)
+		}
+		tick(t, d)
+		incidents := incident.New(incidentDeps(t, d))
+		i, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: "disk", Automatic: true, Components: []domain.IncidentComponent{{ComponentID: photos.ID, Impact: domain.ImpactOutage}}})
+		must(t, err)
+		clk.Advance(time.Second)
+		tick(t, d)
+		_, err = incidents.SetStatus(ctx, domain.UserActor("me"), i.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: "Fixed."})
+		must(t, err)
+		clk.Advance(time.Second)
+		tick(t, d)
+		if len(m.sent) != 2 || m.sent[0].To != "photos@example.org" || m.sent[1].To != "photos@example.org" || !strings.Contains(m.sent[1].Text, "Fixed.") {
+			t.Fatalf("%+v", m.sent)
+		}
+	})
+}

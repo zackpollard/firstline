@@ -351,7 +351,8 @@ func (w *night) opened(before, after snapshot) {
 				continue
 			}
 			recent := within(old.OpenedAt, cfg.GroupSeconds)
-			// Recovery updates check impact before any new checks are grouped.
+			// Recovery updates check impact before any new checks are grouped. What
+			// recovers in this tick still counts by the worst it did.
 			var attached []domain.Check
 			for _, c := range before.checks {
 				if c.IncidentID != nil && *c.IncidentID == old.ID {
@@ -361,9 +362,13 @@ func (w *night) opened(before, after snapshot) {
 			impacts := domain.CheckImpacts(attached)
 			for _, ic := range old.Components {
 				ic.Impact = impacts[ic.ComponentID]
+				impact := ic.EffectiveImpact()
+				if impact == domain.ImpactNone {
+					impact = ic.WorstImpact
+				}
 				up, down := domain.Upstream(deps, root), domain.Upstream(deps, ic.ComponentID)
 				if ic.RecoveredAt == nil || within(*ic.RecoveredAt, cfg.ReopenSeconds) {
-					if ic.ComponentID == root || (recent || ic.EffectiveImpact() == domain.ImpactOutage) && (slices.Contains(up, ic.ComponentID) || slices.Contains(down, root)) {
+					if ic.ComponentID == root || (recent || impact == domain.ImpactOutage) && (slices.Contains(up, ic.ComponentID) || slices.Contains(down, root)) {
 						w.t.Errorf("#%d should have joined #%d", inc.Number, old.Number)
 					}
 				}

@@ -124,6 +124,14 @@ func (c IncidentComponent) EffectiveImpact() Impact {
 	return cmp.Or(c.Impact, ImpactNone)
 }
 
+// ImpactSoFar is what it does now or, once it has recovered, the worst it did.
+func (c IncidentComponent) ImpactSoFar() Impact {
+	if c.RecoveredAt != nil {
+		return c.WorstImpact
+	}
+	return c.EffectiveImpact()
+}
+
 // RememberWorst keeps the worst impact so far. Recovery takes the current one away.
 func (c *IncidentComponent) RememberWorst() {
 	c.WorstImpact = c.worst()

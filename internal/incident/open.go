@@ -62,6 +62,7 @@ func (s *Service) Open(ctx context.Context, by domain.Actor, in core.OpenInciden
 			return domain.Conflict("none of the checks are firing any more")
 		}
 		c.affected(c.Components, byID)
+		c.retitle(byID)
 		floor := domain.SeverityFor(c.Components, byID)
 		if !c.SeverityLocked && !c.Severity.AtLeast(floor) {
 			c.Severity = floor
@@ -148,8 +149,9 @@ func (c *change) component(id string) *domain.IncidentComponent {
 	return nil
 }
 
-// refresh works severity and visibility out again after the components changed.
+// refresh works the title, severity and visibility out again after the components changed.
 func (s *Service) refresh(ctx context.Context, c *change, byID map[string]domain.Component) error {
+	c.retitle(byID)
 	floor := domain.SeverityFor(c.Components, byID)
 	if !c.SeverityLocked && !c.Severity.AtLeast(floor) {
 		c.severity(floor, "", false)

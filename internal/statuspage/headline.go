@@ -32,7 +32,7 @@ func (b base) frontSignal(open []incidentView, active []domain.Maintenance) sign
 	}
 	// An incident can say something that no component shows.
 	general := slices.DeleteFunc(slices.Clone(open), func(i incidentView) bool {
-		return !i.manualImpact && (len(i.Affects) > 0 || i.Status == string(domain.IncidentMonitoring))
+		return !i.hiddenImpact && (len(i.Affects) > 0 || i.Status == string(domain.IncidentMonitoring))
 	})
 	if len(general) > 0 {
 		i := leastFixed(general)
