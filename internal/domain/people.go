@@ -34,6 +34,7 @@ type User struct {
 	OIDCSubject  *string       `json:"-"`
 	HasPassword  bool          `json:"hasPassword"`
 	SSOLinked    bool          `json:"ssoLinked"`
+	RoleFromSSO  bool          `json:"roleFromSso" doc:"The role follows the sign-on provider until someone changes it here"`
 	Timezone     string        `json:"timezone"`
 	Hours        []HoursWindow `json:"hours" doc:"Empty means always available"`
 	Disabled     bool          `json:"disabled"`

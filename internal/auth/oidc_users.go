@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -74,15 +75,11 @@ func (s *Service) resolveIdentity(ctx context.Context, subject string, claims ma
 	if u.Disabled {
 		return u, domain.ErrForbidden
 	}
-	inherited, err := s.store.OIDCRoleFromClaim(ctx, u.ID)
-	if err != nil {
-		return u, err
-	}
-	if !inherited || u.Managed {
+	if !u.RoleFromSSO || u.Managed {
 		return u, nil
 	}
 	if !role.Valid() {
-		return u, domain.ErrForbidden
+		return u, fmt.Errorf("%w: %s grants no role", domain.ErrForbidden, s.deps.Config.OIDC.RoleClaim)
 	}
 	if role != u.Role {
 		next := u
@@ -102,13 +99,18 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 	email, _ := claims["email"].(string)
 	verified, _ := claims["email_verified"].(bool)
 	email = strings.TrimSpace(email)
-	if email == "" || !verified {
-		return domain.User{}, domain.ErrForbidden
+	if email == "" {
+		return domain.User{}, fmt.Errorf("%w: the provider sent no email address", domain.ErrForbidden)
 	}
 	u, err := s.store.UserByEmail(ctx, email)
 	if err == nil {
-		if u.Disabled || u.HasPassword || u.SSOLinked {
-			return u, domain.ErrForbidden
+		switch {
+		case u.Disabled:
+			return u, fmt.Errorf("%w: the account is disabled", domain.ErrForbidden)
+		case u.HasPassword || u.SSOLinked:
+			return u, fmt.Errorf("%w: an account with that email exists; its owner has to link it from their profile", domain.ErrForbidden)
+		case !verified:
+			return u, fmt.Errorf("%w: an account with that email exists and the provider hasn't verified the address", domain.ErrForbidden)
 		}
 		u.OIDCSubject = &subject
 		return u, s.saveUser(ctx, domain.UserActor(u.ID), "user.oidc.link", &u)
@@ -117,7 +119,7 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 		return u, err
 	}
 	if !role.Valid() {
-		return u, domain.ErrForbidden
+		return u, fmt.Errorf("%w: %s grants no role", domain.ErrForbidden, s.deps.Config.OIDC.RoleClaim)
 	}
 	name, _ := claims["name"].(string)
 	if strings.TrimSpace(name) == "" {
@@ -127,7 +129,7 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 	if err != nil {
 		return u, err
 	}
-	u.OIDCSubject = &subject
+	u.OIDCSubject, u.RoleFromSSO = &subject, true
 	by := domain.Actor{Kind: domain.ActorProvider, ID: s.deps.Config.OIDC.Issuer}
 	err = s.saveUser(ctx, by, "user.oidc.create", &u)
 	return u, err

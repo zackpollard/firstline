@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"errors"
 	"time"
-
-	"github.com/zackpollard/firstline/internal/domain"
 )
 
 // AuthTx serializes account changes, including the first insert into an empty
@@ -35,18 +32,6 @@ func (s *Store) HasOtherAdmin(ctx context.Context, except, issuer string) (bool,
 func scanBool(r scanner) (bool, error) {
 	var v bool
 	err := r.Scan(&v)
-	return v, err
-}
-
-// Only accounts provisioned by OIDC inherit roles. The most recent link
-// event survives restarts and distinguishes a later manual relink.
-func (s *Store) OIDCRoleFromClaim(ctx context.Context, userID string) (bool, error) {
-	v, err := one(ctx, s, scanBool, `SELECT action = 'user.oidc.create' FROM audit
- WHERE object_kind = 'user' AND object_id = ? AND action IN ('user.oidc.create','user.oidc.link')
- ORDER BY seq DESC LIMIT 1`, userID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return false, nil
-	}
 	return v, err
 }
 

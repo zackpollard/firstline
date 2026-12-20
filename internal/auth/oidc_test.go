@@ -47,7 +47,7 @@ func TestOIDCValidation(t *testing.T) {
 		if p.discoveries.Load() != 2 {
 			t.Fatal("failed discovery not retried or success not cached")
 		}
-		p.signOn(t, map[string]any{"email_verified": false}, accountError)
+		p.signOn(t, map[string]any{"email": ""}, accountError)
 		p.signOn(t, map[string]any{"realm": nil}, accountError)
 		h := p.startFlow(t, "", nil, nil)
 		wrong := h
@@ -115,6 +115,18 @@ func TestOIDCProvisionAndRefresh(t *testing.T) {
 		entries := f.audit(t, c.Value)
 		if len(entries) != 6 || entries[1].Action != "user.oidc.role" || entries[1].Actor.Kind != domain.ActorProvider {
 			t.Fatal(entries)
+		}
+	})
+}
+
+// Many providers never say an address is verified. The role claim is what lets
+// someone in; verification only matters for taking over an existing account.
+func TestOIDCCreatesAccountWithUnverifiedEmail(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		p := newIssuer(t, f)
+		u := f.who(p.signOn(t, map[string]any{"email_verified": false}, "/app/")).User
+		if !u.SSOLinked || !u.RoleFromSSO || u.HasPassword {
+			t.Fatalf("%+v", u)
 		}
 	})
 }

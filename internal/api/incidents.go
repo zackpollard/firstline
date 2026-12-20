@@ -91,14 +91,21 @@ func (a *API) registerIncidents() {
 		for i, c := range b.Components {
 			components[i] = domain.IncidentComponent{ComponentID: c.ComponentID, Impact: c.Impact, Manual: true}
 		}
-		inc, err := a.Incidents.Open(ctx, actor(ctx), core.OpenIncident{Title: b.Title, PublicTitle: b.PublicTitle, Severity: b.Severity, Public: b.Public, Components: components, Announce: b.Update == ""})
-		if err != nil || b.Update == "" {
-			return inc, err
-		}
-		if _, err := a.Incidents.PostUpdate(ctx, actor(ctx), inc.ID, b.Update); err != nil {
-			return nil, err
-		}
-		return inc, nil
+		var inc *domain.Incident
+		// One transaction, so a refused update doesn't leave an incident behind.
+		err := a.Store.Tx(ctx, func(ctx context.Context) (err error) {
+			inc, err = a.Incidents.Open(ctx, actor(ctx), core.OpenIncident{Title: b.Title, PublicTitle: b.PublicTitle, Severity: b.Severity, Public: b.Public, Components: components, Announce: b.Update == ""})
+			if err != nil || b.Update == "" {
+				return err
+			}
+			if _, err := a.Incidents.PostUpdate(ctx, actor(ctx), inc.ID, b.Update); err != nil {
+				return err
+			}
+			current, err := a.Store.Incident(ctx, inc.ID)
+			inc = &current
+			return err
+		})
+		return inc, err
 	})
 	handle(a, domain.RoleViewer, tagIncidents, http.MethodGet, "/incidents/{id}", "getIncident", "One incident, by ID or number", func(ctx context.Context, in *ByID) (d IncidentDetail, err error) {
 		if number, convErr := strconv.ParseInt(in.ID, 10, 64); convErr == nil {

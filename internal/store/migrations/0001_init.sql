@@ -23,6 +23,7 @@ CREATE TABLE users (
     role          TEXT NOT NULL,
     password_hash TEXT NOT NULL DEFAULT '',
     oidc_subject  TEXT UNIQUE,
+    role_from_sso BOOLEAN NOT NULL DEFAULT FALSE,
     timezone      TEXT NOT NULL DEFAULT 'UTC',
     hours         TEXT NOT NULL DEFAULT '[]',
     disabled      BOOLEAN NOT NULL DEFAULT FALSE,

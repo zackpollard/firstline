@@ -9,10 +9,10 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-const userCols = `id, email, name, role, password_hash, oidc_subject, timezone, hours, disabled, managed, created_at, updated_at, last_login_at`
+const userCols = `id, email, name, role, password_hash, oidc_subject, role_from_sso, timezone, hours, disabled, managed, created_at, updated_at, last_login_at`
 
 func scanUser(r scanner) (u domain.User, err error) {
-	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed,
+	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.RoleFromSSO, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed,
 		timeCol{&u.CreatedAt}, timeCol{&u.UpdatedAt}, timePtrCol{&u.LastLoginAt})
 	u.HasPassword, u.SSOLinked = u.PasswordHash != "", u.OIDCSubject != nil
 	return u, err
@@ -48,11 +48,11 @@ func (s *Store) PutUser(ctx context.Context, u *domain.User) error {
 		u.Timezone = "UTC"
 	}
 	u.Email, u.UpdatedAt = strings.ToLower(u.Email), now
-	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, role = excluded.role, password_hash = excluded.password_hash,
-			oidc_subject = excluded.oidc_subject, timezone = excluded.timezone, hours = excluded.hours, disabled = excluded.disabled,
+			oidc_subject = excluded.oidc_subject, role_from_sso = excluded.role_from_sso, timezone = excluded.timezone, hours = excluded.hours, disabled = excluded.disabled,
 			managed = excluded.managed, updated_at = excluded.updated_at`,
-		u.ID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.OIDCSubject, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed,
+		u.ID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.OIDCSubject, u.RoleFromSSO, u.Timezone, asJSON(u.Hours), u.Disabled, u.Managed,
 		ms(u.CreatedAt), ms(u.UpdatedAt), msPtr(u.LastLoginAt))
 	return err
 }

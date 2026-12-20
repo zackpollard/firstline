@@ -124,6 +124,9 @@ func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.U
 		u := old
 		u.Name, u.Email, u.Role, u.Disabled = user.Name, user.Email, user.Role, user.Disabled
 		u.Timezone, u.Hours = user.Timezone, user.Hours
+		if old.Role != u.Role {
+			u.RoleFromSSO = false // set here now, so signing in no longer changes it
+		}
 		privileged := old.Role != u.Role || old.Email != u.Email || old.Disabled != u.Disabled
 		if old.Managed && (privileged || old.Name != u.Name || !user.Managed) {
 			return domain.ErrManaged
@@ -188,7 +191,7 @@ func (s *Service) UnlinkSSO(ctx context.Context, by domain.Actor, userID string)
 			return domain.ErrManaged
 		}
 		u = old
-		u.OIDCSubject = nil
+		u.OIDCSubject, u.RoleFromSSO = nil, false
 		if err := s.keepAdmin(ctx, old, u); err != nil {
 			return err
 		}
