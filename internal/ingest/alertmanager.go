@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -43,24 +44,28 @@ func group(body []byte, isGrafana bool) ([]domain.Signal, error) {
 		if isGrafana {
 			sig.URL = cmp.Or(a.PanelURL, a.DashboardURL, a.GeneratorURL)
 		}
+		// After a disconnect the source can fire again with the original start.
+		start, err := eventTime(a.StartsAt)
+		if err != nil {
+			return nil, err
+		}
+		if !start.IsZero() {
+			sig.Summary = strings.TrimSpace(sig.Summary + " Started at " + start.Format(time.RFC3339Nano) + ".")
+		}
 		end, err := eventTime(a.EndsAt)
 		if err != nil {
 			return nil, err
 		}
 		switch a.Status {
 		case "resolved":
-			sig.State, sig.OccurredAt = domain.CheckOK, end
+			sig.State = domain.CheckOK
 		case "firing":
 			sig.State = domain.CheckFiring
-			sig.OccurredAt, err = eventTime(a.StartsAt)
-			if err != nil {
-				return nil, err
-			}
 		case "":
 			if end.IsZero() {
 				return nil, domain.Invalid("status", "expected firing or resolved on each alert")
 			}
-			sig.State, sig.OccurredAt = domain.CheckOK, end
+			sig.State = domain.CheckOK
 		default:
 			return nil, domain.Invalid("status", "expected firing or resolved on each alert")
 		}

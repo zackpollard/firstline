@@ -13,7 +13,7 @@ import (
 var stageLead = map[domain.IncidentStatus]string{
 	domain.IncidentInvestigating: "We know, and we're looking into it.",
 	domain.IncidentIdentified:    "We've found the cause and we're fixing it.",
-	domain.IncidentMonitoring:    "We're watching to make sure it's fixed.",
+	domain.IncidentMonitoring:    "We're monitoring the problem.",
 }
 
 // longestNamed is how many characters of names still fit a headline on a phone.
@@ -32,7 +32,7 @@ func (b base) frontSignal(open []incidentView, active []domain.Maintenance) sign
 	}
 	// An incident can say something that no component shows.
 	general := slices.DeleteFunc(slices.Clone(open), func(i incidentView) bool {
-		return len(i.Affects) > 0 || i.Status == string(domain.IncidentMonitoring)
+		return !i.manualImpact && (len(i.Affects) > 0 || i.Status == string(domain.IncidentMonitoring))
 	})
 	if len(general) > 0 {
 		i := leastFixed(general)

@@ -102,6 +102,8 @@ type incidentView struct {
 	Lasted     string
 	Updates    []updateView
 	Postmortem template.HTML
+
+	manualImpact bool
 }
 
 // stepView is one stage between opening and resolving.

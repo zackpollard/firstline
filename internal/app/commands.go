@@ -12,6 +12,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/incident"
 	"github.com/zackpollard/firstline/internal/ingest"
 	"github.com/zackpollard/firstline/internal/status"
 )
@@ -41,7 +42,8 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 	if err := signals.EnsureBuiltin(ctx); err != nil {
 		return err
 	}
-	plan, err := configFiles(c, projector, signals).Apply(ctx, *dir, *dryRun)
+	incidents := incident.New(incident.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log})
+	plan, err := configFiles(c, projector, signals, incidents).Apply(ctx, *dir, *dryRun)
 	if err != nil {
 		return err
 	}

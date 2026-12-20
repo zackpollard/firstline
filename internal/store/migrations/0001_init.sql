@@ -178,13 +178,13 @@ CREATE INDEX incidents_status ON incidents(status, opened_at);
 CREATE INDEX incidents_resolved ON incidents(resolved_at);
 
 CREATE TABLE incident_components (
-    incident_id  TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-    component_id TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
-    impact       TEXT NOT NULL,
-    manual       BOOLEAN NOT NULL DEFAULT FALSE,
-    root         BOOLEAN NOT NULL DEFAULT FALSE,
-    added_at     BIGINT NOT NULL,
-    recovered_at BIGINT,
+    incident_id   TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    component_id  TEXT NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+    impact        TEXT NOT NULL DEFAULT 'none',
+    manual_impact TEXT CHECK (manual_impact IN ('degraded', 'outage')),
+    root          BOOLEAN NOT NULL DEFAULT FALSE,
+    added_at      BIGINT NOT NULL,
+    recovered_at  BIGINT,
     PRIMARY KEY (incident_id, component_id)
 );
 CREATE INDEX incident_components_component ON incident_components(component_id);

@@ -149,7 +149,7 @@ func (s *Service) readImpacts(ctx context.Context, p *projection, ids []string) 
 		return err
 	}
 	for _, c := range manual {
-		p.impacts[c.ComponentID] = domain.WorstStatus(p.impacts[c.ComponentID], c.Impact.Status())
+		p.impacts[c.ComponentID] = domain.WorstStatus(p.impacts[c.ComponentID], c.EffectiveImpact().Status())
 	}
 	return nil
 }

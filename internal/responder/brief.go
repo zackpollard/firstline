@@ -190,7 +190,10 @@ func (s *Service) briefComponents(_ context.Context, b briefing) (string, error)
 		if !ok {
 			continue
 		}
-		line := fmt.Sprintf("- %s (slug %s): %s", c.Name, c.Slug, ic.Impact)
+		line := fmt.Sprintf("- %s (slug %s): %s", c.Name, c.Slug, ic.EffectiveImpact())
+		if ic.ManualImpact != nil {
+			line += fmt.Sprintf(", set by hand to %s (blocks automatic resolution)", *ic.ManualImpact)
+		}
 		if ic.RecoveredAt != nil {
 			line = fmt.Sprintf("- %s (slug %s): recovered %s", c.Name, c.Slug, stamp(*ic.RecoveredAt))
 		}

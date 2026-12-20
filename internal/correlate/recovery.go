@@ -12,7 +12,7 @@ import (
 func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 	inc := g.incident
 	var attach, clear []domain.Check
-	firing := make(map[string]bool) // components, "" for a check without one
+	firing := false
 	for _, c := range checks {
 		if c.ComponentID == nil && len(inc.Components) == 0 {
 			g.source = c.SourceID
@@ -24,17 +24,12 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 			}
 			continue
 		}
-		firing[componentID(c)] = true
+		firing = true
 		if cleared || understated(c, inc.Components) {
 			attach = append(attach, c)
 		}
 	}
-	// A check that was deleted or given another component leaves nothing to
-	// clear, only a component that no check affects any more.
-	reevaluate := len(clear) > 0 || len(firing) == 0 && inc.Automatic && inc.StableSince == nil ||
-		slices.ContainsFunc(inc.Components, func(ic domain.IncidentComponent) bool {
-			return !ic.Manual && ic.RecoveredAt == nil && !firing[ic.ComponentID]
-		})
+	reevaluate := len(clear) > 0 || !firing && inc.Automatic && inc.StableSince == nil || p.componentsChanged(inc, checks)
 	if len(attach) == 0 && !reevaluate {
 		return
 	}
@@ -62,6 +57,21 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 		g.incident = inc
 	}
 	p.result(ctx, g, "update the checks of", err)
+}
+
+// A check can move or disappear without leaving a check to clear.
+func (p *pass) componentsChanged(inc domain.Incident, checks []domain.Check) bool {
+	byID := p.graph.components
+	if !inc.PublicLocked && inc.Public != inc.HasPublicComponent(byID) {
+		return true
+	}
+	if !inc.SeverityLocked && !inc.Severity.AtLeast(domain.SeverityFor(inc.Components, byID)) {
+		return true
+	}
+	impacts := domain.CheckImpacts(checks)
+	return slices.ContainsFunc(inc.Components, func(ic domain.IncidentComponent) bool {
+		return ic.Impact.Status().Worse(impacts[ic.ComponentID].Status())
+	})
 }
 
 // understated reports whether an incident shows less than what one of its
@@ -97,10 +107,40 @@ func (p *pass) resolve(ctx context.Context, g *group) {
 		if err != nil || blocked {
 			return err
 		}
+		if inc.HasManualImpact() {
+			return p.noteManualImpact(ctx, inc)
+		}
 		_, err = p.d.Incidents.SetStatus(ctx, domain.System, inc.ID, core.StatusChange{
 			To: domain.IncidentResolved, IfVersion: inc.Version, Reason: "All checks have stayed clear.",
 		})
 		return err
 	})
 	p.result(ctx, g, "resolve", err)
+}
+
+func (p *pass) noteManualImpact(ctx context.Context, inc domain.Incident) error {
+	const title = "A hand-set impact is keeping the incident open"
+	db := p.d.Store
+	checks, err := db.IncidentChecksForChange(ctx, inc.ID, nil)
+	if err != nil {
+		return err
+	}
+	for _, c := range checks {
+		if c.Counts() {
+			return nil
+		}
+	}
+	current, err := db.IncidentForChange(ctx, inc.ID)
+	if err != nil || current.Version != inc.Version {
+		return err
+	}
+	noted, err := db.RecoveryNoted(ctx, inc.ID, title, *inc.StableSince)
+	if err != nil || noted {
+		return err
+	}
+	_, err = p.d.Incidents.Note(ctx, domain.System, inc.ID, core.TimelineNote{
+		Kind: domain.TimelineRecovery, Title: title,
+		Body: "All checks have stayed clear. Clear the hand-set impact or resolve the incident when service is back.",
+	})
+	return err
 }

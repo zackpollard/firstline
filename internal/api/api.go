@@ -94,6 +94,12 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerResponder()
 	a.registerKnowledge()
 	a.registerAdmin()
+	// MarshalJSON also exposes the effective impact.
+	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
+	component.Properties["impact"] = component.Properties["checkImpact"]
+	component.Required = append(component.Required, "impact")
+	manual := component.Properties["manualImpact"]
+	manual.Enum = append(manual.Enum, nil)
 	return a
 }
 

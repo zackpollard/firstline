@@ -41,7 +41,7 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	err = s.Store.Tx(ctx, func(ctx context.Context) error {
+	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		// The token or mapping may have changed while the body was arriving.
 		current, err := s.Store.LockSourceByHash(ctx, hash)
 		if err != nil {

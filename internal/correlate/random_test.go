@@ -289,7 +289,7 @@ func (w *night) person(inc domain.Incident) {
 		id := pick(w, w.components)
 		w.did("open by hand on %s", id)
 		_, err = w.incidents.Open(w.ctx, operator, core.OpenIncident{Title: "By hand",
-			Components: []domain.IncidentComponent{{ComponentID: id, Impact: domain.ImpactDegraded, Manual: true}}})
+			Components: []domain.IncidentComponent{{ComponentID: id, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactDegraded)}}})
 	case 7:
 		w.did("#%d gets a question", inc.Number)
 		err = w.db.InsertQuestion(w.ctx, &domain.Question{IncidentID: inc.ID, Body: "Restart it?"})
@@ -344,10 +344,19 @@ func (w *night) opened(before, after snapshot) {
 				continue
 			}
 			recent := within(old.OpenedAt, cfg.GroupSeconds)
+			// Recovery updates check impact before any new checks are grouped.
+			var attached []domain.Check
+			for _, c := range before.checks {
+				if c.IncidentID != nil && *c.IncidentID == old.ID {
+					attached = append(attached, c)
+				}
+			}
+			impacts := domain.CheckImpacts(attached)
 			for _, ic := range old.Components {
+				ic.Impact = impacts[ic.ComponentID]
 				up, down := domain.Upstream(deps, root), domain.Upstream(deps, ic.ComponentID)
 				if ic.RecoveredAt == nil || within(*ic.RecoveredAt, cfg.ReopenSeconds) {
-					if ic.ComponentID == root || (recent || ic.Impact == domain.ImpactOutage) && (slices.Contains(up, ic.ComponentID) || slices.Contains(down, root)) {
+					if ic.ComponentID == root || (recent || ic.EffectiveImpact() == domain.ImpactOutage) && (slices.Contains(up, ic.ComponentID) || slices.Contains(down, root)) {
 						w.t.Errorf("#%d should have joined #%d", inc.Number, old.Number)
 					}
 				}
@@ -381,7 +390,7 @@ func (w *night) resolved(before, after snapshot) {
 		if !old.Status.Open() || now.Status.Open() {
 			continue
 		}
-		if !old.Automatic || old.HoldResolve || old.OwnerKind == domain.OwnerUser || before.asked[old.ID] ||
+		if !old.Automatic || old.HoldResolve || old.HasManualImpact() || old.OwnerKind == domain.OwnerUser || before.asked[old.ID] ||
 			wait > 0 && (old.StableSince == nil || w.clk.Now().Sub(*old.StableSince) < wait) {
 			w.t.Errorf("#%d resolved too soon: %+v", old.Number, old)
 		}
@@ -511,7 +520,7 @@ func (w *night) check() {
 		if inc.Automatic && (len(live) > 0) != (inc.StableSince == nil) {
 			w.t.Errorf("#%d: stable since %v with %v firing", inc.Number, inc.StableSince, live)
 		}
-		if inc.Automatic && len(live) == 0 && inc.OwnerKind != domain.OwnerUser && !inc.HoldResolve && !s.asked[inc.ID] &&
+		if inc.Automatic && len(live) == 0 && inc.OwnerKind != domain.OwnerUser && !inc.HoldResolve && !s.asked[inc.ID] && !inc.HasManualImpact() &&
 			!inc.StableSince.Add(time.Duration(cfg.Correlation.ResolveSeconds)*time.Second).After(now) {
 			w.t.Errorf("#%d is open without a reason", inc.Number)
 		}
@@ -520,14 +529,14 @@ func (w *night) check() {
 		}
 		for _, ic := range inc.Components {
 			worst, ok := live[ic.ComponentID]
-			if ok && (ic.RecoveredAt != nil || worst.Worse(ic.Impact.Status())) {
+			if ok && (ic.RecoveredAt != nil || worst != ic.Impact.Status()) {
 				w.t.Errorf("#%d: %+v, but a check reports %s", inc.Number, ic, worst)
 			}
-			if !ok && !ic.Manual && ic.RecoveredAt == nil {
+			if !ok && (ic.Impact != domain.ImpactNone || (ic.ManualImpact == nil) != (ic.RecoveredAt != nil)) {
 				w.t.Errorf("#%d: %+v has no firing check", inc.Number, ic)
 			}
-			if ic.Manual && ic.RecoveredAt == nil {
-				status[ic.ComponentID] = domain.WorstStatus(status[ic.ComponentID], ic.Impact.Status())
+			if ic.ManualImpact != nil {
+				status[ic.ComponentID] = domain.WorstStatus(status[ic.ComponentID], ic.ManualImpact.Status())
 			}
 			delete(live, ic.ComponentID)
 		}

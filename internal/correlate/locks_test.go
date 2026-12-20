@@ -176,7 +176,7 @@ func TestReopenAndProjectionNeverDeadlock(t *testing.T) {
 // call sends a request to the console API as an admin.
 func (f *fixture) call(events core.Publisher, method, path, body string) error {
 	mux := http.NewServeMux()
-	api.New(mux, api.Deps{Store: f.db, Publisher: events, Projector: f.status, Signals: f.ingest, Sources: f.ingest, Log: f.deps.Log})
+	api.New(mux, api.Deps{Store: f.db, Incidents: f.incidents, Publisher: events, Projector: f.status, Signals: f.ingest, Sources: f.ingest, Log: f.deps.Log})
 	r := httptest.NewRequestWithContext(auth.WithPrincipal(f.ctx, &auth.Principal{User: &domain.User{ID: operator.ID, Role: domain.RoleAdmin}}),
 		method, "/api/v1"+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")

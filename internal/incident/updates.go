@@ -109,8 +109,8 @@ func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 			return err
 		}
 		// Impact set by hand outlasts the checks.
-		if slices.ContainsFunc(c.Components, func(ic domain.IncidentComponent) bool {
-			return ic.RecoveredAt == nil && byID[ic.ComponentID].Public
+		if c.HasManualImpact() || slices.ContainsFunc(c.Components, func(ic domain.IncidentComponent) bool {
+			return ic.EffectiveImpact() != domain.ImpactNone && byID[ic.ComponentID].Public
 		}) {
 			body = "Some services are still affected. We're keeping an eye on them."
 		}

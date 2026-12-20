@@ -62,7 +62,7 @@ func TestSeverityAndVisibility(t *testing.T) {
 		if _, err := f.PostUpdate(ctx, user, i.ID, "Now internal"); !errors.Is(err, domain.ErrConflict) {
 			t.Fatal(err)
 		}
-		j, err := f.Open(ctx, agent, core.OpenIncident{Title: "Backend problems", Components: []domain.IncidentComponent{{ComponentID: critical.ID, Impact: domain.ImpactOutage, Manual: true}}})
+		j, err := f.Open(ctx, agent, core.OpenIncident{Title: "Backend problems", Components: []domain.IncidentComponent{{ComponentID: critical.ID, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactOutage)}}})
 		require(t, err)
 		if j.Severity != domain.SeverityCritical || j.Public {
 			t.Fatal(j)
@@ -79,7 +79,7 @@ func TestManualImpactAndPostmortem(t *testing.T) {
 		require(t, err)
 		i, err = f.SetComponentImpact(ctx, agent, i.ID, p.ID, domain.ImpactOutage)
 		require(t, err)
-		if !i.Public || !i.SeverityLocked || i.Severity != domain.SeverityMinor || !i.Components[0].Manual {
+		if !i.Public || !i.SeverityLocked || i.Severity != domain.SeverityMinor || i.Components[0].ManualImpact == nil {
 			t.Fatal(i)
 		}
 		f.updates(t, i.ID, 0)
@@ -92,7 +92,7 @@ func TestManualImpactAndPostmortem(t *testing.T) {
 		clk.Advance(time.Minute)
 		i, err = f.SetComponentImpact(ctx, user, i.ID, p.ID, domain.ImpactNone)
 		require(t, err)
-		if len(i.Components) != 1 || i.Components[0].RecoveredAt == nil || !i.Components[0].RecoveredAt.Equal(clk.Now()) || !i.Components[0].Manual {
+		if len(i.Components) != 1 || i.Components[0].RecoveredAt == nil || !i.Components[0].RecoveredAt.Equal(clk.Now()) || i.Components[0].ManualImpact != nil {
 			t.Fatal(i)
 		}
 		f.status(t, p.ID, domain.StatusOperational)
@@ -248,17 +248,20 @@ func TestJoinedTransactionRollsBack(t *testing.T) {
 	})
 }
 
-// A check that makes things worse than a person said owns the impact from then on. If
-// it stayed the person's, the component would be down until someone noticed.
-func TestCheckTakesOverHandSetImpact(t *testing.T) {
+func TestCheckCannotRemoveHandSetImpact(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		f := setup(t, db, clk)
 		for _, by := range []domain.Impact{domain.ImpactNone, domain.ImpactDegraded} {
 			p := f.component(t, "Photos-"+string(by), true)
 			a := f.firing(t, "Web-"+string(by), &p.ID, domain.ImpactOutage)
 			i := f.automatic(t, a)
-			_, err := f.SetComponentImpact(f.ctx, agent, i.ID, p.ID, by)
+			_, err := f.SetComponentImpact(f.ctx, user, i.ID, p.ID, domain.ImpactOutage)
 			require(t, err)
+			i, err = f.SetComponentImpact(f.ctx, agent, i.ID, p.ID, by)
+			require(t, err)
+			if i.Components[0].EffectiveImpact() != domain.ImpactOutage || (i.Components[0].ManualImpact == nil) != (by == domain.ImpactNone) {
+				t.Fatal(i.Components)
+			}
 			i, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{a}, "")
 			require(t, err)
 			if i.Components[0].Impact != domain.ImpactOutage || i.Components[0].RecoveredAt != nil {
@@ -267,10 +270,11 @@ func TestCheckTakesOverHandSetImpact(t *testing.T) {
 			f.observe(t, &a, domain.CheckOK)
 			i, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{a})
 			require(t, err)
-			if i.Components[0].RecoveredAt == nil {
+			ic := i.Components[0]
+			if ic.Impact != domain.ImpactNone || ic.EffectiveImpact() != by || (ic.RecoveredAt != nil) != (by == domain.ImpactNone) {
 				t.Error(by, i.Components)
 			}
-			f.status(t, p.ID, domain.StatusOperational)
+			f.status(t, p.ID, by.Status())
 		}
 	})
 }
@@ -295,5 +299,56 @@ func TestReturningComponentHasItsNewImpact(t *testing.T) {
 		}
 		_, err = f.Edit(f.ctx, agent, i.ID, core.IncidentEdit{Severity: new(domain.SeverityMinor)})
 		require(t, err)
+	})
+}
+
+func TestSeverityLockNamesTheUser(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		ada := domain.User{Name: "Ada", Email: "ada@example.org"}
+		require(t, db.PutUser(f.ctx, &ada))
+		i, err := f.Open(f.ctx, domain.UserActor(ada.ID), core.OpenIncident{Title: "Slow", Severity: domain.SeverityMinor})
+		require(t, err)
+		for _, name := range []string{"Ada", "grace"} {
+			for _, by := range []domain.Actor{agent, token, domain.System} {
+				_, err = f.Edit(f.ctx, by, i.ID, core.IncidentEdit{Severity: new(domain.SeverityCritical)})
+				if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "Ask") {
+					t.Fatalf("%s changing severity locked by %s: %v", by.Kind, name, err)
+				}
+			}
+			i, err = f.Edit(f.ctx, domain.UserActor("grace"), i.ID, core.IncidentEdit{Severity: new(domain.SeverityMajor)})
+			require(t, err)
+			if i.Severity != domain.SeverityMajor || !i.SeverityLocked {
+				t.Fatal(i)
+			}
+		}
+	})
+}
+
+func TestPostmortemNeedsPublicIncident(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		i := f.automatic(t)
+		if _, err := f.SetPostmortem(f.ctx, user, i.ID, "Details", true); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "incident public") {
+			t.Fatal(err)
+		}
+		visibility := func(public bool) {
+			t.Helper()
+			var err error
+			i, err = f.Edit(f.ctx, user, i.ID, core.IncidentEdit{Public: &public})
+			require(t, err)
+			if i.Public != public || i.PostmortemPublic {
+				t.Fatal(i)
+			}
+		}
+		visibility(true)
+		_, err := f.SetPostmortem(f.ctx, user, i.ID, "Details", true)
+		require(t, err)
+		visibility(false)
+		visibility(true)
+		if i.Postmortem != "Details" {
+			t.Fatal(i)
+		}
+		f.entry(t, i.ID, "Postmortem made internal")
 	})
 }

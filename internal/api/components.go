@@ -142,28 +142,48 @@ func (a *API) registerComponents() {
 		if err != nil {
 			return nil, err
 		}
+		ids, err := a.Store.OpenIncidentIDs(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.Incidents.RefreshComponents(ctx, ids); err != nil {
+			return nil, err
+		}
 		return a.reprojected(ctx, c.ID)
 	}
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodPost, "/components", "createComponent", "Add a component", func(ctx context.Context, in *Sent[componentBody]) (*domain.Component, error) {
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPost, "/components", "createComponent", "Add a component", func(ctx context.Context, in *Sent[componentBody]) (*domain.Component, error) {
 		return putComponent(ctx, domain.Component{}, in.Body)
 	})
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodPut, "/components/{id}", "updateComponent", "Change a component", func(ctx context.Context, in *ByIDSent[componentBody]) (*domain.Component, error) {
-		c, err := a.Store.Component(ctx, in.ID)
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodPut, "/components/{id}", "updateComponent", "Change a component", func(ctx context.Context, in *ByIDSent[componentBody]) (*domain.Component, error) {
+		c, err := a.Store.ComponentForChange(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
 		return putComponent(ctx, c, in.Body)
 	})
-	handle(a, domain.RoleAdmin, tagComponents, http.MethodDelete, "/components/{id}", "deleteComponent", "Remove a component and its history", func(ctx context.Context, in *ByID) (None, error) {
-		c, err := a.Store.Component(ctx, in.ID)
+	handleEdit(a, domain.RoleAdmin, tagComponents, http.MethodDelete, "/components/{id}", "deleteComponent", "Remove a component and its history", func(ctx context.Context, in *ByID) (None, error) {
+		c, err := a.Store.ComponentForChange(ctx, in.ID)
 		if err != nil {
 			return None{}, err
 		}
-		return None{}, a.save(ctx, "component.delete", "component", func() string { return c.ID }, c.Managed, func(ctx context.Context) error { return a.Store.DeleteComponent(ctx, c.ID) })
+		ids, err := a.Store.OpenIncidentIDs(ctx, c.ID)
+		if err != nil {
+			return None{}, err
+		}
+		err = a.save(ctx, "component.delete", "component", func() string { return c.ID }, c.Managed, func(ctx context.Context) error {
+			if err := a.Store.DeleteComponent(ctx, c.ID); err != nil {
+				return err
+			}
+			if err := a.Incidents.RefreshComponents(ctx, ids); err != nil {
+				return err
+			}
+			return a.Projector.Recompute(ctx)
+		})
+		return None{}, err
 	})
 	// Config files own a component's definition, not its override, so this works on managed ones too.
-	handle(a, domain.RoleResponder, tagComponents, http.MethodPut, "/components/{id}/override", "overrideComponent", "Pin a component's status by hand", func(ctx context.Context, in *ByIDSent[overrideBody]) (*domain.Component, error) {
-		c, err := a.Store.Component(ctx, in.ID)
+	handleEdit(a, domain.RoleResponder, tagComponents, http.MethodPut, "/components/{id}/override", "overrideComponent", "Pin a component's status by hand", func(ctx context.Context, in *ByIDSent[overrideBody]) (*domain.Component, error) {
+		c, err := a.Store.ComponentForChange(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -220,6 +240,19 @@ func (a *API) reprojected(ctx context.Context, componentID string) (*domain.Comp
 	}
 	c, err := a.Store.Component(ctx, componentID)
 	return &c, err
+}
+
+// Start each attempt with fresh reads, including the managed flag and any
+// generated IDs. The audit, events and projection all belong to that attempt.
+func handleEdit[I, O any](a *API, role domain.Role, tag, method, path, id, summary string, edit func(context.Context, *I) (O, error)) {
+	handle(a, role, tag, method, path, id, summary, func(ctx context.Context, in *I) (O, error) {
+		var out O
+		err := a.Store.RetryTx(ctx, func(ctx context.Context) (err error) {
+			out, err = edit(ctx, in)
+			return err
+		})
+		return out, err
+	})
 }
 
 // save runs a plain settings write with its audit entry and change event, all in

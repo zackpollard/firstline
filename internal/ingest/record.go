@@ -46,7 +46,7 @@ func (s *Service) ApplyRules(ctx context.Context) error {
 }
 
 func (s *Service) Record(ctx context.Context, sourceID, payload string, signals []domain.Signal) error {
-	return s.Store.Tx(ctx, func(ctx context.Context) error {
+	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		src, err := s.Store.LockSource(ctx, sourceID)
 		if err != nil {
 			return err

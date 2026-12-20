@@ -568,3 +568,38 @@ func TestRefusedAndFailedAlertsAreLogged(t *testing.T) {
 		}
 	})
 }
+
+func TestGroupedAlertFiresAgainWithOriginalStart(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(db, clk)
+		ctx := t.Context()
+		for _, kind := range []domain.SourceKind{domain.SourceAlertmanager, domain.SourceGrafana} {
+			src, link, err := s.Create(ctx, domain.System, kind, string(kind), nil)
+			must(t, err)
+			const firing = `{"alerts":[{"status":"firing","fingerprint":"disk","startsAt":"2026-12-20T12:00:00Z"}]}`
+			const resolved = `{"alerts":[{"status":"resolved","fingerprint":"disk","startsAt":"2026-12-20T12:00:00Z","endsAt":"2026-12-20T12:02:00Z"}]}`
+			for n, body := range []string{firing, resolved, firing} {
+				want := domain.CheckFiring
+				if n == 1 {
+					want = domain.CheckOK
+				}
+				at := clk.Now()
+				for range 2 {
+					w := httptest.NewRecorder()
+					s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, link, strings.NewReader(body)))
+					if w.Code != http.StatusAccepted {
+						t.Fatal(kind, w.Code, w.Body)
+					}
+					c, err := db.CheckByKey(ctx, src.ID, "disk")
+					must(t, err)
+					alerts, err := db.Alerts(ctx, 10, c.ID)
+					must(t, err)
+					if c.State != want || !c.StateSince.Equal(at) || len(alerts) != n+1 || !strings.Contains(c.Summary, "2026-12-20T12:00:00Z") {
+						t.Fatal(kind, n, c, alerts)
+					}
+					clk.Advance(time.Minute)
+				}
+			}
+		}
+	})
+}

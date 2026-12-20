@@ -133,7 +133,7 @@ func TestStatusPrecedence(t *testing.T) {
 		p := component(t, db, "photos", app.ID)
 		mail := component(t, db, "mail")
 		inc := domain.Incident{Status: domain.IncidentInvestigating, Components: []domain.IncidentComponent{
-			{ComponentID: p.ID, Impact: domain.ImpactOutage, Manual: true, AddedAt: clk.Now()},
+			{ComponentID: p.ID, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactOutage), AddedAt: clk.Now()},
 			{ComponentID: mail.ID, Impact: domain.ImpactOutage, AddedAt: clk.Now()},
 		}}
 		require(t, db.CreateIncident(ctx, &inc))

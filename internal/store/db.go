@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -198,6 +199,27 @@ func (s *Store) Tx(ctx context.Context, fn func(ctx context.Context) error) erro
 		f()
 	}
 	return nil
+}
+
+// RetryTx is like Tx, but retries an outermost Postgres transaction up to three
+// times after a deadlock or serialization failure. fn must not change anything
+// outside the database. Use AfterCommit for effects that must happen once.
+func (s *Store) RetryTx(ctx context.Context, fn func(context.Context) error) error {
+	if !s.Replicated() || ctx.Value(txKey{}) != nil {
+		return s.Tx(ctx, fn)
+	}
+	for retries := 0; ; retries++ {
+		err := s.Tx(ctx, fn)
+		pg, ok := errors.AsType[*pgconn.PgError](err)
+		if retries == 3 || !ok || pg.Code != "40P01" && pg.Code != "40001" {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5*time.Millisecond + rand.N(20*time.Millisecond)): //nolint:gosec // retry jitter
+		}
+	}
 }
 
 // AfterCommit runs f once the surrounding transaction commits, or now if there is none.

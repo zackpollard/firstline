@@ -89,7 +89,7 @@ func (a *API) registerIncidents() {
 		b := in.Body
 		components := make([]domain.IncidentComponent, len(b.Components))
 		for i, c := range b.Components {
-			components[i] = domain.IncidentComponent{ComponentID: c.ComponentID, Impact: c.Impact, Manual: true}
+			components[i] = domain.IncidentComponent{ComponentID: c.ComponentID, Impact: domain.ImpactNone, ManualImpact: &c.Impact}
 		}
 		var inc *domain.Incident
 		// One transaction, so a refused update doesn't leave an incident behind.

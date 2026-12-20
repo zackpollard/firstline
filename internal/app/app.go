@@ -189,7 +189,7 @@ func (a *App) build(c *Core) {
 	})
 	publisher := publish.New(publish.Deps{Store: s, Renderer: page, Settings: c.Vault, Secrets: c.Vault, Clock: clk, Log: log})
 	a.auth = auth.New(auth.Deps{Store: s, Config: cfg, Secrets: c.Vault, Clock: clk, Log: log})
-	a.files = configFiles(c, projector, a.sources)
+	a.files = configFiles(c, projector, a.sources, incidents)
 	a.agent = agent
 
 	a.tickers = []core.Ticker{projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
@@ -211,13 +211,13 @@ func (a *App) build(c *Core) {
 	a.handler = surface.Mount(mux)
 }
 
-func configFiles(c *Core, projector core.Projector, signals core.SignalSink) *configfile.Service {
+func configFiles(c *Core, projector core.Projector, signals core.SignalSink, incidents core.Incidents) *configfile.Service {
 	issuer := ""
 	if c.Config.OIDC.Enabled() {
 		issuer = c.Config.OIDC.Issuer
 	}
 	return configfile.New(configfile.Deps{
-		Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Box: c.Box, Clock: c.Clock, Log: c.Log,
+		Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Incidents: incidents, Box: c.Box, Clock: c.Clock, Log: c.Log,
 		PublicURL: c.Config.PublicURL, Lookup: os.LookupEnv, OIDCIssuer: issuer,
 		ValidateMonitor: monitor.Validate, ValidateSource: ingest.ValidateSource, ValidateChannel: paging.ValidateChannel,
 	})

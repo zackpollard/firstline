@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,11 +82,11 @@ func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident) e
 	for batch := range slices.Chunk(v.Components, 500) {
 		var args []any
 		for _, c := range batch {
-			args = append(args, v.ID, c.ComponentID, string(c.Impact), c.Manual, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+			args = append(args, v.ID, c.ComponentID, cmp.Or(c.Impact, domain.ImpactNone), c.ManualImpact, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
 		}
 		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
-		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual, root, added_at, recovered_at) VALUES `+rows+`
-			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual = excluded.manual, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
+		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual_impact, root, added_at, recovered_at) VALUES `+rows+`
+			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual_impact = excluded.manual_impact, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
 		if err != nil {
 			return err
 		}
@@ -109,6 +110,17 @@ func (s *Store) incident(ctx context.Context, where string, arg any) (domain.Inc
 	list := []domain.Incident{v}
 	err = s.fillIncidentComponents(ctx, list)
 	return list[0], err
+}
+
+// OpenIncidentIDs returns every open incident, optionally limited to one component.
+func (s *Store) OpenIncidentIDs(ctx context.Context, componentID string) ([]string, error) {
+	query := `SELECT id FROM incidents WHERE status <> 'resolved'`
+	var args []any
+	if componentID != "" {
+		query += ` AND id IN (SELECT incident_id FROM incident_components WHERE component_id = ?)`
+		args = append(args, componentID)
+	}
+	return all(ctx, s, scanString, query+" ORDER BY id", args...)
 }
 
 // IncidentFilter narrows Incidents. Zero fields match everything.
@@ -178,9 +190,9 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 	}
 	marks, args := in(ids)
 	rows, err := all(ctx, s, func(r scanner) (v row, err error) {
-		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.Manual, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
+		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
 		return v, err
-	}, `SELECT incident_id, component_id, impact, manual, root, added_at, recovered_at FROM incident_components
+	}, `SELECT incident_id, component_id, impact, manual_impact, root, added_at, recovered_at FROM incident_components
 		WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
 	if err != nil {
 		return err
@@ -247,6 +259,14 @@ func (s *Store) IncidentUpdates(ctx context.Context, incidentIDs ...string) ([]d
 func (s *Store) MaintenanceUpdates(ctx context.Context, maintenanceIDs ...string) ([]domain.Update, error) {
 	list, args := in(maintenanceIDs)
 	return all(ctx, s, scanUpdate, `SELECT `+updateCols+` FROM updates WHERE maintenance_id IN `+list+` ORDER BY created_at DESC, id DESC`, args...)
+}
+
+// SeverityLocker includes incidents opened with an explicit severity.
+func (s *Store) SeverityLocker(ctx context.Context, id string) (string, error) {
+	return one(ctx, s, scanString, `SELECT COALESCE(NULLIF(u.name, ''), t.actor_id)
+		FROM timeline t LEFT JOIN users u ON u.id = t.actor_id
+		WHERE t.incident_id = ? AND t.kind IN ('severity', 'opened') AND t.actor_kind = 'user'
+		ORDER BY t.seq DESC LIMIT 1`, id)
 }
 
 // Timeline --------------------------------------------------------------------

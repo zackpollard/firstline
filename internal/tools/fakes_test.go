@@ -325,13 +325,17 @@ func (f *fakeIncidents) Edit(ctx context.Context, _ domain.Actor, id string, e c
 
 func (f *fakeIncidents) SetComponentImpact(ctx context.Context, _ domain.Actor, id, componentID string, impact domain.Impact) (*domain.Incident, error) {
 	return f.edit(ctx, id, func(i *domain.Incident) {
+		var manual *domain.Impact
+		if impact != domain.ImpactNone {
+			manual = &impact
+		}
 		for k := range i.Components {
 			if i.Components[k].ComponentID == componentID {
-				i.Components[k].Impact = impact
+				i.Components[k].ManualImpact = manual
 				return
 			}
 		}
-		i.Components = append(i.Components, domain.IncidentComponent{ComponentID: componentID, Impact: impact, Manual: true, AddedAt: i.OpenedAt})
+		i.Components = append(i.Components, domain.IncidentComponent{ComponentID: componentID, Impact: domain.ImpactNone, ManualImpact: manual, AddedAt: i.OpenedAt})
 	})
 }
 

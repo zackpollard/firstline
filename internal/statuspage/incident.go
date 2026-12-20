@@ -18,7 +18,7 @@ func (b base) incident(v domain.Incident, updates []domain.Update) incidentView 
 	out := incidentView{
 		Number: v.Number, Page: incidentPage(v.Number), Title: domain.PublicTitle(v, b.byID),
 		Status: string(status), Word: incidentWords[status], State: b.incidentState(v),
-		Affects: domain.PublicNames(v, b.byID), Steps: steps(status),
+		Affects: domain.PublicNames(v, b.byID), Steps: steps(status), manualImpact: v.HasManualImpact(),
 		Opened: b.moment(v.OpenedAt), Updates: b.incidentUpdates(v, updates),
 	}
 	if v.PostmortemPublic {
@@ -38,7 +38,7 @@ func (b base) incidentState(v domain.Incident) string {
 	worst := domain.StatusDegraded
 	for _, ic := range v.Components {
 		if b.byID[ic.ComponentID].Public && ic.RecoveredAt == nil {
-			worst = domain.WorstStatus(worst, ic.Impact.Status())
+			worst = domain.WorstStatus(worst, ic.EffectiveImpact().Status())
 		}
 	}
 	return string(worst)

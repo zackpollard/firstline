@@ -47,7 +47,7 @@ func (p *pass) match(g *group, c domain.Check) rule {
 			if id == other {
 				return sameComponent
 			}
-			if recent || ic.Impact == domain.ImpactOutage {
+			if recent || ic.EffectiveImpact() == domain.ImpactOutage {
 				if p.graph.upstream(id)[other] {
 					best = min(best, upstream)
 				}
@@ -178,7 +178,7 @@ func (p *pass) title(g *group) string {
 	}
 	root := components[0]
 	title := p.graph.components[root.ComponentID].Name
-	if root.Impact == domain.ImpactOutage {
+	if root.EffectiveImpact() == domain.ImpactOutage {
 		title += " is down"
 	} else {
 		title += " is degraded"

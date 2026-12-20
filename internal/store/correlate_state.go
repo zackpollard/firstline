@@ -76,3 +76,10 @@ func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool
 		OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval')`,
 		incidentID, incidentID, incidentID)
 }
+
+func (s *Store) RecoveryNoted(ctx context.Context, id, title string, since time.Time) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM timeline
+		WHERE incident_id = ? AND kind = 'recovery' AND actor_kind = 'system' AND title = ? AND created_at >= ?`,
+		id, title, ms(since))
+	return n > 0, err
+}

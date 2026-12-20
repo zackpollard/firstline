@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -104,49 +105,52 @@ func (a *API) registerSignals() {
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks", "listChecks", "Everything the sources watch", func(ctx context.Context, in *checksInput) ([]domain.Check, error) {
 		return a.Store.Checks(ctx, store.CheckFilter{SourceID: in.SourceID, State: domain.CheckState(in.State), Unmapped: in.Unmapped})
 	})
-	handle(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/checks", "updateChecks", "Change several checks at once", func(ctx context.Context, in *Sent[checksEdit]) ([]domain.Check, error) {
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPatch, "/checks", "updateChecks", "Change several checks at once", func(ctx context.Context, in *Sent[checksEdit]) ([]domain.Check, error) {
 		out := make([]domain.Check, 0, len(in.Body.IDs))
-		err := a.Store.Tx(ctx, func(ctx context.Context) error {
-			// Lock them in ID order first, whatever order they were sent in.
-			if _, err := a.Store.IncidentChecksForChange(ctx, "", in.Body.IDs); err != nil {
-				return err
-			}
-			for _, id := range in.Body.IDs {
-				c, err := a.Store.Check(ctx, id)
-				if err != nil {
-					return err
-				}
-				if c.Managed && !in.Body.Edit.onlyMutes() {
-					return domain.ErrManaged
-				}
-				in.Body.Edit.apply(&c)
-				if err := a.Store.ConfigureCheck(ctx, &c); err != nil {
-					return err
-				}
-				if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, in.Body.Edit); err != nil {
-					return err
-				}
-				if err := a.Publisher.Publish(ctx, core.EventCheckChanged, "", c.ID, nil); err != nil {
-					return err
-				}
-				out = append(out, c)
-			}
-			return nil
-		})
-		if err != nil {
+		ids := []string{}
+		// Lock them in ID order first, whatever order they were sent in.
+		if _, err := a.Store.IncidentChecksForChange(ctx, "", in.Body.IDs); err != nil {
 			return nil, err
 		}
+		for _, id := range in.Body.IDs {
+			c, err := a.Store.Check(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if c.Managed && !in.Body.Edit.onlyMutes() {
+				return nil, domain.ErrManaged
+			}
+			in.Body.Edit.apply(&c)
+			if err := a.Store.ConfigureCheck(ctx, &c); err != nil {
+				return nil, err
+			}
+			if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, in.Body.Edit); err != nil {
+				return nil, err
+			}
+			if err := a.Publisher.Publish(ctx, core.EventCheckChanged, "", c.ID, nil); err != nil {
+				return nil, err
+			}
+			out = append(out, c)
+			if c.IncidentID != nil {
+				ids = append(ids, *c.IncidentID)
+			}
+		}
 		if reset := in.Body.Edit.Configured; reset != nil && !*reset {
+			ids = nil
 			if err := a.Signals.ApplyRules(ctx); err != nil {
 				return nil, err
 			}
+		}
+		slices.Sort(ids)
+		if err := a.Incidents.RefreshComponents(ctx, slices.Compact(ids)); err != nil {
+			return nil, err
 		}
 		return out, a.Projector.Recompute(ctx)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/check-rules", "listCheckRules", "Which component new checks belong to, first match wins", func(ctx context.Context, _ *None) ([]domain.CheckRule, error) {
 		return a.Store.CheckRules(ctx)
 	})
-	handle(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace the whole ordered list and apply it", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace the whole ordered list and apply it", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
 		have, err := a.Store.CheckRules(ctx)
 		if err != nil {
 			return nil, err
@@ -168,16 +172,23 @@ func (a *API) registerSignals() {
 		if err != nil {
 			return nil, err
 		}
+		if err := a.Incidents.RefreshComponents(ctx, nil); err != nil {
+			return nil, err
+		}
 		return rules, a.Projector.Recompute(ctx)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks/{id}/alerts", "listAlerts", "What a source said about a check", func(ctx context.Context, in *ByID) ([]domain.Alert, error) {
 		return a.Store.Alerts(ctx, 100, in.ID)
 	})
-	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/checks/{id}", "deleteCheck", "Forget a check until its source mentions it again", func(ctx context.Context, in *ByID) (None, error) {
-		c, err := a.Store.Check(ctx, in.ID)
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/checks/{id}", "deleteCheck", "Forget a check until its source mentions it again", func(ctx context.Context, in *ByID) (None, error) {
+		checks, err := a.Store.IncidentChecksForChange(ctx, "", []string{in.ID})
 		if err != nil {
 			return None{}, err
 		}
+		if len(checks) == 0 {
+			return None{}, domain.ErrNotFound
+		}
+		c := checks[0]
 		if c.SourceID == domain.BuiltinSourceID {
 			return None{}, domain.Invalid("id", "this check belongs to a monitor; delete the monitor instead")
 		}

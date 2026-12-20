@@ -1850,6 +1850,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "checkImpact": {
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
+            "type": "string"
+          },
           "componentId": {
             "type": "string"
           },
@@ -1861,9 +1869,17 @@
             ],
             "type": "string"
           },
-          "manual": {
-            "description": "Set by a person or the responder rather than by checks",
-            "type": "boolean"
+          "manualImpact": {
+            "description": "Minimum impact set by a person or the responder",
+            "enum": [
+              "degraded",
+              "outage",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "recoveredAt": {
             "format": "date-time",
@@ -1879,11 +1895,12 @@
         },
         "required": [
           "componentId",
-          "impact",
-          "manual",
+          "checkImpact",
+          "manualImpact",
           "root",
           "addedAt",
-          "recoveredAt"
+          "recoveredAt",
+          "impact"
         ],
         "type": "object"
       },

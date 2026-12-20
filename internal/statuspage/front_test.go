@@ -72,7 +72,7 @@ func TestHeadlineSaysWhatIsBeingDone(t *testing.T) {
 		v := f.incident(domain.Incident{Public: true, Status: domain.IncidentTriggered}, domain.ImpactOutage, photos)
 		f.update(v, domain.IncidentTriggered, "We're investigating a problem with Photos.")
 		for status, want := range map[domain.IncidentStatus]string{
-			domain.IncidentTriggered: "We know, and we're looking into it.", domain.IncidentIdentified: "We've found the cause", domain.IncidentMonitoring: "We're watching to make sure it's fixed.",
+			domain.IncidentTriggered: "We know, and we're looking into it.", domain.IncidentIdentified: "We've found the cause", domain.IncidentMonitoring: "We're monitoring the problem.",
 		} {
 			v.Status = status
 			must(f.t, f.store.UpdateIncident(ctx, &v))
@@ -249,6 +249,20 @@ func TestLateMaintenance(t *testing.T) {
 			if !strings.Contains(f.page(path), "taking longer than expected") {
 				f.t.Errorf("%s still promises a time that has passed", path)
 			}
+		}
+	})
+}
+
+func TestMonitoringWithPrivateManualImpact(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.component("Photos", true, domain.StatusOperational)
+		host := f.component("Atlas", false, domain.StatusOutage)
+		v := f.incident(domain.Incident{Public: true, Status: domain.IncidentMonitoring}, domain.ImpactNone, host)
+		v.Components[0].ManualImpact = new(domain.ImpactOutage)
+		must(f.t, f.store.UpdateIncident(ctx, &v))
+		state, text, rest := signalOf(f.t, f.page("/"))
+		if state != "degraded" || text != "Service problem" || strings.Contains(rest, "Atlas") || strings.Contains(rest, "fixed") {
+			f.t.Fatal(state, text, rest)
 		}
 	})
 }

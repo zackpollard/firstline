@@ -29,7 +29,7 @@ func TestFirstUpdateFitsTheStatus(t *testing.T) {
 		for status, want := range map[domain.IncidentStatus]string{
 			domain.IncidentIdentified: "We're investigating a problem with Photos.",
 			domain.IncidentMonitoring: "We're monitoring a problem with Photos.",
-			domain.IncidentResolved:   "We've resolved a problem with Photos.",
+			domain.IncidentResolved:   "We've resolved a problem.",
 		} {
 			i, err := f.Open(f.ctx, domain.System, core.OpenIncident{Title: "Photos is down", Automatic: true, Public: new(false),
 				Components: []domain.IncidentComponent{{ComponentID: p.ID, Impact: domain.ImpactOutage}}})
@@ -93,7 +93,7 @@ func TestUnaffectedComponentsStayOut(t *testing.T) {
 		p := f.component(t, "Photos", true)
 		host := f.component(t, "Atlas", false)
 		i, err := f.Open(f.ctx, user, core.OpenIncident{Title: "Disk failure", Components: []domain.IncidentComponent{
-			{ComponentID: host.ID, Manual: true, Impact: domain.ImpactOutage}, {ComponentID: p.ID, Manual: true, Impact: domain.ImpactNone}}})
+			{ComponentID: host.ID, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactOutage)}, {ComponentID: p.ID, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactNone)}}})
 		require(t, err)
 		if i.Public || len(i.Components) != 1 {
 			t.Fatalf("%+v", i)

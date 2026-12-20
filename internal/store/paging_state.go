@@ -25,7 +25,7 @@ func (s *Store) PagingIncidents(ctx context.Context) ([]string, error) {
 
 func (s *Store) PagingAlways(ctx context.Context, id string) (bool, error) {
 	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM incident_components ic JOIN components c ON c.id=ic.component_id
- WHERE ic.incident_id=? AND c.always_page AND ic.recovered_at IS NULL AND ic.impact <> 'none'`, id)
+ WHERE ic.incident_id=? AND c.always_page AND ic.recovered_at IS NULL AND (ic.impact <> 'none' OR ic.manual_impact IS NOT NULL)`, id)
 	return n > 0, err
 }
 

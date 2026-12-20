@@ -22,6 +22,7 @@ type Deps struct {
 	Store     *store.Store
 	Publisher core.Publisher
 	Projector core.Projector
+	Incidents core.Incidents
 	Signals   core.SignalSink
 	Box       *secretbox.Box
 	Clock     clock.Clock
@@ -119,22 +120,23 @@ const adoptionKey = "configfile.adopted"
 var errDryRollback = errors.New("dry run completed")
 
 func (s *Service) apply(ctx context.Context, dir string, data map[string]string, dry bool) (Plan, error) {
-	f := parse(data)
-	if !f.defined && len(f.errors) == 0 {
-		return nil, fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
-	}
-	a := &apply{
-		Service:    s,
-		files:      f,
-		adopted:    map[string]bool{},
-		runners:    map[string]string{},
-		groups:     map[string]string{},
-		components: map[string]string{},
-		sources:    map[string]string{},
-		users:      map[string]string{},
-		rotas:      map[string]string{},
-	}
-	err := s.Store.Tx(ctx, func(ctx context.Context) error {
+	var a *apply
+	err := s.Store.RetryTx(ctx, func(ctx context.Context) error {
+		f := parse(data)
+		if !f.defined && len(f.errors) == 0 {
+			return fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
+		}
+		a = &apply{
+			Service:    s,
+			files:      f,
+			adopted:    map[string]bool{},
+			runners:    map[string]string{},
+			groups:     map[string]string{},
+			components: map[string]string{},
+			sources:    map[string]string{},
+			users:      map[string]string{},
+			rotas:      map[string]string{},
+		}
 		if err := s.Store.LockConfigApply(ctx); err != nil {
 			return err
 		}
@@ -180,6 +182,11 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		}
 		if s.Signals != nil {
 			if err := s.Signals.ApplyRules(ctx); err != nil {
+				return err
+			}
+		}
+		if s.Incidents != nil {
+			if err := s.Incidents.RefreshComponents(ctx, nil); err != nil {
 				return err
 			}
 		}

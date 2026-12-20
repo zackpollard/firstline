@@ -53,8 +53,8 @@ type impactChange struct {
 }
 
 // affectedSpans splits the time since v.AddedAt into the stretches when the incident
-// affected the component. Resolution pauses every component. Reopening only
-// restores those that hadn't already recovered independently.
+// affected the component. Resolution clears every impact. Reopening
+// alone does not restore one.
 func affectedSpans(v store.ComponentIncident, changes []impactChange) []store.ComponentIncident {
 	var spans []store.ComponentIncident
 	open, affected := true, true
@@ -65,7 +65,7 @@ func affectedSpans(v store.ComponentIncident, changes []impactChange) []store.Co
 		wasActive := open && affected
 		switch e.kind {
 		case domain.TimelineResolved:
-			open = false
+			open, affected = false, false
 		case domain.TimelineReopened:
 			open = true
 		default:

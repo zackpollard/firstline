@@ -42,11 +42,11 @@ func (s *Service) Open(ctx context.Context, by domain.Actor, in core.OpenInciden
 				return domain.Invalid("components", "each component can appear only once")
 			}
 			seen[ic.ComponentID] = true
-			if !ic.Impact.Valid() {
-				return domain.Invalid("impact", "must be none, degraded or outage")
+			if err := initialImpact(&ic, len(in.CheckIDs) > 0); err != nil {
+				return err
 			}
 			// As in SetComponentImpact, no impact means it isn't part of the incident.
-			if ic.Impact == domain.ImpactNone {
+			if ic.EffectiveImpact() == domain.ImpactNone {
 				continue
 			}
 			ic.AddedAt, ic.RecoveredAt = c.now, nil
@@ -81,6 +81,26 @@ func (s *Service) Open(ctx context.Context, by domain.Actor, in core.OpenInciden
 	return &c.Incident, nil
 }
 
+func initialImpact(ic *domain.IncidentComponent, hasChecks bool) error {
+	if ic.Impact == "" {
+		ic.Impact = domain.ImpactNone
+	}
+	if !ic.Impact.Valid() || ic.ManualImpact != nil && !ic.ManualImpact.Valid() {
+		return domain.Invalid("impact", "must be none, degraded or outage")
+	}
+	// An impact supplied without checks is an explicit choice.
+	if !hasChecks {
+		if ic.ManualImpact == nil {
+			ic.ManualImpact = new(ic.Impact)
+		}
+		ic.Impact = domain.ImpactNone
+	}
+	if ic.ManualImpact != nil && *ic.ManualImpact == domain.ImpactNone {
+		ic.ManualImpact = nil
+	}
+	return nil
+}
+
 func (s *Service) components(ctx context.Context) (map[string]domain.Component, error) {
 	list, err := s.d.Store.Components(ctx)
 	if err != nil {
@@ -99,13 +119,7 @@ func (c *change) visibility(byID map[string]domain.Component) {
 	if c.PublicLocked {
 		return
 	}
-	c.Public = false
-	for _, ic := range c.Components {
-		if byID[ic.ComponentID].Public {
-			c.Public = true
-			return
-		}
-	}
+	c.Public = c.HasPublicComponent(byID)
 }
 
 // affected records components that joined the incident.

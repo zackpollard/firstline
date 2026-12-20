@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"encoding/json"
 	"time"
 )
@@ -106,12 +107,37 @@ type Incident struct {
 }
 
 type IncidentComponent struct {
-	ComponentID string     `json:"componentId"`
-	Impact      Impact     `json:"impact" enum:"none,degraded,outage"`
-	Manual      bool       `json:"manual" doc:"Set by a person or the responder rather than by checks"`
-	Root        bool       `json:"root" doc:"Believed to be the cause"`
-	AddedAt     time.Time  `json:"addedAt"`
-	RecoveredAt *time.Time `json:"recoveredAt"`
+	ComponentID  string     `json:"componentId"`
+	Impact       Impact     `json:"checkImpact" enum:"none,degraded,outage"`
+	ManualImpact *Impact    `json:"manualImpact" enum:"degraded,outage" doc:"Minimum impact set by a person or the responder"`
+	Root         bool       `json:"root" doc:"Believed to be the cause"`
+	AddedAt      time.Time  `json:"addedAt"`
+	RecoveredAt  *time.Time `json:"recoveredAt"`
+}
+
+func (c IncidentComponent) EffectiveImpact() Impact {
+	if c.ManualImpact != nil && c.ManualImpact.Status().Worse(c.Impact.Status()) {
+		return *c.ManualImpact
+	}
+	return cmp.Or(c.Impact, ImpactNone)
+}
+
+func (c IncidentComponent) MarshalJSON() ([]byte, error) {
+	c.Impact = cmp.Or(c.Impact, ImpactNone)
+	type fields IncidentComponent
+	return json.Marshal(struct {
+		fields
+		Impact Impact `json:"impact"`
+	}{fields(c), c.EffectiveImpact()})
+}
+
+func (i Incident) HasManualImpact() bool {
+	for _, c := range i.Components {
+		if c.ManualImpact != nil && *c.ManualImpact != ImpactNone {
+			return true
+		}
+	}
+	return false
 }
 
 type IncidentCheck struct {

@@ -229,7 +229,7 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 			n.Status = string(status)
 		}
 		for _, ic := range i.Components {
-			if ic.Impact != domain.ImpactNone {
+			if ic.EffectiveImpact() != domain.ImpactNone {
 				add(ic.ComponentID)
 			}
 		}

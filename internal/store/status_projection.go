@@ -56,8 +56,10 @@ func (s *Store) LastResolutions(ctx context.Context, checks []domain.Check) (map
 
 func (s *Store) ManualImpacts(ctx context.Context) ([]domain.IncidentComponent, error) {
 	return all(ctx, s, func(r scanner) (v domain.IncidentComponent, err error) {
-		err = r.Scan(&v.ComponentID, &v.Impact)
+		// The projector reads live checks separately, even before correlation runs.
+		v.Impact = domain.ImpactNone
+		err = r.Scan(&v.ComponentID, &v.ManualImpact)
 		return
-	}, `SELECT component_id, impact FROM incident_components c JOIN incidents i ON i.id = c.incident_id
- WHERE i.status <> 'resolved' AND c.manual AND c.recovered_at IS NULL`)
+	}, `SELECT component_id, manual_impact FROM incident_components c JOIN incidents i ON i.id = c.incident_id
+ WHERE i.status <> 'resolved' AND c.manual_impact IS NOT NULL AND c.recovered_at IS NULL`)
 }

@@ -174,6 +174,21 @@ func (c Check) Counts() bool {
 	return c.State == CheckFiring && !c.Muted && c.EffectiveImpact() != ImpactNone
 }
 
+// CheckImpacts returns the worst current check impact on each affected component.
+func CheckImpacts(checks []Check) map[string]Impact {
+	out := map[string]Impact{}
+	for _, c := range checks {
+		if !c.Counts() || c.ComponentID == nil || c.SuppressedBy != nil {
+			continue
+		}
+		id := *c.ComponentID
+		if impact := c.EffectiveImpact(); impact.Status().Worse(out[id].Status()) {
+			out[id] = impact
+		}
+	}
+	return out
+}
+
 // Grace is how long the check must fire before anyone hears about it.
 func (c Check) Grace(s CorrelationSettings) time.Duration {
 	if c.GraceSeconds != nil {

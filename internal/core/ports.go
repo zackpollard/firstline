@@ -66,12 +66,15 @@ type IncidentEdit struct {
 // Incidents is the only way to change an incident.
 type Incidents interface {
 	Open(ctx context.Context, by domain.Actor, in OpenIncident) (*domain.Incident, error)
+	// RefreshComponents reconciles open incidents after a configuration edit.
+	// A nil list refreshes every open incident.
+	RefreshComponents(ctx context.Context, incidentIDs []string) error
 	// AttachChecks adds checks, and the components they affect, to an open incident. It
-	// raises component impact and severity, clears stable_since, takes a monitoring
+	// updates check impact, raises severity, clears stable_since, takes a monitoring
 	// incident back to investigating, and posts the first public update if this makes
 	// an automatic incident public, or a correction if the last one said we're only monitoring. root, when set, is the component now believed to be the cause.
 	AttachChecks(ctx context.Context, incidentID string, checks []domain.Check, root string) (*domain.Incident, error)
-	// ClearChecks marks checks as clear and their components as recovered. In the same
+	// ClearChecks marks checks as clear and recomputes the impact on their components. In the same
 	// transaction, when an automatic incident has no uncleared check and stable_since is
 	// null, it sets stable_since and moves the incident to monitoring unless it's already
 	// there. With no checks it only re-evaluates.
@@ -79,13 +82,13 @@ type Incidents interface {
 	Reopen(ctx context.Context, by domain.Actor, incidentID, reason string) (*domain.Incident, error)
 	SetStatus(ctx context.Context, by domain.Actor, incidentID string, change StatusChange) (*domain.Incident, error)
 	// Edit changes several fields at once. Severity set by a user is locked against
-	// automatic changes; anyone else can't go below domain.SeverityFor the incident's
+	// all non-users. Without a lock they cannot go below domain.SeverityFor the incident's
 	// components. Visibility set by anyone stops changing automatically.
 	Edit(ctx context.Context, by domain.Actor, incidentID string, edit IncidentEdit) (*domain.Incident, error)
 	SetComponentImpact(ctx context.Context, by domain.Actor, incidentID, componentID string, impact domain.Impact) (*domain.Incident, error)
 	SetOwner(ctx context.Context, by domain.Actor, incidentID string, kind domain.OwnerKind, ownerID string) (*domain.Incident, error)
 	// SetPostmortem is ErrForbidden for anyone but a user when public is true or the
-	// postmortem is already public.
+	// postmortem is already public. Publishing on an internal incident is ErrConflict.
 	SetPostmortem(ctx context.Context, by domain.Actor, incidentID, body string, public bool) (*domain.Incident, error)
 	// PostUpdate publishes text. It's ErrConflict while the incident isn't public.
 	PostUpdate(ctx context.Context, by domain.Actor, incidentID, body string) (*domain.Update, error)

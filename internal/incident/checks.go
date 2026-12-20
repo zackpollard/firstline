@@ -1,6 +1,7 @@
 package incident
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -25,11 +26,9 @@ func (s *Service) AttachChecks(ctx context.Context, id string, checks []domain.C
 		if err != nil {
 			return err
 		}
-		before := len(c.Components)
 		if err := s.attach(ctx, c, checkIDs(checks), root, byID); err != nil {
 			return err
 		}
-		c.affected(c.Components[before:], byID)
 		if len(c.entries) == 0 {
 			return nil
 		}
@@ -45,7 +44,7 @@ func (s *Service) AttachChecks(ctx context.Context, id string, checks []domain.C
 	})
 }
 
-// attach adds the checks that count to the incident and raises the impact on their
+// attach adds the checks that count to the incident and updates the impact on their
 // components. root, when set, becomes the likely cause.
 func (s *Service) attach(ctx context.Context, c *change, ids []string, root string, byID map[string]domain.Component) error {
 	current := map[string]domain.Check{}
@@ -78,24 +77,9 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 			c.join = append(c.join, id)
 			c.record(domain.TimelineAlert, "Check “"+v.Name+"” is firing", "", map[string]any{"checkId": id, "componentId": v.ComponentID, "impact": v.EffectiveImpact()})
 		}
-		if v.ComponentID == nil {
-			continue
-		}
-		componentID := *v.ComponentID
-		ic := c.component(componentID)
-		impact := v.EffectiveImpact()
-		if ic == nil {
-			c.Components = append(c.Components, domain.IncidentComponent{ComponentID: componentID, Impact: impact, AddedAt: c.now})
-			continue
-		}
-		if ic.RecoveredAt == nil && !impact.Status().Worse(ic.Impact.Status()) {
-			continue
-		}
-		// From here on the impact is the check's, even where a person had set another,
-		// so it has to go away when the check recovers.
-		before := *ic
-		ic.Impact, ic.Manual, ic.RecoveredAt = impact, false, nil
-		c.impactEntry(before, *ic, byID[componentID].Name)
+	}
+	if len(ids) > 0 {
+		c.checkImpacts(byID)
 	}
 	if root != "" {
 		if c.component(root) == nil {
@@ -113,6 +97,34 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 		}
 	}
 	return nil
+}
+
+func (c *change) checkImpacts(byID map[string]domain.Component) {
+	impacts := domain.CheckImpacts(c.checks)
+	for j, ic := range c.Components {
+		impact := cmp.Or(impacts[ic.ComponentID], domain.ImpactNone)
+		delete(impacts, ic.ComponentID)
+		if ic.Impact == impact {
+			continue
+		}
+		c.Components[j].Impact = impact
+		c.impactEntry(ic, &c.Components[j], byID[ic.ComponentID].Name)
+	}
+	// Keep the order of the checks when several components join together.
+	before := len(c.Components)
+	for _, v := range c.checks {
+		if v.ComponentID == nil {
+			continue
+		}
+		id := *v.ComponentID
+		if impact, ok := impacts[id]; ok {
+			c.Components = append(c.Components, domain.IncidentComponent{ComponentID: id, Impact: impact, AddedAt: c.now})
+			delete(impacts, id)
+		}
+	}
+	if c.ID != "" {
+		c.affected(c.Components[before:], byID)
+	}
 }
 
 func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Check) (*domain.Incident, error) {
@@ -137,7 +149,6 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 			requested[v.ID] = true
 		}
 		remaining := false
-		affected := map[string]bool{}
 		for _, v := range c.checks {
 			if requested[v.ID] && !clear[v.ID] && !v.Counts() {
 				c.clear = append(c.clear, v.ID)
@@ -146,17 +157,11 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 			}
 			if !clear[v.ID] || v.Counts() {
 				remaining = true
-				if v.ComponentID != nil {
-					affected[*v.ComponentID] = true
-				}
 			}
 		}
-		for j, ic := range c.Components {
-			if ic.Manual || ic.RecoveredAt != nil || affected[ic.ComponentID] {
-				continue
-			}
-			c.Components[j].RecoveredAt = &c.now
-			c.impactEntry(ic, c.Components[j], byID[ic.ComponentID].Name)
+		c.checkImpacts(byID)
+		if err := s.refresh(ctx, c, byID); err != nil {
+			return err
 		}
 		if remaining || !c.Automatic || c.StableSince != nil {
 			return nil
@@ -186,6 +191,16 @@ func (c *change) resolve(override bool) error {
 	}
 	if len(firing) > 0 && len(c.forget) == 0 {
 		return domain.Conflict("it can't be resolved while checks are firing: %s", strings.Join(firing, ", "))
+	}
+	if c.by.Kind == domain.ActorSystem && c.HasManualImpact() {
+		return domain.Conflict("Clear the hand-set impact before resolving automatically.")
+	}
+	for j := range c.Components {
+		ic := &c.Components[j]
+		ic.Impact, ic.ManualImpact = domain.ImpactNone, nil
+		if ic.RecoveredAt == nil {
+			ic.RecoveredAt = &c.now
+		}
 	}
 	c.ResolvedAt = &c.now
 	c.event = core.EventIncidentResolved
@@ -217,6 +232,38 @@ func (s *Service) saveChecks(ctx context.Context, c *change) error {
 	}
 	if c.event == core.EventIncidentResolved {
 		return db.UnlinkChecks(ctx, c.ID)
+	}
+	return nil
+}
+
+// RefreshComponents runs inside the edit so the public page sees the incident
+// and the component statuses change together.
+func (s *Service) RefreshComponents(ctx context.Context, ids []string) error {
+	if ids == nil {
+		var err error
+		ids, err = s.d.Store.OpenIncidentIDs(ctx, "")
+		if err != nil {
+			return err
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	byID, err := s.components(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		_, err := s.changeWithChecks(ctx, domain.System, id, 0, nil, func(ctx context.Context, c *change) error {
+			if !c.Status.Open() {
+				return nil
+			}
+			c.checkImpacts(byID)
+			return s.refresh(ctx, c, byID)
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

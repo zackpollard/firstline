@@ -22,7 +22,7 @@ func SeverityFor(components []IncidentComponent, byID map[string]Component) Seve
 	public := 0
 	for _, ic := range components {
 		c, ok := byID[ic.ComponentID]
-		if !ok || ic.Impact != ImpactOutage || ic.RecoveredAt != nil {
+		if !ok || ic.EffectiveImpact() != ImpactOutage || ic.RecoveredAt != nil {
 			continue
 		}
 		if c.Critical {
@@ -42,6 +42,15 @@ func SeverityFor(components []IncidentComponent, byID map[string]Component) Seve
 	}
 }
 
+func (i Incident) HasPublicComponent(byID map[string]Component) bool {
+	for _, ic := range i.Components {
+		if byID[ic.ComponentID].Public {
+			return true
+		}
+	}
+	return false
+}
+
 // PublicTitle is what outsiders see as an incident's title. It never reveals the
 // internal one.
 func PublicTitle(i Incident, byID map[string]Component) string {
@@ -54,7 +63,7 @@ func PublicTitle(i Incident, byID map[string]Component) string {
 	}
 	worst := ImpactDegraded
 	for _, ic := range i.Components {
-		if c := byID[ic.ComponentID]; c.Public && ic.Impact == ImpactOutage {
+		if c := byID[ic.ComponentID]; c.Public && ic.EffectiveImpact() == ImpactOutage {
 			worst = ImpactOutage
 		}
 	}
@@ -72,7 +81,7 @@ func PublicTitle(i Incident, byID map[string]Component) string {
 func PublicNames(i Incident, byID map[string]Component) []string {
 	var names []string
 	for _, ic := range i.Components {
-		if c, ok := byID[ic.ComponentID]; ok && c.Public && ic.Impact != ImpactNone {
+		if c, ok := byID[ic.ComponentID]; ok && c.Public && ic.EffectiveImpact() != ImpactNone {
 			names = append(names, c.Name)
 		}
 	}

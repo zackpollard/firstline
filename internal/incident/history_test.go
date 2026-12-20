@@ -1,6 +1,7 @@
 package incident
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -19,7 +20,7 @@ func TestIncidentDaysAcrossRecoveryAndReopen(t *testing.T) {
 		f := setup(t, db, clk)
 		ctx := f.ctx
 		p := f.component(t, "Photos", true)
-		i, err := f.Open(ctx, user, core.OpenIncident{Title: "Disk failure", Announce: true, Components: []domain.IncidentComponent{{ComponentID: p.ID, Manual: true, Impact: domain.ImpactDegraded}}})
+		i, err := f.Open(ctx, user, core.OpenIncident{Title: "Disk failure", Announce: true, Components: []domain.IncidentComponent{{ComponentID: p.ID, Impact: domain.ImpactNone, ManualImpact: new(domain.ImpactDegraded)}}})
 		require(t, err)
 		f.updates(t, i.ID, 1)
 		impact := func(to domain.Impact) {
@@ -51,7 +52,7 @@ func TestIncidentDaysAcrossRecoveryAndReopen(t *testing.T) {
 		require(t, err)
 		for n, day := range rows[0].Days {
 			var want []int64
-			if n%2 == 0 {
+			if n == 0 || n == 2 {
 				want = []int64{i.Number}
 			}
 			if !slices.Equal(day.IncidentNumber, want) {
@@ -169,6 +170,71 @@ func TestConcurrentAttachments(t *testing.T) {
 		}
 		if alerts != 1 {
 			t.Fatal(entries)
+		}
+	})
+}
+
+func TestManualFloorThroughPartialRecovery(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		p := f.component(t, "Photos", true)
+		byID := map[string]domain.Component{p.ID: p}
+		a := f.firing(t, "Web", &p.ID, domain.ImpactDegraded)
+		i := f.automatic(t, a)
+		_, err := f.SetComponentImpact(f.ctx, agent, i.ID, p.ID, domain.ImpactDegraded)
+		require(t, err)
+		b := f.firing(t, "Storage", &p.ID, domain.ImpactOutage)
+		_, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{b}, "")
+		require(t, err)
+		check := func(check, manual, effective domain.Impact, title string) {
+			t.Helper()
+			got, err := db.Incident(f.ctx, i.ID)
+			require(t, err)
+			ic := got.Components[0]
+			if ic.Impact != check || ic.ManualImpact == nil || *ic.ManualImpact != manual || ic.EffectiveImpact() != effective || ic.RecoveredAt != nil ||
+				domain.PublicTitle(got, byID) != title {
+				t.Fatal(ic, domain.PublicTitle(got, byID))
+			}
+			f.status(t, p.ID, effective.Status())
+			data, err := json.Marshal(ic)
+			require(t, err)
+			var fields map[string]any
+			require(t, json.Unmarshal(data, &fields))
+			if fields["impact"] != string(effective) || fields["manualImpact"] != string(manual) || fields["checkImpact"] != string(check) || fields["manual"] != nil {
+				t.Fatal(string(data))
+			}
+			clk.Advance(time.Minute)
+		}
+		check(domain.ImpactOutage, domain.ImpactDegraded, domain.ImpactOutage, "Photos is unavailable")
+		f.observe(t, &b, domain.CheckOK)
+		_, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{b})
+		require(t, err)
+		check(domain.ImpactDegraded, domain.ImpactDegraded, domain.ImpactDegraded, "Photos is having problems")
+		_, err = f.SetComponentImpact(f.ctx, user, i.ID, p.ID, domain.ImpactOutage)
+		require(t, err)
+		f.observe(t, &a, domain.CheckOK)
+		i, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{a})
+		require(t, err)
+		check(domain.ImpactNone, domain.ImpactOutage, domain.ImpactOutage, "Photos is unavailable")
+		if domain.SeverityFor(i.Components, byID) != domain.SeverityMajor {
+			t.Fatal(i)
+		}
+		_, err = f.SetStatus(f.ctx, domain.System, i.ID, core.StatusChange{To: domain.IncidentResolved})
+		if !errors.Is(err, domain.ErrConflict) {
+			t.Fatal(err)
+		}
+		_, err = f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved})
+		require(t, err)
+		i, err = f.Reopen(f.ctx, user, i.ID, "Checking")
+		require(t, err)
+		if i.Components[0].ManualImpact != nil || i.Components[0].RecoveredAt == nil {
+			t.Fatal(i)
+		}
+		f.status(t, p.ID, domain.StatusOperational)
+		rows, err := f.d.Projector.(*status.Service).Uptime(f.ctx, 1, p.ID)
+		require(t, err)
+		if day := rows[0].Days[0]; day.OutageSeconds != 120 || day.DegradedSecs != 60 || !slices.Equal(day.IncidentNumber, []int64{i.Number}) {
+			t.Fatal(day)
 		}
 	})
 }

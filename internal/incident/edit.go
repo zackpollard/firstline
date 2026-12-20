@@ -49,6 +49,13 @@ func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.I
 			return err
 		}
 		if e.Severity != nil {
+			if c.SeverityLocked && by.Kind != domain.ActorUser {
+				name, err := s.d.Store.SeverityLocker(ctx, id)
+				if err != nil {
+					return err
+				}
+				return domain.Conflict("%s locked the severity. Ask them to change it.", name)
+			}
 			if !e.Severity.Valid() {
 				return domain.Invalid("severity", "must be minor, major or critical")
 			}
@@ -86,6 +93,10 @@ func (c *change) severity(to domain.Severity, reason string, lock bool) {
 }
 
 func (c *change) visibilityEntry(old bool, reason string) {
+	if !c.Public && c.PostmortemPublic {
+		c.PostmortemPublic = false
+		c.record(domain.TimelinePostmortem, "Postmortem made internal", "", transition(true, false))
+	}
 	label := "internal"
 	if c.Public {
 		label = "public"
@@ -120,35 +131,45 @@ func (s *Service) SetComponentImpact(ctx context.Context, by domain.Actor, id, c
 			if impact == domain.ImpactNone {
 				return nil
 			}
-			added := domain.IncidentComponent{ComponentID: componentID, Impact: impact, Manual: true, AddedAt: c.now}
+			added := domain.IncidentComponent{ComponentID: componentID, Impact: domain.ImpactNone, ManualImpact: &impact, AddedAt: c.now}
 			c.Components = append(c.Components, added)
 			c.affected([]domain.IncidentComponent{added}, byID)
 		} else {
-			if ic.Manual && ic.Impact == impact && (ic.RecoveredAt != nil) == (impact == domain.ImpactNone) {
+			if ic.ManualImpact == nil && impact == domain.ImpactNone || ic.ManualImpact != nil && *ic.ManualImpact == impact {
 				return nil
 			}
 			before := *ic
-			ic.Manual, ic.Impact, ic.RecoveredAt = true, impact, nil
+			ic.ManualImpact = &impact
 			if impact == domain.ImpactNone {
-				ic.RecoveredAt = &c.now
+				ic.ManualImpact = nil
 			}
-			c.impactEntry(before, *ic, component.Name)
+			c.impactEntry(before, ic, component.Name)
 		}
 		return s.refresh(ctx, c, byID)
 	})
 }
 
-func (c *change) impactEntry(before, after domain.IncidentComponent, name string) {
-	title := fmt.Sprintf("%s impact changed from %s to %s", name, before.Impact, after.Impact)
+func (c *change) impactEntry(before domain.IncidentComponent, after *domain.IncidentComponent, name string) {
+	from, to := before.EffectiveImpact(), after.EffectiveImpact()
+	after.RecoveredAt = nil
+	title := fmt.Sprintf("%s impact changed from %s to %s", name, from, to)
 	switch {
-	case after.RecoveredAt != nil:
+	case to == domain.ImpactNone:
+		after.RecoveredAt = &c.now
 		title = name + " recovered"
 	case before.RecoveredAt != nil:
 		title = name + " is affected again"
-	case before.Impact == after.Impact:
-		title = name + " impact set by hand"
+	case from == to && before.Impact != after.Impact:
+		title = fmt.Sprintf("Check impact on %s changed from %s to %s", name, before.Impact, after.Impact)
+	case from == to && after.ManualImpact == nil:
+		title = "Hand-set impact cleared for " + name
+	case from == to:
+		title = fmt.Sprintf("%s impact set to %s by hand", name, *after.ManualImpact)
 	}
-	c.record(domain.TimelineComponent, title, "", map[string]any{"componentId": after.ComponentID, "from": before.Impact, "to": after.Impact, "manual": after.Manual, "recoveredAt": after.RecoveredAt})
+	c.record(domain.TimelineComponent, title, "", map[string]any{
+		"componentId": after.ComponentID, "from": from, "to": to, "checkImpact": after.Impact,
+		"manualImpact": after.ManualImpact, "recoveredAt": after.RecoveredAt,
+	})
 }
 
 func (s *Service) SetOwner(ctx context.Context, by domain.Actor, id string, kind domain.OwnerKind, ownerID string) (*domain.Incident, error) {
@@ -183,6 +204,9 @@ func (s *Service) SetPostmortem(ctx context.Context, by domain.Actor, id, body s
 	return s.change(ctx, by, id, 0, func(_ context.Context, c *change) error {
 		if by.Kind != domain.ActorUser && (public || c.PostmortemPublic) {
 			return domain.ErrForbidden
+		}
+		if public && !c.Public {
+			return domain.Conflict("Make the incident public before publishing its postmortem.")
 		}
 		if c.Postmortem == body && c.PostmortemPublic == public {
 			return nil

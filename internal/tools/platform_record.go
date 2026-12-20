@@ -27,11 +27,11 @@ func (s *Service) recordTools() []platformTool {
 			`{"type":"object","properties":{"title":{"type":"string","minLength":3,"maxLength":120}},"required":["title"],"additionalProperties":false}`,
 			s.setPublicTitle),
 		whileOpen("set_severity",
-			"Change how serious the incident is: minor, major or critical. You can raise it when it's worse than the checks show, or lower it as far as the affected components allow. Critical may wake people up.",
+			"Change how serious the incident is: minor, major or critical. If a user locked it, ask them to change it. Otherwise you can raise it when it's worse than the checks show, or lower it as far as the affected components allow. Critical may wake people up.",
 			`{"type":"object","properties":{"severity":{"type":"string","enum":["minor","major","critical"]},"why":{"type":"string","minLength":1,"maxLength":500,"description":"For the internal timeline."}},"required":["severity","why"],"additionalProperties":false}`,
 			s.setSeverity),
 		whileOpen("set_component_status",
-			"Say how badly a component is affected by this incident, when the checks have it wrong or don't cover it. outage means it doesn't work, degraded that it works badly, none that it's fine or has recovered. This shows on the status page if the component is public.",
+			"Say how badly a component is affected by this incident, when the checks have it wrong or don't cover it. outage means it doesn't work, degraded that it works badly, none clears the hand-set impact. Checks can still show a worse impact. A hand-set impact keeps the incident open. This shows on the status page if the component is public.",
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."},"impact":{"type":"string","enum":["outage","degraded","none"]}},"required":["component","impact"],"additionalProperties":false}`,
 			s.setComponentStatus),
 		onIncident("set_summary",
@@ -138,7 +138,7 @@ func (s *Service) setComponentStatus(ctx context.Context, c platformCall, a impa
 	if _, err := s.Incidents.SetComponentImpact(ctx, c.call.Actor, c.incident.ID, component.ID, a.Impact); err != nil {
 		return answer{}, err
 	}
-	return confirm("The component's impact on this incident is now %s.", a.Impact)
+	return confirm("The hand-set impact is now %s.", a.Impact)
 }
 
 // mayAdd stops a machine from changing which policy rules apply to it. Rules can match

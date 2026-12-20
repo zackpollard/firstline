@@ -2,6 +2,7 @@ package correlate
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,7 +133,7 @@ func TestNoLongerCounting(t *testing.T) {
 	}
 }
 
-func TestImpactRisesButNeverFalls(t *testing.T) {
+func TestImpactFallsButSeverityStays(t *testing.T) {
 	for _, locked := range []bool{false, true} {
 		t.Run(map[bool]string{false: "automatic", true: "locked"}[locked], func(t *testing.T) {
 			each(t, func(f *fixture) {
@@ -158,7 +159,7 @@ func TestImpactRisesButNeverFalls(t *testing.T) {
 				if locked {
 					want = domain.SeverityMinor
 				}
-				if inc.Components[0].Impact != domain.ImpactOutage || inc.Severity != want || !slices.Equal(f.calls.calls, []string{"open", "attach"}) {
+				if inc.Components[0].Impact != domain.ImpactDegraded || inc.Severity != want || !slices.Equal(f.calls.calls, []string{"open", "attach", "clear"}) {
 					f.t.Fatal(inc, f.calls.calls)
 				}
 			})
@@ -221,7 +222,7 @@ func TestDeletionWhileOpen(t *testing.T) {
 				} else {
 					f.must(f.db.DeleteComponent(f.ctx, *c.ComponentID))
 					f.tick(time.Hour)
-					if got := f.only(domain.IncidentTriggered); len(got.Components) > 0 || f.check(c.ID).IncidentID == nil {
+					if got := f.only(domain.IncidentTriggered); got.Public || len(got.Components) > 0 || f.check(c.ID).IncidentID == nil {
 						f.t.Fatal(got)
 					}
 					f.observe(&c, domain.CheckOK)
@@ -371,10 +372,57 @@ func TestRaisedImpactRecoversWithItsCheck(t *testing.T) {
 				f.tick(0)
 				saved, err := f.db.Component(f.ctx, photos)
 				f.must(err)
-				if saved.Status != domain.StatusOperational {
-					f.t.Fatalf("Photos shows %s with every check clear, and nobody said so", saved.Status)
+				if saved.Status != byHand.Status() {
+					f.t.Fatalf("Photos shows %s with every check clear, want %s", saved.Status, byHand.Status())
 				}
 			})
 		})
 	}
+}
+
+func TestManualImpactHoldsResolution(t *testing.T) {
+	each(t, func(f *fixture) {
+		c := f.fire("web", f.component("Photos"))
+		f.tick(time.Minute)
+		i := f.only(domain.IncidentTriggered)
+		private := domain.Component{Name: "Host", Slug: "host"}
+		f.must(f.db.PutComponent(f.ctx, &private))
+		_, err := f.incidents.SetComponentImpact(f.ctx, operator, i.ID, private.ID, domain.ImpactDegraded)
+		f.must(err)
+		_, err = f.incidents.Edit(f.ctx, operator, i.ID, core.IncidentEdit{HoldResolve: new(true)})
+		f.must(err)
+		f.observe(&c, domain.CheckOK)
+		f.tick(0)
+		updates, err := f.db.IncidentUpdates(f.ctx, i.ID)
+		f.must(err)
+		if len(updates) != 2 || strings.Contains(updates[0].Body, "recovered") || strings.Contains(updates[0].Body, private.Name) {
+			f.t.Fatal(updates)
+		}
+		notes := func(want int) {
+			f.t.Helper()
+			entries, err := f.db.Timeline(f.ctx, i.ID, 0, 100)
+			f.must(err)
+			got := 0
+			for _, e := range entries {
+				if e.Actor == domain.System && strings.Contains(e.Title, "hand-set impact") {
+					got++
+				}
+			}
+			if got != want {
+				f.t.Fatalf("got %d explanations, want %d", got, want)
+			}
+		}
+		f.tick(5 * time.Minute)
+		notes(0)
+		_, err = f.incidents.Edit(f.ctx, operator, i.ID, core.IncidentEdit{HoldResolve: new(false)})
+		f.must(err)
+		f.tick(0)
+		f.tick(time.Minute)
+		f.only(domain.IncidentMonitoring)
+		notes(1)
+		_, err = f.incidents.SetComponentImpact(f.ctx, operator, i.ID, private.ID, domain.ImpactNone)
+		f.must(err)
+		f.tick(0)
+		f.only(domain.IncidentResolved)
+	})
 }
