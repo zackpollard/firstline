@@ -6,6 +6,12 @@ export function publicStatus(status: Incident['status']): Exclude<Incident['stat
 	return status === 'triggered' ? 'investigating' : status;
 }
 
+/**
+ * Where outsiders read about something. The status page may live under a path, which doesn't have to end in a slash.
+ * The server doesn't start with a status address that has a query or a fragment, so there's none to keep.
+ */
+export const onStatusPage = (statusUrl: string, path: string) => `${statusUrl.replace(/\/*$/, '')}/${path}`;
+
 /** What's needed of an incident to title it, so one that doesn't exist yet can be previewed. */
 export type Titled = Pick<Incident, 'publicTitle'> & {
 	components: readonly (Pick<IncidentComponent, 'componentId' | 'impact'> & Partial<Pick<IncidentComponent, 'worstImpact'>>)[];
@@ -80,7 +86,26 @@ export function privateDetails(text: string, { names, allowedHosts = [] }: Priva
 	return [...new Set(found)];
 }
 
+/** Ways to write the same name: home-assistant for Home Assistant, or the apostrophe a phone types. */
+const folded = (text: string) =>
+	text
+		.replace(/[-_\u2010\u2011]/g, ' ')
+		.replaceAll('\u2019', "'")
+		.trim()
+		.split(/\s+/)
+		.join(' ')
+		.toLowerCase();
+
+/**
+ * The first of the words and phrases that must never go public that a text has, or undefined. The server refuses
+ * them from everybody, by the same rule: `redact.ForbiddenPhrase`. It also looks at what the formatting leaves.
+ */
+export function forbiddenPhrase(text: string, phrases: readonly string[]): string | undefined {
+	const ways = [folded(text), folded(text.replace(/[*~`\\]/g, ''))];
+	return phrases.find((phrase) => folded(phrase) && ways.some((way) => hasWord(way, folded(phrase))))?.trim();
+}
+
 function hasWord(text: string, word: string): boolean {
 	const escaped = word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-	return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+	return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${escaped}(?![\\p{L}\\p{N}\\p{M}_])`, 'iu').test(text);
 }

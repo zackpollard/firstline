@@ -1,42 +1,29 @@
 import { ApiError, type ToolCall } from '#lib/api/index.ts';
 import { word, type Word } from '#lib/words.ts';
 
-/**
- * The server's own sentences in the output of a call that failed. The API has no field for this, and what a
- * tool prints is in the same place, so a tool can say these things too.
- *
- * The warning is at the end, which the room leaves out when the error before it is long. How that message
- * begins is always there.
- */
-const NEVER_RAN = /^It didn't run\./;
-const MAY_HAVE_RUN = /It may have run, so check before repeating it\.$|^The call didn't complete: /;
+type Call = Pick<ToolCall, 'status' | 'ran' | 'output' | 'class' | 'decidedAt'>;
 
-type Call = Pick<ToolCall, 'status' | 'output' | 'class' | 'decidedAt'>;
-
-/** What the output says about whether a failed call ran at all. Undefined when it says nothing about that. */
-export function claimed(call: Call): 'never ran' | 'may have run' | undefined {
-	if (call.status !== 'failed') return undefined;
-	const said = call.output.trim();
-	return MAY_HAVE_RUN.test(said) ? 'may have run' : NEVER_RAN.test(said) ? 'never ran' : undefined;
-}
-
-const changesNothing = (call: Call) => call.class === 'read';
 const approvedAndDropped = (call: Call) => call.status === 'cancelled' && call.decidedAt !== null;
 
 /**
- * How a call ended, in words. It's the word for its status, except where "Failed" leaves out what someone
- * has to know before they run it again: that it may have run. That it never ran is only what its output
- * says, so it stays "Failed", with those words kept apart in the sentence under it.
+ * How a call ended, in words. It's the word for its status, except where that leaves out what someone has to know
+ * before they run it again: whether it ran at all. `ran` says so. Only Firstline sets it, while the output is the
+ * tool's, which can print anything.
  */
 export function ending(call: Call): Word {
 	const usual = word('callStatus', call.status);
-	const claim = claimed(call);
-	if (claim === 'may have run')
+	if (call.status === 'failed' && call.ran === 'unknown')
 		return {
 			...{ label: 'May have run', tone: 'warn', shape: 'unknown' },
-			means: 'Its answer got lost. Check what it did before anyone runs it again.'
+			means: 'Its answer got lost, so nobody knows how it ended.'
 		};
-	if (claim === 'never ran') return { ...usual, means: 'Its output says that it never ran.' };
+	if (call.status === 'failed' && call.ran === 'no')
+		return {
+			label: "Didn't run",
+			tone: 'warn',
+			shape: 'stop',
+			means: 'It never got to the host or tool server, so nothing changed.'
+		};
 	if (approvedAndDropped(call))
 		return { ...usual, label: 'Approved, but not run', means: 'Something changed after it was approved, so it was left alone.' };
 	return usual;
@@ -44,17 +31,29 @@ export function ending(call: Call): Word {
 
 /** One sentence under a call that didn't go as asked, with what to do about it. The output has the details. */
 export function aftermath(call: Call): string | undefined {
-	if (approvedAndDropped(call)) return call.output.trim().split('\n')[0] || undefined;
-	switch (claimed(call)) {
-		case 'may have run':
-			return 'Nobody heard how it ended. Check what it did before anyone runs it again.';
-		case 'never ran':
-			return changesNothing(call)
-				? 'Its output says that it never ran.'
-				: 'Its output says that it never ran. Make sure of that before anyone runs it again.';
-		default:
-			return undefined;
-	}
+	// When nothing ran, the output is Firstline's own reason. It starts with what the label says already.
+	const reason = () =>
+		call.output
+			.trim()
+			.split('\n')[0]!
+			.replace(/^It didn't run\.\s*/, '');
+	if (approvedAndDropped(call)) return reason() || undefined;
+	if (call.status !== 'failed') return undefined;
+	if (call.ran === 'no') return reason() || 'It never got there, so nothing changed.';
+	if (call.ran === 'yes') return undefined;
+	return call.class === 'read'
+		? "Nobody heard what it found. It only looks, so it's safe to run again."
+		: 'Nobody heard how it ended. Check what it did before anyone runs it again.';
+}
+
+/** Whether the output is the tool's. When nothing ran it's Firstline's own reason, which `aftermath` gives. */
+export const spoke = (call: Pick<ToolCall, 'ran'>): boolean => call.ran !== 'no';
+
+/** Whether it ran, as a fact of its own. Undefined while it's running, which its status says already. */
+export function didRun(call: Pick<ToolCall, 'status' | 'ran'>): string | undefined {
+	if (call.status === 'running') return undefined;
+	if (call.status === 'pending_approval' || call.status === 'approved') return 'Not yet';
+	return { yes: 'Yes', no: 'No', unknown: 'Nobody knows' }[call.ran];
 }
 
 /**

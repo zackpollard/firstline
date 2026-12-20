@@ -20,9 +20,6 @@
 	const news = $derived(reachNews(page, deliveriesOf(page), slowClock.now));
 	const reasons = $derived(page.reasons.filter((reason) => !reason.refId || !beside.includes(reason.refId)));
 
-	/** Every reason counts here, also the ones that are shown beside the page. */
-	const done = $derived(page.reasons.length > 0 && page.reasons.every((reason) => settled(reason, shared.waiting.data)));
-
 	async function acknowledge() {
 		await call(api.POST('/api/v1/pages/{id}/ack', { params: { path: { id: page.id } } }));
 		toast.ok("You've got it. Paging has stopped.");
@@ -53,9 +50,6 @@
 			</li>
 		{/each}
 	</ul>
-	{#if done}
-		<p class="mt-2">Nothing in it is left to do. Say that you've got it, so nobody is paged for it.</p>
-	{/if}
 	<div class="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2">
 		<Button look="call" needs="responder" onclick={acknowledge}>I've got it</Button>
 		<span class="text-sm text-ink-2">

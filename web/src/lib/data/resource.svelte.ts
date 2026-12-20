@@ -12,8 +12,6 @@ export interface ResourceOptions<T> {
 	patch?: (data: T, event: LiveEvent) => T | undefined;
 	/** The shortest time between two loads caused by events. */
 	every?: number;
-	/** Whether a part of what loaded is missing. It's shown, and loaded again as if it had failed. */
-	partial?: (data: T) => boolean;
 }
 
 const SETTLE_MS = 150;
@@ -61,8 +59,7 @@ export class Resource<T> {
 			if (current.signal.aborted) return;
 			this.data = data;
 			this.error = undefined;
-			if (this.#options.partial?.(data)) this.#retry();
-			else this.#failures = 0;
+			this.#failures = 0;
 		} catch (error) {
 			if (current.signal.aborted) return;
 			if (!(error instanceof ApiError)) console.error(error);
@@ -78,13 +75,16 @@ export class Resource<T> {
 		if (this.#followed) this.#refreshIn(RETRY_MS[Math.min(this.#failures++, RETRY_MS.length - 1)]!);
 	}
 
-	/** Puts in what a write returned, so the screen doesn't wait for the next load. */
+	/**
+	 * Puts in what a write returned, so the screen doesn't wait for the next load. That comes soon after all the same:
+	 * a slow answer can be older than what someone else has saved since, and their event may have been and gone.
+	 */
 	set(data: T) {
 		this.#current?.abort();
 		this.loading = false;
 		this.error = undefined;
 		this.data = data;
-		if (this.#outdated) this.#refreshIn(SETTLE_MS);
+		if (this.#followed) this.#refreshIn(SETTLE_MS);
 	}
 
 	/** Follows live updates until the returned function is called. */

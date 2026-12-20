@@ -9,9 +9,10 @@ export type Reach =
 	| 'reached' // at least one message got through
 	| 'failing' // every message so far failed, or keeps failing
 	| 'nobody' // there's nobody with a channel to send it to
+	| 'missed' // the last round got through to nobody, and the next hasn't started
 	| 'unanswered'; // the escalation ended, and nobody answered
 
-/** A new page has no messages for a moment. After this long it isn't going to have any. */
+/** A new page or round has no messages for a moment. After this long it isn't going to have any. */
 const SETTLED_MS = 15_000;
 
 /** Undefined while it isn't known, so that nobody reads too early that a page reached no one. */
@@ -19,12 +20,20 @@ export function reachOf(page: Page, deliveries: readonly PageDelivery[] | undefi
 	if (page.status === 'held') return 'held';
 	if (page.status === 'exhausted') return 'unanswered';
 	if (page.status !== 'active' || !deliveries) return undefined;
+	// What's waiting has only the round that's going on, and a room all of them. Both have to say the same.
+	deliveries = deliveries.filter((d) => d.round === page.round);
+	if (!deliveries.length) {
+		// The server pauses only after a round that reached nobody, and then says when the next one starts. Without that
+		// this round has just begun, because the page became urgent, and the one before it may well have reached someone.
+		if (page.round > 0 && page.nextAt) return 'missed';
+		const began = page.round > 0 ? page.updatedAt : page.createdAt;
+		return now - Date.parse(began) > SETTLED_MS ? 'nobody' : 'sending';
+	}
 	if (deliveries.some((d) => d.status === 'sent' || d.status === 'acked')) return 'reached';
 	// The messages of one step go out together, so one that failed says nothing until the others have been tried.
 	const steps = [...Map.groupBy(deliveries, (d) => `${d.round} ${d.step}`).values()];
 	const tried = steps.filter((sent) => !sent.some(firstTry));
 	if (tried.some((sent) => sent.some((d) => d.status === 'failed' || d.error))) return 'failing';
-	if (!deliveries.length && now - Date.parse(page.createdAt) > SETTLED_MS) return 'nobody';
 	return 'sending';
 }
 
@@ -92,24 +101,36 @@ export function reachNews(
 	now: number,
 	about = 'this'
 ): ReachNews | undefined {
+	const round = (deliveries ?? []).filter((d) => d.round === page.round);
+	/** Someone may have been told in an earlier round, and then hasn't answered. */
+	const again = page.round > 0;
+	const untold = {
+		says: again ? 'This round of paging reaches nobody.' : 'Nobody has been told.',
+		todo: again
+			? "Whoever was told before hasn't answered. Take it, or call someone yourself."
+			: 'You may be the only person who knows. Take it, or call someone yourself.',
+		setup: true
+	};
 	switch (reachOf(page, deliveries, now)) {
 		case 'failing':
 			return {
-				says: 'Nobody has been told.',
-				why: `Every message about ${about} has failed so far. ${sentence(failures(deliveries ?? []).join('; '))} Firstline keeps trying.`,
-				todo: 'You may be the only person who knows. Take it, or call someone yourself.',
-				setup: true
+				...untold,
+				why: `Every message about ${about} has failed so far${again ? ' in this round' : ''}. ${sentence(failures(round).join('; '))} Firstline keeps trying.`
 			};
 		case 'nobody':
 			return {
-				says: 'Nobody has been told.',
-				why: `The page about ${about} has nobody to go to, because no one on call has a channel that's on.`,
-				todo: 'You may be the only person who knows. Take it, or call someone yourself.',
-				setup: true
+				...untold,
+				why: `The page about ${about} has nobody to go to, because no one on call has a channel that's on for it.`
+			};
+		case 'missed':
+			return {
+				...untold,
+				says: 'The last round of paging reached nobody.',
+				why: `Either every message about ${about} failed, or no one on call has a channel that's on for it. Firstline tries again ${page.nextAt && Date.parse(page.nextAt) > now ? `at ${clockTime(new Date(page.nextAt))}` : 'soon'}.`
 			};
 		case 'unanswered': {
-			const again = page.endedAt && Date.parse(page.endedAt) + 30 * 60_000;
-			const next = again && again > now ? `at ${clockTime(new Date(again))}` : 'soon';
+			const due = page.endedAt && Date.parse(page.endedAt) + 30 * 60_000;
+			const next = due && due > now ? `at ${clockTime(new Date(due))}` : 'soon';
 			return {
 				says: 'Nobody has answered.',
 				why: `The page about ${about} went through the whole escalation, and nobody acknowledged it. Firstline starts again ${next} if it's still open.`,

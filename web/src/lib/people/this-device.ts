@@ -1,30 +1,18 @@
-/*
- * Which channel belongs to this browser. The API can't say, so the browser remembers it together with
- * the address it was set up with; after that changes, the channel no longer reaches this device.
- */
-const KEY = 'firstline-push-channel';
+import type { Channel } from '#lib/api/index.ts';
 
-export async function subscription(): Promise<PushSubscription | null> {
+/** What the server keeps of a browser's push address, so that a channel can be told from others without showing it. */
+export async function endpointHash(endpoint: string): Promise<string> {
+	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+	return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** The same of this browser, if it's subscribed. After its subscription changes, the old channel no longer reaches it. */
+export async function thisDevice(): Promise<string | undefined> {
 	const worker = await navigator.serviceWorker.getRegistration();
-	return (await worker?.pushManager.getSubscription()) ?? null;
+	const endpoint = (await worker?.pushManager.getSubscription())?.endpoint;
+	return endpoint ? endpointHash(endpoint) : undefined;
 }
 
-export function remember(channelId: string, endpoint: string | undefined) {
-	try {
-		localStorage.setItem(KEY, JSON.stringify({ channelId, endpoint }));
-	} catch {
-		// Full, or switched off. The channel works all the same; the page only can't point it out next time.
-	}
-}
-
-/** The ID of this device's channel, if its subscription still is the one the channel was made with. */
-export async function channelHere(): Promise<string | undefined> {
-	try {
-		const current = (await subscription())?.toJSON().endpoint;
-		if (!current) return undefined;
-		const { channelId, endpoint } = JSON.parse(localStorage.getItem(KEY) ?? '{}') as { channelId?: string; endpoint?: string };
-		return endpoint === current ? channelId : undefined;
-	} catch {
-		return undefined;
-	}
-}
+/** The channel that belongs to the browser with this address. */
+export const channelOf = (channels: readonly Channel[], hash: string | undefined) =>
+	hash ? channels.find((channel) => channel.endpointHash === hash) : undefined;

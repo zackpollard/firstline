@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditAction, auditDetails, nameInData } from './audit.ts';
+import { auditAction, auditDetails, nameless } from './audit.ts';
 import { channelConfig, reach, startValues } from './channels.ts';
 import { deviceName } from './devices.ts';
 import { isHost, toolArgs, toolFields } from './tool-fields.ts';
@@ -16,26 +16,32 @@ describe('a browser', () => {
 
 describe('the audit log', () => {
 	it('puts actions in words, and spells out ones it doesn’t know', () => {
-		const said = (action: string, objectKind = '', objectId = '', name?: string) => {
-			const { before, name: called = '', after = '' } = auditAction({ action, objectKind, objectId }, name);
-			return before + called + after;
+		const said = (action: string, objectKind = '', objectId = '', objectName = '') => {
+			const { before, name = '', after = '' } = auditAction({ action, objectKind, objectId, objectName });
+			return before + name + after;
 		};
-		expect(said('settings.statusPage', 'settings', 'statusPage')).toBe('changed the status page settings');
+		expect(said('settings.statusPage', 'settings', 'statusPage', 'statusPage')).toBe('changed the status page settings');
+		expect(said('user.delete', 'user', 'usr_1', 'Linus')).toBe('deleted the account of Linus');
+		expect(said('runner_token.withdraw', 'runner_token', 'rtk_1', 'web-1')).toBe('withdrew the enrolment command for web-1');
 		expect(said('rota.put', 'rota', 'rot_1', 'Primary')).toBe('saved the rota Primary');
 		expect(said('rota.put', 'rota', 'rot_1')).toBe('saved the rota');
 		expect(said('component.override', 'component', 'cmp_1', 'Photos')).toBe('set the status of Photos by hand');
 		expect(said('user.update', 'user', 'usr_1')).toBe('changed the account of someone who left');
 		const self = { kind: 'user' as const, id: 'usr_1' };
-		expect(auditAction({ action: 'user.password', objectKind: 'user', objectId: 'usr_1', actor: self }, 'Grace')).toEqual({
-			before: 'changed their password'
-		});
+		const own = { action: 'user.password', objectKind: 'user', objectId: 'usr_1', objectName: 'Grace', actor: self };
+		expect(auditAction(own)).toEqual({ before: 'changed their password' });
 		expect(said('new_thing.poke', 'new_thing', 'x')).toBe('new thing: poke');
 	});
 
-	it('keeps names apart from the other details', () => {
-		expect(nameInData({ name: 'lyra', ttl: 60 })).toBe('lyra');
-		expect(nameInData(null)).toBeUndefined();
-		expect(auditDetails({ name: 'lyra', ttl: 60 })).toEqual([['ttl', '60']]);
+	it('gives the ID of what has no name, unless the sentence says which one it was', () => {
+		const entry = { objectKind: 'subscription', objectId: 'sub_1', objectName: '' };
+		expect(nameless(entry)).toBe('sub_1');
+		expect(nameless({ ...entry, objectName: 'Primary' })).toBe('');
+		expect(nameless({ ...entry, objectKind: 'session' })).toBe('');
+		expect(auditDetails({ scope: 'read', days: 60 })).toEqual([
+			['scope', 'read'],
+			['days', '60']
+		]);
 	});
 });
 

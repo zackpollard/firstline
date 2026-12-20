@@ -3,7 +3,7 @@
 	import { shared } from '#lib/data/index.ts';
 	import { publicTitle } from '#lib/room/public.ts';
 	import { Dialog, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
-	import PrivateWarning, { privateIn } from '#lib/parts/PrivateWarning.svelte';
+	import PrivateWarning, { publishes } from '#lib/parts/PrivateWarning.svelte';
 	import PublicPreview from '#lib/room/PublicPreview.svelte';
 	import { useRoom } from './room.svelte.ts';
 
@@ -19,12 +19,7 @@
 </script>
 
 <Dialog open title="What do outsiders read as the title?" {onclose}>
-	<Form
-		of={edit}
-		submit={privateIn(edit.values.publicTitle).length ? 'Publish it anyway' : 'Publish title'}
-		ondone={onclose}
-		oncancel={onclose}
-	>
+	<Form of={edit} submit={publishes(edit.values.publicTitle, 'Publish title')} ondone={onclose} oncancel={onclose}>
 		<Field name="publicTitle" label="Public title" optional help="Left empty, it says what's affected: “{automatic}”.">
 			<Input bind:value={edit.values.publicTitle} placeholder={automatic} autofocus />
 		</Field>

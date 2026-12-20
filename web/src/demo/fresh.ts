@@ -17,10 +17,19 @@ export function fresh(db: Db): Db {
 			...db.settings,
 			statusPage: {
 				...statusPage,
-				...{ title: 'Status', description: '', supportUrl: '', timezone: 'UTC', subscriptions: false, privateMatches: [] }
+				...{
+					title: 'Status',
+					description: '',
+					supportUrl: '',
+					timezone: 'UTC',
+					subscriptions: false,
+					neverSay: [],
+					privateMatches: []
+				}
 			},
 			responder: { ...responder, enabled: false, mode: 'observe', maxCostUsd: 0, instructions: '' },
-			publish: { targets: [] }
+			publish: { targets: [] },
+			managed: {}
 		},
 		responder: {
 			ready: false,

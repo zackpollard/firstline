@@ -4,27 +4,29 @@
 	import { resolve } from '$app/paths';
 	import type { PagingSettings } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
-	import { adminsOnly, saveSettings, withSpokenLimits } from '#lib/people/settings.ts';
-	import { DurationInput, Field, Form, form, Section, Select, toast } from '#lib/ui/index.ts';
+	import { cantSave, saveSettings, withSpokenLimits } from '#lib/people/settings.ts';
+	import { DurationInput, Field, Form, form, invalid, Section, Select, toast } from '#lib/ui/index.ts';
 
 	let { settings }: { settings: PagingSettings } = $props();
 
 	// The API counts minutes here and the control seconds.
+	const inSeconds = ({ onOpenSeverity, alwaysSeverity, unresolvedMinutes, remindMinutes }: PagingSettings) => ({
+		...{ onOpenSeverity, alwaysSeverity },
+		...{ unresolvedMinutes: (unresolvedMinutes * 60) as number | null, remindMinutes: (remindMinutes * 60) as number | null }
+	});
 	const when = form(
-		untrack(() => ({
-			...{ onOpenSeverity: settings.onOpenSeverity, alwaysSeverity: settings.alwaysSeverity },
-			...{
-				unresolvedMinutes: (settings.unresolvedMinutes * 60) as number | null,
-				remindMinutes: (settings.remindMinutes * 60) as number | null
+		untrack(() => inSeconds(settings)),
+		async (_, changed) => {
+			const next: { [K in keyof PagingSettings]?: PagingSettings[K] | null } = { ...changed };
+			for (const name of ['unresolvedMinutes', 'remindMinutes'] as const) {
+				if (changed[name] === null) throw invalid(name, 'Enter how long, or 0 to turn this off.');
+				if (changed[name] !== undefined) next[name] = Math.round(changed[name] / 60);
 			}
-		})),
-		async ({ unresolvedMinutes, remindMinutes, ...values }) => {
-			const minutes = (seconds: number | null) => Math.round((seconds ?? 0) / 60);
-			const next = { ...values, unresolvedMinutes: minutes(unresolvedMinutes), remindMinutes: minutes(remindMinutes) };
 			await withSpokenLimits(60, () => saveSettings('paging', next));
 			toast.ok('Saved. Pages that are out already follow it too.');
 		}
 	);
+	$effect(() => when.follow(inSeconds(settings)));
 	const ready = $derived(shared.overview.data?.responder.ready);
 	const opens = [
 		{ value: 'auto' as const, label: 'Automatic: depends on the responder' },
@@ -45,7 +47,7 @@
 {#snippet opensHelp()}
 	{#if when.values.onOpenSeverity === 'auto'}
 		While the responder is ready, only critical incidents page as they open, because it looks at the rest first. While it isn't,
-		major ones page too.
+		major ones page too, and so do those that still wait for their turn with it after 5 minutes.
 		{#if ready !== undefined}Right now it {ready
 				? 'is ready, so only critical ones page'
 				: "isn't ready, so major and critical ones page"}.{/if}
@@ -62,7 +64,7 @@
 	title="Paging"
 	help="The responder asks for a person when it needs one. These are the pages that go out whatever it thinks."
 >
-	<Form of={when} look={when.dirty ? 'primary' : 'plain'} submit="Save paging" blocked={adminsOnly()}>
+	<Form of={when} look={when.dirty ? 'primary' : 'plain'} submit="Save paging" blocked={cantSave('paging')}>
 		<Field name="onOpenSeverity" label="Page as soon as these open" help={opensHelp}>
 			<Select bind:value={when.values.onOpenSeverity} options={opens} />
 		</Field>

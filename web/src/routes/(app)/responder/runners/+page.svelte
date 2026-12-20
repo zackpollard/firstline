@@ -75,6 +75,17 @@
 				await shared.runners.refresh();
 			}
 		});
+	const withdraw = (t: RunnerToken) =>
+		confirm({
+			title: `Withdraw the command for ${t.name}?`,
+			body: 'Whoever has it can no longer connect a host with it. A host that is connected already stays.',
+			action: 'Withdraw command',
+			danger: true,
+			run: async () => {
+				await call(api.DELETE('/api/v1/runner-tokens/{id}', { params: { path: { id: t.id } } })).finally(() => tokens.refresh());
+				toast.ok(`The command for ${t.name} doesn't work any more.`);
+			}
+		});
 </script>
 
 {#snippet name(r: Runner)}
@@ -109,6 +120,9 @@
 {#snippet tokenName(t: RunnerToken)}{t.name}{/snippet}
 {#snippet tokenUntil(t: RunnerToken)}<Time at={t.expiresAt} />{/snippet}
 {#snippet tokenBy(t: RunnerToken)}<Person id={t.createdBy} />{/snippet}
+{#snippet tokenEnd(t: RunnerToken)}
+	<Button size="small" aria-label="Withdraw the command for {t.name}" onclick={() => withdraw(t)}>Withdraw</Button>
+{/snippet}
 
 <PageTitle title="Runners · Responder" />
 <Loadable from={shared.runners}>
@@ -153,11 +167,15 @@
 			</Section>
 
 			{#if waiting.length}
-				<Section title="Waiting to connect" help="Commands that were made and not used yet. They stop working by themselves.">
+				<Section
+					title="Waiting to connect"
+					help="Commands that were made and not used yet. They stop working by themselves. Withdraw one that got into the wrong hands."
+				>
 					<Table
 						label="Waiting to connect"
 						rows={waiting}
 						key={(t) => t.id}
+						actions={tokenEnd}
 						columns={[
 							{ label: 'Host', cell: tokenName, class: 'font-semibold' },
 							{ label: 'Works until', cell: tokenUntil },

@@ -86,7 +86,8 @@ export function handlers(world: World, story: Story): Handlers {
 			user,
 			version: 'demo',
 			statusTitle: world.db.settings.statusPage.title,
-			statusUrl: 'http://localhost:8080/'
+			// A published copy, which has a path here.
+			statusUrl: 'https://pages.harbourlane.example/status'
 		}),
 		changePassword: ({ body }) => {
 			if (body.current !== PASSWORD) throw refuse('current', "isn't your password");
@@ -119,30 +120,57 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		updateUser: ({ path, body, user }) => {
 			const old = world.find(world.db.users, path.id);
-			const { password: _, ...rest } = body;
-			// Files own the account itself. Its password is never in them.
-			if (old.managed && Object.keys(rest).length) world.editable(world.db.users, path.id);
+			// Files own the account itself, and of its name, time zone and hours what they mention. Never its password.
+			const { password: _, name, timezone, hours, ...account } = body;
+			const files = old.managedFields;
+			const taken =
+				Object.keys(account).length > 0 ||
+				(files.name && name !== undefined) ||
+				(files.timezone && timezone !== undefined) ||
+				(files.hours && hours !== undefined);
+			if (old.managed && taken) world.editable(world.db.users, path.id);
+			const { password, ...rest } = body;
 			if (path.id === 'usr_priya' && (body.disabled || (body.role && body.role !== 'admin')))
 				throw new Refusal(409, 'this is the last admin who can sign in');
 			const next = world.patch(world.db.users, path.id, {
 				...rest,
-				...(body.password && { hasPassword: true }),
+				...(password && { hasPassword: true }),
 				...(body.role && body.role !== old.role && { roleFromSso: false })
 			});
 			settingsChanged(user, 'user.update', 'user', path.id);
+			if (next.disabled) world.releaseOwned(path.id, 'disabled');
 			return next;
 		},
 		deleteUser: ({ path, user }) => {
 			if (path.id === 'usr_priya') throw new Refusal(409, 'this is the last admin who can sign in');
-			world.editable(world.db.users, path.id);
+			const person = world.editable(world.db.users, path.id);
+			const uses = [
+				...world.db.rotas.filter((r) => r.members.includes(person.id)).map((r) => `rota ${r.name}`),
+				...world.db.escalation
+					.filter((p) => p.steps.some((s) => s.targets.some((t) => t.id === person.id)))
+					.map((p) => `escalation policy ${p.name}`)
+			];
+			if (uses.length) throw new Refusal(409, `Remove ${person.name} from ${uses.join(', ')} before deleting their account.`);
 			world.remove(world.db.users, path.id);
 			settingsChanged(user, 'user.delete', 'user', path.id);
+			world.releaseOwned(path.id, 'deleted');
 		},
 		unlinkSso: ({ path }) => {
 			world.editable(world.db.users, path.id);
 			return world.patch(world.db.users, path.id, { ssoLinked: false, roleFromSso: false });
 		},
-		listTokens: () => world.db.tokens,
+		listTokens: () =>
+			world.db.tokens.map((token) => {
+				const maker = world.db.users.find((u) => u.id === token.createdBy);
+				const blocked = !maker
+					? 'The account that created this token was deleted.'
+					: maker.disabled
+						? 'The account that created this token is disabled.'
+						: maker.role !== 'admin'
+							? 'The account that created this token is no longer an admin.'
+							: undefined;
+				return { ...token, createdBy: maker ? token.createdBy : null, ...(blocked && { blocked }) };
+			}),
 		createToken: ({ body, user }) => {
 			const value = secret('flt');
 			const token = {
@@ -187,7 +215,7 @@ export function handlers(world: World, story: Story): Handlers {
 		getSettings: () => world.db.settings,
 		updateSettings: ({ path, body, user }) => {
 			world.db.settings = changeSettings(world.db.settings, path.section, body as object);
-			settingsChanged(user, 'settings.update', 'settings', path.section);
+			settingsChanged(user, `settings.${path.section}`, 'settings', path.section);
 			return world.db.settings;
 		},
 		listSecrets: () => world.db.secrets.toSorted(),

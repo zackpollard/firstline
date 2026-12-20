@@ -5,7 +5,7 @@
 	import { api, call, type User } from '#lib/api/index.ts';
 	import { slowClock } from '#lib/clock.svelte.ts';
 	import { shared } from '#lib/data/index.ts';
-	import { hoursAt, hoursInWords, minutesOf } from '#lib/people/hours.ts';
+	import { hoursAt, hoursInWords, hoursProblem } from '#lib/people/hours.ts';
 	import HoursEditor from '#lib/people/HoursEditor.svelte';
 	import { momentIn, timeIn } from '#lib/people/zoned.ts';
 	import { Facts, Field, Form, form, Glyph, invalid, Managed, TimezoneSelect, toast } from '#lib/ui/index.ts';
@@ -16,14 +16,8 @@
 	const hours = form(
 		untrack(() => ({ timezone: user.timezone, hours: $state.snapshot(user.hours) })),
 		async (values) => {
-			const wrong = values.hours.find(
-				(w) => !w.days.length || minutesOf(w.start) === undefined || minutesOf(w.end) === undefined
-			);
-			if (wrong)
-				throw invalid(
-					'hours',
-					wrong.days.length ? 'Enter when each stretch starts and ends.' : 'Choose at least one day for each stretch.'
-				);
+			const wrong = hoursProblem(values.hours);
+			if (wrong) throw invalid('hours', wrong);
 			// What comes from the config files can only be changed there.
 			const body = { ...(!files.hours && { hours: values.hours }), ...(!files.timezone && { timezone: values.timezone }) };
 			await call(api.PATCH('/api/v1/me', { body }));

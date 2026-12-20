@@ -1,7 +1,8 @@
 <!-- Pages whoever is on call, and says beforehand who that is. -->
 <script lang="ts">
 	import { api, call } from '#lib/api/index.ts';
-	import { names, resource } from '#lib/data/index.ts';
+	import { names, resource, shared } from '#lib/data/index.ts';
+	import { likelyCause } from '#lib/room/affected.ts';
 	import { whoHears } from '#lib/room/oncall.ts';
 	import { Checkbox, Dialog, Field, Form, form, Textarea, toast } from '#lib/ui/index.ts';
 	import { useRoom } from './room.svelte.ts';
@@ -10,6 +11,12 @@
 	const room = useRoom();
 	const onCall = resource((signal) => call(api.GET('/api/v1/oncall', { signal })));
 	const live = $derived(room.page && room.page.status !== 'exhausted' ? room.page : undefined);
+	// A page that's out keeps its policy. A new one goes through that of what's most likely the cause.
+	const cause = $derived(likelyCause(room.incident.components)?.componentId);
+	const components = $derived(shared.components.data);
+	const policyId = $derived(live ? live.policyId : components?.find((c) => c.id === cause)?.escalationPolicyId);
+	/** Until the components are here, the default policy would only be a guess. */
+	const known = $derived(!!live || !cause || !!components);
 
 	const page = form({ text: '', urgent: false }, async (body) => {
 		const sent = await call(api.POST('/api/v1/incidents/{id}/page', { params: { path: { id: room.id } }, body }));
@@ -27,9 +34,9 @@
 		<p aria-live="polite">
 			{#if live && !(page.values.urgent && live.urgency !== 'urgent')}
 				A page is already out. This adds your message to it, and the paging goes on as it was.
-			{:else if onCall.data}
-				{whoHears(onCall.data, names.user, page.values.urgent)}
-			{:else if onCall.error}Who is on call couldn't be loaded.{/if}
+			{:else if onCall.data && known}
+				{whoHears(onCall.data, names.user, page.values.urgent, policyId)}
+			{:else if onCall.error || shared.components.error}Who this goes to couldn't be loaded.{/if}
 		</p>
 	</Form>
 </Dialog>

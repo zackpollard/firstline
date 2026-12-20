@@ -1,6 +1,6 @@
 <!-- Writes down what happened and what changes because of it, with the text as it will read beside it. -->
 <script lang="ts">
-	import { api, call } from '#lib/api/index.ts';
+	import { api, ApiError, call } from '#lib/api/index.ts';
 	import { Button, Checkbox, confirm, Dialog, Field, Form, form, Markdown, Notice, Textarea, toast } from '#lib/ui/index.ts';
 	import { drafts } from './drafts.svelte.ts';
 	import { outline } from './postmortem.ts';
@@ -18,7 +18,11 @@
 
 	const edit = form({ body: draft.postmortem ?? postmortem, public: postmortemPublic }, async (values) => {
 		const body = { ...values, public: values.public && visible };
-		const incident = await call(api.PUT('/api/v1/incidents/{id}/postmortem', { params: { path: { id: room.id } }, body }));
+		const incident = await call(api.PUT('/api/v1/incidents/{id}/postmortem', { params: { path: { id: room.id } }, body })).catch(
+			(error: unknown) => {
+				throw error instanceof ApiError ? error.withFields((field) => (field === 'postmortem' ? 'body' : field)) : error;
+			}
+		);
 		if (draft.postmortem === body.body) draft.postmortem = undefined;
 		toast.ok(body.public ? 'Saved, and on the status page.' : 'Saved.');
 		await room.changed(incident);

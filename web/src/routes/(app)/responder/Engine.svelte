@@ -6,7 +6,7 @@
 	import { api, ApiError, call, type ResponderSettings, type ResponderStatus } from '#lib/api/index.ts';
 	import type { Resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
-	import { adminsOnly, saveSettings } from '#lib/people/settings.ts';
+	import { adminsOnly, cantSave, saveSettings } from '#lib/people/settings.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -181,7 +181,7 @@
 {/snippet}
 
 <Section title="Engine" help="What does the thinking. Both use the same tools, rules and log.">
-	{#if admin}
+	{#if !cantSave('responder')}
 		<fieldset class="max-w-2xl">
 			<legend class="sr-only">Engine</legend>
 			<Choice

@@ -49,6 +49,7 @@ class Session {
 	async #leave(to: string) {
 		if (this.#leaving) return;
 		this.#leaving = true;
+		newSession(); // What was still waiting to be sent is for nobody else to send.
 		live.stop();
 		try {
 			await goto(to);

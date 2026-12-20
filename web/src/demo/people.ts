@@ -4,7 +4,7 @@ import { turnAt } from '../lib/people/schedule.ts';
 import { withApproval } from './approval.ts';
 import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
 import { channelKinds } from './people-channels.ts';
-import { free, pause, refuse, secret } from './helpers.ts';
+import { free, pause, refuse, secret, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
 import { platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
 import { Refusal, type World } from './world.ts';
@@ -72,6 +72,7 @@ type Operations =
 	| 'deleteChannel'
 	| 'testChannel'
 	| 'createRunnerToken'
+	| 'withdrawRunnerToken'
 	| 'replacePolicyRules'
 	| 'testPolicy'
 	| 'listToolCalls'
@@ -116,7 +117,8 @@ export function people(world: World): Pick<Handlers, Operations> {
 							viaRotaId: rota?.id ?? null,
 							inHours: hours.open,
 							nextHours: hours.open || hours.changes === null ? null : new Date(hours.changes).toISOString(),
-							channels: channels.filter((c) => c.userId === person.id && c.enabled).length
+							channels: channels.filter((c) => c.userId === person.id && c.enabled && !c.urgentOnly).length,
+							urgentChannels: channels.filter((c) => c.userId === person.id && c.enabled).length
 						}
 					];
 				})
@@ -227,7 +229,10 @@ export function people(world: World): Pick<Handlers, Operations> {
 			return next;
 		},
 		deleteRota: ({ path, user }) => {
-			world.editable(world.db.rotas, path.id);
+			const rota = world.editable(world.db.rotas, path.id);
+			const uses = world.db.escalation.filter((p) => p.steps.some((s) => s.targets.some((t) => t.id === path.id)));
+			if (uses.length)
+				throw new Refusal(409, `Take ${rota.name} out of the escalation policy ${uses.map((p) => p.name).join(', ')} first.`);
 			world.remove(world.db.rotas, path.id);
 			world.db.rotaOverrides = world.db.rotaOverrides.filter((o) => o.rotaId !== path.id);
 			changed(user, 'rota.delete', 'rota', path.id);
@@ -265,6 +270,10 @@ export function people(world: World): Pick<Handlers, Operations> {
 		},
 		deleteEscalation: ({ path, user }) => {
 			world.editable(world.db.escalation, path.id);
+			const using = world.db.components.filter((c) => c.escalationPolicyId === path.id).map((c) => c.name);
+			if (using.length) throw new Refusal(409, `Change the escalation policy for ${using.join(', ')} first.`);
+			if (world.db.pages.some((p) => p.policyId === path.id && (p.status === 'active' || p.status === 'held')))
+				throw new Refusal(409, 'A live page uses this escalation policy. Acknowledge the page first.');
 			world.remove(world.db.escalation, path.id);
 			changed(user, 'escalation.delete', 'escalation', path.id);
 		},
@@ -275,13 +284,15 @@ export function people(world: World): Pick<Handlers, Operations> {
 			mine(user, path.id);
 			return world.db.channels.filter((c) => c.userId === path.id).toSorted((a, b) => a.position - b.position);
 		},
-		createChannel: ({ path, body, user }) => {
+		createChannel: async ({ path, body, user }) => {
 			mine(user, path.id);
 			checkConfig(body.kind, body.config);
+			const { endpoint } = (body.config ?? {}) as { endpoint?: string };
 			const made = {
 				...{ id: world.id('chn'), userId: path.id, kind: body.kind, name: body.name, summary: summaryOf(body.kind) },
 				...{ position: body.position ?? 0, urgentOnly: body.urgentOnly ?? false, enabled: body.enabled ?? true },
-				...{ managed: false, testedAt: null, lastError: '', ...stamp() }
+				...{ managed: false, testedAt: null, lastError: '', ...stamp() },
+				...(body.kind === 'webpush' && endpoint && { endpointHash: await sha256(endpoint) })
 			};
 			world.db.channels.push(made);
 			changed(user, 'channel.put', 'channel', made.id);
@@ -322,8 +333,10 @@ export function people(world: World): Pick<Handlers, Operations> {
 				usedAt: null
 			};
 			world.db.runnerTokens.unshift(token);
-			world.audit(me(user), 'runner.token', 'runner_token', token.id, { name: token.name });
+			world.audit(me(user), 'runner.token', 'runner_token', token.id);
 			setTimeout(() => {
+				const left = world.db.runnerTokens.find((t) => t.id === token.id);
+				if (!left || left.usedAt || left.expiresAt <= world.now()) return;
 				if (world.db.runners.some((r) => r.name === body.name)) return;
 				const id = world.id('run');
 				world.db.runners.push({
@@ -337,16 +350,22 @@ export function people(world: World): Pick<Handlers, Operations> {
 					...{ os: 'linux', arch: 'amd64', online: true, connectedAt: world.now(), lastSeenAt: world.now() },
 					...{ revokedAt: null, createdAt: world.now() }
 				});
-				if (world.db.runnerTokens.includes(token))
-					world.patch(world.db.runnerTokens, token.id, { usedAt: world.now(), runnerId: id });
+				world.patch(world.db.runnerTokens, token.id, { usedAt: world.now(), runnerId: id });
 				world.audit({ kind: 'system' }, 'runner.enroll', 'runner', id);
 				world.publish('runner.changed', null, id);
 			}, 9_000);
 			return {
 				token,
 				secret: value,
-				command: `docker run -d --name firstline-runner --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v firstline-runner:/data \\\n  -e FIRSTLINE_RUNNER_URL=https://firstline.harbourlane.example \\\n  -e FIRSTLINE_RUNNER_TOKEN=${value} \\\n  ghcr.io/zackpollard/firstline:latest runner`
+				command: `docker run -d --name firstline-runner --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v firstline-runner:/data \\\n  -e FIRSTLINE_RUNNER_URL=https://firstline.harbourlane.example \\\n  -e FIRSTLINE_RUNNER_TOKEN=${value} \\\n  ghcr.io/zackpollard/firstline:edge runner`
 			};
+		},
+		withdrawRunnerToken: ({ path, user }) => {
+			if (world.find(world.db.runnerTokens, path.id).usedAt)
+				throw new Refusal(409, 'A runner has already used this enrolment token.');
+			world.remove(world.db.runnerTokens, path.id);
+			world.audit(me(user), 'runner_token.withdraw', 'runner_token', path.id);
+			world.publish('runner.changed');
 		},
 		replacePolicyRules: ({ body, user }) => {
 			const before = world.db.policyRules;

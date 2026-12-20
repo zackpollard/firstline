@@ -48,13 +48,20 @@ export function withPeople(db: Db, now: number): Db {
 		action,
 		objectKind,
 		objectId,
+		objectName: '',
 		data,
 		actor: priya,
 		createdAt: at(ago)
 	}));
 	// Enough of them that the log needs a second page.
 	const nightly = Array.from({ length: 70 }, (_, i) => ({
-		...{ action: 'component.save', objectKind: 'component', objectId: i % 3 ? 'cmp_photos' : 'cmp_mail', data: {} },
+		...{
+			action: 'component.save',
+			objectKind: 'component',
+			objectId: i % 3 ? 'cmp_photos' : 'cmp_mail',
+			objectName: '',
+			data: {}
+		},
 		...{ actor: { kind: 'token' as const, id: 'tok_ci' }, createdAt: at((130 + i) * DAY) }
 	}));
 	const audit = [...db.audit, ...history, ...nightly]
@@ -78,6 +85,7 @@ export function withPeople(db: Db, now: number): Db {
 			...db.sessions,
 			{
 				...{ id: 'ses_3', userId: 'usr_tom', createdAt: at(4 * DAY), lastSeenAt: at(50 * MIN), expiresAt: at(-26 * DAY) },
+				current: true,
 				userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36'
 			}
 		],
@@ -96,6 +104,20 @@ export function withPeople(db: Db, now: number): Db {
 				]
 			}
 		],
+		channels: [
+			...db.channels,
+			{
+				...db.channels.find((c) => c.id === 'chn_priya_call')!,
+				...{
+					id: 'chn_ines_call',
+					userId: 'usr_ines',
+					name: 'Call me',
+					summary: '+351 555 0142',
+					position: 0,
+					testedAt: at(30 * DAY)
+				}
+			}
+		],
 		runners: [...db.runners, ceres],
 		runnerTokens: [
 			...db.runnerTokens,
@@ -112,6 +134,8 @@ export function withPeople(db: Db, now: number): Db {
 		],
 		settings: {
 			...db.settings,
+			// The files decide how long things are kept.
+			managed: { retention: true },
 			publish: {
 				targets: [
 					...db.settings.publish.targets,

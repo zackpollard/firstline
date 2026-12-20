@@ -99,11 +99,11 @@ export const words = {
 		approved: { label: 'Approved', tone: 'work', shape: 'step1', means: 'Waiting to start. It is checked once more first.' },
 		running: { label: 'Running', tone: 'work', shape: 'live', means: 'Running now.' },
 		succeeded: { label: 'Succeeded', tone: 'ok', shape: 'ok', means: 'It ran without an error.' },
-		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: 'It ran and failed, or nobody knows how it ended.' },
-		denied: { label: 'Denied by policy', tone: 'warn', shape: 'stop', means: 'A policy rule forbids it.' },
-		rejected: { label: 'Rejected', tone: 'warn', shape: 'cross', means: 'A person said no.' },
-		expired: { label: 'Expired', tone: 'idle', shape: 'dash', means: 'Nobody decided in time.' },
-		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: 'No longer needed.' }
+		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: 'It ran, and came back with an error.' },
+		denied: { label: 'Denied by policy', tone: 'warn', shape: 'stop', means: "A policy rule forbids it, so it didn't run." },
+		rejected: { label: 'Rejected', tone: 'warn', shape: 'cross', means: "A person said no, so it didn't run." },
+		expired: { label: 'Expired', tone: 'idle', shape: 'dash', means: "Nobody decided in time, so it didn't run." },
+		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: "It was no longer needed, and didn't run." }
 	} satisfies Record<ToolCall['status'], Word>,
 
 	toolClass: {

@@ -1,5 +1,6 @@
 import openapi from '../../openapi.json' with { type: 'json' };
 import type { User } from './db.ts';
+import { sha256 } from './helpers.ts';
 import { handlers, type Operation } from './operations.ts';
 import { forgetResponder } from './people.ts';
 import { tellStory } from './story.ts';
@@ -57,7 +58,7 @@ export function createDemo({ lively = false } = {}) {
 		spokenTo: (id) => story.spokenTo(id),
 		opened: (id) => story.opened(id)
 	});
-	const expiring = setInterval(() => world.expireApprovals(), 2_000);
+	const expiring = setInterval(() => world.tick(), 2_000);
 	let cutUntil = 0;
 	const streams = new Set<() => void>();
 
@@ -65,7 +66,7 @@ export function createDemo({ lively = false } = {}) {
 		const url = new URL(request.url);
 		if (url.pathname.startsWith('/api/demo/')) return control(url);
 		if (Date.now() < cutUntil) return new Response('Bad gateway', { status: 502, headers: { 'content-type': 'text/plain' } });
-		world.expireApprovals();
+		world.tick();
 		const user = signedIn(request);
 		if (url.pathname === '/api/v1/stream') return user ? stream(request) : problem(new Refusal(401, 'sign in first'));
 		try {
@@ -76,6 +77,15 @@ export function createDemo({ lively = false } = {}) {
 			return problem(new Refusal(500, 'something went wrong; the server log has the details'));
 		}
 	}
+
+	const versionOf = async (list: string) => `"${await sha256(list)}"`;
+	/** The lists that have a version, so that nobody overwrites what someone else has just saved. */
+	const versionedBy: Partial<Record<Operation, () => unknown>> = {
+		listPolicyRules: () => world.db.policyRules,
+		replacePolicyRules: () => world.db.policyRules,
+		listCheckRules: () => world.db.checkRules,
+		replaceCheckRules: () => world.db.checkRules
+	};
 
 	async function answer(request: globalThis.Request, url: URL, user: User | undefined): Promise<Response> {
 		const route = routes.find((r) => r.method === request.method && r.pattern.test(url.pathname));
@@ -104,13 +114,26 @@ export function createDemo({ lively = false } = {}) {
 				value === 'true' ? true : /^\d+$/.test(value) && name !== 'search' ? Number(value) : value
 			])
 		);
+		const list = versionedBy[route.operation];
+		const based = request.headers.get('if-match');
+		if (list && based && route.method === 'PUT') {
+			const seen = JSON.stringify(list());
+			// Hashing takes a moment, in which someone else may save. From here to the write nothing waits.
+			if (based !== (await versionOf(seen)) || seen !== JSON.stringify(list()))
+				throw new Refusal(409, 'The rules have changed. Reload them before saving.');
+		}
+
 		const result = await (act[route.operation] as (request: object) => unknown)({ path, query, body, user });
 
 		const headers = new Headers();
+		const said = JSON.stringify(result);
+		if (list) headers.set('etag', await versionOf(said));
 		if (route.operation === 'login' || route.operation === 'setup')
 			headers.set('set-cookie', `${COOKIE}=${(result as User).id}; Path=/; SameSite=Lax`);
 		if (route.operation === 'logout') headers.set('set-cookie', `${COOKIE}=out; Path=/; SameSite=Lax`);
-		return route.empty ? new Response(null, { status: 204, headers }) : Response.json(result, { headers });
+		if (route.empty) return new Response(null, { status: 204, headers });
+		headers.set('content-type', 'application/json');
+		return new Response(said, { headers });
 	}
 
 	function signedIn(request: globalThis.Request): User | undefined {

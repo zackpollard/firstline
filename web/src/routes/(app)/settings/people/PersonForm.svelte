@@ -1,8 +1,25 @@
-<!-- Adds a person, or changes what an admin may change about one. The rest is up to them, in their profile. -->
+<!-- Adds a person, or changes one. What config files say about somebody can only be changed there. -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, call, type User } from '#lib/api/index.ts';
-	import { Choice, Field, Form, form, Input, localTimezone, PasswordInput, TimezoneSelect, toast } from '#lib/ui/index.ts';
+	import { resource } from '#lib/data/index.ts';
+	import { hoursProblem } from '#lib/people/hours.ts';
+	import HoursEditor from '#lib/people/HoursEditor.svelte';
+	import { tokensOf, tokensStop } from '#lib/people/tokens.ts';
+	import {
+		Choice,
+		Field,
+		Form,
+		form,
+		Input,
+		invalid,
+		localTimezone,
+		Managed,
+		Notice,
+		PasswordInput,
+		TimezoneSelect,
+		toast
+	} from '#lib/ui/index.ts';
 
 	interface Props {
 		user: User | undefined;
@@ -16,14 +33,15 @@
 	const draft = form(
 		untrack(() => ({
 			...{ name: user?.name ?? '', email: user?.email ?? '', role: user?.role ?? ('responder' as User['role']) },
-			...{ password: '', timezone: user?.timezone ?? localTimezone }
+			...{ password: '', timezone: user?.timezone ?? localTimezone, hours: user?.hours ?? [] }
 		})),
-		async ({ name, email, role, password, timezone }) => {
+		async ({ name, email, role, password, timezone, hours }, changed) => {
 			if (user) {
-				// Only what changed, because an account from files refuses any change to these.
-				const body = { ...(email !== user.email && { email }), ...(role !== user.role && { role }) };
-				await call(api.PATCH('/api/v1/users/{id}', { params: { path: { id: user.id } }, body }));
-				toast.ok(`${user.name} saved.`);
+				const wrong = hoursProblem(hours);
+				if (wrong) throw invalid('hours', wrong);
+				// Only what changed: they may be in their own profile at the same time.
+				await call(api.PATCH('/api/v1/users/{id}', { params: { path: { id: user.id } }, body: changed }));
+				toast.ok(`${name} saved.`);
 			} else {
 				await call(api.POST('/api/v1/users', { body: { name, email, role, timezone, ...(password && { password }) } }));
 				toast.ok(
@@ -35,6 +53,19 @@
 			await onsaved();
 		}
 	);
+	const files = $derived(user?.managedFields);
+	const tokens = resource(
+		(signal) => (untrack(() => user?.role) === 'admin' ? call(api.GET('/api/v1/tokens', { signal })) : Promise.resolve([])),
+		{ on: ['settings.changed'] }
+	);
+	/** What else someone loses with the admin role. */
+	const losing = $derived.by(() => {
+		if (!user || user.role !== 'admin' || draft.values.role === 'admin') return undefined;
+		const any = 'Their API tokens stop working, if they have any.';
+		if (tokens.error) return `${any} The list of tokens didn't load.`;
+		// Said before it's known which ones, because nothing keeps anybody from saving by then.
+		return tokens.data ? tokensStop(tokensOf(user, tokens.data)) : any;
+	});
 	const roles = [
 		{ value: 'viewer' as const, label: 'Viewer', help: 'Sees everything, and changes only their own profile and channels.' },
 		{
@@ -47,26 +78,48 @@
 </script>
 
 <Form of={draft} submit={user ? 'Save person' : 'Add person'} ondone={onclose} oncancel={onclose}>
-	{#if !user}<Field name="name" label="Name"><Input autocomplete="off" bind:value={draft.values.name} /></Field>{/if}
-	<Field
-		name="email"
-		label="Email address"
-		help={user ? 'They sign in with it.' : 'They sign in with it. It has to match the one their sign-on provider has.'}
-	>
-		<Input type="email" autocomplete="off" bind:value={draft.values.email} />
-	</Field>
-	<Field
-		name="role"
-		label="Role"
-		group
-		help={user?.roleFromSso
-			? `It follows ${sso ?? 'single sign-on'} now. Once you change it here, it no longer does.`
-			: undefined}
-	>
-		<Choice bind:value={draft.values.role} options={roles} />
-	</Field>
+	{#if user?.managed}
+		<Managed look="notice">This account comes from your config files. You can change what they don't mention.</Managed>
+	{/if}
+	{#if !files?.name}
+		<Field name="name" label="Name"><Input autocomplete="off" bind:value={draft.values.name} /></Field>
+	{/if}
+	{#if !user?.managed}
+		<Field
+			name="email"
+			label="Email address"
+			help={user ? 'They sign in with it.' : 'They sign in with it. It has to match the one their sign-on provider has.'}
+		>
+			<Input type="email" autocomplete="off" bind:value={draft.values.email} />
+		</Field>
+		<Field
+			name="role"
+			label="Role"
+			group
+			help={user?.roleFromSso
+				? `It follows ${sso ?? 'single sign-on'} now. Once you change it here, it no longer does.`
+				: undefined}
+		>
+			<Choice bind:value={draft.values.role} options={roles} />
+			{#if losing}
+				<Notice tone="warn" live class="mt-4">{losing} They work again if this person becomes an admin again.</Notice>
+			{/if}
+		</Field>
+	{/if}
 	{#if user}
-		<p class="text-ink-2">{user.name} sets the rest in their own profile: name, time zone, hours and password.</p>
+		{#if !files?.timezone}
+			<Field name="timezone" label="Time zone"><TimezoneSelect bind:value={draft.values.timezone} /></Field>
+		{/if}
+		{#if !files?.hours}
+			<Field
+				name="hours"
+				label="Pages may reach them"
+				group
+				help="Urgent pages ignore this. They can change it themselves, in their profile."
+			>
+				<HoursEditor bind:value={draft.values.hours} theirs />
+			</Field>
+		{/if}
 	{:else}
 		<Field
 			name="password"

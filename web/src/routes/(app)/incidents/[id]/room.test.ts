@@ -318,6 +318,55 @@ describe('the incident room', () => {
 		expect(demo.world.incident('139').postmortemPublic).toBe(false);
 	});
 
+	it("doesn't name people to page before it knows whose policy counts", async () => {
+		demo = await signInToDemo();
+		const answer = globalThis.fetch;
+		vi.stubGlobal('fetch', (request: Request) =>
+			request.url.endsWith('/api/v1/components') ? Promise.resolve(new Response('', { status: 500 })) : answer(request)
+		);
+		demo.world.patch(demo.world.db.pages, 'pag_142', { status: 'acked' });
+		render(RoomTest, { number: '142' });
+		(await button('Page someone')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Page someone' });
+		await waitFor(() => expect(dialog.textContent).toContain("Who this goes to couldn't be loaded."));
+		expect(dialog.textContent).not.toMatch(/straight away|waits until/);
+	});
+
+	it('shows a word that must never go public on the field that has it, in every form', async () => {
+		const refusal = 'It contains "Project Osprey", which must never go public.';
+		const text = 'This is part of project-osprey.';
+		const shown = async (label: string | RegExp) => {
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByText("This can't be published")).toBeTruthy();
+			expect(within(dialog).queryByRole('button', { name: 'Publish it anyway' })).toBeNull();
+			within(dialog)
+				.getByRole('button', { name: /^(Publish|Save and publish|Move to)/ })
+				.click();
+			await within(dialog).findByText(refusal);
+			const field = within(dialog).getByLabelText(label);
+			expect(field.getAttribute('aria-invalid')).toBe('true');
+			expect(document.getElementById(field.getAttribute('aria-describedby')!.split(' ').at(-1)!)!.textContent).toContain(refusal);
+			within(dialog).getByRole('button', { name: 'Close' }).click();
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		};
+		await enter('usr_priya');
+		const { updates } = demo.world.db;
+		const before = updates.length;
+
+		(await button('Public update')).click();
+		await screen.findByRole('dialog');
+		await type('What people should know', text);
+		await shown('What people should know');
+
+		(await button(/Change the status/)).click();
+		await screen.findByRole('dialog');
+		await type(/^Tell outsiders/, text);
+		await shown(/^Tell outsiders/);
+
+		expect(demo.world.db.updates).toHaveLength(before);
+		expect(demo.world.incident('142').status).not.toBe('monitoring');
+	});
+
 	it('loads the rest of a long output when someone opens it', async () => {
 		await enter();
 		const story = screen.getByRole('log');
@@ -332,7 +381,8 @@ describe('the incident room', () => {
 		await enter('usr_priya', '139');
 		const story = screen.getByRole('log');
 		expect(within(story).getByText('May have run')).toBeTruthy();
-		expect(story.textContent).toContain('Its output says that it never ran.');
+		expect(within(story).getByText("Didn't run")).toBeTruthy();
+		expect(story.textContent).toContain('The call never reached the runner. Check that the runner is online.');
 		expect(story.textContent).toContain('Check what it did before anyone runs it again');
 	});
 

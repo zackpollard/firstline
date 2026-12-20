@@ -1,4 +1,5 @@
 import { glob } from '../lib/glob.ts';
+import { forbiddenPhrase } from '../lib/room/public.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
 import type { Check, Component, Maintenance, Monitor, MonitorConfig, Source, User } from './db.ts';
@@ -72,6 +73,22 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 	};
 
 	// Components ----------------------------------------------------------------
+
+	/** Nobody may put a word on the status page that must never go public. */
+	const publicName = (field: string, text: string) => {
+		const word = forbiddenPhrase(text, world.db.settings.statusPage.neverSay);
+		if (word) throw refuse(field, `the status page would show "${word}", which must never go public`);
+	};
+	const checkPublic = (body: { name: string; description?: string; groupId?: string; public?: boolean }) => {
+		if (!body.public) return;
+		publicName('name', body.name);
+		publicName('description', body.description ?? '');
+		if (body.groupId) publicName('groupId', world.find(world.db.groups, body.groupId).name);
+	};
+	const blankComponent = {
+		...{ description: '', dependsOn: [] as string[], groupId: null, runnerId: null, escalationPolicyId: null, position: 0 },
+		...{ public: false, critical: false, alwaysPage: false }
+	};
 
 	const checkNeeds = (id: string, dependsOn: string[]) => {
 		const proposed = world.db.components.map((c) => (c.id === id ? { ...c, dependsOn } : c));
@@ -211,8 +228,17 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		world.recompute();
 		return next;
 	};
-	const checkWindow = (body: { title: string; startsAt: string; endsAt: string }) => {
+	/** Nobody may write a word that must never go public, people included. */
+	const sayable = (field: string, text = '') => {
+		const word = forbiddenPhrase(text, world.db.settings.statusPage.neverSay);
+		if (word) throw refuse(field, `it contains "${word}", which must never go public`);
+	};
+	const checkWindow = (body: { title: string; description?: string; public?: boolean; startsAt: string; endsAt: string }) => {
 		if (!body.title.trim()) throw refuse('title', 'is required');
+		if (body.public) {
+			sayable('title', body.title);
+			sayable('description', body.description);
+		}
 		const ends = Date.parse(body.endsAt);
 		if (ends <= Date.parse(body.startsAt) || ends <= Date.now())
 			throw refuse('endsAt', 'must be in the future and after the start');
@@ -228,9 +254,9 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 	return {
 		listComponents: () => world.db.components.toSorted((a, b) => a.position - b.position || a.name.localeCompare(b.name)),
 		createComponent: ({ body, user }) => {
+			checkPublic(body);
 			const made: Component = {
-				...{ description: '', dependsOn: [], groupId: null, runnerId: null, position: 0 },
-				...{ public: false, critical: false, alwaysPage: false },
+				...blankComponent,
 				...body,
 				id: world.id('cmp'),
 				slug: slugFor(world.db.components, body.slug),
@@ -262,11 +288,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			world.editable(world.db.components, path.id);
 			slugFor(world.db.components, body.slug, path.id);
 			checkNeeds(path.id, body.dependsOn ?? []);
-			world.patch(world.db.components, path.id, {
-				...{ description: '', dependsOn: [], groupId: null, runnerId: null, position: 0 },
-				...{ public: false, critical: false, alwaysPage: false },
-				...body
-			});
+			checkPublic(body);
+			world.patch(world.db.components, path.id, { ...blankComponent, ...body });
 			changed(user, 'component.save', 'component', path.id);
 			world.recompute();
 			return world.find(world.db.components, path.id);
@@ -388,7 +411,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			for (const id of body.ids) {
 				const check = world.find(world.db.checks, id);
 				if (check.managed && !onlyMutes) world.editable(world.db.checks, id);
-				world.patch(world.db.checks, id, {
+				const next = world.patch(world.db.checks, id, {
 					configured: configured ?? true,
 					...(name !== undefined && { name }),
 					...(muted !== undefined && { muted }),
@@ -396,6 +419,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 					...(impact !== undefined && { impact: impact === 'source' ? null : impact }),
 					...(graceSeconds !== undefined && { graceSeconds: graceSeconds < 0 ? null : graceSeconds })
 				});
+				world.moveCheck(next, check.componentId, next.componentId);
 			}
 			if (configured === false) applyRules();
 			else {
@@ -602,6 +626,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		postMaintenanceUpdate: ({ path, body, user }) => {
 			const window = world.find(world.db.maintenance, path.id);
 			if (!window.public) throw new Refusal(409, "it isn't public, and only public incidents and maintenance can have updates");
+			sayable('body', body.body);
 			return say(window, body.body, me(user));
 		},
 

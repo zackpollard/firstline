@@ -3,11 +3,11 @@ import type { ToolCall } from '#lib/api/index.ts';
 import { argsInShort, byDay, joined, olderThan, wanted } from './activity.ts';
 
 const call = (id: string, requestedAt: string, extra: Partial<ToolCall> = {}) =>
-	({ id, requestedAt, class: 'read', status: 'succeeded', isError: false, ...extra }) as ToolCall;
+	({ id, requestedAt, class: 'read', status: 'succeeded', ran: 'yes', isError: false, ...extra }) as ToolCall;
 
 describe('recent actions', () => {
 	const a = call('a', '2026-12-20T10:00:00Z');
-	const b = call('b', '2026-12-19T23:00:00Z', { class: 'operate', status: 'rejected' });
+	const b = call('b', '2026-12-19T23:00:00Z', { class: 'operate', status: 'rejected', ran: 'no' });
 	const c = call('c', '2026-12-16T10:00:00Z', { status: 'failed', isError: true });
 
 	it('join up without repeating any, and say where to go on', () => {
@@ -20,6 +20,9 @@ describe('recent actions', () => {
 		expect([a, b, c].filter((each) => wanted(each, 'changes'))).toEqual([b]);
 		expect([a, b, c].filter((each) => wanted(each, 'refused'))).toEqual([b]);
 		expect([a, b, c].filter((each) => wanted(each, 'failed'))).toEqual([c]);
+		const unsent = { ...c, ran: 'no' as const };
+		const asked = { ...b, status: 'pending_approval' as const };
+		expect([unsent, asked].filter((each) => wanted(each, 'refused'))).toEqual([unsent]);
 		expect([a, b, c].filter((each) => wanted(each, 'all'))).toHaveLength(3);
 	});
 

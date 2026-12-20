@@ -5,7 +5,7 @@
 	import { slowClock } from '#lib/clock.svelte.ts';
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { duration, listed, plural, visible } from '#lib/format.ts';
-	import { delivered, headline, incidentOf, needs, reachUnknown } from '#lib/needs/needs.svelte.ts';
+	import { deliveriesOf, headline, incidentOf, needs, reachUnknown } from '#lib/needs/needs.svelte.ts';
 	import { reachNews } from '#lib/needs/reach.ts';
 	import { mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
@@ -28,7 +28,7 @@
 
 	const pages = $derived(shared.waiting.data?.pages ?? []);
 	/** Pages that got through to nobody. They come before everything else here, because then nobody is coming. */
-	const lost = $derived(unheard(pages, delivered(), shared.overview.data?.incidents ?? [], slowClock.now));
+	const lost = $derived(unheard(pages, deliveriesOf, shared.overview.data?.incidents ?? [], slowClock.now));
 	/** Pages that may have got through to nobody, because how their messages went didn't load. */
 	const unsure = $derived(pages.filter(reachUnknown));
 	const held = $derived(pages.find((page) => page.status === 'held'));
@@ -153,7 +153,6 @@
 				<p class="my-1.5 font-mono text-sm break-words whitespace-pre-wrap text-ink">{visible(overview.configProblem)}</p>
 				Nothing in them has been applied since, and Firstline goes on with the last version that worked. Mend the file and it's picked
 				up by itself.
-				{#snippet actions()}<Button size="small" onclick={() => shared.overview.refresh()}>Check again</Button>{/snippet}
 			</Notice>
 		{/if}
 

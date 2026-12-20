@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api, call, type Incident, type IncidentComponent } from '#lib/api/index.ts';
+	import { api, ApiError, call, type Incident, type IncidentComponent } from '#lib/api/index.ts';
 	import { names, shared } from '#lib/data/index.ts';
 	import { openingPages } from '#lib/room/incident.ts';
 	import NeedsRole from '#lib/parts/NeedsRole.svelte';
@@ -36,7 +36,10 @@
 						...(isPublic && update.trim() && { update })
 					}
 				})
-			);
+			).catch((error: unknown) => {
+				// The server calls it the body of the update.
+				throw error instanceof ApiError ? error.withFields((field) => (field === 'body' ? 'update' : field)) : error;
+			});
 			// The incident is open by now, so trouble with the responder is told beside it and not as a failed form.
 			if (respond && ready) {
 				await call(api.POST('/api/v1/incidents/{id}/run', { params: { path: { id: incident.id } } })).catch(

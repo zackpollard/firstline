@@ -22,6 +22,8 @@
 	const rungs = $derived(ladder(policy, now, urgent));
 	const told = $derived(rungs.filter((rung) => rung.after !== null));
 	const first = $derived(told[0]);
+	/** Nobody is told of this page, but they would be of an urgent one. */
+	const unheard = $derived(!first && rungs.some((rung) => rung.people.some((p) => p.state === 'urgent-only')));
 	const called = (rung: Rung) =>
 		listed(
 			rung.people.filter((p) => p.state === 'paged').map((p) => names.user(p.userId)),
@@ -82,12 +84,18 @@
 		{#if urgent}Urgent pages ignore hours, so everybody below is told, in this order.
 		{:else}People outside their hours are passed over, without waiting for them.{/if}
 	{:else}
-		Nobody below has a channel that's on, so a page would reach no one.
+		{unheard ? 'Only urgent pages reach the people below, so this one' : "Nobody below has a channel that's on, so a page"} would reach
+		no one.
 	{/if}
 </p>
 {#if !first && waiting === undefined}
 	<Notice tone="bad" class="mt-4">
-		Add a channel for at least one of them. <a class="link font-semibold" href={resolve('on-call/channels')}> Go to channels </a>
+		{unheard ? 'Let a channel of at least one of them take every page.' : 'Add a channel for at least one of them.'}{' '}<a
+			class="link font-semibold"
+			href={resolve('on-call/channels')}
+		>
+			Go to channels
+		</a>
 	</Notice>
 {/if}
 
@@ -126,8 +134,18 @@
 												? 'you'
 												: 'them'}
 										</span>
+									{:else if person.state === 'urgent-only'}
+										<span class="inline-flex items-baseline gap-1.5 font-medium text-warn-text">
+											<Glyph shape="warn" class="translate-y-[0.1em] text-warn" />Only urgent pages reach {isMe(person.userId)
+												? 'you'
+												: 'them'}, so this one doesn't
+										</span>
 									{:else}
-										{dotted([hoursOf(person), plural(person.channels, 'channel'), clockOf(person)])}
+										{dotted([
+											hoursOf(person),
+											person.ways ? plural(person.ways, 'channel') : 'Only urgent pages',
+											clockOf(person)
+										])}
 									{/if}
 								</p>
 							</li>

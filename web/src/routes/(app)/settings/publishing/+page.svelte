@@ -5,9 +5,9 @@
 	import { api, call, type PublishTarget, type PublishTargetStatus } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { listed, visible } from '#lib/format.ts';
-	import { inTurn } from '#lib/people/in-turn.ts';
 	import { destination, targetBody, targetKinds } from '#lib/people/publishing.ts';
-	import { saveSettings } from '#lib/people/settings.ts';
+	import { cantSave, saveSettings } from '#lib/people/settings.ts';
+	import SettingsLocked from '#lib/people/SettingsLocked.svelte';
 	import {
 		Button,
 		confirm,
@@ -55,13 +55,13 @@
 		else toast.ok('The copies are up to date.');
 	}
 
-	const saved = inTurn<PublishTarget>({
-		load: async () => (await call(api.GET('/api/v1/settings'))).publish.targets,
-		save: (list) => saveSettings('publish', { targets: list.map(targetBody) })
-	});
+	/** Changes the list as it is on the server by then, so quick clicks and other people's edits don't undo each other. */
+	const change = (edit: (list: PublishTarget[]) => PublishTarget[]) =>
+		saveSettings('publish', ({ targets }) => ({ targets: edit(targets).map(targetBody) }));
+	const locked = $derived(cantSave('publish'));
 
 	async function use(target: PublishTarget, enabled: boolean) {
-		await saved.change((list) => list.map((t) => (t.id === target.id ? { ...t, enabled } : t)));
+		await change((list) => list.map((t) => (t.id === target.id ? { ...t, enabled } : t)));
 		toast.ok(enabled ? `Publishing to ${target.id} again.` : `${target.id} gets no more copies. The last one stays there.`);
 		await status.refresh();
 	}
@@ -75,7 +75,7 @@
 			action: 'Remove it',
 			danger: true,
 			run: async () => {
-				await saved.change((list) => list.filter((t) => t.id !== target.id));
+				await change((list) => list.filter((t) => t.id !== target.id));
 				toast.ok(`${target.id} removed.`);
 				await status.refresh();
 			}
@@ -83,7 +83,9 @@
 </script>
 
 {#snippet add(primary: boolean)}
-	<Button look={primary ? 'primary' : 'plain'} icon={Plus} onclick={() => edit(undefined)}>Add a place</Button>
+	{#if !locked}
+		<Button look={primary ? 'primary' : 'plain'} icon={Plus} onclick={() => edit(undefined)}>Add a place</Button>
+	{/if}
 {/snippet}
 
 <PageTitle title="Publishing · Settings" />
@@ -99,6 +101,7 @@
 			</Button>
 		{/if}
 	{/snippet}
+	<SettingsLocked section="publish" class="mb-5" />
 	<Loadable from={shared.settings}>
 		{#snippet children()}
 			{#if targets.length}
@@ -131,16 +134,16 @@
 									{:else}<span class="text-ink-2">Waiting for the first copy</span>{/if}
 								</p>
 							</div>
-							<div class="flex items-center gap-3">
-								<Switch bare label="Publish to {target.id}" checked={target.enabled} onchange={(on) => use(target, on)} />
-								<Menu
-									label="More for {target.id}"
-									items={[
-										{ label: 'Edit', icon: Pencil, run: () => edit(target) },
-										{ label: 'Remove', icon: Trash2, danger: true, run: () => remove(target) }
-									]}
-								/>
-							</div>
+							{#if !locked}<div class="flex items-center gap-3">
+									<Switch bare label="Publish to {target.id}" checked={target.enabled} onchange={(on) => use(target, on)} />
+									<Menu
+										label="More for {target.id}"
+										items={[
+											{ label: 'Edit', icon: Pencil, run: () => edit(target) },
+											{ label: 'Remove', icon: Trash2, danger: true, run: () => remove(target) }
+										]}
+									/>
+								</div>{/if}
 						</li>
 					{/each}
 				</ul>
@@ -159,7 +162,7 @@
 	<TargetForm
 		target={editing}
 		all={targets}
-		change={saved.change}
+		{change}
 		secrets={secrets.data ?? []}
 		onsaved={() => Promise.all([status.refresh(), secrets.refresh()])}
 		onclose={() => (dialog = false)}

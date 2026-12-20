@@ -6,7 +6,7 @@
 	import type { RoomToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { duration, visible } from '#lib/format.ts';
-	import { aftermath, ending } from '#lib/room/calls.ts';
+	import { aftermath, ending, spoke } from '#lib/room/calls.ts';
 	import { CodeBlock, Elapsed, Glyph, Status, Time, Who } from '#lib/ui/index.ts';
 	import { toneMark, toneText } from '#lib/ui/tones.ts';
 	import { word } from '#lib/words.ts';
@@ -26,6 +26,8 @@
 	const args = $derived(argumentsOf(call.args, record));
 	const summary = $derived(visible(argumentLine(call.args, record)).replaceAll('\n', ' '));
 	const running = $derived(call.status === 'running');
+	/** "Ada ran it" would be wrong beside "Didn't run". */
+	const did = $derived(running || call.ran === 'yes' ? 'ran' : 'tried to run');
 	const status = $derived(ending(call));
 	const after = $derived(asked ? undefined : aftermath(call));
 	const took = $derived(call.startedAt && call.finishedAt ? Date.parse(call.finishedAt) - Date.parse(call.startedAt) : undefined);
@@ -60,7 +62,7 @@
 			code={args.map(({ name, json }) => visible(`${name}: ${json}`)).join('\n')}
 		/>
 	{/if}
-	{#if !asked && (call.output || call.finishedAt) && call.status !== 'denied'}
+	{#if !asked && (call.output || call.finishedAt) && spoke(call)}
 		<CallOutput {call} />
 	{/if}
 	<p class="text-sm text-ink-2">
@@ -72,8 +74,8 @@
 {/snippet}
 
 <Line {mark} {more}>
-	{#if asked}Asked to run{:else if call.actor.kind === 'user'}<Who actor={call.actor} /> ran{:else if call.actor.kind === 'token'}A
-		connected agent ran{/if}
+	{#if asked}Asked to run{:else if call.actor.kind === 'user'}<Who actor={call.actor} />
+		{did}{:else if call.actor.kind === 'token'}A connected agent {did}{/if}
 	<span class={['font-mono text-[0.9em]', acts && 'font-semibold']}>{visible(call.tool)}</span>
 	{#if call.runnerId}<span>on {visible(names.runner(call.runnerId))}</span>{/if}
 	{#if asked}

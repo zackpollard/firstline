@@ -4,7 +4,7 @@
 	import { names } from '#lib/data/index.ts';
 	import { duration, exactValue, visible } from '#lib/format.ts';
 	import CallStatus from '#lib/parts/CallStatus.svelte';
-	import { aftermath } from '#lib/room/calls.ts';
+	import { aftermath, didRun, spoke } from '#lib/room/calls.ts';
 	import { Facts, LogBlock, Status, Time, Who } from '#lib/ui/index.ts';
 
 	let { call }: { call: ToolCall } = $props();
@@ -27,6 +27,7 @@
 <Facts
 	facts={[
 		{ label: 'Result', value: status },
+		{ label: 'Ran', value: didRun(call) },
 		{ label: 'By', value: by },
 		!!call.runnerId && { label: 'On', value: names.runner(call.runnerId) },
 		{ label: 'Kind', value: kind },
@@ -47,7 +48,7 @@
 {:else}<p class="text-ink-2">No arguments.</p>{/if}
 
 {#if call.reason}
-	<h3 class="mt-7 text-lg">Its reason, in its own words</h3>
+	<h3 class="mt-7 text-lg">{call.actor.kind === 'user' ? 'Why' : 'Its reason, in its own words'}</h3>
 	<p class="mt-1.5 border-l-3 border-line-strong pl-3 whitespace-pre-line">{visible(call.reason)}</p>
 {/if}
 {#if call.decisionWhy}
@@ -57,7 +58,8 @@
 {/if}
 
 <h3 class="mt-7 mb-2 text-lg">What came back</h3>
-{#if call.output}
+{#if !spoke(call)}<p class="text-ink-2">{call.finishedAt ? "Nothing, because it didn't run." : 'Nothing yet.'}</p>
+{:else if call.output}
 	<LogBlock text={call.output} label="Output of {call.tool}" lines={30} error={call.isError} />
 {:else if call.finishedAt && call.startedAt}<p class="text-ink-2">Nothing, or the output is old enough that it was cleared.</p>
 {:else}<p class="text-ink-2">Nothing yet.</p>{/if}

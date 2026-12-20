@@ -17,6 +17,7 @@
 	import { labels } from '#lib/words.ts';
 	import ChannelDialog from './ChannelDialog.svelte';
 	import { channelBody, reach } from './channels.ts';
+	import { channelOf } from './this-device.ts';
 	import ThisDevice from './ThisDevice.svelte';
 
 	interface Props {
@@ -42,6 +43,8 @@
 
 	let dialog = $state(false);
 	let editing = $state.raw<Channel>();
+	/** The address of the browser someone is holding, as the server has it. */
+	let here = $state<string>();
 	function edit(channel: Channel | undefined) {
 		editing = channel;
 		dialog = true;
@@ -102,7 +105,8 @@
 <Loadable from={channels} rows={2}>
 	{#snippet children(list)}
 		{const state = $derived(reach(list))}
-		{#if self}<ThisDevice {userId} channels={list} {test} onadded={changed} />{/if}
+		{#if self}<ThisDevice {userId} channels={list} bind:here {test} onadded={changed} />{/if}
+		{const mine = $derived(channelOf(list, here)?.id)}
 		{#if state === 'failing' || state === 'urgent-only'}
 			<Notice tone="warn" class="mt-4">
 				{#if state === 'failing'}Every channel failed the last time, so a page may not reach {who}. Fix one and send a test.
@@ -120,6 +124,7 @@
 							<p>
 								<span class="font-semibold">{channel.name}</span>
 								{#if channel.name !== kind && channel.kind !== 'webpush'}<span class="text-ink-2">{kind}</span>{/if}
+								{#if channel.id === mine}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">This device</span>{/if}
 								{#if channel.urgentOnly}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">
 										Urgent pages only
 									</span>{/if}

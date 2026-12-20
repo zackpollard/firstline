@@ -4,6 +4,7 @@ import { names, resource, shared, type Resource } from '#lib/data/index.ts';
 import { compareTimes } from '#lib/format.ts';
 import { setByHand } from '#lib/room/affected.ts';
 import { checksOf, resolvesWhen, unansweredPage } from '#lib/room/incident.ts';
+import { onStatusPage } from '#lib/room/public.ts';
 import { doing } from '#lib/room/responder.ts';
 import { session } from '#lib/session.svelte.ts';
 import { confirm, toast } from '#lib/ui/index.ts';
@@ -37,6 +38,7 @@ export class RoomState {
 	readonly detail = $derived.by(() => this.#detail.data!);
 	readonly incident = $derived(this.detail.incident);
 	readonly room = $derived.by(() => this.#room.data ?? nothing);
+	readonly timeline = $derived.by(() => this.#timeline.data ?? []);
 	/** Undefined until there's a story, so "nothing happened yet" isn't said too early. */
 	readonly story = $derived.by(() => {
 		if (!this.#room.data || !this.#timeline.data) return undefined;
@@ -47,7 +49,7 @@ export class RoomState {
 	/** Where outsiders read about it, if it's public and there's a status page. */
 	readonly publicUrl = $derived.by(() => {
 		const { statusUrl } = session.me;
-		return this.incident.public && statusUrl ? new URL(`incidents/${this.incident.number}`, statusUrl).href : undefined;
+		return this.incident.public && statusUrl ? onStatusPage(statusUrl, `incidents/${this.incident.number}`) : undefined;
 	});
 
 	readonly resolved = $derived(this.incident.status === 'resolved');

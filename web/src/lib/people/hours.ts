@@ -28,6 +28,13 @@ function stretch(window: HoursWindow): [number, number] | undefined {
 	return [start, end > start ? end : end + 1440];
 }
 
+/** What's wrong with hours as they were typed. The server only says that something is. */
+export function hoursProblem(windows: readonly HoursWindow[]): string | undefined {
+	if (windows.some((w) => !w.days.length)) return 'Choose at least one day for each stretch.';
+	const timed = windows.every((w) => minutesOf(w.start) !== undefined && minutesOf(w.end) !== undefined);
+	return timed ? undefined : 'Enter when each stretch starts and ends.';
+}
+
 export const overnight = (window: HoursWindow) => {
 	const start = minutesOf(window.start);
 	const end = minutesOf(window.end);

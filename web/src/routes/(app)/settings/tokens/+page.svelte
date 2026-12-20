@@ -9,6 +9,7 @@
 		confirm,
 		Dialog,
 		Empty,
+		Glyph,
 		Loadable,
 		Menu,
 		PageTitle,
@@ -42,8 +43,12 @@
 {#snippet name(t: ApiToken)}
 	<div>
 		<span class="font-semibold">{t.name}</span>
-		{#if t.blocked}<p class="text-sm text-bad-text">{t.blocked}</p>{/if}
 		<span class="block text-sm font-normal text-ink-2">ends in <span class="font-mono">{t.hint}</span></span>
+		{#if t.blocked}
+			<p class="mt-1 flex max-w-xs gap-1.5 text-sm font-medium whitespace-normal text-bad-text">
+				<Glyph shape="stop" class="mt-[0.2em] text-bad" /><span>Refused. {t.blocked}</span>
+			</p>
+		{/if}
 	</div>
 {/snippet}
 {#snippet scope(t: ApiToken)}{labels.tokenScope[t.scope]}{/snippet}
@@ -62,7 +67,10 @@
 {#snippet add()}<Button look="primary" icon={Plus} onclick={() => void (dialog = true)}>Create a token</Button>{/snippet}
 
 <PageTitle title="API tokens · Settings" />
-<Section title="API tokens" help="Keys for scripts and agents outside Firstline. Each may do one kind of thing.">
+<Section
+	title="API tokens"
+	help="Keys for scripts and agents outside Firstline. Each may do one kind of thing, for as long as whoever made it is an admin."
+>
 	{#snippet actions()}{#if tokens.data?.length}{@render add()}{/if}{/snippet}
 	<Loadable from={tokens}>
 		{#snippet children(list)}

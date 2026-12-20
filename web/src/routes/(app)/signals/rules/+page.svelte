@@ -9,7 +9,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { api, ApiError, call, type CheckRule } from '#lib/api/index.ts';
+	import { api, versioned, type CheckRule } from '#lib/api/index.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
 	import {
 		afterSaving,
@@ -22,7 +22,7 @@
 		type RuleValues
 	} from '#lib/config/rules.ts';
 	import RuleSentence from '#lib/config/RuleSentence.svelte';
-	import { names, resource, shared } from '#lib/data/index.ts';
+	import { names, resource, ruleList, shared } from '#lib/data/index.ts';
 	import { listed, plural, spokenDuration, visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
@@ -45,7 +45,10 @@
 	import { word } from '#lib/words.ts';
 	import RuleForm from './RuleForm.svelte';
 
-	const rules = resource((signal) => call(api.GET('/api/v1/check-rules', { signal })), { on: ['settings.changed'] });
+	const rules = resource((signal) => versioned(api.GET('/api/v1/check-rules', { signal })), { on: ['settings.changed'] });
+	const saving = ruleList<CheckRule, Draft>(rules, (list, header) =>
+		versioned(api.PUT('/api/v1/check-rules', { params: { header }, body: list.map(ruleBody) }))
+	);
 	const checks = loadChecks();
 	const sources = loadSources();
 
@@ -53,36 +56,27 @@
 	const drafted = (rule: RuleValues & { id?: string }): Draft => ({ key: `rule-${nextKey++}`, ...rule });
 
 	// Rules from config files always come first, and only the files can change them. The rest are made here.
-	const fromFiles = $derived((rules.data ?? []).filter((rule) => rule.managed));
+	const fromFiles = $derived((rules.data?.list ?? []).filter((rule) => rule.managed));
 	const ours = (list: readonly CheckRule[]) => list.filter((rule) => !rule.managed);
-	const asText = (list: readonly CheckRule[]) => JSON.stringify(ours(list).map((rule) => ({ id: rule.id, ...ruleValues(rule) })));
 
-	/** The server's list that the one on the page was made from. Saving replaces it whole, so it has to be the same still. */
+	/** The version that the list on the page was made from. The server takes the list only while that's still its own. */
 	let basedOn = $state.raw<string>();
-	const onServer = $derived(rules.data && asText(rules.data));
+	const onServer = $derived(rules.data?.version);
 
 	const it = form({ rules: [] as Draft[] }, async (values) => {
-		const now = await call(api.GET('/api/v1/check-rules'));
-		if (asText(now) !== basedOn) {
-			rules.set(now);
-			throw new ApiError(409, "Nothing was saved, because someone else changed the rules meanwhile. Look at what's above first.");
-		}
 		const count = preview.changes.length;
-		const saved = await call(api.PUT('/api/v1/check-rules', { body: values.rules.map(ruleBody) }));
+		const { list: saved, version } = await saving.change(() => values.rules, basedOn);
 		toast.ok(count ? `Rules saved, and ${plural(count, 'check')} changed.` : 'Rules saved.');
 		// The answer is the whole list, with the IDs of the new rules. What someone changed or opened on the page
 		// meanwhile stays, as a change to what was just saved.
 		it.values.rules = afterSaving($state.snapshot(it.values.rules), values.rules, ours(saved));
 		values.rules = afterSaving(values.rules, values.rules, ours(saved));
-		basedOn = asText(saved);
-		rules.set(saved);
-		// Someone else may have saved again before this answer got here, and their event has been and gone.
-		void rules.refresh();
+		basedOn = version;
 		void Promise.all([checks.refresh(), shared.components.refresh(), shared.overview.refresh()]);
 	});
 
 	function startOver() {
-		it.reset({ rules: ours(rules.data ?? []).map((rule) => drafted({ id: rule.id, ...ruleValues(rule) })) });
+		it.reset({ rules: ours(rules.data?.list ?? []).map((rule) => drafted({ id: rule.id, ...ruleValues(rule) })) });
 		basedOn = onServer;
 	}
 
@@ -94,7 +88,7 @@
 		if (onServer === undefined || onServer === basedOn || editing || it.dirty) return;
 		untrack(startOver);
 	});
-	const theirs = $derived(ours(rules.data ?? []).length);
+	const theirs = $derived(ours(rules.data?.list ?? []).length);
 	const outdated = $derived(basedOn !== undefined && onServer !== basedOn && (it.dirty || !!editing));
 
 	const mayEdit = $derived(session.can('admin') && basedOn !== undefined);

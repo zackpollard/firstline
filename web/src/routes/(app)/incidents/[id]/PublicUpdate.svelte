@@ -5,13 +5,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Globe from '@lucide/svelte/icons/globe';
-	import { api, call, type Incident, type Update } from '#lib/api/index.ts';
+	import { api, ApiError, call, type Incident, type Update } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
 	import { compareTimes, plural, relativeTime } from '#lib/format.ts';
 	import { Button, Dialog, Field, Form, form, Notice, Select, Textarea, toast } from '#lib/ui/index.ts';
 	import { word } from '#lib/words.ts';
 	import { drafts } from './drafts.svelte.ts';
-	import PrivateWarning, { privateIn } from '#lib/parts/PrivateWarning.svelte';
+	import PrivateWarning, { publishes } from '#lib/parts/PrivateWarning.svelte';
 	import PublicPreview from '#lib/room/PublicPreview.svelte';
 	import { useRoom } from './room.svelte.ts';
 
@@ -49,7 +49,6 @@
 		{ value: '' as const, label: `Keep ${word('incidentStatus', room.incident.status).label.toLowerCase()}` },
 		...moves.map((value) => ({ value, label: `Move to ${word('incidentStatus', value).label.toLowerCase()}` }))
 	];
-	const risky = $derived(privateIn(edit.values.body).length > 0);
 	const subscribers = $derived(shared.settings.data?.statusPage.subscriptions);
 
 	const newest = $derived(room.detail.updates.toSorted((a, b) => compareTimes(b.createdAt, a.createdAt))[0]);
@@ -59,7 +58,11 @@
 	async function makePublic() {
 		const incident = await call(
 			api.PATCH('/api/v1/incidents/{id}', { params: { path: { id: room.id } }, body: { public: true } })
-		);
+		).catch((error: unknown) => {
+			// It may have been written before one of its words was put on the list.
+			const title = error instanceof ApiError && error.fields['publicTitle'];
+			throw title ? new ApiError(error.status, `The public title is in the way. ${title} Change that first.`) : error;
+		});
 		toast.ok('The incident is on the status page now.');
 		await room.changed(incident);
 	}
@@ -80,7 +83,7 @@
 	{#if room.incident.public}
 		<Form
 			of={edit}
-			submit={risky ? 'Publish it anyway' : update ? 'Publish the correction' : 'Publish to everyone'}
+			submit={publishes(edit.values.body, update ? 'Publish the correction' : 'Publish to everyone')}
 			ondone={onclose}
 			oncancel={onclose}
 		>

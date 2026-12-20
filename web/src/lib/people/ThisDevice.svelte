@@ -6,26 +6,28 @@
 	import { pushSupport, subscribeToPush } from '#lib/push.ts';
 	import { Button, Glyph } from '#lib/ui/index.ts';
 	import { deviceName } from './devices.ts';
-	import { channelHere, remember } from './this-device.ts';
+	import { channelOf, endpointHash, thisDevice } from './this-device.ts';
 
 	interface Props {
 		userId: string;
 		channels: readonly Channel[];
+		/** This browser's address as the server has it, once it's known. */
+		here?: string | undefined;
 		/** Sends a test through a channel, and says how it went. */
 		test: (channel: Channel) => Promise<void>;
 		onadded: () => Promise<unknown>;
 	}
-	let { userId, channels, test, onadded }: Props = $props();
+	let { userId, channels, here = $bindable(), test, onadded }: Props = $props();
 
 	const support = pushSupport();
 	const name = deviceName(navigator.userAgent);
-	let mine = $state<string>();
 	let refused = $state(false);
 
 	onMount(async () => {
-		if (support === 'ready') mine = await channelHere();
+		// Without it the button to set this browser up is still right: it finds the subscription that's there.
+		if (support === 'ready') here = await thisDevice().catch(() => undefined);
 	});
-	const known = $derived(channels.find((c) => c.id === mine));
+	const known = $derived(channelOf(channels, here));
 
 	const advice = {
 		blocked:
@@ -56,8 +58,7 @@
 		}
 		const body = { kind: 'webpush' as const, name, config: subscription, position: channels.length };
 		const made = await call(api.POST('/api/v1/users/{id}/channels', { params: { path: { id: userId } }, body }));
-		remember(made.id, subscription.endpoint);
-		mine = made.id;
+		here = subscription.endpoint && (await endpointHash(subscription.endpoint));
 		await onadded();
 		await test(made);
 	}
@@ -67,7 +68,9 @@
 	<BellRing class="size-5 shrink-0 text-ink-2 max-sm:hidden" />
 	<div class="min-w-0 flex-1 basis-64">
 		{#if known?.enabled}
-			<p class="flex items-center gap-2 font-semibold"><Glyph shape="ok" class="text-ok" />This device gets your pages</p>
+			<p class="flex items-center gap-2 font-semibold">
+				<Glyph shape="ok" class="text-ok" />This device gets your {known.urgentOnly ? 'urgent ' : ''}pages
+			</p>
 			<p class="text-ink-2">It's in the list as {known.name}.</p>
 		{:else if known}
 			<p class="flex items-center gap-2 font-semibold"><Glyph shape="hold" class="text-idle" />This device is switched off</p>

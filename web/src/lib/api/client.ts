@@ -11,6 +11,17 @@ export function newSession() {
 	session += 1;
 }
 
+/**
+ * For work that goes on for a while, such as a save that waits for another. What it returns says whether the person it
+ * began for is still signed in. If not, the rest must not be done in the name of whoever signs in next.
+ */
+export function sameSession(): () => boolean {
+	const begun = session;
+	return () => begun === session;
+}
+
+export const signedOutFirst = () => new ApiError(401, 'You signed out before this was saved.');
+
 /** Registers what happens when the session has ended. Only the session module uses this. */
 export function whenSignedOut(handler: () => void) {
 	onSignedOut = handler;
@@ -49,3 +60,23 @@ export async function call<T>(request: Promise<{ data?: T; response: Response }>
 	const { data } = await request;
 	return data as T; // Failures were thrown above; 204 replies have no body and T is undefined.
 }
+
+/** A list that's saved as a whole, with the version it has on the server. */
+export interface Versioned<T> {
+	list: T;
+	/** Empty when a proxy took it out of the answer. Then don't save. */
+	version: string;
+}
+
+/**
+ * Like `call`, for the rule lists, which have a version. Send that back with `ifMatch` when saving, and the server
+ * refuses with a 409 if someone else has saved since.
+ */
+export async function versioned<T>(request: Promise<{ data?: T; response: Response }>): Promise<Versioned<T>> {
+	const { data, response } = await request;
+	const tag = response.headers.get('ETag') ?? '';
+	// A proxy that compresses the answer marks the tag as weak or adds a suffix to it. Only the hash in it counts.
+	return { list: data as T, version: /[0-9a-f]{64}/.exec(tag)?.[0] ?? tag };
+}
+
+export const ifMatch = (version: string) => ({ 'If-Match': `"${version}"` });

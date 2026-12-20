@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, call, newSession, whenSignedOut } from './client.ts';
+import { api, call, ifMatch, versioned, newSession, whenSignedOut } from './client.ts';
 
 const signedOut = vi.fn();
 whenSignedOut(signedOut);
@@ -39,4 +39,16 @@ it('says in words that the server is out of reach', async () => {
 		status: 0,
 		message: expect.stringContaining("Can't reach Firstline")
 	});
+});
+
+it('takes the version of a list from its tag, whatever a proxy made of that', async () => {
+	const hash = 'ab'.repeat(32);
+	for (const tag of [`"${hash}"`, `W/"${hash}"`, `"${hash}-gzip"`]) {
+		vi.stubGlobal('fetch', () => Promise.resolve(Response.json([], { headers: { etag: tag } })));
+		const { list, version } = await versioned(api.GET('/api/v1/policy/rules'));
+		expect(list).toEqual([]);
+		expect(ifMatch(version)).toEqual({ 'If-Match': `"${hash}"` });
+	}
+	vi.stubGlobal('fetch', () => Promise.resolve(Response.json([])));
+	expect((await versioned(api.GET('/api/v1/policy/rules'))).version).toBe('');
 });

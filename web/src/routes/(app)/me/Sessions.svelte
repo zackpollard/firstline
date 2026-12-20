@@ -11,16 +11,8 @@
 
 	let { sessions }: { sessions: Resource<Session[]> } = $props();
 
-	// The API doesn't say which session asks, so this is the likeliest: the same browser, seen last.
-	const here = $derived(
-		(sessions.data ?? [])
-			.filter((s) => s.userAgent === navigator.userAgent)
-			.toSorted((a, b) => compareTimes(b.lastSeenAt, a.lastSeenAt))[0]?.id
-	);
 	const sorted = $derived(
-		(sessions.data ?? []).toSorted(
-			(a, b) => Number(b.id === here) - Number(a.id === here) || compareTimes(b.lastSeenAt, a.lastSeenAt)
-		)
+		(sessions.data ?? []).toSorted((a, b) => Number(b.current) - Number(a.current) || compareTimes(b.lastSeenAt, a.lastSeenAt))
 	);
 
 	async function end(it: Session) {
@@ -35,7 +27,7 @@
 			action: 'Sign out',
 			run: () => end(it)
 		});
-	const others = $derived(sorted.filter((s) => s.id !== here));
+	const others = $derived(sorted.filter((s) => !s.current));
 	const signOutOthers = () =>
 		confirm({
 			title: `Sign out the ${others.length} others?`,
@@ -58,20 +50,18 @@
 					<Icon class="size-5 shrink-0 text-ink-2 max-sm:hidden" />
 					<div class="min-w-0 flex-1 basis-56">
 						<p class="font-semibold">
-							{deviceName(it.userAgent)}{#if it.id === here}<span
-									class="ml-2 rounded-sm bg-sunken px-1.5 py-0.5 text-sm font-normal"
-								>
-									This one, most likely
+							{deviceName(it.userAgent)}{#if it.current}<span class="ml-2 rounded-sm bg-sunken px-1.5 py-0.5 text-sm font-normal">
+									This one
 								</span>{/if}
 						</p>
 						<p class="text-sm text-ink-2">Used <Time at={it.lastSeenAt} />, signed in <Time at={it.createdAt} /></p>
 					</div>
-					{#if it.id === here}<Button size="small" onclick={() => signedIn.signOut()}>Sign out here</Button>
+					{#if it.current}<Button size="small" onclick={() => signedIn.signOut()}>Sign out here</Button>
 					{:else}<Button size="small" onclick={() => signOut(it)}>Sign out</Button>{/if}
 				</li>
 			{/each}
 		</ul>
-		{#if here && others.length > 1}<div class="mt-4">
+		{#if others.length > 1}<div class="mt-4">
 				<Button size="small" onclick={signOutOthers}>Sign out all the others</Button>
 			</div>{/if}
 	{/snippet}

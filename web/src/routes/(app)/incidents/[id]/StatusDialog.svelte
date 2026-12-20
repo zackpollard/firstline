@@ -46,7 +46,8 @@
 				refused = true;
 				void room.refresh();
 			}
-			throw error;
+			// The server calls it the body of the update.
+			throw error instanceof ApiError ? error.withFields((field) => (field === 'body' ? 'update' : field)) : error;
 		}
 	});
 

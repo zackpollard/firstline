@@ -3,8 +3,8 @@
 	import { api, call, type PagingSettings, type ResponderSettings, type ResponderStatus } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { plural } from '#lib/format.ts';
-	import AdminsOnly from '#lib/people/AdminsOnly.svelte';
-	import { adminsOnly, saveSettings } from '#lib/people/settings.ts';
+	import { cantSave, fromFiles, saveSettings } from '#lib/people/settings.ts';
+	import SettingsLocked from '#lib/people/SettingsLocked.svelte';
 	import { Button, confirm, Glyph, Loadable, PageTitle, toast } from '#lib/ui/index.ts';
 	import Engine from './Engine.svelte';
 	import Mode from './Mode.svelte';
@@ -71,17 +71,17 @@
 									</a> now.
 								{:else if status.ready}Nothing to do right now.
 								{:else if !settings.enabled && !isSet(status, settings)}Incidents wait for a person. Finish the steps below, then
-									turn it on.
+									turn it on{fromFiles('responder') ? ' in your config files' : ''}.
 								{:else if !settings.enabled}Incidents wait for a person. Everything below is kept.
 								{:else}{status.problem} Until then, incidents go straight to a person.{/if}
 							</p>
 						</div>
-						{#if !adminsOnly()}
+						{#if !cantSave('responder')}
 							{#if settings.enabled}<Button onclick={off}>Turn off</Button>
 							{:else}<Button look={isSet(status, settings) ? 'primary' : 'plain'} onclick={on}>Turn on</Button>{/if}
 						{/if}
 					</div>
-					<AdminsOnly class="" />
+					<SettingsLocked section="responder" class="" />
 
 					<Engine {responder} {status} {settings} />
 					<Mode {settings} {rules} />

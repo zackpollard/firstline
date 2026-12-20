@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Component, Incident } from '#lib/api/index.ts';
-import { joinNames, onceResolved, privateDetails, publicTitle } from './public.ts';
+import { forbiddenPhrase, joinNames, onceResolved, onStatusPage, privateDetails, publicTitle } from './public.ts';
 
 const components = [
 	{ id: 'photos', name: 'Photos', public: true },
@@ -64,6 +64,29 @@ describe('publicTitle', () => {
 		expect(joinNames(['A', 'B', 'C', 'D'])).toBe('A, B, C and D');
 		expect(joinNames(['A', 'B', 'C', 'D', 'E'])).toBe('A, B, C and 2 others');
 	});
+});
+
+describe('forbiddenPhrase', () => {
+	const never = ['Atlas', ' Blue Sky ', "Ada's shed"];
+	const found = (text: string) => forbiddenPhrase(text, never);
+
+	it.each([
+		['We use ATLAS.', 'Atlas'],
+		['a Blue   SKY event', 'Blue Sky'],
+		['blue-sky and blue_sky', 'Blue Sky'],
+		['At**la**s', 'Atlas'],
+		['In Ada’s shed', "Ada's shed"]
+	])('finds it as the server does: %s', (text, word) => expect(found(text)).toBe(word));
+
+	it('only takes whole words, and nothing for an empty one', () => {
+		expect(found('SuperAtlas Atlas2 éAtlas blue skylight box')).toBeUndefined();
+		expect(forbiddenPhrase('Anything at all', [' ', ''])).toBeUndefined();
+	});
+});
+
+it('leads to pages of a status page that lives under a path', () => {
+	expect(onStatusPage('https://status.example.com/', 'incidents/5')).toBe('https://status.example.com/incidents/5');
+	expect(onStatusPage('https://example.com/status', 'incidents/5')).toBe('https://example.com/status/incidents/5');
 });
 
 describe('privateDetails', () => {

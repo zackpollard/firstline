@@ -21,7 +21,7 @@
 		Textarea
 	} from '#lib/ui/index.ts';
 	import CallStatus from '#lib/parts/CallStatus.svelte';
-	import { aftermath, mayHaveRun } from '#lib/room/calls.ts';
+	import { aftermath, mayHaveRun, spoke } from '#lib/room/calls.ts';
 	import { word } from '#lib/words.ts';
 	import { named, useRoom } from './room.svelte.ts';
 	import { addedArguments, emptyValues, fieldsOf, hostsFor, needsReason, toArguments, type ToolValues } from './toolform.ts';
@@ -187,7 +187,7 @@
 						</p>
 						{#if after}<p class="mb-2.5 font-semibold">{visible(after)}</p>{/if}
 						{#if result.status === 'denied'}<p>{visible(result.decisionWhy)}</p>
-						{:else}<LogBlock text={result.output} label="Output of {ran}" error={result.isError} />{/if}
+						{:else if spoke(result)}<LogBlock text={result.output} label="Output of {ran}" error={result.isError} />{/if}
 						<div class="mt-4"><Button onclick={onclose}>Done</Button></div>
 					</div>
 				{/if}

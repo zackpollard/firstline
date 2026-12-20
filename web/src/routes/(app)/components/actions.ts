@@ -1,10 +1,27 @@
 import ArrowDown from '@lucide/svelte/icons/arrow-down';
 import ArrowUp from '@lucide/svelte/icons/arrow-up';
-import { api, call, type Component } from '#lib/api/index.ts';
+import { api, call, type Component, type ComponentBody } from '#lib/api/index.ts';
 import { moved } from '#lib/config/order.ts';
 import { shared } from '#lib/data/index.ts';
 import { listed, plural } from '#lib/format.ts';
 import { confirm, type MenuItem } from '#lib/ui/index.ts';
+
+/**
+ * Everything the server keeps of a component. It takes one as a whole and empties what's left out, so whoever
+ * changes one thing has to send the rest along.
+ */
+export function componentBody(
+	c: Omit<Required<ComponentBody>, 'groupId' | 'runnerId' | 'escalationPolicyId'> & Links
+): ComponentBody {
+	const { name, slug, description, dependsOn, critical, alwaysPage, position, groupId, runnerId, escalationPolicyId } = c;
+	return {
+		...{ name, slug, description, dependsOn, public: c.public, critical, alwaysPage, position },
+		...(groupId && { groupId }),
+		...(runnerId && { runnerId }),
+		...(escalationPolicyId && { escalationPolicyId })
+	};
+}
+type Links = Pick<Component, 'groupId' | 'runnerId' | 'escalationPolicyId'>;
 
 /** Asks before deleting a component, with what goes along with it. Resolves to whether it's gone. */
 export async function removeComponent(component: Component): Promise<boolean> {
@@ -46,25 +63,23 @@ export function cantMove<T extends { id: string; managed: boolean; position: num
 	return writes.some((write) => write.item.managed) && 'The order here comes from your config files';
 }
 
-async function move(list: readonly Component[], component: Component, by: -1 | 1) {
+const inGroup = (all: readonly Component[], { groupId }: Component) => all.filter((c) => c.groupId === groupId);
+
+async function move(component: Component, by: -1 | 1) {
+	// Each one is sent whole, so it has to be how it is now.
+	const list = inGroup(await call(api.GET('/api/v1/components')), component);
 	for (const { item, position } of moved(list, component.id, by)) {
-		const { name, slug, description, groupId, runnerId, dependsOn, critical, alwaysPage } = item;
-		const body = { name, slug, description, dependsOn, public: item.public, critical, alwaysPage, position };
-		await call(
-			api.PUT('/api/v1/components/{id}', {
-				params: { path: { id: item.id } },
-				body: { ...body, ...(groupId && { groupId }), ...(runnerId && { runnerId }) }
-			})
-		);
+		const body = componentBody({ ...item, position });
+		await call(api.PUT('/api/v1/components/{id}', { params: { path: { id: item.id } }, body }));
 	}
 	await shared.components.refresh();
 }
 
 /** Menu items that move a component within its group. */
 export function moveItems(component: Component): MenuItem[] {
-	const group = (shared.components.data ?? []).filter((c) => c.groupId === component.groupId);
+	const group = inGroup(shared.components.data ?? [], component);
 	return [
-		{ label: 'Move up', icon: ArrowUp, blocked: cantMove(group, component, -1), run: () => move(group, component, -1) },
-		{ label: 'Move down', icon: ArrowDown, blocked: cantMove(group, component, 1), run: () => move(group, component, 1) }
+		{ label: 'Move up', icon: ArrowUp, blocked: cantMove(group, component, -1), run: () => move(component, -1) },
+		{ label: 'Move down', icon: ArrowDown, blocked: cantMove(group, component, 1), run: () => move(component, 1) }
 	];
 }

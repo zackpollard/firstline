@@ -193,7 +193,7 @@ export function argumentLine(args: unknown, record?: string): string {
 
 const byId = <T extends { id: string }>(list: readonly T[]) => new Map(list.map((item) => [item.id, item]));
 
-const together = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < TOGETHER_MS;
+export const together = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < TOGETHER_MS;
 
 /** Everything sent in one step of one round was one attempt to reach people. */
 function rounds(deliveries: readonly PageDelivery[]): PageDelivery[][] {

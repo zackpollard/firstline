@@ -4,8 +4,9 @@
 	import { api, call, type Component } from '#lib/api/index.ts';
 	import { lastPosition } from '#lib/config/order.ts';
 	import { reach } from '#lib/config/graph.ts';
-	import { shared } from '#lib/data/index.ts';
+	import { resource, shared } from '#lib/data/index.ts';
 	import { listed, slugify } from '#lib/format.ts';
+	import { componentBody } from './actions.ts';
 	import { Checkbox, Field, Form, form, Input, Picker, Select, Textarea, toast } from '#lib/ui/index.ts';
 
 	interface Props {
@@ -24,23 +25,23 @@
 		description: component?.description ?? '',
 		groupId: component ? component.groupId : groupId,
 		runnerId: component?.runnerId ?? null,
+		escalationPolicyId: component?.escalationPolicyId ?? null,
 		dependsOn: component?.dependsOn ?? [],
 		public: component?.public ?? true,
 		critical: component?.critical ?? false,
 		alwaysPage: component?.alwaysPage ?? false
 	}));
 
+	const at = (id: string) => ({ params: { path: { id } } });
 	let saved: Component | undefined;
-	const it = form(start, async ({ groupId, runnerId, ...values }) => {
-		const moved = component?.groupId !== groupId;
-		const body = {
-			...values,
-			...(groupId && { groupId }),
-			...(runnerId && { runnerId }),
-			position: component && !moved ? component.position : lastPosition(all.filter((c) => c.groupId === groupId))
-		};
+	const it = form(start, async (values, changed) => {
+		const { groupId } = changed;
+		// The rest goes back as it is by now, and not as it was when this was opened.
+		const now = component && (await call(api.GET('/api/v1/components/{id}', at(component.id)))).component;
+		const position = now && groupId === undefined ? now.position : lastPosition(all.filter((c) => c.groupId === values.groupId));
+		const body = componentBody({ ...(now ? { ...now, ...changed } : values), position });
 		saved = component
-			? await call(api.PUT('/api/v1/components/{id}', { params: { path: { id: component.id } }, body }))
+			? await call(api.PUT('/api/v1/components/{id}', { ...at(component.id), body }))
 			: await call(api.POST('/api/v1/components', { body }));
 		toast.ok(component ? `${saved.name} saved.` : `${saved.name} added.`);
 		await shared.components.refresh();
@@ -56,6 +57,21 @@
 		{ value: null, label: 'No group' },
 		...(shared.groups.data ?? []).map((g) => ({ value: g.id, label: g.name }))
 	]);
+	const oncall = resource((signal) => call(api.GET('/api/v1/oncall', { signal })), { on: ['settings.changed'] });
+	const policies = $derived.by(() => {
+		const list = oncall.data?.policies ?? [];
+		const usual = list.find((p) => p.isDefault);
+		const chosen = start.escalationPolicyId;
+		return [
+			{ value: null, label: usual ? `The default, ${usual.name}` : 'The default' },
+			...list.map((p) => ({
+				value: p.id as string | null,
+				label: p.isDefault ? `${p.name}, also if the default changes` : p.name
+			})),
+			// Until the list is here, or if it doesn't load, the one it has must not look like the default.
+			...(chosen && !list.some((p) => p.id === chosen) ? [{ value: chosen, label: 'The one it has now' }] : [])
+		];
+	});
 	const groupName = (id: string | null) => shared.groups.data?.find((g) => g.id === id)?.name ?? 'No group';
 </script>
 
@@ -127,4 +143,11 @@
 			help="Pages about it don't wait for anyone's working hours."
 		/>
 	</fieldset>
+	<Field
+		name="escalationPolicyId"
+		label="Who is paged about it"
+		help="The escalation policy for incidents it's most likely the cause of."
+	>
+		<Select bind:value={it.values.escalationPolicyId} options={policies} />
+	</Field>
 </Form>

@@ -1,6 +1,7 @@
 import { argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
+import { ranOf } from './helpers.ts';
 import { runbackup, runnerTools, tool } from './tools.ts';
 
 const MIN = 60_000;
@@ -86,6 +87,7 @@ export function seed(now: number): Db {
 			public: true,
 			critical: false,
 			alwaysPage: false,
+			escalationPolicyId: null,
 			runnerId: null,
 			status: 'operational',
 			statusSince: at(11 * DAY),
@@ -113,9 +115,13 @@ export function seed(now: number): Db {
 	component('media', 'Music', ['atlas']);
 	component('media', 'Audiobooks', ['atlas']);
 	component('media', 'Requests', ['juno']);
-	component('home', 'Home automation', ['juno'], { alwaysPage: true, description: 'Lights, heating and alarms' });
+	component('home', 'Home automation', ['juno'], {
+		alwaysPage: true,
+		escalationPolicyId: 'esc_alarms',
+		description: 'Lights, heating and alarms'
+	});
 	component('home', 'Cameras', ['vega']);
-	component('home', 'Door entry', ['home-automation']);
+	component('home', 'Door entry', ['home-automation'], { escalationPolicyId: 'esc_alarms' });
 	component('home', 'Printer', [], { status: 'maintenance', statusSince: at(40 * MIN) });
 	component('infrastructure', 'atlas', [], { public: false, runnerId: 'run_atlas', description: 'Storage and most containers' });
 	component('infrastructure', 'juno', [], {
@@ -147,7 +153,10 @@ export function seed(now: number): Db {
 		source('builtin', 'builtin', 'Firstline', 20_000),
 		source('kuma', 'kuma', 'Kuma', 35_000),
 		source('healthchecks', 'healthchecks', 'Healthchecks', 4 * MIN),
-		source('netdata', 'netdata', 'Netdata on atlas', 2 * HOUR),
+		source('netdata', 'netdata', 'Netdata on atlas', 2 * HOUR, {
+			lastError:
+				'This source has reached its limit of 5,000 checks. Alerts for new checks are being dropped. Remove unused checks to make room.'
+		}),
 		source('alerts', 'alertmanager', 'Alertmanager', 11 * MIN),
 		source('homeassistant', 'webhook', 'Home Assistant', 26 * HOUR, {
 			config: { name: '$.device', state: '$.state', firing: ['off', 'unavailable'] }
@@ -522,6 +531,7 @@ export function seed(now: number): Db {
 			ruleId: spec.class === 'read' ? 'pol_read' : 'pol_restart',
 			grantId: '',
 			status: 'succeeded',
+			ran: ranOf(extra.status ?? 'succeeded'),
 			output,
 			isError: false,
 			requestedAt: at(msAgo),
@@ -745,7 +755,10 @@ export function seed(now: number): Db {
 		update(number, opened, 'investigating', `We're investigating a problem with ${what.slice(0, 2).join(' and ')}.`);
 		entry(it.id, opened, 'update', system, 'Public update posted', updates.at(-1)!.body, { updateId: updates.at(-1)!.id });
 		entry(it.id, opened - 20_000, 'responder', system, 'The responder started', 'Claude Code in assist mode.', { runId });
-		if (it.ownerKind === 'user') entry(it.id, opened - 6 * MIN, 'owner', user(it.ownerId), 'Tom Okafor took it');
+		if (it.ownerKind === 'user') {
+			const data = { from: 'none', fromId: '', to: 'user', ownerId: it.ownerId };
+			entry(it.id, opened - 6 * MIN, 'owner', user(it.ownerId), 'A person took ownership', '', data);
+		}
 		entry(it.id, opened - (minutes - 5) * MIN, 'recovery', system, 'Every check recovered');
 		update(number, opened - minutes * MIN, 'resolved', closing, agent(runId));
 		entry(it.id, opened - minutes * MIN, 'update', agent(runId), 'Public update posted', closing, {
@@ -1265,10 +1278,10 @@ export function seed(now: number): Db {
 			['policy.replace', 'policy', 'rules', 'usr_priya', 30 * DAY, { rules: 7 }],
 			['user.update', 'user', 'usr_sam', 'usr_priya', 28 * DAY, { disabled: true }],
 			['secret.put', 'secret', 'storage_token', 'usr_priya', 50 * DAY, {}],
-			['maintenance.create', 'maintenance', 'mnt_vega', 'usr_priya', 2 * DAY, { title: 'Replace a disk in the garage' }],
-			['maintenance.create', 'maintenance', 'mnt_printer', 'usr_tom', DAY, { title: 'Printer firmware update' }],
+			['maintenance.create', 'maintenance', 'mnt_vega', 'usr_priya', 2 * DAY, {}],
+			['maintenance.create', 'maintenance', 'mnt_printer', 'usr_tom', DAY, {}],
 			['rota.override', 'rota', 'rot_primary', 'usr_priya', DAY, { user: 'Priya Raman' }],
-			['runner.token', 'runner_token', 'rtk_1', 'usr_priya', 12 * MIN, { name: 'lyra' }]
+			['runner.token', 'runner_token', 'rtk_1', 'usr_priya', 12 * MIN, {}]
 		] as const
 	)
 		.toSorted((a, b) => a[4] - b[4])
@@ -1279,6 +1292,7 @@ export function seed(now: number): Db {
 			action,
 			objectKind,
 			objectId,
+			objectName: '',
 			data,
 			createdAt: at(ago)
 		}));
@@ -1294,7 +1308,8 @@ export function seed(now: number): Db {
 				userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0',
 				createdAt: at(12 * DAY),
 				lastSeenAt: at(MIN),
-				expiresAt: soon(30 * DAY)
+				expiresAt: soon(30 * DAY),
+				current: true
 			},
 			{
 				id: 'ses_2',
@@ -1303,7 +1318,8 @@ export function seed(now: number): Db {
 					'Mozilla/5.0 (iPhone; CPU iPhone OS 20_2 like Mac OS X) AppleWebKit/605.1.15 Version/20.2 Mobile/15E148 Safari/604.1',
 				createdAt: at(30 * DAY),
 				lastSeenAt: at(9 * HOUR),
-				expiresAt: soon(21 * DAY)
+				expiresAt: soon(21 * DAY),
+				current: false
 			}
 		],
 		tokens: [
@@ -1326,6 +1342,16 @@ export function seed(now: number): Db {
 				createdAt: at(20 * DAY),
 				expiresAt: soon(10 * DAY),
 				lastUsedAt: null
+			},
+			{
+				id: 'tok_wall',
+				name: 'Hallway dashboard',
+				scope: 'read',
+				hint: 'x7c',
+				createdBy: 'usr_sam',
+				createdAt: at(150 * DAY),
+				expiresAt: null,
+				lastUsedAt: at(97 * DAY)
 			}
 		],
 		groups,
@@ -1367,6 +1393,7 @@ export function seed(now: number): Db {
 				historyDays: 90,
 				showUptime: true,
 				subscriptions: true,
+				neverSay: ['Project Osprey'],
 				privateMatches: ['harbourlane.example']
 			},
 			correlation: { graceSeconds: 60, groupSeconds: 300, reopenSeconds: 900, resolveSeconds: 300, unmapped: 'incident' },
@@ -1396,7 +1423,8 @@ export function seed(now: number): Db {
 					}
 				]
 			},
-			retention: { alertDays: 90, outputDays: 90 }
+			retention: { alertDays: 90, outputDays: 90 },
+			managed: {}
 		},
 		secrets: ['anthropic_api_key', 's3_status', 'storage_token'],
 		publishStatus: [{ targetId: 'pub_s3', lastSuccess: at(7 * MIN), lastAttempt: at(7 * MIN), lastError: '' }],

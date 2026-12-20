@@ -14,7 +14,7 @@ import type {
 } from '#lib/api/index.ts';
 import { compareTimes, duration, listed, plural } from '#lib/format.ts';
 import { reachNews, type ReachNews } from '#lib/needs/reach.ts';
-import { inUse, ladder } from '#lib/people/ladder.ts';
+import { ladder, policyOf, usersOf } from '#lib/people/ladder.ts';
 import { severityRank } from '#lib/room/incident.ts';
 import type { Shape, Tone } from '#lib/words.ts';
 
@@ -92,7 +92,8 @@ export interface Unheard {
 /** The pages that nobody has heard, about the worst incident first. One that waits for working hours isn't among them. */
 export function unheard(
 	pages: readonly Page[],
-	deliveries: ReadonlyMap<string, readonly PageDelivery[]> | undefined,
+	/** Undefined while it isn't known how a page's messages went. */
+	deliveriesOf: (page: Page) => readonly PageDelivery[] | undefined,
 	incidents: readonly Incident[],
 	now: number
 ): Unheard[] {
@@ -100,7 +101,7 @@ export function unheard(
 		.filter((page) => page.status !== 'held')
 		.flatMap((page) => {
 			const incident = incidents.find((i) => i.id === page.incidentId);
-			const news = reachNews(page, deliveries?.get(page.id), now, incident ? `#${incident.number}` : 'an incident');
+			const news = reachNews(page, deliveriesOf(page), now, incident ? `#${incident.number}` : 'an incident');
 			return news ? [{ page, incident, news }] : [];
 		})
 		.sort((a, b) => rankOf(b.incident) - rankOf(a.incident) || compareTimes(a.page.createdAt, b.page.createdAt));
@@ -173,14 +174,28 @@ export function gaps({ overview, settings, channels, onCall, runners, now }: Set
 	}
 
 	if (onCall) {
-		const { policy, now: today } = inUse(onCall);
-		const reaches = ladder(policy, today, true).some((rung) => rung.after !== null);
-		if (!reaches && today.steps.length) {
-			const says = 'Nobody on call can be paged, so nobody would hear about an incident.';
-			found.push({ id: 'nobody', says, fix: 'See who is on call', to: 'on-call', tone: 'bad', ...admin });
+		for (const id of [null, ...onCall.policies.filter((p) => !p.isDefault).map((p) => p.id)]) {
+			const about = id && listed(usersOf(id, overview.components).map((c) => c.name));
+			if (about === '') continue; // Nothing uses it.
+			const { policy, now: today } = policyOf(onCall, id);
+			const people = today.steps.flatMap((step) => step.people);
+			const reaches = ladder(policy, today, true).some((rung) => rung.after !== null);
+			const where = about ? ` about ${about}` : '';
+			const at = { to: about ? ('on-call/escalation' as const) : ('on-call' as const), fix: 'See who is on call', ...admin };
+			if (!reaches && today.steps.length) {
+				const says = about
+					? `Nobody in the escalation policy ${policy.name} can be paged, so nobody would hear about ${about}.`
+					: 'Nobody on call can be paged, so nobody would hear about an incident.';
+				found.push({ id: about ? `nobody-${policy.id}` : 'nobody', says, tone: 'bad', ...at });
+			} else if (people.length && people.every((p) => !p.channels)) {
+				const says = `Only urgent pages reach the people on call, so nobody would hear of one that can wait${where}.`;
+				found.push({ id: about ? `urgent-only-${policy.id}` : 'urgent-only', says, tone: 'warn', ...at });
+			}
 		}
 		if (!onCall.policies.some((p) => p.isDefault)) {
-			const says = "There's no escalation policy, so every page goes to all admins at once.";
+			const says = onCall.policies.length
+				? "There's no default escalation policy, so most pages go to all admins at once."
+				: "There's no escalation policy, so every page goes to all admins at once.";
 			found.push({
 				...{ id: 'policy', says, fix: 'Make one' },
 				to: 'on-call/escalation',

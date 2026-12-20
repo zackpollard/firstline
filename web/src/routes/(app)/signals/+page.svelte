@@ -8,12 +8,13 @@
 	import { resolve } from '$app/paths';
 	import { api, call, type Source } from '#lib/api/index.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
-	import { plural } from '#lib/format.ts';
+	import { plural, visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
 		confirm,
 		Empty,
+		Glyph,
 		Loadable,
 		Managed,
 		Menu,
@@ -128,6 +129,11 @@
 {#snippet name(source: Source)}
 	<span class="font-semibold">{source.name}</span>
 	{#if source.managed}<Managed />{/if}
+	{#if source.lastError}
+		<span class="mt-1 flex max-w-sm gap-1.5 text-sm font-normal whitespace-normal text-warn-text">
+			<Glyph shape="warn" class="mt-[0.2em] text-warn" />{visible(source.lastError)}
+		</span>
+	{/if}
 {/snippet}
 {#snippet kind(source: Source)}{labels.source[source.kind]}{/snippet}
 {#snippet heard(source: Source)}
@@ -151,7 +157,6 @@
 	{:else if firing}<Status group="checkState" value="firing" label="{firing} firing" />
 	{:else if own(source.id).length}Nothing firing
 	{:else if checks.data}No checks yet{/if}
-	{#if source.lastError}<p class="text-sm text-bad-text">{source.lastError}</p>{/if}
 {/snippet}
 {#snippet connect()}
 	{#if session.can('admin')}<Button look="primary" icon={Plus} onclick={() => void (adding = true)}>Connect a source</Button>{/if}

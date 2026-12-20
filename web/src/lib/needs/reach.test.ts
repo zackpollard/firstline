@@ -4,7 +4,7 @@ import { outcomeOf, reachNews, reachOf } from './reach.ts';
 
 const now = Date.parse('2026-12-20T03:10:00Z');
 const page = (extra: Partial<Page> = {}) =>
-	({ status: 'active', createdAt: '2026-12-20T03:00:00Z', nextAt: null, endedAt: null, ...extra }) as Page;
+	({ status: 'active', round: 0, createdAt: '2026-12-20T03:00:00Z', nextAt: null, endedAt: null, ...extra }) as Page;
 const delivery = (status: PageDelivery['status'], extra: Partial<PageDelivery> = {}) =>
 	({
 		status,
@@ -40,6 +40,25 @@ describe('reachOf', () => {
 		expect(reachOf(page(), [], now)).toBe('nobody');
 	});
 
+	it('looks at the round that is going on, as the list of what is waiting does', () => {
+		const error = 'could not reach the provider';
+		const sent = [delivery('sent'), delivery('failed', { error, round: 1 })];
+		expect(reachOf(page(), sent, now)).toBe('reached');
+		expect(reachOf(page({ round: 1 }), sent, now)).toBe('failing');
+		expect(reachOf(page({ round: 1 }), sent.slice(1), now)).toBe('failing');
+	});
+
+	it("doesn't take a round that has just begun for a sign that the one before it reached nobody", () => {
+		// The page became urgent, so the server started over at once. It sets no time for that.
+		const raised = page({ round: 1, updatedAt: '2026-12-20T03:09:55Z' });
+		for (const before of [[], [delivery('sent')]]) {
+			expect(reachOf(raised, before, now)).toBe('sending');
+			expect(reachNews(raised, before, now)).toBeUndefined();
+		}
+		// Nothing went out in this round either, and that's all that can be said.
+		expect(reachNews(raised, [delivery('sent')], now + 60_000)!.says).toBe('This round of paging reaches nobody.');
+	});
+
 	it('claims nothing before the messages are loaded', () => {
 		expect(reachOf(page(), undefined, now)).toBeUndefined();
 		expect(reachNews(page(), undefined, now)).toBeUndefined();
@@ -58,6 +77,25 @@ describe('reachNews', () => {
 			says: 'Nobody has been told.',
 			why: 'Every message about #142 has failed so far. Telegram: Telegram answered 403; ntfy and Email: could not reach the provider. Firstline keeps trying.'
 		});
+	});
+
+	it("doesn't say that nobody was told when someone may have been in an earlier round", () => {
+		const failed = [delivery('failed', { error: 'ntfy answered 500', round: 1 })];
+		const news = reachNews(page({ round: 1 }), failed, now, '#142')!;
+		expect(news.says).toBe('This round of paging reaches nobody.');
+		expect(news.why).toBe(
+			'Every message about #142 has failed so far in this round. ntfy: ntfy answered 500. Firstline keeps trying.'
+		);
+		expect(news.todo).toMatch(/^Whoever was told before hasn't answered/);
+	});
+
+	it("doesn't guess why the last round reached nobody while it waits for the next", () => {
+		const paused = page({ round: 1, nextAt: '2026-12-20T03:12:00Z' });
+		for (const before of [[], [delivery('failed', { error: 'ntfy answered 500' })]]) {
+			expect(reachOf(paused, before, now)).toBe('missed');
+			expect(reachNews(paused, before, now)!.says).toBe('The last round of paging reached nobody.');
+			expect(reachNews(paused, before, now)!.why).toMatch(/^Either every message about this failed, or .* again at \d\d:12\.$/);
+		}
 	});
 
 	it('tells a page that nobody answered from one that nobody got', () => {

@@ -1,5 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loginPath, safeNext } from './session.svelte.ts';
+
+it('is over for whatever was still to be sent as soon as someone signs out', async () => {
+	const goto = vi.fn(() => Promise.resolve());
+	vi.resetModules();
+	vi.doMock('$app/navigation', () => ({ goto }));
+	vi.stubGlobal('fetch', () => Promise.resolve(Response.json({})));
+	const { session } = await import('./session.svelte.ts');
+	const { sameSession } = await import('./api/index.ts');
+	await session.load(fetch);
+	const stillSignedIn = sameSession();
+	await session.load(fetch); // As on every page.
+	expect(stillSignedIn()).toBe(true);
+	let then = true;
+	goto.mockImplementationOnce(() => Promise.resolve(void (then = stillSignedIn())));
+	await session.signOut();
+	expect(then).toBe(false); // Not only once the login page is there.
+});
 
 describe('where signing in leads', () => {
 	it('remembers the page, and leaves the overview out', () => {

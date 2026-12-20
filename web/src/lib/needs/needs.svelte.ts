@@ -29,19 +29,13 @@ export function incidentOf(incidentId: string | null) {
 }
 
 /**
- * How the messages of the pages went, by page. Undefined after a load that failed: what was true before it
- * may have changed, and whether anybody was told is nothing to be wrong about.
+ * How the messages of a page went. Undefined after a load that failed: what was true before it may have changed,
+ * and whether anybody was told is nothing to be wrong about.
  */
-export const delivered = () => (shared.deliveries.error ? undefined : shared.deliveries.data?.known);
+export const deliveriesOf = (page: Page) => (shared.waiting.error ? undefined : (page.deliveries ?? []));
 
-/** How the messages of one page went. A page that comes from a room has them already. Undefined while it isn't known. */
-export const deliveriesOf = (page: Page) => page.deliveries ?? delivered()?.get(page.id);
-
-/** Whether finding that out failed. Then it has to be said, because silence means that a page got through. */
-export function reachUnknown(page: Page): boolean {
-	if (page.status !== 'active' || page.deliveries) return false;
-	return shared.deliveries.error !== undefined || shared.deliveries.data?.unknown.has(page.id) === true;
-}
+/** Whether that isn't known. Then it has to be said, because silence means that a page got through. */
+export const reachUnknown = (page: Page): boolean => page.status === 'active' && !deliveriesOf(page);
 
 /** The same in as few words as there's room for beside the number on a phone: "Acknowledge, approve and answer". */
 export function shortHeadline(group: NeedGroup): string {

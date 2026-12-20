@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { live } from '#lib/data/index.ts';
+import { live, shared } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
 import { signInToDemo } from '../../test-helpers.ts';
 import Overview from './+page.svelte';
@@ -46,12 +46,16 @@ describe('the overview', () => {
 		expect(document.activeElement).toBe(elsewhere);
 	});
 
-	it("says so when it can't tell whether a page reached anyone", async () => {
+	it("says so when it can't tell any more whether a page reached anyone", async () => {
+		failAll();
+		render(Overview);
+		await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nobody has been told.'));
 		const answer = globalThis.fetch;
 		vi.stubGlobal('fetch', (request: Request) =>
-			request.url.endsWith('/room') ? Promise.resolve(new Response('', { status: 500 })) : answer(request)
+			request.url.endsWith('/waiting') ? Promise.resolve(new Response('', { status: 500 })) : answer(request)
 		);
-		render(Overview);
+		await shared.waiting.refresh();
 		expect(await screen.findByText(/It didn't load whether the page about #142 reached anyone/)).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1 }).textContent).not.toBe('Nobody has been told.');
 	});
 });

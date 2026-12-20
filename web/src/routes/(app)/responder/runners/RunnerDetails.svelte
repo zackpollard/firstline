@@ -1,7 +1,7 @@
 <!-- One host: how it's doing, and what the responder can do there. -->
 <script lang="ts">
 	import type { Runner, ToolSpec } from '#lib/api/index.ts';
-	import { visible } from '#lib/format.ts';
+	import { plural, spokenDuration, visible } from '#lib/format.ts';
 	import RunnerState from '#lib/people/RunnerState.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { Empty, Facts, Status, Time } from '#lib/ui/index.ts';
@@ -16,6 +16,7 @@
 			return tools.length ? [{ kind, tools }] : [];
 		})
 	);
+	const spoken = (ms: number) => (ms % 1000 ? plural(ms, 'millisecond') : spokenDuration(ms / 1000));
 	const labels = $derived(Object.entries(runner.labels).map(([name, value]) => `${name}: ${value}`));
 </script>
 
@@ -51,7 +52,10 @@
 				{#each tools as tool (tool.name)}
 					<div>
 						<dt class="font-mono text-sm font-semibold">{visible(tool.name)}</dt>
-						<dd class="text-sm text-ink-2">{visible(tool.description)}</dd>
+						<dd class="text-sm text-ink-2">
+							{visible(tool.description)}
+							{#if tool.scriptTimeoutMs}The runner stops it after {spoken(tool.scriptTimeoutMs)}.{/if}
+						</dd>
 					</div>
 				{/each}
 			</dl>

@@ -1517,6 +1517,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runner-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Withdraw an unused enrolment token
+         * @description Needs the admin role.
+         */
+        delete: operations["withdrawRunnerToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runners": {
         parameters: {
             query?: never;
@@ -1650,7 +1670,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Replace one section of the settings
+         * Replace one section of the settings. What's left out goes back to its default
          * @description Needs the admin role.
          */
         put: operations["updateSettings"];
@@ -2117,6 +2137,7 @@ export interface components {
             id: string;
             objectId: string;
             objectKind: string;
+            objectName: string;
             /** Format: int64 */
             seq: number;
         };
@@ -2150,6 +2171,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             enabled: boolean;
+            /** @description Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8 */
+            endpointHash?: string;
             id: string;
             /** @enum {string} */
             kind: "pushover" | "ntfy" | "telegram" | "email" | "webpush" | "twilio_sms" | "twilio_voice" | "discord" | "slack" | "webhook";
@@ -2325,6 +2348,8 @@ export interface components {
             /** @description IDs of components this one needs */
             dependsOn: string[];
             description: string;
+            /** @description Policy for new pages when this component is the likely cause. Null uses the default. */
+            escalationPolicyId: string | null;
             groupId: string | null;
             id: string;
             managed: boolean;
@@ -2350,6 +2375,7 @@ export interface components {
             critical?: boolean;
             dependsOn?: string[];
             description?: string;
+            escalationPolicyId?: string;
             groupId?: string;
             name: string;
             /** Format: int64 */
@@ -2873,12 +2899,17 @@ export interface components {
         OnCallPerson: {
             /**
              * Format: int64
-             * @description Enabled channels; none means they can't be reached
+             * @description Enabled channels for a normal page
              */
             channels: number;
             inHours: boolean;
             /** Format: date-time */
             nextHours: string | null;
+            /**
+             * Format: int64
+             * @description All enabled channels, including urgent-only channels
+             */
+            urgentChannels: number;
             userId: string;
             viaRotaId: string | null;
         };
@@ -3191,6 +3222,11 @@ export interface components {
             output: string;
             /** @description Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}. */
             outputCut?: boolean;
+            /**
+             * @description Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown).
+             * @enum {string}
+             */
+            ran: "yes" | "no" | "unknown";
             /** @description Why the caller wants it */
             reason: string;
             /** Format: date-time */
@@ -3388,6 +3424,7 @@ export interface components {
         Session: {
             /** Format: date-time */
             createdAt: string;
+            current: boolean;
             /** Format: date-time */
             expiresAt: string;
             id: string;
@@ -3398,6 +3435,10 @@ export interface components {
         };
         Settings: {
             correlation: components["schemas"]["CorrelationSettings"];
+            /** @description Sections owned by config files */
+            managed: {
+                [key: string]: boolean;
+            };
             paging: components["schemas"]["PagingSettings"];
             publish: components["schemas"]["PublishSettings"];
             responder: components["schemas"]["ResponderSettings"];
@@ -3473,7 +3514,9 @@ export interface components {
             /** Format: int64 */
             historyDays: number;
             logoUrl: string;
-            /** @description Words public updates must never contain, such as internal domains */
+            /** @description Words and phrases that nobody, people included, may write in public text or the name of a public component */
+            neverSay: string[];
+            /** @description Words the responder and API tokens may not write in public text, such as internal domains */
             privateMatches: string[];
             showUptime: boolean;
             /** @description Let visitors subscribe by email */
@@ -3545,6 +3588,11 @@ export interface components {
             incidentId: string | null;
             isError: boolean;
             output: string;
+            /**
+             * @description Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown).
+             * @enum {string}
+             */
+            ran: "yes" | "no" | "unknown";
             /** @description Why the caller wants it */
             reason: string;
             /** Format: date-time */
@@ -3636,7 +3684,7 @@ export interface components {
         };
         Waiting: {
             approvals: components["schemas"]["ToolCall"][];
-            /** @description Held, active or exhausted pages still awaiting an answer on open incidents */
+            /** @description Held, active or exhausted pages still awaiting an answer on open incidents, with deliveries from the current round */
             pages: components["schemas"]["Page"][];
             questions: components["schemas"]["Question"][];
         };
@@ -4171,6 +4219,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Version of this ordered list. Send it as If-Match when saving. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4191,7 +4241,10 @@ export interface operations {
     replaceCheckRules: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Send the ETag returned with the list. A stale version returns 409. */
+                "If-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -4204,6 +4257,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Version of this ordered list. Send it as If-Match when saving. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6294,6 +6349,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Version of this ordered list. Send it as If-Match when saving. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6314,7 +6371,10 @@ export interface operations {
     replacePolicyRules: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Send the ETag returned with the list. A stale version returns 409. */
+                "If-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6327,6 +6387,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description Version of this ordered list. Send it as If-Match when saving. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6888,6 +6950,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CreatedRunnerToken"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    withdrawRunnerToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

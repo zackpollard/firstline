@@ -17,6 +17,12 @@ export class ApiError extends Error {
 		super(message, options);
 	}
 
+	/** The same error for a form that calls the fields something else than the server does. */
+	withFields(rename: (field: string) => string): ApiError {
+		const fields = Object.fromEntries(Object.entries(this.fields).map(([field, text]) => [rename(field), text]));
+		return new ApiError(this.status, this.message, fields, { cause: this });
+	}
+
 	static unreachable(cause: unknown) {
 		return new ApiError(0, "Can't reach Firstline. Check your connection, then try again.", {}, { cause });
 	}

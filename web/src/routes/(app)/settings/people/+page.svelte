@@ -4,9 +4,12 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api, call, type User } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
+	import { listed } from '#lib/format.ts';
+	import { tokensThatStop } from '#lib/people/tokens.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -55,6 +58,23 @@
 		resetting = true;
 	}
 
+	/** Where someone takes part in paging. The server only deletes an account once it's nowhere in there. */
+	const uses = (user: User) => [
+		...(oncall.data?.rotas ?? [])
+			.filter(
+				(rota) =>
+					rota.members.includes(user.id) || oncall.data?.overrides.some((o) => o.rotaId === rota.id && o.userId === user.id)
+			)
+			.map((rota) => `the rota ${rota.name}`),
+		...(oncall.data?.policies ?? [])
+			.filter((policy) => policy.steps.some((step) => step.targets.some((t) => t.id === user.id)))
+			.map((policy) => `the escalation policy ${policy.name}`)
+	];
+	/** The open incidents someone has, which go back to nobody when their account ends. */
+	const released = (user: User) => {
+		const theirs = (shared.overview.data?.incidents ?? []).filter((i) => i.ownerKind === 'user' && i.ownerId === user.id);
+		return theirs.length ? [`Nobody has ${listed(theirs.map((i) => `#${i.number}`))} any more, until someone takes it.`] : [];
+	};
 	/** Where someone's absence would leave a hole that nobody sees until a page goes out. */
 	const gaps = (user: User) => [
 		...(oncall.data?.rotas ?? [])
@@ -70,17 +90,21 @@
 		toast.ok(body.disabled ? `${user.name} can't sign in any more.` : `${user.name} can sign in again.`);
 		await shared.users.refresh();
 	}
-	const disable = (user: User) =>
-		confirm({
+	async function disable(user: User) {
+		const tokens = await tokensThatStop(user);
+		return confirm({
 			title: `Disable the account of ${user.name}?`,
 			effects: [
 				"They're signed out everywhere and get no pages. Everything is kept, and you can enable it again.",
+				...(tokens ? [`${tokens} They work again once the account does.`] : []),
+				...released(user),
 				...gaps(user)
 			],
 			action: 'Disable account',
 			danger: true,
 			run: () => change(user, { disabled: true })
 		});
+	}
 	const unlink = (user: User) =>
 		confirm({
 			title: `Remove the link between ${user.name} and ${sso ?? 'single sign-on'}?`,
@@ -95,12 +119,14 @@
 				await shared.users.refresh();
 			}
 		});
-	const remove = (user: User) =>
-		confirm({
+	async function remove(user: User) {
+		const tokens = await tokensThatStop(user);
+		return confirm({
 			title: `Delete the account of ${user.name}?`,
 			effects: [
 				'Their channels are deleted. What they did stays in incidents and the audit log, without their name.',
-				...gaps(user),
+				...(tokens ? [`${tokens} Whatever uses them needs new ones.`] : []),
+				...released(user),
 				"This can't be undone. To keep the account, disable it."
 			],
 			action: 'Delete account',
@@ -111,6 +137,7 @@
 				await shared.users.refresh();
 			}
 		});
+	}
 
 	const signsInAsAdmin = (user: User) => user.role === 'admin' && !user.disabled && (user.hasPassword || user.ssoLinked);
 	const onlyAdmin = (user: User) =>
@@ -118,9 +145,11 @@
 		(shared.users.data ?? []).filter(signsInAsAdmin).length === 1 &&
 		"It's the only admin who can sign in";
 
+	/** What's left to change here about an account, when config files say some of it. */
+	const editable = ({ managed, managedFields: files }: User) => !managed || !(files.name && files.timezone && files.hours);
 	const items = (user: User): (MenuItem | 'line')[] => [
 		{ label: 'Channels', href: `${resolve('on-call/channels')}#${user.id}` },
-		...(user.managed ? [] : [{ label: 'Change email or role', icon: Pencil, run: () => edit(user) }]),
+		...(editable(user) ? [{ label: 'Edit', icon: Pencil, run: () => edit(user) }] : []),
 		{ label: 'Set a new password', icon: KeyRound, run: () => setPassword(user) },
 		// The rest of an account from the config files is decided there.
 		...(user.managed
@@ -131,7 +160,13 @@
 					user.disabled
 						? { label: 'Enable', run: () => change(user, { disabled: false }) }
 						: { label: 'Disable', icon: Ban, blocked: onlyAdmin(user), run: () => disable(user) },
-					{ label: 'Delete', icon: Trash2, danger: true, blocked: onlyAdmin(user), run: () => remove(user) }
+					{
+						label: 'Delete',
+						icon: Trash2,
+						danger: true,
+						blocked: onlyAdmin(user) || (uses(user).length > 0 && `Take them out of ${listed(uses(user))} first`),
+						run: () => remove(user)
+					}
 				])
 	];
 	const ways = (user: User) => [user.hasPassword && 'Password', user.ssoLinked && (sso ?? 'Single sign-on')].filter(Boolean);
@@ -185,8 +220,13 @@
 	{/snippet}
 </Loadable>
 
-<Dialog bind:open={dialog} title={editing ? `Change ${editing.name}` : 'Add a person'}>
-	<PersonForm user={editing} {sso} onsaved={() => shared.users.refresh()} onclose={() => (dialog = false)} />
+<Dialog bind:open={dialog} title={editing ? `Edit ${editing.name}` : 'Add a person'}>
+	<PersonForm
+		user={editing}
+		{sso}
+		onsaved={() => Promise.all([shared.users.refresh(), editing?.id === session.user.id && refreshAll()])}
+		onclose={() => (dialog = false)}
+	/>
 </Dialog>
 <Dialog
 	bind:open={resetting}

@@ -14,10 +14,13 @@ export interface FormView {
 	readonly submit: () => Promise<boolean>;
 }
 
+type Send<V> = (values: V, changed: Partial<V>, was: V) => Promise<unknown>;
+
 /**
  * The state of one form. `values` is bound to the inputs; `submit` sends it and sorts the server's
  * answer onto the fields. Give it to `<Form of={...}>`. What `send` gets is a copy, and counts as saved
- * once it worked. If the server makes something else of it, put that in there.
+ * once it worked. If the server makes something else of it, put that in there. `changed` is the part of it
+ * that isn't as it was, for saving only that, and `was` is all of it as it was.
  *
  *     const rota = form({ name: '', shiftDays: 7 }, async (values) => {
  *       await call(api.POST('/api/v1/rotas', { body: values }));
@@ -38,9 +41,9 @@ export class FormState<V extends object> implements FormView {
 	/** What was sent last, to tell which fields have changed since. */
 	#sent: V | undefined;
 	#saved = $state.raw('');
-	#send: (values: V) => Promise<unknown>;
+	#send: Send<V>;
 
-	constructor(initial: V, send: (values: V) => Promise<unknown>) {
+	constructor(initial: V, send: Send<V>) {
 		this.values = copyOf(initial);
 		this.#saved = JSON.stringify(initial);
 		this.#send = send;
@@ -71,7 +74,8 @@ export class FormState<V extends object> implements FormView {
 		try {
 			const values = $state.snapshot(this.values) as V;
 			this.#sent = values;
-			await this.#send(values);
+			const was = JSON.parse(this.#saved) as V;
+			await this.#send(values, changedIn(values, was), was);
 			this.#saved = JSON.stringify(values);
 			return true;
 		} catch (error) {
@@ -82,6 +86,14 @@ export class FormState<V extends object> implements FormView {
 			this.busy = false;
 		}
 	};
+
+	/**
+	 * Shows what's on the server by now, unless someone is changing it here. Call it from an effect, for a form that
+	 * stays on screen: `$effect(() => page.follow(settings))`.
+	 */
+	follow(values: V) {
+		if (!this.busy && !this.dirty && JSON.stringify(values) !== this.#saved) this.reset(values);
+	}
 
 	/** Starts over, with new values when something else was loaded. */
 	reset(values: V) {
@@ -95,6 +107,12 @@ export class FormState<V extends object> implements FormView {
 /** A copy that's the form's own. What it's given may be reactive state, which structuredClone refuses. */
 const copyOf = <V>(values: V) => $state.snapshot(values) as V;
 
+/** The fields of a form whose value isn't what it was. */
+function changedIn<V extends object>(now: V, was: V): Partial<V> {
+	const fields = Object.entries(now).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(was[name as keyof V]));
+	return Object.fromEntries(fields) as Partial<V>;
+}
+
 /** The value at a path such as `steps[0].waitMinutes`. */
 function valueAt(values: unknown, path: string): unknown {
 	let at = values;
@@ -102,7 +120,7 @@ function valueAt(values: unknown, path: string): unknown {
 	return at;
 }
 
-export function form<V extends object>(initial: V, send: (values: V) => Promise<unknown>): FormState<V> {
+export function form<V extends object>(initial: V, send: Send<V>): FormState<V> {
 	return new FormState(initial, send);
 }
 

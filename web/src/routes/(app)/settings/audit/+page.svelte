@@ -3,7 +3,7 @@
 	import { api, call, type AuditEntry } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
-	import { auditAction, auditDetails, nameInData } from '#lib/people/audit.ts';
+	import { auditAction, auditDetails, nameless } from '#lib/people/audit.ts';
 	import { Button, Empty, Loadable, PageTitle, Section, Select, Time, Who } from '#lib/ui/index.ts';
 
 	const PAGE = 50;
@@ -13,7 +13,6 @@
 		on: ['settings.changed', 'components.changed', 'runner.changed', 'maintenance.changed'],
 		every: 2_000
 	});
-	const oncall = resource((signal) => call(api.GET('/api/v1/oncall', { signal })), { on: ['settings.changed'] });
 
 	let older = $state.raw<AuditEntry[]>([]);
 	let ended = $state(false);
@@ -35,29 +34,6 @@
 		{ value: 'token', label: 'API tokens' },
 		{ value: 'system', label: 'Firstline' }
 	]);
-	/** What an entry is about, while that still exists. Entries hold only its ID. */
-	function object(entry: AuditEntry): string | undefined {
-		const find = (list: readonly { id: string; name: string }[] | undefined) =>
-			list?.find((it) => it.id === entry.objectId)?.name;
-		switch (entry.objectKind) {
-			case 'user':
-				return find(shared.users.data);
-			case 'component':
-				return find(shared.components.data);
-			case 'group':
-				return find(shared.groups.data);
-			case 'runner':
-				return find(shared.runners.data);
-			case 'rota':
-				return find(oncall.data?.rotas);
-			case 'escalation':
-				return find(oncall.data?.policies);
-			case 'secret':
-				return entry.objectId;
-			default:
-				return undefined;
-		}
-	}
 	const links: Partial<Record<string, (id: string) => string>> = {
 		component: (id) => resolve(`components/${id}`),
 		maintenance: (id) => resolve(`maintenance/${id}`)
@@ -73,7 +49,8 @@
 			{#if shown.length}
 				<ul class="divide-y divide-line border-y border-line">
 					{#each shown as entry (entry.seq)}
-						{const said = $derived(auditAction(entry, nameInData(entry.data) ?? object(entry)))}
+						{const said = $derived(auditAction(entry))}
+						{const id = $derived(nameless(entry))}
 						{const link = $derived(gone(entry) ? undefined : links[entry.objectKind]?.(entry.objectId))}
 						{const details = $derived(auditDetails(entry.data))}
 						<li class="gap-x-6 py-2.5 sm:grid sm:grid-cols-[8.5rem_1fr]">
@@ -85,9 +62,12 @@
 											{visible(said.name)}
 										</a>{:else if said.name}<strong class="font-semibold">{visible(said.name)}</strong>{/if}{said.after}
 								</p>
-								{#if details.length}
+								{#if id || details.length}
 									<p class="text-sm break-words text-ink-2">
-										{details.map(([key, value]) => `${visible(key)}: ${visible(value)}`).join(', ')}
+										{[
+											...(id ? [`ID ${visible(id)}`] : []),
+											...details.map(([key, value]) => `${visible(key)}: ${visible(value)}`)
+										].join(', ')}
 									</p>
 								{/if}
 							</div>

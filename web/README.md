@@ -53,7 +53,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 
 Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`.
 
-Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run.
+Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, with the words that nobody may publish, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run.
 
 ## A page
 
@@ -96,8 +96,7 @@ Something that two sections need goes in `src/lib/parts/`, one component per fil
 
 - What `load` reads before its first `await` is tracked: `page.params.id`, a filter. When it changes, the data is cleared and loaded again. Pass `keep: true` for filters and search, so the old rows stay up meanwhile.
 - Components, groups, people, runners, settings and the overview are already loaded once for everyone: `shared.components.data`. Don't load them again.
-- `shared.waiting` has the pages that nobody answered, but not how their messages went. Get those with `deliveriesOf(page)`, and `reachNews` in `src/lib/needs/reach.ts` says in words when a page reached nobody. They load for each incident by itself, so ask `reachUnknown(page)` too and say when it isn't known.
-- `partial` says that a part of the data is missing. What's there is shown, and the rest is tried again.
+- `shared.waiting` has the pages that nobody answered, with how the messages of the round that's going on went. Read those with `deliveriesOf(page)`. `reachNews` in `src/lib/needs/reach.ts` says in words when a page reached nobody. After a load that failed it isn't known any more: ask `reachUnknown(page)` and say so.
 - The incident room has only the start of a long tool output and says so with `outputCut`. Load the whole call when someone opens it.
 - For the name behind an ID: `names.component(id)`, `names.user(id)`, `names.runner(id)`. For an `actor`: `<Who {actor} />`.
 - In a `load` function in `+page.ts`, pass its `fetch` on. You rarely need one; `resource` is the normal way.
@@ -136,9 +135,17 @@ A button whose `onclick` returns a promise shows that it's working, ignores more
 </Button>
 ```
 
-Call `refresh()` or `set()` after a write. The event gets there too, but up to a second later.
+Call `refresh()` or `set()` after a write. The event gets there too, but up to a second later. `set()` loads again soon after, because a slow answer can be older than what someone else has saved since.
 
-A 409 means that something changed meanwhile, and its message says what: show it, and load the thing again. It's about this answer only. Whether an action ran is told by the call's own status.
+Someone can close a dialog while it saves and open it for something else. What comes back late must only touch the form it was sent from: see the policy page.
+
+A 409 means that something changed meanwhile, and its message says what: show it, and load the thing again. It's about this answer only. Whether an action ran is told by the call itself: `ran` is `yes`, `no` or `unknown`, and only Firstline sets it. Never read that from the output, which is the tool's. `src/lib/room/calls.ts` has the words.
+
+Most writes replace a whole object, and what's left out is emptied or goes back to its default. So send everything that was there:
+
+- Settings go through `saveSettings(section, changes)`, with only what someone changed. It reads the section again, puts the changes in and sends all of it. Changes can be a function of what's there now, for lists that several people add to: see `mergedList`. When a change needs a yes first, use `saveOnceAgreed`, which decides that by what the server has and not by what the page shows. The server has no version for a section, so two saves in the same moment can still overwrite each other.
+- Components go through `componentBody(…)`, from a copy that was loaded just before, so nobody else's change is put back.
+- The lists of rules have a version. Load them with `versioned(…)` and change them with `ruleList`, which fails with `ListChanged` when somebody else was faster and has loaded the new list by then. What someone is writing stays in the form.
 
 Approving only puts it down. Firstline checks the call once more before it starts, so don't say that it runs. When asking for a tool fails, `mayHaveRun(error)` in `src/lib/room/calls.ts` tells a refusal from a failure that came after it may have started.
 
@@ -176,9 +183,10 @@ Errors are always an `ApiError`. `message` is ready to show, `fields` holds fiel
 
 - `name` on a `Field` is the path in the request body, such as `steps[0].waitMinutes`. The server's error for it then shows up there. Errors without a field are listed above the button.
 - The server does the checking. Throw `invalid('endsAt', 'Has to be after the start.')` only for what it can't know.
-- Give `form` a copy of the object to edit. When another object is loaded, wrap the form in `{#key object.id}`.
+- Give `form` a copy of the object to edit. When another object is loaded, wrap the form in `{#key object.id}`. A form that stays on screen, such as settings, catches up with what others save: `$effect(() => page.follow(settings))`.
+- The second argument of `send` has only what was changed, for requests that take a part. The third has the values it started from.
 - `guard` on the form asks before leaving with unsaved changes. Use it for whole pages, such as a runbook.
-- Config as code: when an object is `managed`, show `<Managed look="notice" />` and pass `blocked="…"` to the form.
+- Config as code: when an object is `managed`, show `<Managed look="notice" />` and pass `blocked="…"` to the form. For a section of the settings that's `<SettingsLocked section="…" />` and `cantSave(section)`, which also cover people who aren't admins.
 - Controls: `Input`, `Textarea`, `Select`, `Choice` (options that need explaining), `Picker` (long lists, one or several), `TagInput`, `PairsInput`, `Checkbox`, `Switch`, `DurationInput` (seconds), `TimezoneSelect`, `PasswordInput`, `SearchInput`. `options('severity')` from `words.ts` gives the options for an enum. For dates use `<Input type="datetime-local">` with `toLocalInput` and `fromLocalInput`.
 
 ## Dialogs

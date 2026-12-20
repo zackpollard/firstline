@@ -93,18 +93,25 @@ it('finds pages that nobody heard, the worst incident first', () => {
 		['pag_c', [{ status: 'sent' } as PageDelivery]]
 	]);
 	const pages = [page('a', 'exhausted'), page('b', 'active'), page('c', 'active'), page('d', 'held')];
-	expect(unheard(pages, sent, incidents, now).map((it) => [it.incident?.number, it.news.says])).toEqual([
+	expect(unheard(pages, (p) => sent.get(p.id) ?? [], incidents, now).map((it) => [it.incident?.number, it.news.says])).toEqual([
 		[2, 'Nobody has been told.'],
 		[1, 'Nobody has answered.']
 	]);
 	// Until it's known how the messages went, only a page that's over counts.
-	expect(unheard(pages, undefined, incidents, now).map((it) => it.incident?.number)).toEqual([1]);
+	expect(unheard(pages, () => undefined, incidents, now).map((it) => it.incident?.number)).toEqual([1]);
 });
 
 describe('gaps', () => {
 	const channel = (extra: Partial<Channel> = {}) =>
 		({ id: 'ch', name: 'Phone', enabled: true, lastError: '', testedAt: '2026-12-01T00:00:00Z', ...extra }) as Channel;
-	const person = (channels: number) => ({ userId: 'u', viaRotaId: null, inHours: true, nextHours: null, channels });
+	const person = (channels: number) => ({
+		userId: 'u',
+		viaRotaId: null,
+		inHours: true,
+		nextHours: null,
+		channels,
+		urgentChannels: channels
+	});
 	const onCall = (channels: number, isDefault = true) =>
 		({
 			rotas: [],
@@ -151,6 +158,34 @@ describe('gaps', () => {
 		expect(gaps({ ...good, channels: [channel({ testedAt: null })] })[0]!.fix).toBe('Test it');
 		expect(ids({ onCall: onCall(0) })).toEqual(['nobody']);
 		expect(ids({ onCall: onCall(1, false) })).toEqual(['policy']);
+	});
+
+	it('looks at the policies of components too, and at who only gets urgent pages', () => {
+		const own = (ways: { channels: number; urgentChannels: number }) => {
+			const calls = onCall(1);
+			const policy = { ...calls.policies[0]!, id: 'own', name: 'House alarms', isDefault: false };
+			const people = [{ ...person(1), ...ways }];
+			return {
+				overview: { ...good.overview, components: [component('Lights', 'operational', { escalationPolicyId: 'own' })] },
+				onCall: {
+					...calls,
+					policies: [...calls.policies, policy],
+					now: [...calls.now, { policyId: 'own', heldUntil: null, steps: [{ people }] }]
+				}
+			};
+		};
+		expect(ids(own({ channels: 1, urgentChannels: 1 }))).toEqual([]);
+		const [unreachable] = gaps({ ...good, ...own({ channels: 0, urgentChannels: 0 }) });
+		expect(unreachable).toMatchObject({ id: 'nobody-own', tone: 'bad', to: 'on-call/escalation' });
+		expect(unreachable!.says).toBe(
+			'Nobody in the escalation policy House alarms can be paged, so nobody would hear about Lights.'
+		);
+		expect(gaps({ ...good, ...own({ channels: 0, urgentChannels: 1 }) })[0]).toMatchObject({
+			id: 'urgent-only-own',
+			tone: 'warn'
+		});
+		// A policy that nothing uses is nobody's problem.
+		expect(ids({ onCall: own({ channels: 0, urgentChannels: 0 }).onCall })).toEqual([]);
 	});
 
 	it('names hosts that went quiet, but not those that only just did or were cut off', () => {

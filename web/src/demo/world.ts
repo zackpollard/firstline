@@ -4,6 +4,8 @@ import { holdsOpen } from '../lib/room/incident.ts';
 import { argumentLines } from './approval.ts';
 import type { Actor, Check, Component, Db, Incident, Message, TimelineEntry, ToolCall, Update } from './db.ts';
 import { fresh } from './fresh.ts';
+import { ranOf } from './helpers.ts';
+import { nameOf, withNames } from './names.ts';
 import { withPeople } from './people-seed.ts';
 import { withRooms } from './room-seed.ts';
 import { seed } from './seed.ts';
@@ -42,7 +44,7 @@ export function reckon(part: Part, changes: Partial<Pick<Part, 'checkImpact' | '
 	};
 }
 
-const makeDb = (now: number) => withRooms(withPeople(seed(now), now), now);
+const makeDb = (now: number) => withNames(withRooms(withPeople(seed(now), now), now));
 
 /** The demo's data and the few rules that keep it consistent. Every change goes through here and publishes events, like the server. */
 export class World {
@@ -51,6 +53,8 @@ export class World {
 	#log: LiveEvent[] = [];
 	#seq = 1000;
 	#id = 0;
+	/** The names of what's gone, by ID, for the audit log. */
+	#removed = new Map<string, string>();
 
 	constructor() {
 		this.db = makeDb(Date.now());
@@ -117,12 +121,16 @@ export class World {
 	}
 
 	remove<T extends { id: string }>(list: T[], id: string) {
+		const { name = '' } = this.find(list, id) as { name?: string };
+		this.#removed.set(id, name);
 		list.splice(list.indexOf(this.find(list, id)), 1);
 	}
 
 	audit(by: Actor, action: string, objectKind: string, objectId: string, data: unknown = {}) {
 		const seq = (this.db.audit[0]?.seq ?? 0) + 1;
-		this.db.audit.unshift({ seq, id: `aud_${seq}`, actor: by, action, objectKind, objectId, data, createdAt: this.now() });
+		const objectName = nameOf(this.db, objectKind, objectId) || (this.#removed.get(objectId) ?? '');
+		const what = { action, objectKind, objectId, objectName, data };
+		this.db.audit.unshift({ seq, id: `aud_${seq}`, actor: by, ...what, createdAt: this.now() });
 	}
 
 	// Incidents ---------------------------------------------------------------
@@ -243,7 +251,11 @@ export class World {
 			this.patch(this.db.runs, run.id, { status: 'done', endedAt: now });
 			this.publish('run.changed', incident.id, run.id);
 		}
-		this.note(incident.id, 'resolved', by, 'Resolved', reason);
+		const cleared = incident.components.flatMap((c) => (c.manualImpact ? [[c.componentId, c.manualImpact]] : []));
+		this.note(incident.id, 'resolved', by, 'Resolved', reason, {
+			...{ from: incident.status, to: 'resolved' },
+			...(cleared.length && { clearedImpacts: Object.fromEntries(cleared) })
+		});
 		const next = this.touch(incident, {
 			status: 'resolved',
 			resolvedAt: now,
@@ -255,6 +267,54 @@ export class World {
 		this.publish('incident.resolved', incident.id, incident.id);
 		this.recompute();
 		return next;
+	}
+
+	/** Reopening brings back what someone had set by hand, with an entry for each. */
+	restoreImpacts(by: Actor, incident: Incident): Part[] {
+		const last = this.db.timeline.findLast((e) => e.incidentId === incident.id && e.kind === 'resolved');
+		const cleared = ((last?.data ?? {}) as { clearedImpacts?: Record<string, Impact> }).clearedImpacts ?? {};
+		return incident.components.map((part) => {
+			const manualImpact = cleared[part.componentId];
+			if (!manualImpact || manualImpact === 'none') return part;
+			const { name } = this.find(this.db.components, part.componentId);
+			const next = reckon(part, { manualImpact }, this.now());
+			this.note(incident.id, 'component', by, `${name} is affected again`, '', {
+				...{ componentId: part.componentId, from: part.impact, to: next.impact, manualImpact }
+			});
+			return next;
+		});
+	}
+
+	/**
+	 * A check that turns out to belong to another component corrects the incidents it's part of. If nothing else says
+	 * that the old one was affected, the new one takes its place.
+	 */
+	moveCheck(check: Check, from: string | null, to: string | null) {
+		for (const incident of this.db.incidents.filter((i) => i.status !== 'resolved')) {
+			const links = this.db.checkLinks.filter((l) => l.incidentId === incident.id);
+			const old = incident.components.find((c) => c.componentId === from);
+			if (!old || !from || !to || from === to || old.manualImpact || !links.some((l) => l.checkId === check.id)) continue;
+			if (links.some((l) => l.checkId !== check.id && this.find(this.db.checks, l.checkId).componentId === from)) continue;
+			const there = incident.components.some((c) => c.componentId === to);
+			const components = there
+				? incident.components.filter((c) => c !== old).map((c) => (c.componentId === to ? { ...c, root: c.root || old.root } : c))
+				: incident.components.map((c) => (c === old ? { ...c, componentId: to } : c));
+			const name = (id: string) => this.find(this.db.components, id).name;
+			this.touch(incident, { components });
+			this.note(incident.id, 'component', system, `${name(from)} was removed, because its check belongs to ${name(to)}`, '', {
+				...{ movedFrom: from, movedTo: to, checkId: check.id }
+			});
+		}
+	}
+
+	/** Nobody has an incident whose owner can't sign in any more. */
+	releaseOwned(userId: string, why: 'disabled' | 'deleted') {
+		for (const incident of this.db.incidents.filter((i) => i.status !== 'resolved' && i.ownerId === userId)) {
+			this.note(incident.id, 'owner', system, `Ownership released because the owner's account was ${why}`, '', {
+				...{ from: 'user', fromId: userId, to: 'none', ownerId: '' }
+			});
+			this.touch(incident, { ownerKind: 'none', ownerId: '' });
+		}
 	}
 
 	postUpdate(by: Actor, incident: Incident, body: string): Update {
@@ -329,6 +389,7 @@ export class World {
 			ruleId: 'pol_read',
 			grantId: '',
 			status: 'running',
+			ran: ranOf(extra.status ?? 'running'),
 			output: '',
 			isError: false,
 			requestedAt: now,
@@ -350,13 +411,33 @@ export class World {
 	}
 
 	setCall(id: string, changes: Partial<ToolCall>): ToolCall {
-		const call = this.patch(this.db.toolCalls, id, changes);
+		const ran = changes.status && ranOf(changes.status);
+		const call = this.patch(this.db.toolCalls, id, { ...(ran && { ran }), ...changes });
 		this.publish('toolcall.changed', call.incidentId, id);
 		return call;
 	}
 
-	/** Ends the approvals that nobody decided on in time. */
-	expireApprovals() {
+	/** What the server does every few seconds: ends approvals that nobody decided on, and pages with nothing left in them. */
+	tick() {
+		this.#expireApprovals();
+		const waiting = new Set([
+			...this.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => c.id),
+			...this.db.questions.filter((q) => q.status === 'open').map((q) => q.id)
+		]);
+		for (const page of this.db.pages) {
+			if (!['active', 'held', 'exhausted'].includes(page.status) || !page.reasons.length) continue;
+			const settled = page.reasons.every(
+				({ kind, refId }) => (kind === 'approval' || kind === 'question') && !waiting.has(refId ?? '')
+			);
+			if (!settled || this.incident(page.incidentId).status === 'resolved') continue;
+			this.patch(this.db.pages, page.id, { status: 'cancelled', endedAt: this.now(), nextAt: null });
+			const why = 'All requests on this page have been settled.';
+			this.note(page.incidentId, 'page', system, 'Page cancelled', why, { pageId: page.id });
+			this.publish('page.changed', page.incidentId, page.id);
+		}
+	}
+
+	#expireApprovals() {
 		for (const call of this.db.toolCalls) {
 			if (call.status !== 'pending_approval' || !call.expiresAt || call.expiresAt > this.now()) continue;
 			this.setCall(call.id, { status: 'expired', finishedAt: this.now() });

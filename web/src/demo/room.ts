@@ -1,7 +1,8 @@
 import { argumentText, escapePattern } from '../lib/needs/collect.ts';
 import { patternProblem } from '../lib/room/grant.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
-import { joinNames } from '../lib/room/public.ts';
+import { likelyCause } from '../lib/room/affected.ts';
+import { forbiddenPhrase, joinNames } from '../lib/room/public.ts';
 import { roomCall, withApproval } from './approval.ts';
 import type { Actor, Incident, OnCall, Page, PageDelivery, User } from './db.ts';
 import { pause, refuse } from './helpers.ts';
@@ -48,7 +49,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 	const waiting = () => ({
 		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => withApproval(c, world.db.runners)),
 		questions: world.db.questions.filter((q) => q.status === 'open'),
-		// The newest page of each open incident, unless someone has it. How its messages went is only in the room.
+		// The newest page of each open incident, unless someone has it, with the messages of the round that's going on.
 		pages: world.db.incidents
 			.filter((i) => i.status !== 'resolved')
 			.flatMap((i) => {
@@ -56,8 +57,9 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 					.filter((p) => p.incidentId === i.id && p.createdAt >= i.activeSince)
 					.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 				if (!page || !['held', 'active', 'exhausted'].includes(page.status)) return [];
-				const { deliveries: _, ...rest } = page;
-				return [rest];
+				const { deliveries = [], ...rest } = page;
+				const now = deliveries.filter((d) => d.round === page.round);
+				return [{ ...rest, ...(now.length && { deliveries: now }) }];
 			})
 	});
 	const open = (id: string, refusal: string) => {
@@ -78,11 +80,33 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		else world.note(incident.id, 'note', by, 'Internal note', body);
 	};
 
-	/** Sends a page to whoever a step of the default policy reaches now. */
-	const send = (page: Page, now: OnCall, step = 0): PageDelivery[] => {
-		const policy = now.policies.find((p) => p.isDefault);
-		const people = (now.now.find((n) => n.policyId === (policy?.id ?? ''))?.steps[step]?.people ?? []).filter(
-			(p) => p.channels > 0 && (page.urgency === 'urgent' || p.inHours)
+	/** Nobody may write a word that must never go public, people included. */
+	const sayable = (field: string, text: string | undefined) => {
+		const word = text && forbiddenPhrase(text, world.db.settings.statusPage.neverSay);
+		if (word) throw refuse(field, `it contains "${word}", which must never go public`);
+	};
+	/** A new page goes through the policy of what's most likely the cause, or the default one. */
+	const policyFor = (incident: Incident, now: OnCall): string => {
+		const cause = world.db.components.find((c) => c.id === likelyCause(incident.components)?.componentId);
+		return cause?.escalationPolicyId ?? now.policies.find((p) => p.isDefault)?.id ?? '';
+	};
+
+	const inMinutes = (count: number) => new Date(Date.now() + count * 60_000).toISOString();
+	/** Sends a page to whoever the first step of its policy reaches that has anybody now. The next one's turn is later. */
+	const send = (page: Page, now: OnCall): Page => {
+		const waits = now.policies.find((p) => p.id === page.policyId)?.steps ?? [];
+		for (const [step] of now.now.find((n) => n.policyId === page.policyId)?.steps.entries() ?? []) {
+			const sent = messages(page, now, step);
+			if (!sent.length) continue;
+			const deliveries = [...(page.deliveries ?? []), ...sent];
+			return { ...page, step, nextAt: inMinutes(waits[step]?.waitMinutes ?? 5), deliveries };
+		}
+		// That round told nobody, so the next one comes after a pause.
+		return { ...page, step: 0, round: page.round + 1, nextAt: inMinutes(2) };
+	};
+	const messages = (page: Page, now: OnCall, step: number): PageDelivery[] => {
+		const people = (now.now.find((n) => n.policyId === page.policyId)?.steps[step]?.people ?? []).filter(
+			(p) => page.urgency === 'urgent' || (p.channels > 0 && p.inHours)
 		);
 		return [...new Set(people.map((p) => p.userId))].flatMap((userId) =>
 			world.db.channels
@@ -139,6 +163,9 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				.slice(0, query.limit ?? 50);
 		},
 		openIncident: ({ body, user }) => {
+			sayable('publicTitle', body.publicTitle);
+			if (body.public ?? body.components?.some((c) => world.find(world.db.components, c.componentId).public))
+				sayable('body', body.update);
 			const incident = world.openIncident(me(user), {
 				title: body.title,
 				...(body.publicTitle && { publicTitle: body.publicTitle }),
@@ -169,6 +196,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const incident = world.incident(path.id);
 			const by = me(user);
 			if (body.title !== undefined && !body.title.trim()) throw refuse('title', 'is required');
+			sayable('publicTitle', body.publicTitle ?? (body.public && !incident.public ? incident.publicTitle : ''));
 			const texts = [
 				['Title', 'title'],
 				['Public title', 'publicTitle'],
@@ -217,6 +245,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 						checkId: check.id
 					});
 			}
+			if (incident.public) sayable('body', body.update);
 			const next = world.setStatus(me(user), incident, body.status, body.reason, wrong);
 			if (body.update) tellPublic(me(user), next, body.update);
 			return world.incident(next.id);
@@ -225,12 +254,15 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const incident = world.incident(path.id);
 			if (incident.status !== 'resolved') throw new Refusal(409, 'the incident is already open');
 			world.note(incident.id, 'reopened', me(user), 'Incident reopened', body.body);
+			const restored = world.restoreImpacts(me(user), incident);
 			const next = world.touch(incident, {
+				components: restored,
 				status: 'investigating',
 				resolvedAt: null,
 				stableSince: null,
 				activeSince: world.now()
 			});
+			world.recompute();
 			world.publish('incident.reopened', incident.id, incident.id);
 			if (next.public) world.postUpdate(world.system, next, "This has come back and we're looking into it again.");
 			if (next.automatic && world.db.responder.ready) story.opened(next.id);
@@ -283,12 +315,14 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		},
 		postUpdate: ({ path, body, user }) => {
 			if (!body.body.trim()) throw refuse('body', 'is required');
+			sayable('body', body.body);
 			return world.postUpdate(me(user), world.incident(path.id), body.body);
 		},
 		editUpdate: ({ path, body, user }) => {
 			if (!body.body.trim()) throw refuse('body', 'is required');
 			const before = world.find(world.db.updates, path.id);
 			if (before.body === body.body) return before;
+			sayable('body', body.body);
 			const next = world.patch(world.db.updates, path.id, { body: body.body, editedAt: world.now() });
 			if (next.incidentId)
 				world.note(next.incidentId, 'update', me(user), 'Public update edited', body.body, { updateId: next.id });
@@ -300,6 +334,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const incident = world.incident(path.id);
 			if (body.public && !incident.public) throw new Refusal(409, 'Make the incident public before publishing its postmortem.');
 			if (incident.postmortem === body.body && incident.postmortemPublic === body.public) return incident;
+			if (body.public) sayable('postmortem', body.body);
 			const title = body.public === incident.postmortemPublic ? 'edited' : body.public ? 'published' : 'made internal';
 			world.note(incident.id, 'postmortem', me(user), `Postmortem ${title}`);
 			return world.touch(incident, { postmortem: body.body, postmortemPublic: body.public });
@@ -473,15 +508,16 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const live = world.db.pages.find((p) => p.incidentId === incident.id && (p.status === 'active' || p.status === 'held'));
 			const urgent = body.urgent || live?.urgency === 'urgent';
 			const now = await onCall(user);
-			const held = now.now.find((n) => n.policyId === (now.policies.find((p) => p.isDefault)?.id ?? ''))?.heldUntil ?? null;
+			const policyId = live?.policyId ?? policyFor(incident, now);
+			const held = now.now.find((n) => n.policyId === policyId)?.heldUntil ?? null;
 			let page: Page = live
 				? { ...live, reasons: [...live.reasons, reason], urgency: urgent ? 'urgent' : 'normal', updatedAt: world.now() }
 				: {
-						...{ id: world.id('pag'), incidentId: incident.id, policyId: 'esc_default' },
+						...{ id: world.id('pag'), incidentId: incident.id, policyId },
 						urgency: urgent ? 'urgent' : 'normal',
 						status: urgent || !held ? 'active' : 'held',
 						...{ title: incident.title, body: body.text, reasons: [reason], step: 0, round: 0, roundsLeft: 2, leadUserId: null },
-						nextAt: urgent || !held ? new Date(Date.now() + 600_000).toISOString() : held,
+						nextAt: held,
 						...{ ackedAt: null, ackedBy: null, remindedAt: null, endedAt: null, deliveries: [] },
 						...{ createdAt: world.now(), updatedAt: world.now() }
 					};
@@ -489,8 +525,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			if (restarts) page = { ...page, status: 'active', round: page.round + 1, step: 0 };
 			const title = body.urgent ? 'Someone is needed urgently' : 'Someone is needed';
 			world.note(incident.id, 'page', me(user), title, body.text, { pageId: page.id });
-			if (page.status === 'active' && (!live || restarts))
-				page = { ...page, deliveries: [...(page.deliveries ?? []), ...send(page, now)] };
+			if (page.status === 'active' && (!live || restarts)) page = send(page, now);
 			world.db.pages = live ? world.db.pages.map((p) => (p.id === page.id ? page : p)) : [...world.db.pages, page];
 			world.publish('page.changed', incident.id, page.id);
 			return page;

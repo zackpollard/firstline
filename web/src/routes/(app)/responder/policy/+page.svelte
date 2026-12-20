@@ -5,10 +5,9 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { api, ApiError, call, type PolicyRule } from '#lib/api/index.ts';
-	import { resource } from '#lib/data/index.ts';
-	import { inTurn } from '#lib/people/in-turn.ts';
-	import { moved, neverReached, ruleBody, toDraft, type RuleDraft } from '#lib/people/rules.ts';
+	import { api, ApiError, call, versioned, type PolicyRule } from '#lib/api/index.ts';
+	import { ListChanged, resource, ruleList, shared } from '#lib/data/index.ts';
+	import { moved, neverReached, plain, ruleBody, ruleSentence, toDraft, type RuleDraft } from '#lib/people/rules.ts';
 	import RuleText from '#lib/people/RuleText.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import {
@@ -30,20 +29,16 @@
 	import RuleForm from './RuleForm.svelte';
 	import Tester from './Tester.svelte';
 
-	const rules = resource((signal) => call(api.GET('/api/v1/policy/rules', { signal })), { on: ['settings.changed'] });
+	const rules = resource((signal) => versioned(api.GET('/api/v1/policy/rules', { signal })), { on: ['settings.changed'] });
 	const tools = resource((signal) => call(api.GET('/api/v1/tools', { signal })), { on: ['settings.changed', 'runner.changed'] });
 
 	const admin = $derived(session.can('admin'));
 	let decided = $state<string>();
 
-	const latest = () => call(api.GET('/api/v1/policy/rules'));
-	const saved = inTurn<RuleDraft>({
-		load: latest,
-		save: async (list) => rules.set(await call(api.PUT('/api/v1/policy/rules', { body: list.map(ruleBody) })))
-	});
+	const saved = ruleList<PolicyRule, RuleDraft>(rules, (list, header) =>
+		versioned(api.PUT('/api/v1/policy/rules', { params: { header }, body: list.map(ruleBody) }))
+	);
 	const gone = () => new ApiError(409, 'Someone deleted this rule in the meantime.');
-	const changed = () =>
-		new ApiError(409, 'Someone changed this rule in the meantime. Close this and open it again to see how it is now.');
 	const same = (a: RuleDraft, b: RuleDraft) => JSON.stringify(toDraft(a)) === JSON.stringify(toDraft(b));
 
 	/** Moves a rule by a number of places, wherever it is by then. */
@@ -55,10 +50,10 @@
 		});
 	async function move(rule: PolicyRule, by: number) {
 		await shift(rule.id, by);
-		const place = (rules.data ?? []).findIndex((r) => r.id === rule.id) + 1;
+		const place = (rules.data?.list ?? []).findIndex((r) => r.id === rule.id) + 1;
 		toast.ok(`“${rule.name}” is rule ${place} now.`, { label: 'Undo', run: () => void undo(shift(rule.id, -by)) });
 	}
-	async function undo(work: Promise<void>) {
+	async function undo(work: Promise<unknown>) {
 		try {
 			await work;
 			toast.ok('Put back.');
@@ -73,60 +68,99 @@
 		});
 		toast.ok(enabled ? `“${rule.name}” counts again.` : `“${rule.name}” is off. The rules below it decide instead.`);
 	}
-	const remove = (rule: PolicyRule) =>
-		confirm({
+	const remove = (rule: PolicyRule) => {
+		const based = saved.begin();
+		return confirm({
 			title: `Delete the rule “${rule.name}”?`,
 			body: 'The rules below it decide instead, from the next action on. To keep it for later, turn it off.',
 			action: 'Delete rule',
 			danger: true,
 			run: async () => {
 				let place = -1;
-				await saved.change((list) => {
+				let removed: RuleDraft = rule;
+				await based((list) => {
 					place = list.findIndex((r) => r.id === rule.id);
 					if (place < 0) throw gone();
-					if (!same(list[place]!, rule)) throw changed();
+					// The question was about the rule as it was then.
+					if (!same(list[place]!, rule))
+						throw new ApiError(409, 'Someone changed this rule meanwhile. Close this and look at it before you delete it.');
+					removed = list[place]!;
 					return list.toSpliced(place, 1);
 				});
-				const back = () => saved.change((list) => list.toSpliced(place, 0, rule));
+				const back = () => saved.change((list): RuleDraft[] => (list as RuleDraft[]).toSpliced(place, 0, removed));
 				toast.ok(`“${rule.name}” deleted.`, { label: 'Undo', run: () => void undo(back()) });
 			}
 		});
+	};
 
-	let dialog = $state(false);
-	let editing = $state.raw<RuleDraft>();
-	/** The rule a new one goes below. Without one it goes on top, where it's sure to be reached. */
-	let below = $state<string>();
-	function edit(rule: RuleDraft | undefined, after?: string) {
-		editing = rule;
-		below = after;
-		dialog = true;
+	interface Editor {
+		rule: RuleDraft | undefined;
+		/** The rule a new one goes below. Without one it goes on top, where it's sure to be reached. */
+		below?: string | undefined;
+		/** Saves what's in the form, based on the list as it was when the form was opened. */
+		commit: ReturnType<typeof saved.begin>;
 	}
-	async function save(rule: RuleDraft) {
-		const opened = editing?.id ? editing : undefined;
+	/**
+	 * The open form. Someone may close it while it's saving and open another, so what a save comes back with only
+	 * touches the one it was sent from.
+	 */
+	let editor = $state.raw<Editor>();
+	const edit = (rule: RuleDraft | undefined, below?: string) => (editor = { rule, below, commit: saved.begin() });
+
+	async function save({ id: _, ...rule }: RuleDraft) {
+		const from = editor!;
+		const opened = from.rule?.id ? from.rule : undefined;
 		let index = 0;
-		const place = (list: RuleDraft[]) => {
+		const place = (list: RuleDraft[]): RuleDraft[] => {
 			if (!opened) {
-				index = list.findIndex((r) => r.id === below) + 1;
+				index = list.findIndex((r) => r.id === from.below) + 1;
 				return list.toSpliced(index, 0, rule);
 			}
 			index = list.findIndex((r) => r.id === opened.id);
 			if (index < 0) throw gone();
-			if (!same(list[index]!, opened)) throw changed();
-			return list.with(index, rule);
+			// Whether it counts isn't in the form, so that stays as somebody else may have left it.
+			return list.with(index, { ...rule, id: opened.id!, enabled: list[index]!.enabled });
 		};
 		try {
-			await saved.change(place);
+			await from.commit(place);
 		} catch (error) {
 			if (!(error instanceof ApiError)) throw error;
+			if (editor !== from) {
+				// The form that would say so is gone.
+				toast.error(new ApiError(error.status, `“${rule.name}” wasn't saved. ${error.message}`, {}, { cause: error }));
+				return;
+			}
+			if (opened && error.status === 409) throw overtaken(from, opened, error);
 			// The whole list is sent, so its errors name this rule by its place.
 			const mine = `[${index}].`;
-			const named = Object.entries(error.fields).map(([path, text]) => [
-				path.startsWith(mine) ? path.slice(mine.length) : path,
-				text
-			]);
-			throw new ApiError(error.status, error.message, Object.fromEntries(named), { cause: error });
+			throw error.withFields((path) => (path.startsWith(mine) ? path.slice(mine.length) : path));
 		}
 		toast.ok(opened ? `“${rule.name}” saved.` : `“${rule.name}” added as rule ${index + 1}.`);
+		if (editor === from) editor = undefined;
+	}
+	/** Somebody was faster. What was written stays in the form, and this says what saving it now would do. */
+	function overtaken(from: Editor, opened: RuleDraft, error: ApiError): ApiError {
+		const say = (text: string) => new ApiError(409, text, {}, { cause: error });
+		const theirs = rules.data?.list.find((r) => r.id === opened.id);
+		if (!theirs) {
+			// Without its ID this is the form for a new rule, with everything that's in it.
+			editor = { rule: { ...opened, id: undefined }, commit: from.commit };
+			return say('Someone deleted this rule meanwhile. What you wrote is still here: add it as a new rule, or cancel.');
+		}
+		if (!(error instanceof ListChanged)) return error;
+		if (same({ ...theirs, enabled: opened.enabled }, opened))
+			return say('Someone else changed the rules meanwhile, so nothing was saved yet. Save again to put yours among them.');
+		const name = (slug: string) => shared.components.data?.find((c) => c.slug === slug)?.name ?? slug;
+		const now = [
+			`Now it says: “${plain(ruleSentence(theirs, name))}”`,
+			...(theirs.name !== opened.name ? [`It's called “${theirs.name}”.`] : []),
+			...(theirs.reason !== opened.reason
+				? [theirs.reason ? `The reason is: “${theirs.reason}”` : 'It has no reason any more.']
+				: [])
+		].join(' ');
+		return say(
+			`Someone else changed this rule meanwhile, so nothing was saved yet. ${now} Save again to replace that with yours.`
+		);
 	}
 </script>
 
@@ -137,12 +171,12 @@
 		help="For every action it wants to take, the first rule that fits decides. So the order matters: put exceptions above."
 	>
 		{#snippet actions()}
-			{#if admin && rules.data && !rules.data.some((r) => r.managed)}
+			{#if admin && rules.data && !rules.data.list.some((r) => r.managed)}
 				<Button look="primary" icon={Plus} onclick={() => edit(undefined)}>Add a rule</Button>
 			{/if}
 		{/snippet}
 		<Loadable from={rules}>
-			{#snippet children(all)}
+			{#snippet children({ list: all })}
 				{const managed = $derived(all.some((r) => r.managed))}
 				{const editable = $derived(admin && !managed)}
 				{#if managed}<div class="mb-4"><Managed look="notice" /></div>{/if}
@@ -213,8 +247,12 @@
 						do more by itself, or to forbid something.
 					</Empty>
 				{/if}
-				<Dialog bind:open={dialog} title={editing?.id ? `Edit “${editing.name}”` : 'Add a rule'} size="wide">
-					<RuleForm rule={editing} tools={tools.data ?? []} {save} onclose={() => (dialog = false)} />
+				<Dialog
+					bind:open={() => !!editor, (open) => !open && (editor = undefined)}
+					title={editor?.rule?.id ? `Edit “${editor.rule.name}”` : 'Add a rule'}
+					size="wide"
+				>
+					<RuleForm rule={editor?.rule} tools={tools.data ?? []} {save} oncancel={() => (editor = undefined)} />
 				</Dialog>
 			{/snippet}
 		</Loadable>
@@ -223,7 +261,8 @@
 	<div class="lg:sticky lg:top-6 lg:self-start">
 		<Loadable from={tools} rows={3}>
 			{#snippet children(all)}
-				<Tester tools={all} rules={rules.data ?? []} ondecided={(id) => (decided = id)} />
+				<!-- An answer counts for the rules on screen, so there's nothing to ask before they are. -->
+				{#if rules.data}<Tester tools={all} rules={rules.data.list} ondecided={(id) => (decided = id)} />{/if}
 			{/snippet}
 		</Loadable>
 	</div>

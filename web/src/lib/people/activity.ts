@@ -4,11 +4,11 @@ import { dayName } from '#lib/format.ts';
 export type Show = 'all' | 'changes' | 'refused' | 'failed';
 
 const acting = new Set<ToolCall['class']>(['operate', 'write', 'dangerous']);
-const refused = new Set<ToolCall['status']>(['denied', 'rejected', 'expired', 'cancelled']);
+const ahead = new Set<ToolCall['status']>(['pending_approval', 'approved', 'running']);
 
 export function wanted(call: ToolCall, show: Show): boolean {
 	if (show === 'changes') return acting.has(call.class);
-	if (show === 'refused') return refused.has(call.status);
+	if (show === 'refused') return call.ran === 'no' && !ahead.has(call.status);
 	if (show === 'failed') return call.status === 'failed' || call.isError;
 	return true;
 }

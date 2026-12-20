@@ -8,7 +8,12 @@
 	import HoursWeek from './HoursWeek.svelte';
 	import { overnight, week } from './hours.ts';
 
-	let { value = $bindable() }: { value: HoursWindow[] } = $props();
+	interface Props {
+		value: HoursWindow[];
+		/** They're somebody else's, so the words are about them and not about you. */
+		theirs?: boolean;
+	}
+	let { value = $bindable(), theirs = false }: Props = $props();
 	provideField(undefined);
 
 	const usual: HoursWindow[] = [
@@ -37,7 +42,7 @@
 		}
 	}
 	options={[
-		{ value: 'any', label: 'Any time', help: 'Every page reaches you at once, also at 3 in the morning.' },
+		{ value: 'any', label: 'Any time', help: `Every page reaches ${theirs ? 'them' : 'you'} at once, also at 3 in the morning.` },
 		{
 			value: 'set',
 			label: 'Only in these hours',

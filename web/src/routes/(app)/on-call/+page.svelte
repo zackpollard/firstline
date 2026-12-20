@@ -3,17 +3,26 @@
 	import type { OnCall } from '#lib/api/index.ts';
 	import { slowClock } from '#lib/clock.svelte.ts';
 	import { names, shared } from '#lib/data/index.ts';
+	import { listed } from '#lib/format.ts';
 	import { hoursInWords } from '#lib/people/hours.ts';
-	import { inUse } from '#lib/people/ladder.ts';
+	import { policyOf, usersOf } from '#lib/people/ladder.ts';
 	import { onCall } from '#lib/people/on-call.svelte.ts';
 	import { nextTurn, turnAt } from '#lib/people/schedule.ts';
 	import { momentIn, zoneName } from '#lib/people/zoned.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import { Empty, Loadable, localTimezone, PageTitle, Person, Section, Tabs } from '#lib/ui/index.ts';
+	import { Empty, Loadable, localTimezone, PageTitle, Person, Section, Select, Tabs } from '#lib/ui/index.ts';
 	import Ladder from './Ladder.svelte';
 
 	const oncall = onCall();
 	let kind = $state<'normal' | 'urgent'>('normal');
+	/** The policy to look at. Empty is the default one. */
+	let through = $state('');
+	/** What a page can be about, when some components have a policy of their own. */
+	const subjects = (data: OnCall) =>
+		data.policies.flatMap((policy) => {
+			const its = policy.isDefault ? [] : usersOf(policy.id, shared.components.data ?? []);
+			return its.length ? [{ value: policy.id, label: listed(its.map((c) => c.name)) }] : [];
+		});
 
 	const me = $derived(shared.users.data?.find((u) => u.id === session.user.id) ?? session.user);
 	const link = 'link';
@@ -28,9 +37,23 @@
 <PageTitle title="Right now · On call" />
 <Loadable from={oncall}>
 	{#snippet children(data)}
-		{const { policy, now } = $derived(inUse(data))}
+		{const { policy, now } = $derived(policyOf(data, through))}
+		{const others = $derived(subjects(data))}
 		<div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[1fr_20rem]">
 			<Section title="If a page went out now">
+				{#snippet actions()}
+					{#if others.length}
+						<Select
+							label="What it's about"
+							bind:value={() => (others.some((o) => o.value === through) ? through : ''), (id) => (through = id)}
+							options={[
+								{ value: '', label: 'About most components' },
+								...others.map((o) => ({ ...o, label: `About ${o.label}` }))
+							]}
+							class="max-w-72 max-sm:w-full"
+						/>
+					{/if}
+				{/snippet}
 				<Tabs
 					bind:value={kind}
 					label="Kind of page"
@@ -45,8 +68,9 @@
 					{#if policy.id}This follows the escalation policy <a class={link} href={resolve('on-call/escalation')}>
 							{policy.name}
 						</a>.
-					{:else}No escalation policy is in use, so Firstline pages every admin.
+					{:else}There's no default escalation policy, so Firstline pages every admin.
 						<a class={link} href={resolve('on-call/escalation')}>Set one up</a> to choose who comes first.{/if}
+					{#if others.length}A page goes through the policy of the component that's most likely the cause.{/if}
 					What counts as urgent is in the <a class={link} href={resolve('settings/paging')}>paging settings</a>.
 				</p>
 			</Section>

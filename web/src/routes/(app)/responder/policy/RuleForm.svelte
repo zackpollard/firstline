@@ -13,10 +13,11 @@
 		/** The rule to change, or to start a new one from when it has no ID. */
 		rule: RuleDraft | undefined;
 		tools: readonly ToolSpec[];
+		/** Also closes the form once it worked. */
 		save: (rule: RuleDraft) => Promise<unknown>;
-		onclose: () => void;
+		oncancel: () => void;
 	}
-	let { rule, tools, save, onclose }: Props = $props();
+	let { rule, tools, save, oncancel }: Props = $props();
 
 	const draft = form<RuleDraft>(
 		untrack(() => toDraft(rule ?? blankRule)),
@@ -41,7 +42,7 @@
 	];
 </script>
 
-<Form of={draft} submit={rule?.id ? 'Save rule' : 'Add rule'} ondone={onclose} oncancel={onclose}>
+<Form of={draft} submit={rule?.id ? 'Save rule' : 'Add rule'} {oncancel}>
 	<div class="sticky -top-5 z-10 -mx-5 -mt-5 border-b border-line bg-surface px-5 py-3.5 md:-mx-6 md:px-6" aria-live="polite">
 		<p class="text-lg/snug"><RuleText rule={draft.values} /></p>
 		<p class="mt-1 text-sm text-ink-2">

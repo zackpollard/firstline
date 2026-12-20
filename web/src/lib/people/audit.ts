@@ -2,7 +2,8 @@ import type { AuditEntry } from '#lib/api/index.ts';
 
 /**
  * What the audit log's actions mean, after the name of who did it and before the name of the object:
- * "Priya Raman saved the rota Primary". In braces is what to say when the object's name isn't known.
+ * "Priya Raman saved the rota Primary". Braces hold its place in the middle of a sentence, and what to say
+ * there when it has no name.
  */
 const actions: Record<string, string> = {
 	'rota.put': 'saved the rota',
@@ -13,23 +14,24 @@ const actions: Record<string, string> = {
 	'escalation.put': 'saved the escalation policy',
 	'escalation.delete': 'deleted the escalation policy',
 	'channel.put': 'saved the paging channel',
-	'channel.delete': 'deleted a paging channel',
+	'channel.delete': 'deleted the paging channel',
 	'policy.replace': 'changed what the responder may do',
 	'grant.delete': 'took back a standing approval',
 	'responder.install': 'started installing Claude Code',
 	'mcp.put': 'saved the tool server',
-	'mcp.delete': 'disconnected a tool server',
+	'mcp.delete': 'disconnected the tool server',
 	'runner.token': 'made an enrolment command for {a host}',
+	'runner_token.withdraw': 'withdrew the enrolment command for {a host}',
 	'runner.enroll': 'enrolled the host',
 	'runner.revoke': 'cut off the host',
-	'runner.delete': 'removed a host',
+	'runner.delete': 'removed the host',
 	'secret.put': 'stored the secret',
 	'secret.delete': 'deleted the secret',
 	'token.create': 'created the API token',
-	'token.revoke': 'revoked an API token',
+	'token.revoke': 'revoked the API token',
 	'user.create': 'added {a person who left}',
 	'user.update': 'changed the account of {someone who left}',
-	'user.delete': 'removed an account',
+	'user.delete': 'deleted the account of {someone who left}',
 	'user.password': 'changed the password of {someone who left}',
 	'user.password.reset': 'set a new password for {someone who left}',
 	'user.oidc.link': 'linked single sign-on to the account of {someone who left}',
@@ -43,31 +45,32 @@ const actions: Record<string, string> = {
 	'component.save': 'saved the component',
 	'component.create': 'added the component',
 	'component.update': 'changed the component',
-	'component.delete': 'deleted a component',
+	'component.delete': 'deleted the component',
 	'component.override': 'set the status of {a component} by hand',
 	'group.save': 'saved the group',
-	'group.delete': 'deleted a group',
+	'group.delete': 'deleted the group',
 	'source.create': 'added the alert source',
 	'source.update': 'changed the alert source',
 	'source.rotate': 'replaced the address of the alert source',
-	'source.delete': 'deleted an alert source',
+	'source.delete': 'deleted the alert source',
 	'monitor.create': 'added the monitor',
 	'monitor.update': 'changed the monitor',
-	'monitor.delete': 'deleted a monitor',
-	'check.configure': 'changed how a check counts',
-	'check.delete': 'deleted a check',
+	'monitor.rotate': 'replaced the address of the heartbeat',
+	'monitor.delete': 'deleted the monitor',
+	'check.configure': 'changed the settings of {a check}',
+	'check.delete': 'deleted the check',
 	'checkrules.replace': 'changed the rules that sort checks',
 	'check_rules.replace': 'changed the rules that sort checks',
 	'runbook.save': 'saved the runbook',
-	'runbook.delete': 'deleted a runbook',
-	'maintenance.create': 'planned maintenance',
-	'maintenance.update': 'changed maintenance',
-	'maintenance.start': 'started maintenance',
-	'maintenance.complete': 'finished maintenance',
-	'maintenance.cancel': 'cancelled maintenance',
+	'runbook.delete': 'deleted the runbook',
+	'maintenance.schedule': 'planned the maintenance',
+	'maintenance.edit': 'changed the maintenance',
+	'maintenance.start': 'started the maintenance',
+	'maintenance.complete': 'finished the maintenance',
+	'maintenance.cancel': 'cancelled the maintenance',
 	'subscription.create': 'added a webhook',
-	'subscription.delete': 'removed a subscriber',
-	'update.edit': 'edited a public update'
+	'subscription.delete': 'removed a subscriber or webhook',
+	'update.edit': 'corrected a public update about {maintenance}'
 };
 
 /** The same for what people do to their own account, which reads oddly with their name in it twice. */
@@ -88,14 +91,17 @@ const sections: Record<string, string> = {
 	retention: 'retention'
 };
 
+/** What the sentence names already, in better words than its name. */
+const inTheWords = new Set(['settings', 'engine']);
+
 /**
  * The action in words, in pieces: what comes before the object's name, the name, and what comes after.
  * Unknown actions are spelled out, so a newer server still reads well.
  */
 export function auditAction(
-	entry: Pick<AuditEntry, 'action' | 'objectKind' | 'objectId'> & { actor?: AuditEntry['actor'] },
-	name?: string
+	entry: Pick<AuditEntry, 'action' | 'objectKind' | 'objectId' | 'objectName'> & { actor?: AuditEntry['actor'] }
 ): { before: string; name?: string; after?: string } {
+	const name = inTheWords.has(entry.objectKind) ? '' : entry.objectName;
 	const own = entry.actor?.kind === 'user' && entry.actor.id === entry.objectId ? ownAccount[entry.action] : undefined;
 	if (own) return { before: own };
 	const section = entry.objectKind === 'settings' && sections[entry.objectId];
@@ -109,20 +115,12 @@ export function auditAction(
 	return name ? { before, name, ...(after && { after }) } : { before: `${before}${fallback}${after}` };
 }
 
-/** A name the entry carries itself, for things that may be gone by now. */
-export function nameInData(data: unknown): string | undefined {
-	if (typeof data !== 'object' || data === null) return undefined;
-	const { name, title } = data as Record<string, unknown>;
-	const found = name ?? title;
-	return typeof found === 'string' && found ? found : undefined;
-}
+/** The ID of an object without a name, to tell it from others. Who signed in or which settings it was is said already. */
+export const nameless = ({ objectKind, objectId, objectName }: Pick<AuditEntry, 'objectKind' | 'objectId' | 'objectName'>) =>
+	objectName || inTheWords.has(objectKind) || objectKind === 'session' ? '' : objectId;
 
 /** What else the entry recorded, as pairs to show. */
 export function auditDetails(data: unknown): [string, string][] {
 	if (typeof data !== 'object' || data === null) return [];
-	return Object.entries(data).flatMap(([key, value]) =>
-		key === 'name' || key === 'title'
-			? []
-			: [[key, typeof value === 'string' ? value : JSON.stringify(value)] as [string, string]]
-	);
+	return Object.entries(data).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]);
 }

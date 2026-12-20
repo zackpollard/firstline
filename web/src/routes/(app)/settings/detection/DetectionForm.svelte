@@ -2,23 +2,22 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { CorrelationSettings } from '#lib/api/index.ts';
-	import { adminsOnly, saveSettings, withSpokenLimits } from '#lib/people/settings.ts';
+	import { cantSave, saveSettings, withSpokenLimits } from '#lib/people/settings.ts';
 	import { Choice, DurationInput, Field, Form, form, Section, toast } from '#lib/ui/index.ts';
 
 	let { settings }: { settings: CorrelationSettings } = $props();
 
-	const timing = form(
-		untrack(
-			() =>
-				({ ...settings }) as {
-					[K in keyof CorrelationSettings]: CorrelationSettings[K] extends number ? number | null : CorrelationSettings[K];
-				}
-		),
-		async (values) => {
-			await withSpokenLimits(1, () => saveSettings('correlation', values as CorrelationSettings));
+	type Values = {
+		[K in keyof CorrelationSettings]: CorrelationSettings[K] extends number ? number | null : CorrelationSettings[K];
+	};
+	const timing = form<Values>(
+		untrack(() => settings),
+		async (_, changed) => {
+			await withSpokenLimits(1, () => saveSettings('correlation', changed));
 			toast.ok('Saved. It applies to alerts from now on.');
 		}
 	);
+	$effect(() => timing.follow(settings));
 	const steps = [
 		{
 			name: 'graceSeconds' as const,
@@ -48,7 +47,7 @@
 </script>
 
 <Section title="Detection" help="When failing checks become an incident, and when that ends.">
-	<Form of={timing} look={timing.dirty ? 'primary' : 'plain'} submit="Save detection" blocked={adminsOnly()}>
+	<Form of={timing} look={timing.dirty ? 'primary' : 'plain'} submit="Save detection" blocked={cantSave('correlation')}>
 		<ol>
 			{#each steps as step (step.name)}
 				<li class="relative ml-1.5 border-l-2 border-line-strong pb-7 pl-7 last:pb-2">

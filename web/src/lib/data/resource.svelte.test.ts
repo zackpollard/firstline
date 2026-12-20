@@ -86,6 +86,19 @@ describe('resources', () => {
 		expect(load).toHaveBeenCalledTimes(loads); // And stops once they do.
 	});
 
+	it('loads again after putting in the answer to a write, which may be older than what it replaces', async () => {
+		let server = 'mine';
+		const it = mount(() => resource(() => Promise.resolve(server), { on: ['settings.changed'] }));
+		await settle();
+		server = 'theirs';
+		FakeEventSource.last.send({ seq: 1, type: 'settings.changed' });
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(it.data).toBe('theirs');
+		it.set('mine'); // The answer to a write from before theirs. No event comes after this.
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(it.data).toBe('theirs');
+	});
+
 	it('tries again by itself after the server was down, but not after a refusal', async () => {
 		const down = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new ApiError(502, 'Down.')).mockResolvedValue('up');
 		const refused = vi.fn<() => Promise<string>>().mockRejectedValue(new ApiError(403, 'No.'));
@@ -95,17 +108,6 @@ describe('resources', () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(first!.data).toBe('up');
 		expect(refused).toHaveBeenCalledOnce();
-	});
-
-	it('shows what loaded while a part is missing, and goes on trying to get the rest', async () => {
-		const load = vi.fn<() => Promise<string[]>>().mockResolvedValueOnce(['a']).mockResolvedValue(['a', 'b']);
-		const it = mount(() => resource(load, { partial: (list) => list.length < 2 }));
-		await settle();
-		expect(it.data).toEqual(['a']);
-		expect(it.error).toBeUndefined();
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(it.data).toEqual(['a', 'b']);
-		expect(load).toHaveBeenCalledTimes(2);
 	});
 
 	it("doesn't wait for the next try once the connection is back", async () => {

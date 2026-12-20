@@ -1,4 +1,5 @@
 import type { Incident, IncidentComponent } from '#lib/api/index.ts';
+import { compareTimes } from '#lib/format.ts';
 import { word } from '#lib/words.ts';
 
 type Impact = IncidentComponent['impact'];
@@ -29,6 +30,19 @@ export function byHand({ manualImpact, checkImpact }: Part): string | undefined 
 	return level[checkImpact] > level[manualImpact]
 		? `${set}, but its checks say it's worse: ${called(checkImpact)}.`
 		: `${set}. Its checks only say ${called(checkImpact)}.`;
+}
+
+/**
+ * The component an incident is most likely about, as the server picks it: the one that's marked, or else the one that
+ * joined first. Its escalation policy is the one that new pages go through.
+ */
+export function likelyCause<P extends Pick<IncidentComponent, 'componentId' | 'root' | 'addedAt'>>(
+	parts: readonly P[]
+): P | undefined {
+	return (
+		parts.find((part) => part.root) ??
+		parts.toSorted((a, b) => compareTimes(a.addedAt, b.addedAt) || a.componentId.localeCompare(b.componentId))[0]
+	);
 }
 
 /** The components whose impact someone set by hand. Each of them keeps an incident from ending by itself. */

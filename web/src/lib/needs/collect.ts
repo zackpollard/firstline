@@ -77,8 +77,8 @@ function oldest(group: NeedGroup): string {
 }
 
 /**
- * Whether someone has already decided or answered what a page was raised for. The page goes on after that,
- * and its words alone would ask for it again.
+ * Whether someone has already decided or answered one of the things a page was raised for. The page goes on for
+ * the others, and its words alone would ask for this one again.
  */
 export function settled(reason: PageReason, waiting: Waiting | undefined): boolean {
 	if (!waiting || !reason.refId || (reason.kind !== 'approval' && reason.kind !== 'question')) return false;

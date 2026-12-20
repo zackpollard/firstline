@@ -47,10 +47,15 @@
 {#snippet target(s: Subscription)}<span class="break-all">{s.target}</span>{/snippet}
 {#snippet address(s: Subscription)}<span class="font-mono text-[0.95em] break-all">{s.target}</span>{/snippet}
 {#snippet about(s: Subscription)}{s.components.length ? listed(s.components.map(names.component)) : 'Everything'}{/snippet}
+{#snippet wants(s: Subscription)}
+	{#if !s.confirmedAt}<span class="text-ink-2">Asked for:{' '}</span>{/if}{@render about(s)}
+{/snippet}
 {#snippet reach(s: Subscription)}{s.internal ? 'Also what is internal' : 'Only what is public'}{/snippet}
 {#snippet since(s: Subscription)}
 	{#if s.confirmedAt}<Time at={s.confirmedAt} />
-	{:else}<span class="inline-flex items-center gap-1.5"><Glyph shape="step0" class="text-idle" />Hasn't confirmed yet</span>{/if}
+	{:else}<span class="inline-flex items-center gap-1.5">
+			<Glyph shape="step0" class="text-idle" />Hasn't confirmed yet, so gets nothing
+		</span>{/if}
 {/snippet}
 {#snippet more(s: Subscription)}
 	<Menu label="More for {s.target}" items={[{ label: 'Remove', icon: Trash2, danger: true, run: () => remove(s) }]} />
@@ -93,8 +98,8 @@
 
 			<Section
 				title="Email subscribers"
-				count={people.length || undefined}
-				help="People who asked on the status page to hear about public incidents and maintenance."
+				count={people.filter((s) => s.confirmedAt).length || undefined}
+				help="People who asked on the status page to hear about public incidents and maintenance. Someone who asks for other components later keeps what's listed here until they confirm that by email too."
 			>
 				{#snippet actions()}
 					{#if people.length > 10}<SearchInput bind:value={search} label="Find an address" pause={0} class="w-56" />{/if}
@@ -107,7 +112,7 @@
 						actions={more}
 						columns={[
 							{ label: 'Address', cell: target, sort: (s) => s.target },
-							{ label: 'About', cell: about },
+							{ label: 'About', cell: wants },
 							{ label: 'Since', cell: since, sort: (s) => s.confirmedAt ?? '' }
 						]}
 					/>

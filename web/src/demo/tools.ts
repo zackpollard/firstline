@@ -109,8 +109,9 @@ export const runnerTools: ToolSpec[] = [
 export const runbackup: ToolSpec = {
 	name: 'script_rerun-backup',
 	class: 'operate',
-	description: 'Run the script named rerun-backup.',
-	schema: schema({})
+	description: "Run the host owner's fixed script rerun-backup and return combined output. Takes no arguments.",
+	schema: schema({}),
+	scriptTimeoutMs: 900_000
 };
 
 export const storageTools: ToolSpec[] = [

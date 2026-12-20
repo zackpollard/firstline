@@ -47,6 +47,7 @@
 		every: 2_000
 	});
 	const sources = loadSources();
+	const oncall = resource((signal) => call(api.GET('/api/v1/oncall', { signal })), { on: ['settings.changed'] });
 
 	let editing = $state(false);
 	let pinning = $state(false);
@@ -146,6 +147,12 @@
 			{#if component.runnerId}<a href={resolve('responder/runners')} class="link">
 					{names.runner(component.runnerId)}
 				</a>{#if runner && !runner.online}, offline{/if}{/if}
+		{/snippet}
+		{#snippet escalation()}
+			{const policy = $derived(oncall.data?.policies.find((p) => p.id === component.escalationPolicyId))}
+			<a href={resolve('on-call/escalation')} class="link">
+				{component.escalationPolicyId ? (policy?.name ?? 'Its own policy') : 'The default policy'}
+			</a>
 		{/snippet}
 		{#snippet slug()}<span class="font-mono text-sm">{component.slug}</span>{/snippet}
 
@@ -296,6 +303,7 @@
 							{ label: 'Status page', value: component.public ? 'Shown' : 'Not shown' },
 							{ label: 'Critical', value: component.critical ? 'Yes' : 'No' },
 							{ label: 'Pages', value: component.alwaysPage ? 'At any hour' : 'By the usual rules' },
+							{ label: 'Escalation', value: escalation },
 							!!component.runnerId && { label: 'Host', value: host },
 							{ label: 'Short name', value: slug }
 						]}

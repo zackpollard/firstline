@@ -171,8 +171,8 @@
 		{/if}
 		<Checkbox
 			bind:checked={draft.values.isDefault}
-			label="Use this policy for pages"
-			help="Firstline pages through one policy. Choosing this one replaces the one in use now."
+			label="Make this the default"
+			help="For pages about any component that has no policy of its own. There's one default, so it takes over from the one there is now."
 		/>
 	</Form>
 </Dialog>

@@ -138,6 +138,81 @@ describe('the demo API', () => {
 		expect(saved.some((r) => r.id === second)).toBe(false);
 	});
 
+	it('takes a list of rules only from whoever has seen the one it has', async () => {
+		const read = await demo.fetch(new Request(url('/policy/rules')));
+		const tag = read.headers.get('etag')!;
+		const rules = (await read.json()) as Record<string, unknown>[];
+		const put = (list: object[]) =>
+			demo.fetch(new Request(url('/policy/rules'), { method: 'PUT', headers: { 'if-match': tag }, body: JSON.stringify(list) }));
+		const body = rules.map(({ ...rule }) => {
+			for (const own of ['position', 'managed', 'createdAt', 'updatedAt']) delete rule[own];
+			return Object.fromEntries(Object.entries(rule).filter(([, value]) => value !== null));
+		});
+		const saved = await put(body.slice(1));
+		expect(saved.status).toBe(200);
+		expect(saved.headers.get('etag')).not.toBe(tag);
+		expect((await put(body)).status).toBe(409);
+	});
+
+	it('takes only one of two lists of rules that are sent at the same moment', async () => {
+		const read = await demo.fetch(new Request(url('/check-rules')));
+		const headers = { 'if-match': read.headers.get('etag')! };
+		const put = (matchName: string) =>
+			demo.fetch(new Request(url('/check-rules'), { method: 'PUT', headers, body: JSON.stringify([{ matchName }]) }));
+		const both = await Promise.all([put('mine*'), put('theirs*')]);
+		expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+		const kept = both.find((r) => r.ok)!;
+		const now = await demo.fetch(new Request(url('/check-rules')));
+		expect(kept.headers.get('etag')).toBe(now.headers.get('etag'));
+		expect(await kept.json()).toEqual(await now.json());
+	});
+
+	it('enrols a runner, unless its command was withdrawn before', async () => {
+		fakeTime();
+		const make = async (name: string) =>
+			((await (await send('POST', '/runner-tokens', { name })).json()) as { token: { id: string } }).token.id;
+		const enrolled = () => demo.world.db.runners.map((r) => r.name).filter((name) => name.startsWith('new-'));
+		await make('new-kept');
+		expect((await send('DELETE', `/runner-tokens/${await make('new-withdrawn')}`)).status).toBe(204);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(enrolled()).toEqual(['new-kept']);
+		expect(demo.world.db.runnerTokens.find((t) => t.name === 'new-kept')!.usedAt).not.toBeNull();
+	});
+
+	it('pages whoever the first step reaches that has somebody, and starts over when none does', async () => {
+		const { db } = demo.world;
+		const anyTime = { hours: [], disabled: false };
+		db.users = db.users.map((u) => ({ ...u, ...anyTime }));
+		const always = db.channels.find((c) => c.userId === 'usr_priya' && !c.urgentOnly)!;
+		db.channels = [
+			{ ...always, id: 'chn_tom', userId: 'usr_tom', urgentOnly: true, lastError: '' },
+			{ ...always, id: 'chn_priya', enabled: true, lastError: '' }
+		];
+		const [policy] = db.escalation;
+		const step = (id: string, waitMinutes: number) => ({ targets: [{ kind: 'user' as const, id }], waitMinutes });
+		db.escalation = [{ ...policy!, isDefault: true, steps: [step('usr_tom', 5), step('usr_priya', 7)] }];
+		const incident = (await (await send('POST', '/incidents', { title: 'Odd noise', severity: 'minor' })).json()) as {
+			id: string;
+		};
+		type Page = (typeof db.pages)[number];
+		const page = async (urgent: boolean) =>
+			(await (await send('POST', `/incidents/${incident.id}/page`, { text: 'Look at this', urgent })).json()) as Page;
+		const minutesLeft = (p: Page) => Math.round((Date.parse(p.nextAt!) - Date.now()) / 60_000);
+
+		const first = await page(false);
+		expect(first.deliveries!.map((d) => [d.userId, d.step, d.round])).toEqual([['usr_priya', 1, 0]]);
+		expect([first.step, first.round, minutesLeft(first)]).toEqual([1, 0, 7]);
+
+		const raised = await page(true);
+		expect(raised.deliveries!.slice(1).map((d) => [d.userId, d.step, d.round])).toEqual([['usr_tom', 0, 1]]);
+		expect([raised.step, raised.round, minutesLeft(raised)]).toEqual([0, 1, 5]);
+
+		db.channels = [];
+		demo.world.patch(db.pages, raised.id, { status: 'acked' });
+		const unheard = await page(true);
+		expect([unheard.deliveries, unheard.round, minutesLeft(unheard)]).toEqual([[], 1, 2]);
+	});
+
 	it('refuses an approval that came too late, or that policy now forbids', async () => {
 		fakeTime();
 		const approval = (await get<Waiting>('/waiting')).approvals[0]!;

@@ -5,8 +5,8 @@
 	import type { Resource } from '#lib/data/index.ts';
 	import { listed } from '#lib/format.ts';
 	import { classAnswer, type Mode, type ToolClass } from '#lib/people/rules.ts';
-	import { adminsOnly, saveSettings } from '#lib/people/settings.ts';
-	import { Button, Choice, confirm, Loadable, Section, Status, toast } from '#lib/ui/index.ts';
+	import { cantSave, saveOnceAgreed } from '#lib/people/settings.ts';
+	import { Button, Choice, Loadable, Section, Status, toast } from '#lib/ui/index.ts';
 	import { word } from '#lib/words.ts';
 
 	let { settings, rules }: { settings: ResponderSettings; rules: Resource<PolicyRule[]> } = $props();
@@ -34,18 +34,19 @@
 
 	async function save() {
 		const to = mode;
-		const go = async () => {
-			await saveSettings('responder', { mode: to });
-			chosen = undefined;
-			toast.ok(`The responder is in ${word('mode', to).label.toLowerCase()} mode.`);
-		};
-		if (modes.indexOf(to) < modes.indexOf(settings.mode)) return go();
-		await confirm({
-			title: `Switch to ${word('mode', to).label.toLowerCase()} mode?`,
-			body: 'It applies at once, also to incidents the responder is working on now.',
-			action: `Switch to ${word('mode', to).label.toLowerCase()}`,
-			run: go
-		});
+		const called = word('mode', to).label.toLowerCase();
+		const saved = await saveOnceAgreed('responder', { mode: to }, (now) =>
+			modes.indexOf(to) < modes.indexOf(now.mode)
+				? undefined
+				: {
+						title: `Switch to ${called} mode?`,
+						body: 'It applies at once, also to incidents the responder is working on now.',
+						action: `Switch to ${called}`
+					}
+		);
+		if (!saved) return;
+		chosen = undefined;
+		toast.ok(`The responder is in ${called} mode.`);
 	}
 </script>
 
@@ -55,7 +56,7 @@
 >
 	<div class="grid grid-cols-1 gap-x-12 gap-y-7 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
 		<div>
-			<fieldset disabled={!!adminsOnly()}>
+			<fieldset disabled={!!cantSave('responder')}>
 				<legend class="sr-only">Mode</legend>
 				<Choice
 					bind:value={() => mode, (next) => (chosen = next === settings.mode ? undefined : next)}
@@ -63,7 +64,7 @@
 						value,
 						label: word('mode', value).label,
 						help: help[value],
-						disabled: !!adminsOnly()
+						disabled: !!cantSave('responder')
 					}))}
 				/>
 			</fieldset>

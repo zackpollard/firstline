@@ -126,25 +126,23 @@ describe('what needs you', () => {
 		demo.stop();
 	});
 
-	it('says which pages it knows nothing about, and goes on warning about the others', async () => {
+	it('knows how the messages went without asking for the rooms', async () => {
 		const demo = await signInToDemo();
-		const { db } = demo.world;
-		const page = db.pages[0]!;
-		const failed = { status: 'failed' as const, error: 'could not reach the provider' };
-		demo.world.patch(db.pages, page.id, { deliveries: page.deliveries!.map((d) => ({ ...d, ...failed })) });
-		const other = db.incidents.find((i) => i.id !== page.incidentId && i.status !== 'resolved')!;
-		db.pages.push({ ...page, id: 'pag_other', title: 'The other', incidentId: other.id, deliveries: [] });
 		const answer = globalThis.fetch;
-		vi.stubGlobal('fetch', (request: Request) =>
-			request.url.includes(`/incidents/${other.id}/room`) ? Promise.resolve(new Response('', { status: 500 })) : answer(request)
-		);
+		const asked: string[] = [];
+		vi.stubGlobal('fetch', (request: Request) => {
+			asked.push(new URL(request.url).pathname);
+			return answer(request);
+		});
+		const page = demo.world.db.pages[0]!;
+		demo.world.patch(demo.world.db.pages, page.id, { createdAt: '2026-12-01T00:00:00Z', deliveries: [] });
+		demo.world.db.incidents = demo.world.db.incidents.map((i) => ({ ...i, activeSince: '2026-12-01T00:00:00Z' }));
 		render(NeedsTestPage);
 		needs.open = true;
-		const known = await screen.findByRole('article', { name: `Page: ${page.title}` });
-		await waitFor(() => expect(known.textContent).toContain('Nobody has been told.'));
-		const unknown = screen.getByRole('article', { name: 'Page: The other' });
-		expect(unknown.textContent).toContain("It didn't load whether this reached anyone.");
-		expect(unknown.textContent).not.toContain('Nobody has been told.');
+		const call = await screen.findByRole('article', { name: `Page: ${page.title}` });
+		await waitFor(() => expect(call.textContent).toContain('has nobody to go to'));
+		expect(asked).toContain('/api/v1/waiting');
+		expect(asked.filter((path) => path.endsWith('/room'))).toEqual([]);
 		demo.stop();
 	});
 
@@ -159,7 +157,7 @@ describe('what needs you', () => {
 		const call = await screen.findByRole('article', { name: /^Page:/ });
 		await waitFor(() => expect(call.textContent).toContain('Nobody has been told.'));
 		vi.stubGlobal('fetch', () => Promise.resolve(new Response('', { status: 502 })));
-		await shared.deliveries.refresh();
+		await shared.waiting.refresh();
 		await waitFor(() => expect(call.textContent).toContain("It didn't load whether this reached anyone."));
 		expect(call.textContent).not.toContain('Nobody has been told.');
 		demo.stop();
@@ -178,18 +176,20 @@ describe('what needs you', () => {
 		demo.stop();
 	});
 
-	it("doesn't ask again for what was answered while the page goes on", async () => {
+	it('leaves a page out once everything it asked for is settled, and says so in the story', async () => {
 		const demo = await signInToDemo();
-		const page = demo.world.db.pages[0]!;
-		demo.world.patch(demo.world.db.pages, page.id, { reasons: page.reasons.filter((reason) => reason.refId) });
-		demo.world.db.toolCalls = demo.world.db.toolCalls.filter((c) => c.status !== 'pending_approval');
-		demo.world.db.questions = [];
+		const { db } = demo.world;
+		const page = db.pages[0]!;
+		demo.world.patch(db.pages, page.id, { reasons: page.reasons.filter((reason) => reason.refId) });
 		render(NeedsTestPage);
 		needs.open = true;
-		const call = await screen.findByRole('article', { name: /^Page:/ });
-		await waitFor(() => expect(call.textContent).toContain('An approval, dealt with already: storage__set_quota (write)'));
-		expect(call.textContent).not.toContain('quota: "60G"');
-		expect(call.textContent).toContain('Nothing in it is left to do');
+		await screen.findByRole('article', { name: /^Page:/ });
+		for (const call of db.toolCalls.filter((c) => c.status === 'pending_approval'))
+			demo.world.setCall(call.id, { status: 'rejected' });
+		db.questions = [];
+		demo.world.tick();
+		await waitFor(() => expect(screen.queryByRole('article', { name: /^Page:/ })).toBeNull());
+		expect(db.timeline.at(-1)).toMatchObject({ kind: 'page', title: 'Page cancelled' });
 		demo.stop();
 	});
 

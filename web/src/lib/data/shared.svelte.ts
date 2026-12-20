@@ -1,30 +1,5 @@
-import { api, call, type PageDelivery } from '#lib/api/index.ts';
+import { api, call } from '#lib/api/index.ts';
 import { SharedResource } from './resource.svelte.ts';
-
-/** The messages of the pages that are going out now. */
-export interface Deliveries {
-	/** By the page's ID. */
-	known: ReadonlyMap<string, readonly PageDelivery[]>;
-	/** The IDs of the pages whose messages didn't load. Nothing can be said about who they reached. */
-	unknown: ReadonlySet<string>;
-}
-
-/**
- * What's waiting lists the pages without their messages, and whether one reached anybody is what matters
- * most about it. Each incident is asked by itself, so one that doesn't load says nothing about the others.
- */
-async function loadDeliveries(signal: AbortSignal): Promise<Deliveries> {
-	const { pages } = await call(api.GET('/api/v1/waiting', { signal }));
-	const active = pages.filter((page) => page.status === 'active');
-	const rooms = await Promise.allSettled(
-		[...new Set(active.map((page) => page.incidentId))].map((id) =>
-			call(api.GET('/api/v1/incidents/{id}/room', { params: { path: { id } }, signal }))
-		)
-	);
-	const loaded = rooms.flatMap((room) => (room.status === 'fulfilled' ? room.value.pages : []));
-	const known = new Map(loaded.map((page) => [page.id, page.deliveries ?? []]));
-	return { known, unknown: new Set(active.map((page) => page.id).filter((id) => !known.has(id))) };
-}
 
 /**
  * Data that several parts of the app show at once. Pages read it like any other resource,
@@ -43,15 +18,10 @@ export const shared = {
 		],
 		every: 2_000
 	}),
-	/** Approvals, open questions and pages nobody has acknowledged. */
+	/** Approvals, open questions and pages nobody has acknowledged, with how the messages of their current round went. */
 	waiting: new SharedResource((signal) => call(api.GET('/api/v1/waiting', { signal })), {
 		on: ['toolcall.changed', 'question.changed', 'page.changed', 'incident.resolved'],
 		every: 500
-	}),
-	deliveries: new SharedResource(loadDeliveries, {
-		on: ['page.changed', 'incident.resolved'],
-		every: 2_000,
-		partial: ({ unknown }) => unknown.size > 0
 	}),
 	components: new SharedResource((signal) => call(api.GET('/api/v1/components', { signal })), {
 		on: ['component.status', 'components.changed'],

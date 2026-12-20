@@ -1,4 +1,5 @@
 import type { Db, Message, PageDelivery, TimelineEntry, ToolCall } from './db.ts';
+import { ranOf } from './helpers.ts';
 import { tool } from './tools.ts';
 
 const MIN = 60_000;
@@ -43,7 +44,16 @@ export function withRooms(db: Db, now: number): Db {
 	): ToolCall => ({
 		...{ id: `tcl_139_${minute}`, ...of, actor: agent, tool: name, class: tool(name).class, args, reason: '', runnerId },
 		...{ decision: 'allow', decisionWhy: 'The rule “Reading is fine” matches first.', ruleId: 'pol_read', grantId: '' },
-		...{ status: 'succeeded', output, isError: false, requestedAt: at(minute), expiresAt: null, decidedAt: null, decidedBy: '' },
+		...{
+			status: 'succeeded',
+			ran: ranOf(extra.status ?? 'succeeded'),
+			output,
+			isError: false,
+			requestedAt: at(minute),
+			expiresAt: null,
+			decidedAt: null,
+			decidedBy: ''
+		},
 		...{ startedAt: at(minute), deadlineAt: at(minute + 0.5), finishedAt: at(minute + 0.04) },
 		...extra
 	});
@@ -64,7 +74,7 @@ export function withRooms(db: Db, now: number): Db {
 			'run_atlas',
 			{},
 			"It didn't run. The call never reached the runner. Check that the runner is online.",
-			{ status: 'failed', isError: true, finishedAt: at(0.96) }
+			{ status: 'failed', ran: 'no', isError: true, finishedAt: at(0.96) }
 		),
 		call(1, 'http_check', 'run_juno', { url: 'http://atlas:9100/' }, 'GET http://atlas:9100/\nconnect: no route to host\n', {
 			...{ status: 'failed', isError: true, finishedAt: at(1.2) }
@@ -107,7 +117,8 @@ export function withRooms(db: Db, now: number): Db {
 			{ container: 'photos-web' },
 			"The call didn't complete: the runner disconnected\nIt may have run, so check before repeating it.",
 			{
-				...{ actor: priya, runId: null, reason: 'It started before its database did.', status: 'failed', isError: true },
+				...{ actor: priya, runId: null, reason: 'It started before its database did.' },
+				...{ status: 'failed', ran: 'unknown', isError: true },
 				...{ decisionWhy: 'You ran it yourself, so nobody else had to approve it.', finishedAt: at(56.5) }
 			}
 		)
