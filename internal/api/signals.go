@@ -39,11 +39,22 @@ type checksInput struct {
 }
 
 type checkEdit struct {
-	Name         *string        `json:"name,omitempty" minLength:"1" maxLength:"200"`
-	ComponentID  *string        `json:"componentId,omitempty" doc:"An empty string detaches it"`
-	Impact       *domain.Impact `json:"impact,omitempty" enum:"none,degraded,outage"`
-	GraceSeconds *int64         `json:"graceSeconds,omitempty" minimum:"-1" maximum:"86400" doc:"-1 goes back to the default"`
-	Muted        *bool          `json:"muted,omitempty"`
+	Name         *string `json:"name,omitempty" minLength:"1" maxLength:"200"`
+	ComponentID  *string `json:"componentId,omitempty" doc:"An empty string detaches it"`
+	Impact       *string `json:"impact,omitempty" enum:"none,degraded,outage,source" doc:"source follows what the source reports"`
+	GraceSeconds *int64  `json:"graceSeconds,omitempty" minimum:"-1" maximum:"86400" doc:"-1 goes back to the default"`
+	Muted        *bool   `json:"muted,omitempty"`
+	Configured   *bool   `json:"configured,omitempty" enum:"false" doc:"Send false to go back to the check rules"`
+}
+
+type checkRuleBody struct {
+	SourceID     *string           `json:"sourceId,omitempty"`
+	MatchName    string            `json:"matchName,omitempty" maxLength:"200"`
+	MatchLabels  map[string]string `json:"matchLabels,omitempty"`
+	ComponentID  *string           `json:"componentId,omitempty"`
+	Impact       *domain.Impact    `json:"impact,omitempty" enum:"none,degraded,outage"`
+	GraceSeconds *int64            `json:"graceSeconds,omitempty" minimum:"0" maximum:"86400"`
+	Muted        bool              `json:"muted,omitempty"`
 }
 
 type checksEdit struct {
@@ -121,7 +132,39 @@ func (a *API) registerSignals() {
 		if err != nil {
 			return nil, err
 		}
+		if reset := in.Body.Edit.Configured; reset != nil && !*reset {
+			if err := a.Signals.ApplyRules(ctx); err != nil {
+				return nil, err
+			}
+		}
 		return out, a.Projector.Recompute(ctx)
+	})
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/check-rules", "listCheckRules", "Which component new checks belong to, first match wins", func(ctx context.Context, _ *None) ([]domain.CheckRule, error) {
+		return a.Store.CheckRules(ctx)
+	})
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/check-rules", "replaceCheckRules", "Replace the whole ordered list and apply it", func(ctx context.Context, in *Sent[[]checkRuleBody]) ([]domain.CheckRule, error) {
+		have, err := a.Store.CheckRules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		managed := false
+		for _, r := range have {
+			managed = managed || r.Managed
+		}
+		rules := make([]domain.CheckRule, len(in.Body))
+		for i, b := range in.Body {
+			rules[i] = domain.CheckRule{SourceID: b.SourceID, MatchName: b.MatchName, MatchLabels: b.MatchLabels, ComponentID: b.ComponentID, Impact: b.Impact, GraceSeconds: b.GraceSeconds, Muted: b.Muted}
+		}
+		err = a.save(ctx, "checkrules.replace", "checkrules", func() string { return "" }, managed, func(ctx context.Context) error {
+			if err := a.Store.ReplaceCheckRules(ctx, rules); err != nil {
+				return err
+			}
+			return a.Signals.ApplyRules(ctx)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return rules, a.Projector.Recompute(ctx)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/checks/{id}/alerts", "listAlerts", "What a source said about a check", func(ctx context.Context, in *ByID) ([]domain.Alert, error) {
 		return a.Store.Alerts(ctx, 100, in.ID)
@@ -179,8 +222,15 @@ func (e checkEdit) onlyMutes() bool {
 
 func (e checkEdit) apply(c *domain.Check) {
 	set(&c.Name, e.Name)
-	set(&c.Impact, e.Impact)
 	set(&c.Muted, e.Muted)
+	c.Configured = e.Configured == nil || *e.Configured
+	if e.Impact != nil {
+		impact := domain.Impact(*e.Impact)
+		c.Impact = &impact
+		if *e.Impact == "source" {
+			c.Impact = nil
+		}
+	}
 	if e.ComponentID != nil {
 		c.ComponentID = e.ComponentID
 		if *e.ComponentID == "" {

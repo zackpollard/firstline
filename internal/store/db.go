@@ -161,8 +161,9 @@ type querier interface {
 type txKey struct{}
 
 type txState struct {
-	tx    *sql.Tx
-	after []func()
+	tx     *sql.Tx
+	events []domain.Event
+	after  []func()
 }
 
 // Tx runs fn in a transaction carried by the context. Inside fn, use only the
@@ -177,7 +178,11 @@ func (s *Store) Tx(ctx context.Context, fn func(ctx context.Context) error) erro
 	}
 	state := &txState{tx: tx}
 	defer tx.Rollback()
-	if err := fn(context.WithValue(ctx, txKey{}, state)); err != nil {
+	ctx = context.WithValue(ctx, txKey{}, state)
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	if err := s.flushEvents(ctx, state); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

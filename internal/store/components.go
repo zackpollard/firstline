@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -234,6 +235,8 @@ func (s *Store) fillMaintenanceComponents(ctx context.Context, list []domain.Mai
 	return nil
 }
 
+// PutMaintenance saves a window's details. An existing window keeps its status;
+// use MoveMaintenance for that.
 func (s *Store) PutMaintenance(ctx context.Context, m *domain.Maintenance) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		now := s.clock.Now()
@@ -242,9 +245,8 @@ func (s *Store) PutMaintenance(ctx context.Context, m *domain.Maintenance) error
 		}
 		m.UpdatedAt = now
 		_, err := s.exec(ctx, `INSERT INTO maintenances (`+maintenanceCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET title = excluded.title, description = excluded.description, status = excluded.status,
-				public = excluded.public, starts_at = excluded.starts_at, ends_at = excluded.ends_at, started_at = excluded.started_at,
-				completed_at = excluded.completed_at, updated_at = excluded.updated_at`,
+			ON CONFLICT (id) DO UPDATE SET title = excluded.title, description = excluded.description,
+				public = excluded.public, starts_at = excluded.starts_at, ends_at = excluded.ends_at, updated_at = excluded.updated_at`,
 			m.ID, m.Title, m.Description, string(m.Status), m.Public, ms(m.StartsAt), ms(m.EndsAt), msPtr(m.StartedAt), msPtr(m.CompletedAt),
 			m.CreatedBy, ms(m.CreatedAt), ms(m.UpdatedAt))
 		if err != nil {
@@ -260,6 +262,27 @@ func (s *Store) PutMaintenance(ctx context.Context, m *domain.Maintenance) error
 		}
 		return nil
 	})
+}
+
+// MoveMaintenance changes a window's status if it's still in from, and returns
+// ErrConflict if not.
+func (s *Store) MoveMaintenance(ctx context.Context, maintenanceID string, from, to domain.MaintenanceStatus, at time.Time) error {
+	column := ""
+	switch to {
+	case domain.MaintenanceActive:
+		column = `, started_at = ?`
+	case domain.MaintenanceCompleted, domain.MaintenanceCancelled:
+		column = `, completed_at = ?`
+	}
+	args := []any{string(to), ms(at)}
+	if column != "" {
+		args = append(args, ms(at))
+	}
+	err := s.execOne(ctx, `UPDATE maintenances SET status = ?, updated_at = ?`+column+` WHERE id = ? AND status = ?`, append(args, maintenanceID, string(from))...)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrConflict
+	}
+	return err
 }
 
 func scanString(r scanner) (v string, err error)  { err = r.Scan(&v); return v, err }

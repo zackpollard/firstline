@@ -32,6 +32,8 @@ type User struct {
 	Role         Role          `json:"role" enum:"viewer,responder,admin"`
 	PasswordHash string        `json:"-"`
 	OIDCSubject  *string       `json:"-"`
+	HasPassword  bool          `json:"hasPassword"`
+	SSOLinked    bool          `json:"ssoLinked"`
 	Timezone     string        `json:"timezone"`
 	Hours        []HoursWindow `json:"hours" doc:"Empty means always available"`
 	Disabled     bool          `json:"disabled"`

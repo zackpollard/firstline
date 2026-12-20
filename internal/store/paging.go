@@ -158,10 +158,10 @@ func (s *Store) DeleteEscalationPolicy(ctx context.Context, policyID string) err
 
 // Pages -----------------------------------------------------------------------
 
-const pageCols = `id, incident_id, policy_id, urgency, status, title, body, reasons, step, round, next_at, created_at, acked_at, acked_by, reminded_at, ended_at, updated_at`
+const pageCols = `id, incident_id, policy_id, urgency, status, title, body, reasons, step, round, rounds_left, lead_user_id, next_at, created_at, acked_at, acked_by, reminded_at, ended_at, updated_at`
 
 func scanPage(r scanner) (p domain.Page, err error) {
-	err = r.Scan(&p.ID, &p.IncidentID, &p.PolicyID, &p.Urgency, &p.Status, &p.Title, &p.Body, jsonCol{&p.Reasons}, &p.Step, &p.Round, timePtrCol{&p.NextAt},
+	err = r.Scan(&p.ID, &p.IncidentID, &p.PolicyID, &p.Urgency, &p.Status, &p.Title, &p.Body, jsonCol{&p.Reasons}, &p.Step, &p.Round, &p.RoundsLeft, &p.LeadUserID, timePtrCol{&p.NextAt},
 		timeCol{&p.CreatedAt}, timePtrCol{&p.AckedAt}, &p.AckedBy, timePtrCol{&p.RemindedAt}, timePtrCol{&p.EndedAt}, timeCol{&p.UpdatedAt})
 	return p, err
 }

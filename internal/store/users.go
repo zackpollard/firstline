@@ -14,6 +14,7 @@ const userCols = `id, email, name, role, password_hash, oidc_subject, timezone, 
 func scanUser(r scanner) (u domain.User, err error) {
 	err = r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.PasswordHash, &u.OIDCSubject, &u.Timezone, jsonCol{&u.Hours}, &u.Disabled, &u.Managed,
 		timeCol{&u.CreatedAt}, timeCol{&u.UpdatedAt}, timePtrCol{&u.LastLoginAt})
+	u.HasPassword, u.SSOLinked = u.PasswordHash != "", u.OIDCSubject != nil
 	return u, err
 }
 

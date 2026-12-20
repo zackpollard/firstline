@@ -3,13 +3,20 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
+// Every method here that only writes to the database joins the transaction in
+// ctx, so callers can commit a change and the hand-off it causes together.
+
 // Ticker is a background service driven by the leader. Tick does all work that
-// is due and returns when it next wants to run; a zero time means "on the next wake-up".
+// is due, judged from state, and returns when it next wants to run; a zero time
+// means "on the next wake-up". Each ticker has its own goroutine. The context lasts
+// as long as this replica leads, so longer work runs in goroutines bound to it
+// while Tick returns.
 type Ticker interface {
 	Name() string
 	// Wakes lists the event types that should trigger an early tick.
@@ -20,13 +27,14 @@ type Ticker interface {
 // OpenIncident describes a new incident.
 type OpenIncident struct {
 	Title       string
-	PublicTitle string // empty: built from component names
+	PublicTitle string // empty: rendered from the public components, see domain.PublicTitle
 	Severity    domain.Severity
 	Public      *bool // nil: public if any component is
 	Automatic   bool
 	Components  []domain.IncidentComponent
 	CheckIDs    []string
-	// Announce posts the first public update when the incident is public.
+	// Announce posts a first public update for an incident opened by hand.
+	// Automatic incidents always get one when they become public.
 	Announce bool
 }
 
@@ -37,6 +45,11 @@ type StatusChange struct {
 	PublicBody string
 	// Reason goes on the internal timeline.
 	Reason string
+	// ClearFiring is a user saying the checks still firing are wrong. It's ignored
+	// from anyone else. Without it, resolving with such checks is ErrConflict.
+	ClearFiring bool
+	// IfVersion, when set, makes the change ErrConflict unless the incident is still at this version.
+	IfVersion int64
 }
 
 // IncidentEdit holds the fields to change; nil leaves one alone.
@@ -53,17 +66,28 @@ type IncidentEdit struct {
 // Incidents is the only way to change an incident.
 type Incidents interface {
 	Open(ctx context.Context, by domain.Actor, in OpenIncident) (*domain.Incident, error)
-	// AttachChecks adds checks, and the components they affect, to an open incident.
+	// AttachChecks adds checks, and the components they affect, to an open incident. It
+	// raises component impact and severity, clears stable_since, takes a monitoring
+	// incident back to investigating, and posts the first public update if this makes
+	// an automatic incident public. root, when set, is the component now believed to be the cause.
 	AttachChecks(ctx context.Context, incidentID string, checks []domain.Check, root string) (*domain.Incident, error)
-	// ClearChecks records that checks recovered. It reports whether every check is now clear.
-	ClearChecks(ctx context.Context, incidentID string, checks []domain.Check) (allClear bool, err error)
+	// ClearChecks marks checks as clear and their components as recovered. In the same
+	// transaction, when an automatic incident has no uncleared check and stable_since is
+	// null, it sets stable_since and moves the incident to monitoring unless it's already
+	// there. With no checks it only re-evaluates.
+	ClearChecks(ctx context.Context, incidentID string, checks []domain.Check) (*domain.Incident, error)
 	Reopen(ctx context.Context, by domain.Actor, incidentID, reason string) (*domain.Incident, error)
 	SetStatus(ctx context.Context, by domain.Actor, incidentID string, change StatusChange) (*domain.Incident, error)
-	// Edit changes several fields at once. A severity or visibility set by a person or the responder is locked.
+	// Edit changes several fields at once. Severity set by a user is locked against
+	// automatic changes; anyone else can't go below domain.SeverityFor the incident's
+	// components. Visibility set by anyone stops changing automatically.
 	Edit(ctx context.Context, by domain.Actor, incidentID string, edit IncidentEdit) (*domain.Incident, error)
 	SetComponentImpact(ctx context.Context, by domain.Actor, incidentID, componentID string, impact domain.Impact) (*domain.Incident, error)
 	SetOwner(ctx context.Context, by domain.Actor, incidentID string, kind domain.OwnerKind, ownerID string) (*domain.Incident, error)
+	// SetPostmortem is ErrForbidden for anyone but a user when public is true or the
+	// postmortem is already public.
 	SetPostmortem(ctx context.Context, by domain.Actor, incidentID, body string, public bool) (*domain.Incident, error)
+	// PostUpdate publishes text. It's ErrConflict while the incident isn't public.
 	PostUpdate(ctx context.Context, by domain.Actor, incidentID, body string) (*domain.Update, error)
 	EditUpdate(ctx context.Context, by domain.Actor, updateID, body string) (*domain.Update, error)
 	// Note appends to the internal timeline.
@@ -86,7 +110,12 @@ type Projector interface {
 
 // SignalSink takes what ingest adapters and monitors observed and updates checks.
 type SignalSink interface {
+	// Record applies signals in order. A signal whose idempotency key is already logged
+	// adds no alert; if it's still the newest alert of its check, its state is applied
+	// again, otherwise it's ignored.
 	Record(ctx context.Context, sourceID string, payload string, signals []domain.Signal) error
+	// ApplyRules maps every check that isn't configured by hand or managed. Call it after the rules change.
+	ApplyRules(ctx context.Context) error
 }
 
 // PageRequest asks for a human.
@@ -112,7 +141,8 @@ type ToolCaller struct {
 	Actor      domain.Actor
 	IncidentID string
 	RunID      string
-	Mode       domain.Mode
+	// Mode is read by Preview and List only. Invoke works out the effective mode itself.
+	Mode domain.Mode
 }
 
 // ToolOutcome is what the caller sees.
@@ -122,7 +152,8 @@ type ToolOutcome struct {
 	// Output is safe to give to a model: capped, redacted, and not yet wrapped as untrusted.
 	Output  string
 	IsError bool
-	// Untrusted says Output came from outside Firstline and must be wrapped.
+	// Untrusted is false only when Output is one of Firstline's own fixed messages.
+	// Anything read from a host, a server or the database is untrusted.
 	Untrusted bool
 }
 
@@ -131,7 +162,8 @@ type ApprovalDecision struct {
 	Approve bool
 	Comment string
 	// Grant, when set, also allows similar calls for the rest of the incident.
-	// Keys are argument names, values are regular expressions matched against the whole value.
+	// Keys are argument names, values are regular expressions matched against the whole
+	// value. Arguments left out must equal the approved call's value.
 	Grant *map[string]string
 }
 
@@ -141,7 +173,9 @@ type Tools interface {
 	Invoke(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (ToolOutcome, error)
 	// Preview says what policy would decide, without recording or running anything.
 	Preview(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (PolicyDecision, error)
-	// Decide answers a pending approval and, when approved, runs the call.
+	// Decide records the answer to a pending approval and returns at once. An approved
+	// call is run by the tools ticker. ErrConflict means it's no longer pending, or
+	// policy now denies it.
 	Decide(ctx context.Context, userID, callID string, decision ApprovalDecision) (*domain.ToolCall, error)
 }
 
@@ -182,6 +216,12 @@ type Runners interface {
 	Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (RunnerResult, error)
 }
 
+// ToolSource offers the tools of operator-connected MCP servers. Names are <slug>__<tool>.
+type ToolSource interface {
+	Tools(ctx context.Context) ([]domain.ToolSpec, error)
+	Call(ctx context.Context, tool string, args json.RawMessage) (RunnerResult, error)
+}
+
 // Conversation is the responder's side of an incident room.
 type Conversation interface {
 	// Send queues a message for the responder of an incident. It's kept even when no run is live.
@@ -198,7 +238,49 @@ type SettingsReader interface {
 	Settings(ctx context.Context) (domain.Settings, error)
 }
 
-// Secrets reads operator secrets by name, such as "anthropic_api_key".
+// Secrets reads secrets by name, such as "anthropic_api_key".
 type Secrets interface {
+	// Secret returns "" when there is none.
 	Secret(ctx context.Context, name string) (string, error)
+	// Ensure returns the stored secret, creating it if absent. Every caller on every
+	// replica gets the same value.
+	Ensure(ctx context.Context, name string, generate func() (string, error)) (string, error)
+}
+
+// Names of secrets Firstline generates for itself. The secrets API hides them.
+const (
+	SecretRunnerSigningKey = "runner_signing_key" // Ed25519 seed, base64; runners pin its public half
+	SecretVAPIDPrivateKey  = "vapid_private_key"
+	SecretSetupToken       = "setup_token"
+)
+
+// SecretAnthropicAPIKey is the operator's key for either engine.
+const SecretAnthropicAPIKey = "anthropic_api_key"
+
+// Publisher records an event in the transaction in ctx. Implemented by bus.Bus.
+type Publisher interface {
+	Publish(ctx context.Context, eventType, incidentID, objectID string, data any) error
+}
+
+// Subscriber delivers events from now on. The channel closes on cancel, or when the
+// subscriber falls too far behind. Implemented by bus.Bus.
+type Subscriber interface {
+	Subscribe(types ...string) (events <-chan domain.Event, cancel func())
+}
+
+// SnapshotRenderer renders the whole public status page as static files.
+// Implemented by statuspage, used by publish.
+type SnapshotRenderer interface {
+	Render(ctx context.Context) (fs.FS, error)
+}
+
+// Mailer sends email through the configured SMTP server. Implemented by mail.
+type Mailer interface {
+	Enabled() bool
+	Send(ctx context.Context, m Mail) error
+}
+
+type Mail struct {
+	To, Subject, Text, HTML string
+	Headers                 map[string]string
 }

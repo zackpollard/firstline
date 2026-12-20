@@ -97,6 +97,7 @@ type Incident struct {
 	PostmortemPublic bool                `json:"postmortemPublic"`
 	Components       []IncidentComponent `json:"components"`
 	OpenedAt         time.Time           `json:"openedAt"`
+	ActiveSince      time.Time           `json:"activeSince" doc:"When it opened or last reopened"`
 	AcknowledgedAt   *time.Time          `json:"acknowledgedAt"`
 	StableSince      *time.Time          `json:"stableSince"`
 	ResolvedAt       *time.Time          `json:"resolvedAt"`

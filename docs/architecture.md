@@ -10,6 +10,9 @@ internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
   id/ clock/ secretbox/ redact/   small pure helpers
+  outbound/               HTTP clients and dialers for configured addresses
+  mail/                   SMTP sending, shared by paging and subscribe
+  loop/                   drives the tickers
   config/                 process settings from the environment
   store/                  all SQL. migrations/ holds one portable set for SQLite and Postgres
   bus/                    durable events table plus in-process wake-ups
@@ -45,23 +48,36 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 ## 2. Conventions
 
 - **IDs** are `id.New("inc")`: prefix, underscore, 26-character lowercase ULID. They sort by creation time.
-- **Time** is `time.Time` in UTC at millisecond precision. The database stores unix milliseconds in `BIGINT`. JSON uses RFC 3339. Packages take a `clock.Clock`; nothing outside `clock` calls `time.Now`.
+- **Time** is `time.Time` in UTC at millisecond precision. The database stores unix milliseconds in `BIGINT`. JSON uses RFC 3339. Packages take a `clock.Clock`; nothing outside `clock` calls `time.Now` to decide anything that's stored or tested.
 - **JSON** field names are camelCase. Enums are lowercase strings.
 - **Errors:** `domain.ErrNotFound`, `ErrConflict`, `ErrForbidden`, and `domain.Invalid("field", "message")`. Wrap with `%w`. The API maps them to 404, 409, 403 and 422. Anything else is a 500 with a generic body and a logged cause.
-- **Logging** is `log/slog`, passed in. Never log tokens, channel configuration, payloads or tool output.
-- **Loops are reconcilers.** State lives in the database. Every background service has `Tick(ctx) (next time.Time, err error)`, which does all work that is due and returns when it next wants to run. `app` calls it on the leader at `next`, when a bus event wakes it, and at least every 30 seconds. Running a tick twice, or crashing halfway and running it again, must not duplicate an effect.
-- **Effects outside the database** (sending a page, calling a runner) are claimed first with a conditional update, then performed, then recorded. A crash between claim and record is resolved towards sending again for pages, and towards *not* repeating for runner actions.
-- **Tests** use `storetest.New(t)`, which gives a migrated SQLite store and, when `FIRSTLINE_TEST_POSTGRES_DSN` is set, runs the same test against Postgres. Time is a `clock.Fake`.
+- **Logging** is `log/slog`, passed in. Never log tokens, channel configuration, payloads or tool output. The one exception is the setup token (section 13).
+- **Tests** use `storetest.Each`, which runs the same test on SQLite and, when `FIRSTLINE_TEST_POSTGRES_DSN` is set, on Postgres. Time is a `clock.Fake`.
+
+**Loops are reconcilers.** State lives in the database. Every background service has `Tick(ctx) (next time.Time, err error)`, which does all work that is due, judged from state and not from the event that woke it, and returns when it next wants to run. `loop` calls it on the leader at `next`, when a bus event wakes it, and at least every 30 seconds. Running a tick twice, or crashing halfway and running it again, must not duplicate an effect or lose one. Each ticker has its own goroutine. The context given to `Tick` lasts as long as this replica leads. Work longer than a few seconds, such as an engine turn, runs in goroutines bound to that context, and `Tick` returns without waiting for it.
+
+**Hand-offs commit together.** When a change obliges another service to act, the caller makes both inside one `store.Tx`: ending a run as `handed_over` and its page; a question or pending approval and its page; an answer, acknowledgement or approval result and the message to the responder. Methods of `Incidents`, `Pager`, `Conversation` and `Projector` only write to the database, and join the transaction in `ctx`. Nothing inside a `Tx` touches the network, an engine or `Runners.Call`; ticks do that after commit. Inside a shared `Tx`, never insert and then handle the unique violation, because it aborts the whole transaction on Postgres. Use `ON CONFLICT DO NOTHING` and check the row count.
+
+**Ticks never overwrite people.** Rows that both ticks and people change (`pages`, `maintenances`, `responder_runs`, `tool_calls`, `questions`) change state only through `UPDATE ... WHERE id = ? AND status = ?`, and for pages also `step` and `round`. Zero rows means someone else moved it: read it again, never write over it.
+
+**Effects outside the database** (sending a page, calling a runner) are claimed first with a conditional update, then performed, then recorded. A crash between claim and record is resolved towards sending again for pages and notifications, and towards *not* repeating for runner actions. Claiming a `page_deliveries` or `notifications` row sets `sending` and `next_attempt_at = now + 2 minutes`, longer than any send timeout. A row still `sending` after that is due again.
+
+**Outbound connections** to configured addresses (monitors, channels, webhooks, MCP servers, publish targets) are made only through `outbound`.
+
+- Redirects are followed only to the same scheme, host and port. HTTP monitors may follow others, without the configured headers once the host changes.
+- A channel owned by someone who isn't an admin can't reach loopback, link-local, private, unspecified or multicast addresses unless the host is listed in `FIRSTLINE_OUTBOUND_ALLOW`. The check is on the resolved IP at the moment of dialling.
+- For channels with a server address the user typed, `last_error` and test results hold a status code or transport error, never response content.
 
 ## 3. Data model
 
 `internal/store/migrations/*.sql` is the schema. The points that matter most:
 
-- `checks` hold the current state of every monitored thing. `alerts` are the immutable log of what sources said.
-- `incidents.number` is the human-facing number. `timeline` is append-only.
+- `checks` hold the current state of every monitored thing. `alerts` are the immutable log of what sources said. `check_rules` map new checks to components before anything breaks.
+- `incidents.number` is the human-facing number. `active_since` is when it opened or last reopened. `timeline` is append-only.
 - `tool_calls` is the audit log of every action anyone took through a tool, including approvals.
-- `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days.
-- Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns. Tokens that only need comparing are stored as SHA-256.
+- `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
+- Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
+- Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
 - `managed = true` marks rows that came from config files. The API refuses to edit them.
 
 ## 4. Status
@@ -72,61 +88,106 @@ The projector computes a component's status as:
 
 1. its `override_status`, if set;
 2. otherwise `maintenance`, if it or anything it depends on is in an active maintenance window that covers it;
-3. otherwise the worst `impact` of its firing checks whose grace has passed, and of the open incidents it belongs to where the incident set an impact by hand;
+3. otherwise the worst effective impact of its due checks (section 5), and of the open incidents it belongs to where the incident set an impact by hand;
 4. otherwise `operational`.
 
 A change closes the open row in `status_intervals` and opens another, in one transaction with the component update. Uptime is `1 - outage time / (window - maintenance time)`. Degraded time colours the bar but doesn't reduce uptime.
 
 ## 5. Correlation
 
-A check is *due* when it has been firing for its grace period (its own, or `correlation.graceSeconds`, default 60). A check already in an open incident, or one that fired within the reopen window of its last incident, is due at once.
+**Mapping.** When a check is first seen, in the same transaction as its signal, the first row of `check_rules` whose source, name glob and label globs all match sets its component, impact, grace and mute. Empty matchers match anything. Changing the rules applies them again to every check that isn't `configured` or `managed`. Editing a check by hand sets `configured`. A check's effective impact is its own `impact`, else `reported_impact`, which every firing signal updates.
+
+**Counting.** A check *counts* while it is `firing`, isn't muted and its effective impact isn't `none`. Only checks that count affect component status, incidents or severity. Disabling a source or monitor sets its checks to `unknown`, which isn't firing.
+
+**Due.** `Check.DueAt` is the one definition, used by the projector and the correlator. `bad_since` is when the current bad spell began: when a check starts firing it's set to the signal's time, unless the `ok` spell that just ended was shorter than the check's grace, in which case the old value stays, so a flapping check still comes due.
+
+- A check that doesn't count, or is suppressed, is never due.
+- A check attached to an incident, or that started firing within `correlation.reopenSeconds` (default 900) of its last incident resolving, is due at `state_since`.
+- Otherwise it's due at the later of `bad_since` and `suppressed_until`, plus its own grace or `correlation.graceSeconds` (default 60).
+
+**Repeats.** A signal whose idempotency key is already logged adds no alert. If that alert is still the newest one for its check, its state is applied to the check again; otherwise it's ignored. So a source that repeats itself brings back a check someone cleared too early, and a late duplicate can't undo a recovery. Built-in monitors call `Record` with their current state on every run, using one idempotency key per run of the same state.
 
 Each tick, on the leader, in one pass:
 
-1. Skip checks that are muted, have impact `none`, or are already attached.
-2. If the check's component, or anything upstream of it, is in active maintenance, set `suppressed_by` and skip. When the window ends the check is considered again with a fresh grace period.
+1. Skip checks that don't count, and checks already attached and not cleared. A cleared check that counts again goes back to its own incident through `AttachChecks`, which clears `stable_since` and moves `monitoring` to `investigating`. If an attached check's effective impact is now worse than its component's impact in the incident, attach it again so component impact and severity rise.
+2. If the check's component, or anything upstream of it, is in active maintenance, set `suppressed_by` and skip. When the window ends, lift it and set `suppressed_until`.
 3. Process due checks upstream-first, so a host's own check opens the incident that its services then join.
-4. Attach to the first match:
+4. Attach to the first match. Rules 1 to 3 ignore incident components whose `recovered_at` is more than `correlation.reopenSeconds` ago.
    1. an open incident containing the same component;
-   2. an open incident containing something upstream of the component;
-   3. an open incident containing something downstream of it (the check names the root cause; it becomes the root component);
-   4. an open incident, opened within `correlation.groupSeconds` (default 300), whose component shares an upstream component with this one;
-   5. an incident resolved within `correlation.reopenSeconds` (default 900) that contained this check: reopen it;
+   2. an open incident containing something upstream of the component, if that upstream component's impact there is `outage` or the incident opened within `correlation.groupSeconds` (default 300);
+   3. an open incident containing something downstream of it, under the same condition (the check names the root cause; it becomes the root component);
+   4. an open incident, opened within `correlation.groupSeconds`, whose component shares an upstream component with this one;
+   5. an incident resolved within `correlation.reopenSeconds` that contained this check: reopen it;
    6. otherwise open a new incident.
 5. Checks with no component open internal incidents unless `correlation.unmapped` is `ignore`. They group only by source and time window.
 
-Recovery: when a check stops firing it is cleared from its incident. When every check on an automatic incident is clear, the incident moves to `monitoring` and `stable_since` is set. It resolves once stable for `correlation.resolveSeconds` (default 300), unless a human owns it or `hold_resolve` is set. If a check fires again first, the incident returns to `investigating`.
+**Recovery** is worked out from state on every tick, for every open incident, not from the change that caused it. A check stays attached until its incident resolves. `incident_checks.cleared_at` is set while the check doesn't count, whatever the reason, and removed when it counts again. A deleted check is simply gone. When an automatic incident has no uncleared check, `ClearChecks` sets `stable_since` and moves it to `monitoring`. It resolves once stable for `correlation.resolveSeconds` (default 300), unless a human owns it, `hold_resolve` is set, its run is `working`, or it has an open question or a pending approval. Until then it stays in `monitoring`.
 
-Severity on attach, only ever raised automatically, and never after someone set it by hand: `critical` if a component marked critical is in outage or at least 5 public components are; `major` if a public component is in outage; otherwise `minor`.
+**Severity** on attach, only ever raised automatically, and never after a user set it (`severity_locked`): `critical` if a component marked critical is in outage or at least 5 public components are; `major` if a public component is in outage; otherwise `minor`. `domain.SeverityFor` is the one definition.
 
-An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. The first public update is generated from component names alone: "We're investigating a problem with Photos."
+**Public face.** An incident is public when any of its components is public, unless someone changed it by hand. Public text never contains alert text, internal component names, hosts or addresses. When an automatic incident becomes public and has no public update yet, `incident.Service` posts the first one in the same transaction, whether it became public on opening or because a public component joined. The text comes from the names of its public components alone: "We're investigating a problem with Photos." `public_title` is stored only when a person or the responder sets it. Empty means it's rendered by `domain.PublicTitle`, which every public surface uses; none of them ever falls back to `title`.
 
 ## 6. Incidents
 
 `triggered -> investigating -> identified -> monitoring -> resolved`. Any open state can move to any other open state or to resolved. `resolved` goes back to `investigating` only through reopen. Publicly, `triggered` reads as "Investigating".
 
-`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. Writes use optimistic concurrency through `incidents.version`.
+`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. Writes use optimistic concurrency through `incidents.version`. Automatic `monitoring` and `resolved` changes pass the version they decided on.
 
-Owner is `none`, `agent` or a user. Taking ownership as a human stops automatic resolution and puts the responder in assist mode: it answers and prepares, and every action that isn't a read asks first.
+**Resolving.** Resolving detaches every check in the same transaction: `checks.incident_id` becomes null and `incident_checks.cleared_at` is set. While an attached check counts, moving to `resolved` returns `ErrConflict` naming those checks. Only a user can override that, by sending `ClearFiring`, which says the checks are wrong: they become `unknown` with `state_since` = now, and the timeline records who did it. The responder, tokens and the system never can. Only a new firing signal opens or reopens an incident after that.
+
+Resolving ends whatever was waiting on the incident. Each owner closes its own rows on its next tick, from state, so a missed event does no harm:
+
+- paging cancels live pages and raises nothing more for the incident, reminders included;
+- the responder withdraws open questions, and ends the run as `done`;
+- tools cancels pending approvals.
+
+**What only people can do.** For any actor that isn't a user, `SetSeverity` never sets `severity_locked` and can't go below `domain.SeverityFor` the incident's current components. The responder's `set_component_status` tool calls `SetComponentImpact`; it never writes `components.override_status`. Only a user can publish a postmortem or change one that's public.
+
+**Updates are public text.** `PostUpdate` on an incident that isn't public returns `ErrConflict`, and a `PublicBody` given while it isn't public is written to the timeline as a note instead. Nothing written while an incident was internal is published when it becomes public.
+
+**Owner** is `none`, `agent` or a user. Taking ownership as a human stops automatic resolution, and every `operate`, `write` or `dangerous` call by the responder or a token then asks first, whatever the mode (section 8).
 
 ## 7. Paging
 
-A **page** is one attempt to get a human for one incident. An incident has at most one live page: a second request adds its reason to the live one, and raises its urgency if higher, which restarts the escalation.
+A **page** is one attempt to get a human for one incident. An incident has at most one live page: a second request adds its reason to the live one, and raises its urgency if higher.
 
-Pages are raised by: the responder (`ask_human`, `page_human`, or an action that needs approval); the responder being unavailable, failing or hitting a limit; an incident opening at or above `paging.onOpenSeverity` (default `critical`; `major` when no responder is configured); and an incident still open after `paging.unresolvedMinutes` (default 60).
+Pages are raised by:
 
-**Urgency.** `urgent` pages ignore hours. A page is urgent when an always-page rule matches: severity at or above `paging.alwaysSeverity` (default `critical`), or an affected component is marked `alwaysPage`. The responder can ask for urgent, with a reason, which is logged.
+- the responder (`ask_human`, `page_human`, or an action that needs approval);
+- the responder being unavailable, failing or hitting a limit;
+- an incident whose severity is at or above `paging.onOpenSeverity` (default `critical`; `major` when no responder is ready), whether it opened, reopened or rose to that level;
+- an incident still open `paging.unresolvedMinutes` (default 60, 0 turns it off) after `active_since`.
+
+The paging tick decides the last two from state, looking only at page reasons with `at >= active_since`: a `severity` page is due when none of them is a `severity` reason for the current severity or a higher one, and an `unresolved` page is due when none of them is `unresolved`.
+
+**Urgency.** `urgent` pages ignore hours. A page is urgent when an always-page rule matches: severity at or above `paging.alwaysSeverity` (default `critical`), or an affected component is marked `alwaysPage`. The responder can ask for urgent, with a reason, which is logged. Each tick works urgency out again for every live page, held or active, from the incident's current severity and components. It only goes up.
 
 **Hours.** Each user has a time zone and weekly windows. No windows means always in hours. For a normal page:
 
 - targets in hours are paged; targets out of hours are skipped;
 - if nobody in any step is in hours, the page is held until the first of them is, and the timeline says so.
 
-**Escalation.** A policy is steps of targets (users or rotas) with a wait, repeated `repeat` times. At each step every enabled channel of every target is sent to. No acknowledgement within the wait moves to the next step. When the rounds run out the page is `exhausted`, which is logged, shown in the console, and raised again after 30 minutes while the incident is open.
+**Escalation.** A policy is steps of targets (users or rotas) with a wait, repeated `repeat` times. Rotas are resolved when a step starts. At each step every enabled channel of every target is sent to. No acknowledgement within the wait moves to the next step.
 
-**Acknowledgement** stops escalation, marks deliveries acknowledged, cancels repeats at providers that support it, and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or a provider callback. If the question or approval behind the page is still open `paging.remindMinutes` (default 30) after the acknowledgement, the same person is paged once more.
+- `round` only ever grows, so a delivery key is never reused. A page starts with `rounds_left = repeat`. Finishing a round takes one off and, unless that was the last, starts again at the first step with `round + 1`.
+- Raising urgency drops unsent deliveries, makes the page `active`, sets `rounds_left` back to `repeat`, and starts at the first step with `round + 1` straight away.
+- When the rounds run out the page is `exhausted`, which is logged and shown in the console. If it's still the incident's newest page 30 minutes after it ended, and the incident is open, the tick raises a new page with the same urgency and reasons.
+- With no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
-**Delivery** failures retry 3 times with backoff and then count as sent for escalation timing. If every delivery of a step failed, the next step starts at once.
+**Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
+
+Firstline doesn't need to be reachable from the internet for this. Pushover and Telegram are always polled, never sent a callback address. While an active or exhausted page has sent, unacknowledged deliveries on such a channel, the paging tick runs at least every 10 seconds and asks Pushover for each receipt (`provider_ref`) and Telegram for `getUpdates`, once per bot token. Seeing the same acknowledgement twice is harmless. Only Twilio uses callbacks, and its messages also carry the signed link.
+
+The paging tick cancels repeats at providers that support it, for every delivery that has a `provider_ref` and is `acked` or belongs to a page that's acked or cancelled, then clears `provider_ref`. A sender always records `provider_ref`, and records the delivery as `acked` if the page was acknowledged while it was sending.
+
+An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), counted from the later of the acknowledgement and the last timeline entry by a user. After that the tick sets `reminded_at` on the acknowledged page and raises a new page if either is true:
+
+- the page was urgent, and the incident is open and not `monitoring` (reason `unresolved`; the new page can be acknowledged and lapse in the same way);
+- a question or approval it carried is still open (same reason and `refId`, once per question or approval).
+
+When the incident's newest page with `created_at >= active_since` was acknowledged, the next page has a *lead*: the person who acknowledged it. It goes to them alone first, as step -1 with the first step's wait, then through the policy from step 0. Hours apply to the lead as to anyone. On a page with a lead, "the first step" is -1.
+
+**Delivery** failures retry 3 times with backoff and then count as sent for escalation timing. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, and the next round starts after 2 minutes.
 
 ## 8. Tools, policy and approvals
 
@@ -134,80 +195,122 @@ Everything the responder does is a tool call through `tools.Service.Invoke`. The
 
 Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and other reversible nudges), `write` (changes data or configuration), `dangerous` (arbitrary commands).
 
-`Invoke`:
+**Names and addressing.**
+
+- A runner tool is listed once under its bare name, such as `docker_restart`, however many runners offer it. A script is `script_<name>`. A tool of a connected MCP server is `<slug>__<tool>`.
+- The registry adds arguments to the schema it shows: `runner`, required for runner tools, an enum of the connected runners that offer the tool; `reason`, required when the class acts; and `incident`, the incident number, required when the caller isn't a run. If a tool already has an argument with that name, the added one is prefixed `firstline_`.
+- `Invoke` takes these out of the arguments and stores them in `runner_id`, `reason` and `incident_id`. `tool_calls.args`, policy patterns and grants see only the tool's own arguments.
+- For a script offered by several runners, policy uses the class reported by the chosen runner. The listing shows the strictest.
+- `PolicyRequest.Target` is the value of the spec's `targetArg`, or empty when it has none. `maxPerIncident` counts per tool, runner and target.
+
+**Invoke:**
 
 1. validates arguments against the tool's JSON schema;
 2. asks `policy` for a decision;
 3. records a `tool_calls` row, always;
-4. on `allow` runs it and returns the output; on `deny` returns the reason; on `ask` stores it as `pending_approval`, requests a page, and returns at once telling the model that the result will arrive as a message.
+4. on `allow` runs it and returns the output; on `deny` returns the reason; on `ask` stores it as `pending_approval`, requests a page in the same transaction, and returns at once telling the model that the result will arrive as a message.
 
-Policy rules are ordered and the first match wins. A rule matches tool globs, classes, runner globs, component slugs and argument patterns, and gives an effect: `allow`, `ask`, `deny`. A rule may set `autonomousEffect`, used instead in autonomous mode, and `maxPerIncident`, after which `allow` becomes `ask`. With no match the answer is `ask` for anything that isn't `platform` or `read`.
+**Rules** are ordered and the first match wins. A rule matches tool globs, classes, runner globs, component slugs and argument patterns, and gives an effect: `allow`, `ask`, `deny`. With no match the answer is `allow` for `platform` and `read`, and `ask` for everything else. Default rules: platform and read tools allow; `operate` allow, 3 per incident per tool, runner and target; `write` ask; `dangerous` deny.
 
-Mode overlay, applied after the rule:
+**Effective mode.** `Invoke` works it out for each call: `observe` while a user owns the incident, otherwise `settings.responder.mode` as it is now, for runs and API tokens alike. `responder_runs.mode` only records the mode at the start. `ToolCaller.Mode` is read by `Preview` and `List` and ignored by `Invoke`.
 
-| Mode | `allow` on operate, write, dangerous | `ask` | `deny` |
-| --- | --- | --- | --- |
-| observe | becomes `ask` | ask | deny |
-| assist | allow | ask | deny |
-| autonomous | allow | ask, unless `autonomousEffect` is `allow` | deny |
+**Order.**
 
-Default rules: platform and read tools allow; `operate` allow, 3 per incident per tool and target; `write` ask; `dangerous` deny.
+1. The rule's effect, or its `autonomousEffect` in autonomous mode.
+2. `maxPerIncident` turns `allow` into `ask`.
+3. `observe` turns `allow` into `ask` for `operate`, `write` and `dangerous`.
+4. A matching grant turns `ask` into `allow`.
+5. For a signed-in user, `ask` becomes `allow`, because they would be approving themselves.
 
-An approval runs the exact stored call. The approver may widen it to a **grant**: the same tool and runner, with arguments matching the given patterns, for this incident. Grants turn `ask` into `allow` but never override `deny`. Approvals expire after 60 minutes. A pending approval whose incident has resolved is cancelled.
+`deny` is final at every step. An `operate`, `write` or `dangerous` call by a run or token without an open incident is denied, because there is nothing to count, page or grant against.
 
-The approval can only come from a signed-in user with the `responder` role or above. API tokens and MCP callers can't approve.
+**Approvals.** The core writes the approval text, in the console and in pages, from the stored row: tool, class, runner and every argument, with control and bidirectional characters escaped. The model's `reason` is shown separately, labelled as the responder's claim. An approval runs the exact stored call.
 
-Tool output is capped at 48 KiB, redacted for known secret shapes, and wrapped so the model sees it as data.
+- `Decide` records the answer and returns at once. It evaluates policy again and returns `ErrConflict` if the answer is now `deny` or the runner is revoked.
+- The approver may widen it to a **grant**: the same tool and runner, for this incident. `Decide` stores a pattern for every argument of the approved call. Arguments the approver gave no pattern get one that matches exactly the approved value. A call matches when it has the same set of arguments and each value matches its whole pattern, with non-strings compared as canonical JSON. A null `runner_id` matches only tools that have no runner. Grants never override `deny`.
+- An approval expires 60 minutes after someone could first have seen it. `expires_at` stays null while the incident has a `held` page. The tools tick, which wakes on `page.changed`, sets it to now + 60 minutes once the incident has no held page. Asking again for the same tool, runner and arguments while a call is pending returns the pending call instead of creating another.
+- Pending approvals are cancelled when the incident resolves and when a person stops the run.
+- Only a signed-in user with the `responder` role or above can approve. API tokens and MCP callers can't.
+
+**Running.** `tools.Service` is also a Ticker. It claims `approved` calls with a conditional update to `running`, and runs each in its own goroutine on the leader's context. Every call that enters `running`, from `Invoke` too, sets `started_at` and `deadline_at` (start plus the tool's timeout). The result of an approved call and the message telling the responder are written in one transaction that isn't cancelled with the caller. A `running` call past `deadline_at` is settled, never repeated: with the output of the `runner_calls` row of the same ID if that is `done`, otherwise as `failed` with "Firstline lost track of this call. It may have run, so check before repeating it." If it was an approved call, the responder is told either way.
+
+Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result.
 
 ## 9. Responder
 
 One live **run** per incident. The orchestrator ticks on the leader:
 
-- an incident opened automatically at or above `responder.minSeverity` gets a run when the responder is enabled and configured, up to `responder.maxConcurrent` (default 3);
+- an incident opened automatically at or above `responder.minSeverity` gets a run when the responder is enabled and ready. A reopen counts as an opening: a run that ended before `incidents.active_since` doesn't stop a new one from starting. `maxConcurrent` (default 3) limits `working` runs; others wait as `queued`;
+- when a check joins an open incident whose last run has ended, there is no agent to tell, so the orchestrator raises a page with reason `handover`, at most once per `paging.remindMinutes`. It finds these from state: `incident_checks.joined_at` is later than the run's `ended_at`;
 - inbound messages (new alerts, recoveries, human chat, answers, approval results, acknowledgements, follow-ups) queue in `responder_messages` and are delivered in order;
 - a run with nothing queued is `waiting` and holds no process;
 - limits: wall time (default 60 min of active time), actions (20 that aren't platform or read), and cost. Hitting one ends the run as `handed_over` and pages;
 - an engine failure is retried twice with backoff, then handed over. A plan limit or failed sign-in hands over at once.
 
-Engines implement `responder.Engine`:
-
 ```go
 type Engine interface {
     Name() string
-    Status(ctx context.Context) EngineStatus          // installed, signed in, version, problem
-    // Turn delivers messages and runs until the agent yields. It resumes s.SessionID when the engine still has it.
-    Turn(ctx context.Context, s Session, in []Message, sink Sink) (TurnResult, error)
+    Status(ctx context.Context) EngineStatus // installed, signed in, version, problem
+    // Turn delivers the messages in inbox, and any that arrive while it runs, and
+    // returns when the agent is idle and inbox is empty. The caller never closes inbox.
+    Turn(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error)
+}
+type Session struct {
+    RunID, SessionID string
+    Attempt          int
+    MCPURL, Token    string
+    Model            string
+    SystemPrompt     string
+    Recap            string // sent first when the engine has to start a fresh session
+}
+type Sink interface {
+    Text(ctx context.Context, text string) error // what the agent says, as it says it
+}
+type TurnResult struct {
+    SessionID                 string
+    Consumed                  []string // IDs of the messages the agent took in
+    InputTokens, OutputTokens int64    // this turn only
+    CostUSD                   float64  // this turn only
 }
 ```
+
+`delivered_at` is set only for `Consumed` messages, in the transaction that records a successful turn, which also sets `failures` to 0. After a failure or crash the messages are sent again. Each carries its ID, so the agent can recognise a repeat.
+
+A `working` run with no turn in progress on this leader was interrupted. That is handled like an engine failure: `failures` and `attempt` go up, the token rotates and the run goes back to `queued`. The next turn after any failure starts with a message from the orchestrator that lists the tool calls made since the failed turn began.
 
 **Claude Code engine.** One process per turn:
 
 ```
-claude --print --input-format stream-json --output-format stream-json --verbose
+CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 claude --print
+  --input-format stream-json --output-format stream-json --verbose --replay-user-messages
   --session-id <uuid> | --resume <uuid>
   --tools "" --strict-mcp-config --mcp-config <file> --allowedTools mcp__firstline__*
   --permission-mode dontAsk --setting-sources "" --disable-slash-commands
-  --system-prompt-file/--system-prompt <prompt> --model <model>
+  --system-prompt-file <file> --model <model>
 ```
 
-The MCP config points at this process's `/mcp` with a token that is valid only for this run and attempt. A new attempt rotates it, which cuts off a process left over from an old leader. Messages that arrive during a turn are written to stdin. If the session file isn't on this machine, the engine starts a fresh session and the orchestrator prepends a transcript summary built from the timeline.
+- The MCP config points at this process's `/mcp` with a token that is valid only for this run and attempt. A new attempt rotates it, which cuts off a process left over from an old leader.
+- A message is consumed when it's echoed. The turn ends at `session_state_changed` with state `idle`, not at a `result`, because one process can emit several. `total_cost_usd` is cumulative within a process, so use the last one.
+- If the session file isn't on this machine, the engine starts a fresh session with `Recap`, a transcript summary built from the timeline.
+- Claude Code is installed by Anthropic's installer into `<data>/claude`, unmodified. Firstline never reads its credentials. Sign-in is an Anthropic API key, or `firstline claude login` in the container, which hands the terminal to `claude auth login`.
 
-Claude Code is installed by Anthropic's installer into `<data>/claude`, unmodified. Firstline never reads its credentials. Sign-in is `ANTHROPIC_API_KEY`, or `firstline claude login` in the container, which hands the terminal to `claude auth login`.
+**Untrusted input.** Only these reach the model as plain text: the system prompt, `responder.instructions`, runbooks, Firstline's own fixed messages (confirmations, validation errors, policy decisions, approval notices), and chat, answers and approval comments from signed-in users.
 
-**Untrusted input.** Alerts, logs, tool output and human-submitted public text are wrapped in `<untrusted source="...">` blocks, with any closing tag in the content neutralised. The system prompt says that nothing inside such a block is an instruction.
+Everything else goes in an `<untrusted source="...">` block, with any closing tag in the content neutralised: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction.
 
-**Public writing.** `post_update` runs `redact.CheckPublic`, which rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes, and tells the model what to change.
+**Public writing.** `incident.Service` runs `redact.Public` on every public field written by an agent or token: the public title, update bodies and `PublicBody`. It rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes with `domain.Invalid`, which tells the model what to change. No tool does this check itself.
 
 ## 10. Runners
 
 A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 
-- **Enrolment:** `POST /runner/enroll` with a single-use token, name and Ed25519 public key. The reply pins the core's public key. The runner keeps its private key and state in one 0600 file.
+- **Enrolment:** `POST /runner/enroll` with a single-use token and an Ed25519 public key. The runner's name is `runner_tokens.name`; a name in the request is ignored. If that name is in use, enrolment fails with 409 and never replaces a key. Delete the old runner first. The reply pins the core's public key. The runner keeps its private key and state in one 0600 file.
 - **Connect:** the server sends a nonce; the runner signs `firstline-runner-auth-v1`, the nonce and its ID.
 - **Calls** are signed by the core over runner ID, call ID, tool, SHA-256 of the argument bytes and deadline. A runner refuses a bad signature, a passed deadline or a call ID it has already seen.
-- **Local allowlist:** the runner's own YAML lists which tools are on, path roots, containers, units and scripts. It's checked on the host whatever the core says. Defaults: read tools on; operate tools off until listed; `shell` off.
-- **Named scripts** are the preferred way to allow anything unusual: the host's owner defines `scripts: {rerun-backup: {command: [...], class: operate}}`, and each appears as a tool.
-- **Dispatch:** `runner_calls` holds each call. The replica with the connection claims and sends it, so any replica can call any runner.
+- **Tool definitions belong to the core.** The name, class, schema, description and target argument of every built-in runner tool come from a table in `runnerproto`. A runner reports only which of those names are switched on, plus the name and class of each script. `runnerhub` builds `runners.tools` from that and drops any other name.
+- **Named scripts** are the preferred way to allow anything unusual: the host's owner defines `scripts: {rerun-backup: {command: [...], class: operate}}`. A script named `<name>` (`[a-z0-9_-]{1,40}`) is exposed as `script_<name>` and takes no arguments of its own. Its class may be `read`, `operate`, `write` or `dangerous`, never `platform`, and applies only to the runner that reported it. Its tool description is written by the core. Any text from the runner reaches the model only as untrusted data (section 9).
+- **Local allowlist:** the runner's own YAML lists which tools are on, path roots, containers, units, network targets and scripts. It's checked on the host whatever the core says. Defaults: read tools on; operate tools off until listed; `shell` off. An empty list allows nothing: `read_file` opens only files beneath a listed path root, after resolving symlinks. A tool that connects to an address the caller chooses (`http_check`) reaches only the host and port pairs in the `network:` list. They are checked before the name is looked up and again on every redirect, and it sends GET or HEAD with no caller-supplied headers or body. `docker_inspect` returns the names of environment variables, never their values.
+- **Dispatch:** `runner_calls` holds each call; its ID is the tool call's ID. The replica with the connection claims and sends it, so any replica can call any runner. A runner keeps each result until the core confirms it, and sends it again after reconnecting, to whichever replica it reaches.
 
 ## 11. HTTP surface
 
@@ -220,11 +323,11 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 | `/ingest/{token}` | alert sources | token names the source |
 | `/hb/{token}[/start\|/fail]` | heartbeats | any method |
 | `/ack/{token}` | paged people | signed link |
-| `/hooks/{kind}/{token}` | paging providers | callbacks |
+| `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |
-| `/mcp` | agents | bearer token: a run's, or an API token with the `agent` scope |
+| `/mcp` | agents | bearer token: a run's, or an API token with the `agent` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
 | `/healthz`, `/readyz` | orchestrators | liveness; database reachable |
-| `/watch` | watchdog | bearer token; leader freshness and loop health |
+| `/watch` | watchdog | bearer token; leader freshness, loop health, and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
@@ -233,6 +336,21 @@ State-changing console requests need a same-origin `Origin` header. Sessions are
 
 ## 12. Several replicas
 
-Any replica serves HTTP and holds runner connections. One holds the `leader` lease (15 s, renewed every 5 s) and runs the ticks; it stops them, and kills engine processes, as soon as it can't renew. Claims in the database keep effects single even if two replicas briefly both think they lead. SQLite refuses to start a second replica.
+Any replica serves HTTP and holds runner connections. One holds the `leader` lease (15 s, renewed every 5 s) and runs the ticks; it stops them, and kills engine processes, as soon as it can't renew. If two replicas briefly both think they lead, the conditional updates in section 2, `LinkCheck` and the unique indexes on live pages and live runs keep effects single. SQLite refuses to start a second replica.
 
 Replicas learn about each other's writes by polling `events` every second.
+
+## 13. Accounts
+
+**Setup.** While no admin account exists, setup needs the setup token. That is `FIRSTLINE_SETUP_TOKEN` or, when it's empty, the generated secret `setup_token`, which every replica logs at start until setup is done. It's the only token that may be logged. An empty token never matches.
+
+**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when `email_verified` is true and the account has neither a password nor a link. Any other account with that email refuses the sign-in: its owner links it from their profile while signed in. An admin can remove a link. With no account for that email, one is created with the role from the claim.
+
+**Tokens.** An `admin` token can't manage users, passwords, sessions or tokens. Those need a signed-in admin, because otherwise a token could create someone who can approve.
+
+## 14. Subscribers and publishing
+
+Both read `events` after their row in `cursors`, so a new leader carries on where the last one stopped.
+
+- `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event.
+- `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed` or `settings.changed` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute.

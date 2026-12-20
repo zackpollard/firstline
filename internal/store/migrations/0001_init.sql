@@ -166,6 +166,7 @@ CREATE TABLE incidents (
     postmortem        TEXT NOT NULL DEFAULT '',
     postmortem_public BOOLEAN NOT NULL DEFAULT FALSE,
     opened_at         BIGINT NOT NULL,
+    active_since      BIGINT NOT NULL,
     acknowledged_at   BIGINT,
     stable_since      BIGINT,
     resolved_at       BIGINT,
@@ -237,11 +238,14 @@ CREATE TABLE checks (
     external_key      TEXT NOT NULL,
     name              TEXT NOT NULL,
     component_id      TEXT REFERENCES components(id) ON DELETE SET NULL,
-    impact            TEXT NOT NULL DEFAULT 'outage',
+    impact            TEXT,
+    reported_impact   TEXT NOT NULL DEFAULT 'outage',
     grace_seconds     BIGINT,
     muted             BOOLEAN NOT NULL DEFAULT FALSE,
+    configured        BOOLEAN NOT NULL DEFAULT FALSE,
     state             TEXT NOT NULL DEFAULT 'unknown',
     state_since       BIGINT NOT NULL,
+    bad_since         BIGINT,
     summary           TEXT NOT NULL DEFAULT '',
     labels            TEXT NOT NULL DEFAULT '{}',
     url               TEXT NOT NULL DEFAULT '',
@@ -257,6 +261,23 @@ CREATE TABLE checks (
 CREATE INDEX checks_state ON checks(state, incident_id);
 CREATE INDEX checks_component ON checks(component_id);
 CREATE INDEX checks_incident ON checks(incident_id);
+
+-- Decide what a check belongs to before it ever fires. First match wins.
+CREATE TABLE check_rules (
+    id            TEXT PRIMARY KEY,
+    position      INTEGER NOT NULL,
+    source_id     TEXT REFERENCES sources(id) ON DELETE CASCADE,
+    match_name    TEXT NOT NULL DEFAULT '',
+    match_labels  TEXT NOT NULL DEFAULT '{}',
+    component_id  TEXT REFERENCES components(id) ON DELETE CASCADE,
+    impact        TEXT,
+    grace_seconds BIGINT,
+    muted         BOOLEAN NOT NULL DEFAULT FALSE,
+    managed       BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at    BIGINT NOT NULL,
+    updated_at    BIGINT NOT NULL
+);
+CREATE INDEX check_rules_position ON check_rules(position);
 
 CREATE TABLE incident_checks (
     incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
@@ -374,6 +395,8 @@ CREATE TABLE pages (
     reasons      TEXT NOT NULL DEFAULT '[]',
     step         INTEGER NOT NULL DEFAULT 0,
     round        INTEGER NOT NULL DEFAULT 0,
+    rounds_left  INTEGER NOT NULL DEFAULT 0,
+    lead_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     next_at      BIGINT,
     created_at   BIGINT NOT NULL,
     acked_at     BIGINT,
@@ -534,6 +557,7 @@ CREATE TABLE tool_calls (
     decided_at   BIGINT,
     decided_by   TEXT NOT NULL DEFAULT '',
     started_at   BIGINT,
+    deadline_at  BIGINT,
     finished_at  BIGINT
 );
 CREATE INDEX tool_calls_incident ON tool_calls(incident_id, requested_at);
@@ -661,6 +685,15 @@ CREATE TABLE events (
     created_at  BIGINT NOT NULL
 );
 CREATE INDEX events_created ON events(created_at);
+
+-- How far each durable reader of events got.
+CREATE TABLE cursors (
+    name         TEXT PRIMARY KEY,
+    seq          BIGINT NOT NULL,
+    updated_at   BIGINT NOT NULL,
+    attempted_at BIGINT,
+    last_error   TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE leases (
     name       TEXT PRIMARY KEY,

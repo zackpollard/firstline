@@ -118,7 +118,9 @@ type PageReason struct {
 	Kind  PageReasonKind `json:"kind" enum:"question,approval,requested,severity,responder_unavailable,handover,unresolved"`
 	Text  string         `json:"text"`
 	RefID string         `json:"refId,omitempty" doc:"The question or tool call behind it"`
-	At    time.Time      `json:"at"`
+	// Severity is the incident's severity when a severity reason was added.
+	Severity Severity  `json:"severity,omitempty" enum:"minor,major,critical"`
+	At       time.Time `json:"at"`
 }
 
 type Page struct {
@@ -130,8 +132,10 @@ type Page struct {
 	Title      string         `json:"title"`
 	Body       string         `json:"body"`
 	Reasons    []PageReason   `json:"reasons"`
-	Step       int            `json:"step"`
+	Step       int            `json:"step" doc:"-1 while only the lead is being paged"`
 	Round      int            `json:"round"`
+	RoundsLeft int            `json:"roundsLeft"`
+	LeadUserID *string        `json:"leadUserId" doc:"Whoever acknowledged last time; they hear first"`
 	NextAt     *time.Time     `json:"nextAt"`
 	CreatedAt  time.Time      `json:"createdAt"`
 	AckedAt    *time.Time     `json:"ackedAt"`

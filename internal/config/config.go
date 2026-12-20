@@ -22,9 +22,11 @@ type Config struct {
 	SecretKey      string
 	ConfigDir      string
 	TrustedProxies []netip.Prefix
-	LogLevel       string
-	LogFormat      string
-	ReplicaID      string
+	// OutboundAllow lists private hosts that people who aren't admins may point channels at.
+	OutboundAllow []string
+	LogLevel      string
+	LogFormat     string
+	ReplicaID     string
 
 	SetupToken    string
 	WatchToken    string
@@ -114,6 +116,7 @@ func Load(lookup Lookup) (*Config, error) {
 			TLS:      r.oneOf("SMTP_TLS", "starttls", "starttls", "tls", "none"),
 		},
 	}
+	c.OutboundAllow = strings.Fields(strings.ToLower(strings.ReplaceAll(r.str("OUTBOUND_ALLOW", ""), ",", " ")))
 	c.DatabaseURL = r.str("DATABASE_URL", "sqlite://"+filepath.Join(c.DataDir, "firstline.db"))
 	public := r.str("PUBLIC_URL", "http://localhost:8080")
 	if u, err := url.Parse(strings.TrimRight(public, "/")); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" {

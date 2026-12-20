@@ -21,10 +21,6 @@ const (
 	maxDelay = time.Minute
 )
 
-type Subscriber interface {
-	Subscribe(types ...string) (<-chan domain.Event, func())
-}
-
 // Health is the last outcome of every loop, for /watch.
 type Health struct {
 	mu   sync.Mutex
@@ -63,7 +59,7 @@ func (h *Health) record(name string, now time.Time, err error) int {
 }
 
 // Run drives every ticker until the context ends.
-func Run(ctx context.Context, clk clock.Clock, bus Subscriber, log *slog.Logger, health *Health, tickers ...core.Ticker) {
+func Run(ctx context.Context, clk clock.Clock, bus core.Subscriber, log *slog.Logger, health *Health, tickers ...core.Ticker) {
 	var wg sync.WaitGroup
 	for _, t := range tickers {
 		wg.Go(func() { drive(ctx, clk, bus, log.With("loop", t.Name()), health, t) })
@@ -71,7 +67,7 @@ func Run(ctx context.Context, clk clock.Clock, bus Subscriber, log *slog.Logger,
 	wg.Wait()
 }
 
-func drive(ctx context.Context, clk clock.Clock, bus Subscriber, log *slog.Logger, health *Health, t core.Ticker) {
+func drive(ctx context.Context, clk clock.Clock, bus core.Subscriber, log *slog.Logger, health *Health, t core.Ticker) {
 	var wake <-chan domain.Event
 	cancel := func() {}
 	defer func() { cancel() }()

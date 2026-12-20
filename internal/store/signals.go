@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -67,12 +68,12 @@ func (s *Store) DeleteSource(ctx context.Context, sourceID string) error {
 
 // Checks ----------------------------------------------------------------------
 
-const checkCols = `id, source_id, external_key, name, component_id, impact, grace_seconds, muted, state, state_since, summary, labels, url,
-	incident_id, last_incident_id, suppressed_by, suppressed_until, managed, last_seen_at, created_at`
+const checkCols = `id, source_id, external_key, name, component_id, impact, reported_impact, grace_seconds, muted, configured, state, state_since,
+	bad_since, summary, labels, url, incident_id, last_incident_id, suppressed_by, suppressed_until, managed, last_seen_at, created_at`
 
 func scanCheck(r scanner) (c domain.Check, err error) {
-	err = r.Scan(&c.ID, &c.SourceID, &c.ExternalKey, &c.Name, &c.ComponentID, &c.Impact, &c.GraceSeconds, &c.Muted, &c.State, timeCol{&c.StateSince},
-		&c.Summary, jsonCol{&c.Labels}, &c.URL, &c.IncidentID, &c.LastIncidentID, &c.SuppressedBy, timePtrCol{&c.SuppressedUntil},
+	err = r.Scan(&c.ID, &c.SourceID, &c.ExternalKey, &c.Name, &c.ComponentID, &c.Impact, &c.ReportedImpact, &c.GraceSeconds, &c.Muted, &c.Configured, &c.State, timeCol{&c.StateSince},
+		timePtrCol{&c.BadSince}, &c.Summary, jsonCol{&c.Labels}, &c.URL, &c.IncidentID, &c.LastIncidentID, &c.SuppressedBy, timePtrCol{&c.SuppressedUntil},
 		&c.Managed, timeCol{&c.LastSeenAt}, timeCol{&c.CreatedAt})
 	return c, err
 }
@@ -125,8 +126,8 @@ func (s *Store) CreateCheck(ctx context.Context, c *domain.Check) error {
 	if c.ID == "" {
 		c.ID = id.New("chk")
 	}
-	if c.Impact == "" {
-		c.Impact = domain.ImpactOutage
+	if c.ReportedImpact == "" {
+		c.ReportedImpact = domain.ImpactOutage
 	}
 	if c.State == "" {
 		c.State = domain.CheckUnknown
@@ -138,33 +139,49 @@ func (s *Store) CreateCheck(ctx context.Context, c *domain.Check) error {
 		c.LastSeenAt = now
 	}
 	c.CreatedAt = now
-	_, err := s.exec(ctx, `INSERT INTO checks (`+checkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.SourceID, c.ExternalKey, c.Name, c.ComponentID, string(c.Impact), c.GraceSeconds, c.Muted, string(c.State), ms(c.StateSince),
-		c.Summary, asJSON(c.Labels), c.URL, c.IncidentID, c.LastIncidentID, c.SuppressedBy, msPtr(c.SuppressedUntil), c.Managed, ms(c.LastSeenAt), ms(now))
+	_, err := s.exec(ctx, `INSERT INTO checks (`+checkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.SourceID, c.ExternalKey, c.Name, c.ComponentID, c.Impact, string(c.ReportedImpact), c.GraceSeconds, c.Muted, c.Configured, string(c.State), ms(c.StateSince),
+		msPtr(c.BadSince), c.Summary, asJSON(c.Labels), c.URL, c.IncidentID, c.LastIncidentID, c.SuppressedBy, msPtr(c.SuppressedUntil), c.Managed, ms(c.LastSeenAt), ms(now))
 	return err
 }
 
-// ConfigureCheck saves the fields people edit: name, component, impact, grace and mute.
+// ConfigureCheck saves the fields people and rules decide: name, component, impact, grace and mute.
 func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
-	return s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, managed = ? WHERE id = ?`,
-		c.Name, c.ComponentID, string(c.Impact), c.GraceSeconds, c.Muted, c.Managed, c.ID)
+	return s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, configured = ?, managed = ? WHERE id = ?`,
+		c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID)
 }
 
-// ObserveCheck saves what a source reported. StateSince only moves when the state changes.
-func (s *Store) ObserveCheck(ctx context.Context, checkID string, state domain.CheckState, summary, url string, labels map[string]string, occurredAt time.Time) error {
-	return s.execOne(ctx, `UPDATE checks SET
-			state_since = CASE WHEN state = ? THEN state_since ELSE ? END,
-			state = ?, summary = ?, url = ?, labels = ?, last_seen_at = ?
-		WHERE id = ?`, string(state), ms(occurredAt), string(state), summary, url, asJSON(labels), ms(s.clock.Now()), checkID)
+// ObserveCheck saves what a source reported: state, times, summary, labels, URL and reported impact.
+func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
+	c.LastSeenAt = s.clock.Now()
+	return s.execOne(ctx, `UPDATE checks SET state = ?, state_since = ?, bad_since = ?, reported_impact = ?, summary = ?, url = ?, labels = ?, last_seen_at = ? WHERE id = ?`,
+		string(c.State), ms(c.StateSince), msPtr(c.BadSince), string(c.ReportedImpact), c.Summary, c.URL, asJSON(c.Labels), ms(c.LastSeenAt), c.ID)
 }
 
-// LinkCheck attaches a check to an incident, or detaches it with a nil incident.
-// The last incident is remembered either way.
-func (s *Store) LinkCheck(ctx context.Context, checkID string, incidentID *string) error {
-	if incidentID == nil {
-		return s.execOne(ctx, `UPDATE checks SET incident_id = NULL WHERE id = ?`, checkID)
+// MarkCheckUnknown forgets a check's state, because its source stopped watching or
+// someone said it's wrong.
+func (s *Store) MarkCheckUnknown(ctx context.Context, checkID string, at time.Time) error {
+	return s.execOne(ctx, `UPDATE checks SET state = 'unknown', state_since = ?, bad_since = NULL WHERE id = ?`, ms(at), checkID)
+}
+
+// LinkCheck attaches a check to an incident. ErrConflict means another incident
+// has it, or got it first.
+func (s *Store) LinkCheck(ctx context.Context, checkID, incidentID string) error {
+	err := s.execOne(ctx, `UPDATE checks SET incident_id = ?, last_incident_id = ?, suppressed_by = NULL
+		WHERE id = ? AND (incident_id IS NULL OR incident_id = ?)`, incidentID, incidentID, checkID, incidentID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrConflict
 	}
-	return s.execOne(ctx, `UPDATE checks SET incident_id = ?, last_incident_id = ?, suppressed_by = NULL WHERE id = ?`, *incidentID, *incidentID, checkID)
+	return err
+}
+
+// UnlinkChecks detaches every check of an incident that's being resolved.
+func (s *Store) UnlinkChecks(ctx context.Context, incidentID string) error {
+	if _, err := s.exec(ctx, `UPDATE incident_checks SET cleared_at = ? WHERE incident_id = ? AND cleared_at IS NULL`, ms(s.clock.Now()), incidentID); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `UPDATE checks SET incident_id = NULL WHERE incident_id = ?`, incidentID)
+	return err
 }
 
 // SuppressCheck marks a check as explained by maintenance. Passing nil lifts it
@@ -175,6 +192,40 @@ func (s *Store) SuppressCheck(ctx context.Context, checkID string, maintenanceID
 
 func (s *Store) DeleteCheck(ctx context.Context, checkID string) error {
 	return s.execOne(ctx, `DELETE FROM checks WHERE id = ?`, checkID)
+}
+
+// Check rules -----------------------------------------------------------------
+
+func (s *Store) CheckRules(ctx context.Context) ([]domain.CheckRule, error) {
+	return all(ctx, s, func(r scanner) (v domain.CheckRule, err error) {
+		err = r.Scan(&v.ID, &v.Position, &v.SourceID, &v.MatchName, jsonCol{&v.MatchLabels}, &v.ComponentID, &v.Impact, &v.GraceSeconds, &v.Muted, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
+		return v, err
+	}, `SELECT id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at FROM check_rules ORDER BY position, id`)
+}
+
+// ReplaceCheckRules swaps the whole ordered list.
+func (s *Store) ReplaceCheckRules(ctx context.Context, rules []domain.CheckRule) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.exec(ctx, `DELETE FROM check_rules`); err != nil {
+			return err
+		}
+		now := s.clock.Now()
+		for i := range rules {
+			v := &rules[i]
+			if v.ID == "" {
+				v.ID = id.New("crl")
+			}
+			if v.CreatedAt.IsZero() {
+				v.CreatedAt = now
+			}
+			v.Position, v.UpdatedAt = i, now
+			if _, err := s.exec(ctx, `INSERT INTO check_rules (id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.Position, v.SourceID, v.MatchName, asJSON(v.MatchLabels), v.ComponentID, v.Impact, v.GraceSeconds, v.Muted, v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Alerts ----------------------------------------------------------------------
@@ -189,6 +240,15 @@ func (s *Store) InsertAlert(ctx context.Context, a *domain.Alert) (inserted bool
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id, idempotency_key) DO NOTHING`,
 		a.ID, a.SourceID, a.CheckID, a.IdempotencyKey, string(a.State), a.Title, a.Summary, a.Payload, ms(a.OccurredAt), ms(a.ReceivedAt))
 	return n == 1, err
+}
+
+// LatestAlertKey is the idempotency key of a check's newest alert, or "".
+func (s *Store) LatestAlertKey(ctx context.Context, checkID string) (string, error) {
+	v, err := one(ctx, s, scanString, `SELECT idempotency_key FROM alerts WHERE check_id = ? ORDER BY occurred_at DESC, id DESC LIMIT 1`, checkID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
+	}
+	return v, err
 }
 
 // Alerts returns the newest alerts of the given checks, or of all checks when none are given.

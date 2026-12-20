@@ -68,7 +68,7 @@ func TestEventsAreReadInOrderUnderConcurrentWriters(t *testing.T) {
 		for w := range writers {
 			wg.Go(func() {
 				for i := range each {
-					if _, err := s.AppendEvent(ctx, domain.Event{Type: "t", ObjectID: fmt.Sprintf("%d-%d", w, i)}); err != nil {
+					if err := s.AppendEvent(ctx, domain.Event{Type: "t", ObjectID: fmt.Sprintf("%d-%d", w, i)}); err != nil {
 						t.Error(err)
 					}
 				}
@@ -150,18 +150,19 @@ func TestComponentStatusHistory(t *testing.T) {
 	})
 }
 
-func TestCheckStateSinceMovesOnlyOnChange(t *testing.T) {
+func TestChecksAndRepeatedAlerts(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		src := domain.Source{Kind: domain.SourceKuma, Name: "kuma", Enabled: true}
 		must(t, s.CreateSource(ctx, &src, "hash"))
 		c := domain.Check{SourceID: src.ID, ExternalKey: "1", Name: "Photos"}
 		must(t, s.CreateCheck(ctx, &c))
 		first := clk.Advance(time.Minute)
-		must(t, s.ObserveCheck(ctx, c.ID, domain.CheckFiring, "down", "", nil, first))
-		must(t, s.ObserveCheck(ctx, c.ID, domain.CheckFiring, "still down", "", map[string]string{"a": "b"}, clk.Advance(time.Minute)))
+		outage := domain.ImpactDegraded
+		c.State, c.StateSince, c.BadSince, c.Summary, c.Labels, c.ReportedImpact = domain.CheckFiring, first, &first, "down", map[string]string{"a": "b"}, outage
+		must(t, s.ObserveCheck(ctx, &c))
 		got, err := s.CheckByKey(ctx, src.ID, "1")
 		must(t, err)
-		if !got.StateSince.Equal(first) || got.Summary != "still down" || got.Labels["a"] != "b" {
+		if !got.StateSince.Equal(first) || !got.BadSince.Equal(first) || got.Summary != "down" || got.Labels["a"] != "b" || got.EffectiveImpact() != outage || got.Impact != nil {
 			t.Fatalf("%+v", got)
 		}
 		a := domain.Alert{SourceID: src.ID, CheckID: c.ID, IdempotencyKey: "k", State: domain.CheckFiring, Title: "t", OccurredAt: first}
@@ -172,6 +173,30 @@ func TestCheckStateSinceMovesOnlyOnChange(t *testing.T) {
 		b.ID = ""
 		if ok, err := s.InsertAlert(ctx, &b); err != nil || ok {
 			t.Fatalf("a repeated alert was stored: %v", err)
+		}
+		if key, err := s.LatestAlertKey(ctx, c.ID); err != nil || key != "k" {
+			t.Fatalf("%q %v", key, err)
+		}
+		one, two := domain.Incident{Title: "1", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor}, domain.Incident{Title: "2", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor}
+		must(t, s.CreateIncident(ctx, &one))
+		must(t, s.CreateIncident(ctx, &two))
+		must(t, s.LinkCheck(ctx, c.ID, one.ID))
+		must(t, s.LinkCheck(ctx, c.ID, one.ID))
+		must(t, s.JoinIncidentCheck(ctx, one.ID, c.ID))
+		if err := s.LinkCheck(ctx, c.ID, two.ID); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("a second incident took an attached check: %v", err)
+		}
+		must(t, s.UnlinkChecks(ctx, one.ID))
+		links, err := s.IncidentChecks(ctx, one.ID)
+		must(t, err)
+		if links[0].ClearedAt == nil {
+			t.Fatal("resolving must clear the check")
+		}
+		rejoined := clk.Advance(time.Minute)
+		must(t, s.LinkCheck(ctx, c.ID, two.ID))
+		must(t, s.JoinIncidentCheck(ctx, one.ID, c.ID))
+		if links, _ = s.IncidentChecks(ctx, one.ID); links[0].ClearedAt != nil || !links[0].JoinedAt.Equal(rejoined) {
+			t.Fatalf("%+v", links[0])
 		}
 	})
 }
@@ -257,6 +282,37 @@ func TestMaintenanceRoundTrip(t *testing.T) {
 		must(t, err)
 		if len(got) != 1 || len(got[0].ComponentIDs) != 1 || !got[0].StartsAt.Equal(m.StartsAt) {
 			t.Fatalf("%+v", got)
+		}
+		must(t, s.MoveMaintenance(ctx, m.ID, domain.MaintenanceScheduled, domain.MaintenanceActive, clk.Now()))
+		if err := s.MoveMaintenance(ctx, m.ID, domain.MaintenanceScheduled, domain.MaintenanceCancelled, clk.Now()); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("a stale move got %v", err)
+		}
+		m.Title = "Bigger upgrade"
+		must(t, s.PutMaintenance(ctx, &m)) // m still says scheduled
+		if again, err := s.Maintenance(ctx, m.ID); err != nil || again.Status != domain.MaintenanceActive || again.StartedAt == nil || again.Title != m.Title {
+			t.Fatalf("editing undid the start: %+v %v", again, err)
+		}
+	})
+}
+
+func TestCursorsAndEnsuredSecrets(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, _ *clock.Fake) {
+		if _, ok, err := s.Cursor(ctx, "x"); ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		must(t, s.FailCursor(ctx, "x", "offline"))
+		if c, ok, _ := s.Cursor(ctx, "x"); !ok || c.Seq != -1 || c.LastError != "offline" {
+			t.Fatalf("%+v", c)
+		}
+		must(t, s.AdvanceCursor(ctx, "x", 7))
+		must(t, s.AdvanceCursor(ctx, "x", 5))
+		if c, _, _ := s.Cursor(ctx, "x"); c.Seq != 7 || c.LastError != "" {
+			t.Fatalf("%+v", c)
+		}
+		for _, v := range []string{"first", "second"} {
+			if got, err := s.EnsureSealedSecret(ctx, "k", v); err != nil || got != "first" {
+				t.Fatalf("%q %v", got, err)
+			}
 		}
 	})
 }

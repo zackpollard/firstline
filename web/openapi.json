@@ -501,11 +501,23 @@
       "Check": {
         "additionalProperties": false,
         "properties": {
+          "badSince": {
+            "description": "When the current bad spell began, flapping included",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "componentId": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "configured": {
+            "description": "Edited by hand, so check rules no longer apply",
+            "type": "boolean"
           },
           "createdAt": {
             "format": "date-time",
@@ -526,12 +538,16 @@
             "type": "string"
           },
           "impact": {
+            "description": "Null follows what the source reports",
             "enum": [
               "none",
               "degraded",
               "outage"
             ],
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "incidentId": {
             "type": [
@@ -562,6 +578,14 @@
             "type": "boolean"
           },
           "name": {
+            "type": "string"
+          },
+          "reportedImpact": {
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
             "type": "string"
           },
           "sourceId": {
@@ -606,10 +630,13 @@
           "name",
           "componentId",
           "impact",
+          "reportedImpact",
+          "configured",
           "graceSeconds",
           "muted",
           "state",
           "stateSince",
+          "badSince",
           "summary",
           "labels",
           "url",
@@ -630,11 +657,134 @@
             "description": "An empty string detaches it",
             "type": "string"
           },
+          "configured": {
+            "description": "Send false to go back to the check rules",
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          },
           "graceSeconds": {
             "description": "-1 goes back to the default",
             "format": "int64",
             "maximum": 86400,
             "minimum": -1,
+            "type": "integer"
+          },
+          "impact": {
+            "description": "source follows what the source reports",
+            "enum": [
+              "none",
+              "degraded",
+              "outage",
+              "source"
+            ],
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CheckRule": {
+        "additionalProperties": false,
+        "properties": {
+          "componentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "graceSeconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "impact": {
+            "enum": [
+              "none",
+              "degraded",
+              "outage"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "matchLabels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "matchName": {
+            "examples": [
+              "photos*"
+            ],
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "sourceId",
+          "matchName",
+          "matchLabels",
+          "componentId",
+          "impact",
+          "graceSeconds",
+          "muted",
+          "managed",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "CheckRuleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "componentId": {
+            "type": "string"
+          },
+          "graceSeconds": {
+            "format": "int64",
+            "maximum": 86400,
+            "minimum": 0,
             "type": "integer"
           },
           "impact": {
@@ -645,12 +795,20 @@
             ],
             "type": "string"
           },
+          "matchLabels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "matchName": {
+            "maxLength": 200,
+            "type": "string"
+          },
           "muted": {
             "type": "boolean"
           },
-          "name": {
-            "maxLength": 200,
-            "minLength": 1,
+          "sourceId": {
             "type": "string"
           }
         },
@@ -1524,6 +1682,11 @@
               "null"
             ]
           },
+          "activeSince": {
+            "description": "When it opened or last reopened",
+            "format": "date-time",
+            "type": "string"
+          },
           "automatic": {
             "type": "boolean"
           },
@@ -1642,6 +1805,7 @@
           "postmortemPublic",
           "components",
           "openedAt",
+          "activeSince",
           "acknowledgedAt",
           "stableSince",
           "resolvedAt",
@@ -2742,6 +2906,13 @@
           "incidentId": {
             "type": "string"
           },
+          "leadUserId": {
+            "description": "Whoever acknowledged last time; they hear first",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "nextAt": {
             "format": "date-time",
             "type": [
@@ -2772,6 +2943,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "roundsLeft": {
+            "format": "int64",
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "held",
@@ -2783,6 +2958,7 @@
             "type": "string"
           },
           "step": {
+            "description": "-1 while only the lead is being paged",
             "format": "int64",
             "type": "integer"
           },
@@ -2812,6 +2988,8 @@
           "reasons",
           "step",
           "round",
+          "roundsLeft",
+          "leadUserId",
           "nextAt",
           "createdAt",
           "ackedAt",
@@ -2964,6 +3142,14 @@
           },
           "refId": {
             "description": "The question or tool call behind it",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "minor",
+              "major",
+              "critical"
+            ],
             "type": "string"
           },
           "text": {
@@ -4446,6 +4632,10 @@
       "StatusBody": {
         "additionalProperties": false,
         "properties": {
+          "clearFiring": {
+            "description": "The checks still firing are wrong: forget their state",
+            "type": "boolean"
+          },
           "reason": {
             "description": "Internal note",
             "maxLength": 2000,
@@ -4702,6 +4892,13 @@
             ],
             "type": "string"
           },
+          "deadlineAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decidedAt": {
             "format": "date-time",
             "type": [
@@ -4825,6 +5022,7 @@
           "decidedAt",
           "decidedBy",
           "startedAt",
+          "deadlineAt",
           "finishedAt"
         ],
         "type": "object"
@@ -4848,7 +5046,10 @@
           "name": {
             "type": "string"
           },
-          "schema": {}
+          "schema": {},
+          "targetArg": {
+            "type": "string"
+          }
         },
         "required": [
           "name",
@@ -4951,6 +5152,9 @@
           "email": {
             "type": "string"
           },
+          "hasPassword": {
+            "type": "boolean"
+          },
           "hours": {
             "description": "Empty means always available",
             "items": {
@@ -4982,6 +5186,9 @@
             ],
             "type": "string"
           },
+          "ssoLinked": {
+            "type": "boolean"
+          },
           "timezone": {
             "type": "string"
           },
@@ -4995,6 +5202,8 @@
           "email",
           "name",
           "role",
+          "hasPassword",
+          "ssoLinked",
           "timezone",
           "hours",
           "disabled",
@@ -5702,6 +5911,103 @@
         "summary": "Send a test message",
         "tags": [
           "Paging"
+        ]
+      }
+    },
+    "/api/v1/check-rules": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listCheckRules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CheckRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Which component new checks belong to, first match wins",
+        "tags": [
+          "Signals"
+        ]
+      },
+      "put": {
+        "description": "Needs the admin role.",
+        "operationId": "replaceCheckRules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/CheckRuleBody"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CheckRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Replace the whole ordered list and apply it",
+        "tags": [
+          "Signals"
         ]
       }
     },
@@ -11469,6 +11775,57 @@
         "summary": "Add a way to reach someone",
         "tags": [
           "Paging"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/sso": {
+      "delete": {
+        "description": "Needs the admin role.",
+        "operationId": "unlinkSso",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove someone's single sign-on link",
+        "tags": [
+          "Sign-in"
         ]
       }
     },

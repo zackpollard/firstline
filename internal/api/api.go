@@ -27,7 +27,8 @@ type Deps struct {
 	Clock     clock.Clock
 	Log       *slog.Logger
 	Store     *store.Store
-	Publisher Publisher
+	Publisher core.Publisher
+	Signals   core.SignalSink
 	Settings  core.SettingsReader
 
 	Incidents    core.Incidents
@@ -50,11 +51,6 @@ type Deps struct {
 	Publish     PublishService
 	Subscribers SubscriberService
 	Uptime      UptimeService
-}
-
-// Publisher records events; see bus.
-type Publisher interface {
-	Publish(ctx context.Context, eventType, incidentID, objectID string, data any) error
 }
 
 type API struct {
@@ -211,4 +207,11 @@ func person(ctx context.Context) (*domain.User, error) {
 		return nil, huma.Error403Forbidden("only a signed-in person can do this, not an API token")
 	}
 	return p.User, nil
+}
+
+// adminPerson guards what even an admin token must not do, such as creating
+// someone who could approve actions.
+func adminPerson(ctx context.Context) error {
+	_, err := person(ctx)
+	return err
 }

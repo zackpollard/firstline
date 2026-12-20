@@ -15,7 +15,7 @@ import (
 
 // Store is the part of the database the bus needs.
 type Store interface {
-	AppendEvent(ctx context.Context, e domain.Event) (domain.Event, error)
+	AppendEvent(ctx context.Context, e domain.Event) error
 	EventsAfter(ctx context.Context, seq int64, limit int) ([]domain.Event, error)
 	LastEventSeq(ctx context.Context) (int64, error)
 	AfterCommit(ctx context.Context, f func())
@@ -55,7 +55,7 @@ func (b *Bus) Publish(ctx context.Context, eventType, incidentID, objectID strin
 			return err
 		}
 	}
-	if _, err := b.store.AppendEvent(ctx, domain.Event{Type: eventType, IncidentID: incidentID, ObjectID: objectID, Data: raw}); err != nil {
+	if err := b.store.AppendEvent(ctx, domain.Event{Type: eventType, IncidentID: incidentID, ObjectID: objectID, Data: raw}); err != nil {
 		return err
 	}
 	b.store.AfterCommit(ctx, b.poke)

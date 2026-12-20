@@ -3,6 +3,7 @@ package domain
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestUpstreamAndCycles(t *testing.T) {
@@ -31,5 +32,109 @@ func TestOrdering(t *testing.T) {
 	}
 	if !RoleAdmin.Can(RoleResponder) || RoleViewer.Can(RoleResponder) || Role("").Can(RoleViewer) {
 		t.Fatal("role order")
+	}
+}
+
+func TestDueAt(t *testing.T) {
+	settings := CorrelationSettings{GraceSeconds: 60, ReopenSeconds: 900}
+	start := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	at := func(minutes int) *time.Time { v := start.Add(time.Duration(minutes) * time.Minute); return &v }
+	none, five := ImpactNone, int64(300)
+	inc := "inc_1"
+	for name, tc := range map[string]struct {
+		check    Check
+		resolved *time.Time
+		want     *time.Time
+	}{
+		"default grace":                       {Check{State: CheckFiring, StateSince: start}, nil, at(1)},
+		"own grace":                           {Check{State: CheckFiring, StateSince: start, GraceSeconds: &five}, nil, at(5)},
+		"flapping counts from then":           {Check{State: CheckFiring, StateSince: *at(10), BadSince: at(2)}, nil, at(3)},
+		"fresh grace after maintenance":       {Check{State: CheckFiring, StateSince: start, BadSince: &start, SuppressedUntil: at(30)}, nil, at(31)},
+		"attached":                            {Check{State: CheckFiring, StateSince: start, IncidentID: &inc}, nil, &start},
+		"back soon after resolving":           {Check{State: CheckFiring, StateSince: *at(10)}, at(5), at(10)},
+		"back much later":                     {Check{State: CheckFiring, StateSince: *at(60)}, at(5), at(61)},
+		"firing since before it was resolved": {Check{State: CheckFiring, StateSince: start}, at(5), at(1)},
+		"ok":                                  {Check{State: CheckOK, StateSince: start}, nil, nil},
+		"unknown":                             {Check{State: CheckUnknown, StateSince: start}, nil, nil},
+		"muted":                               {Check{State: CheckFiring, StateSince: start, Muted: true}, nil, nil},
+		"no impact":                           {Check{State: CheckFiring, StateSince: start, Impact: &none}, nil, nil},
+		"reported as no impact":               {Check{State: CheckFiring, StateSince: start, ReportedImpact: ImpactNone}, nil, nil},
+		"in maintenance":                      {Check{State: CheckFiring, StateSince: start, SuppressedBy: &inc}, nil, nil},
+	} {
+		got, ok := tc.check.DueAt(settings, tc.resolved)
+		if ok != (tc.want != nil) || ok && !got.Equal(*tc.want) {
+			t.Errorf("%s: got %v %v, want %v", name, got, ok, tc.want)
+		}
+	}
+}
+
+func TestSeverityFor(t *testing.T) {
+	byID := map[string]Component{"host": {}, "db": {Critical: true}}
+	many := []IncidentComponent{{ComponentID: "host", Impact: ImpactOutage}}
+	if SeverityFor(many, byID) != SeverityMinor {
+		t.Fatal("an internal outage is minor")
+	}
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		byID[id] = Component{Public: true}
+		many = append(many, IncidentComponent{ComponentID: id, Impact: ImpactOutage})
+		want := SeverityMajor
+		if id == "e" {
+			want = SeverityCritical
+		}
+		if got := SeverityFor(many, byID); got != want {
+			t.Fatalf("after %s: %s", id, got)
+		}
+	}
+	now := time.Now()
+	many[5].RecoveredAt = &now
+	if SeverityFor(many, byID) != SeverityMajor {
+		t.Fatal("recovered components don't count")
+	}
+	if SeverityFor([]IncidentComponent{{ComponentID: "db", Impact: ImpactDegraded}}, byID) != SeverityMinor ||
+		SeverityFor([]IncidentComponent{{ComponentID: "db", Impact: ImpactOutage}}, byID) != SeverityCritical {
+		t.Fatal("a critical component matters only in outage")
+	}
+}
+
+func TestPublicTitleNeverShowsInternals(t *testing.T) {
+	byID := map[string]Component{"host": {Name: "atlas"}, "p": {Name: "Photos", Public: true}, "m": {Name: "Mail", Public: true}}
+	i := Incident{Title: "atlas is down: docker.service failed", Components: []IncidentComponent{{ComponentID: "host", Impact: ImpactOutage}}}
+	if got := PublicTitle(i, byID); got != "Service problem" {
+		t.Fatal(got)
+	}
+	i.Components = append(i.Components, IncidentComponent{ComponentID: "p", Impact: ImpactDegraded})
+	if got := PublicTitle(i, byID); got != "Photos is having problems" {
+		t.Fatal(got)
+	}
+	i.Components = append(i.Components, IncidentComponent{ComponentID: "m", Impact: ImpactOutage})
+	if got := PublicTitle(i, byID); got != "Photos and Mail are unavailable" {
+		t.Fatal(got)
+	}
+	if got := JoinNames([]string{"A", "B", "C", "D", "E"}); got != "A, B, C and 2 others" {
+		t.Fatal(got)
+	}
+}
+
+func TestCheckRules(t *testing.T) {
+	src := "src_1"
+	c := Check{SourceID: src, Name: "Photos / web", Labels: map[string]string{"host": "atlas"}}
+	for name, tc := range map[string]struct {
+		rule CheckRule
+		want bool
+	}{
+		"anything":      {CheckRule{}, true},
+		"name":          {CheckRule{MatchName: "photos*"}, true},
+		"whole name":    {CheckRule{MatchName: "photos"}, false},
+		"label":         {CheckRule{MatchLabels: map[string]string{"host": "AT*"}}, true},
+		"missing label": {CheckRule{MatchLabels: map[string]string{"job": "*"}}, false},
+		"source":        {CheckRule{SourceID: &src, MatchName: "*web"}, true},
+	} {
+		if got := tc.rule.Matches(c); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	other := "src_2"
+	if (CheckRule{SourceID: &other}).Matches(c) {
+		t.Error("matched another source")
 	}
 }

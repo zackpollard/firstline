@@ -26,6 +26,7 @@ type Accounts interface {
 	CreateUser(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error)
 	UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error)
 	DeleteUser(ctx context.Context, by domain.Actor, userID string) error
+	UnlinkSSO(ctx context.Context, by domain.Actor, userID string) (*domain.User, error)
 	Sessions(ctx context.Context, userID string) ([]domain.Session, error)
 	EndSession(ctx context.Context, userID, sessionID string) error
 	Tokens(ctx context.Context) ([]domain.APIToken, error)
@@ -70,9 +71,9 @@ type MonitorService interface {
 
 // CheckSettings is how a check counts towards a component.
 type CheckSettings struct {
-	ComponentID  *string       `json:"componentId,omitempty"`
-	Impact       domain.Impact `json:"impact,omitempty" enum:"none,degraded,outage"`
-	GraceSeconds *int64        `json:"graceSeconds,omitempty" minimum:"0" maximum:"86400"`
+	ComponentID  *string        `json:"componentId,omitempty"`
+	Impact       *domain.Impact `json:"impact,omitempty" enum:"none,degraded,outage"`
+	GraceSeconds *int64         `json:"graceSeconds,omitempty" minimum:"0" maximum:"86400"`
 }
 
 // ChannelService is paging.Channels.

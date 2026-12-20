@@ -194,6 +194,7 @@ type ToolCall struct {
 	DecidedAt   *time.Time      `json:"decidedAt"`
 	DecidedBy   string          `json:"decidedBy"`
 	StartedAt   *time.Time      `json:"startedAt"`
+	DeadlineAt  *time.Time      `json:"deadlineAt"`
 	FinishedAt  *time.Time      `json:"finishedAt"`
 }
 
@@ -224,6 +225,8 @@ type ToolSpec struct {
 	Description string          `json:"description"`
 	Class       ToolClass       `json:"class" enum:"platform,read,operate,write,dangerous"`
 	Schema      json.RawMessage `json:"schema"`
+	// TargetArg names the argument saying what the call acts on. Rate limits count per target.
+	TargetArg string `json:"targetArg,omitempty"`
 }
 
 type Runner struct {

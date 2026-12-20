@@ -11,11 +11,11 @@ import (
 )
 
 const incidentCols = `id, number, title, public_title, status, severity, severity_locked, public, public_locked, automatic, hold_resolve,
-	owner_kind, owner_id, summary, postmortem, postmortem_public, opened_at, acknowledged_at, stable_since, resolved_at, updated_at, version`
+	owner_kind, owner_id, summary, postmortem, postmortem_public, opened_at, active_since, acknowledged_at, stable_since, resolved_at, updated_at, version`
 
 func scanIncident(r scanner) (v domain.Incident, err error) {
 	err = r.Scan(&v.ID, &v.Number, &v.Title, &v.PublicTitle, &v.Status, &v.Severity, &v.SeverityLocked, &v.Public, &v.PublicLocked, &v.Automatic, &v.HoldResolve,
-		&v.OwnerKind, &v.OwnerID, &v.Summary, &v.Postmortem, &v.PostmortemPublic, timeCol{&v.OpenedAt}, timePtrCol{&v.AcknowledgedAt},
+		&v.OwnerKind, &v.OwnerID, &v.Summary, &v.Postmortem, &v.PostmortemPublic, timeCol{&v.OpenedAt}, timeCol{&v.ActiveSince}, timePtrCol{&v.AcknowledgedAt},
 		timePtrCol{&v.StableSince}, timePtrCol{&v.ResolvedAt}, timeCol{&v.UpdatedAt}, &v.Version)
 	v.Components = []domain.IncidentComponent{}
 	return v, err
@@ -24,7 +24,7 @@ func scanIncident(r scanner) (v domain.Incident, err error) {
 // CreateIncident inserts an incident with the next number.
 func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 	now := s.clock.Now()
-	v.ID, v.OpenedAt, v.UpdatedAt, v.Version = id.New("inc"), now, now, 1
+	v.ID, v.OpenedAt, v.ActiveSince, v.UpdatedAt, v.Version = id.New("inc"), now, now, now, 1
 	if v.OwnerKind == "" {
 		v.OwnerKind = domain.OwnerNone
 	}
@@ -40,9 +40,9 @@ func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 			return err
 		}
 		v.Number = number
-		_, err = s.exec(ctx, `INSERT INTO incidents (`+incidentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		_, err = s.exec(ctx, `INSERT INTO incidents (`+incidentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			v.ID, v.Number, v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked, v.Automatic, v.HoldResolve,
-			string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.OpenedAt), msPtr(v.AcknowledgedAt),
+			string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.OpenedAt), ms(v.ActiveSince), msPtr(v.AcknowledgedAt),
 			msPtr(v.StableSince), msPtr(v.ResolvedAt), ms(v.UpdatedAt), v.Version)
 		if err != nil {
 			return err
@@ -57,11 +57,11 @@ func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		now := s.clock.Now()
 		err := s.execOne(ctx, `UPDATE incidents SET title = ?, public_title = ?, status = ?, severity = ?, severity_locked = ?, public = ?, public_locked = ?,
-				hold_resolve = ?, owner_kind = ?, owner_id = ?, summary = ?, postmortem = ?, postmortem_public = ?, acknowledged_at = ?, stable_since = ?,
+				hold_resolve = ?, owner_kind = ?, owner_id = ?, summary = ?, postmortem = ?, postmortem_public = ?, active_since = ?, acknowledged_at = ?, stable_since = ?,
 				resolved_at = ?, updated_at = ?, version = version + 1
 			WHERE id = ? AND version = ?`,
 			v.Title, v.PublicTitle, string(v.Status), string(v.Severity), v.SeverityLocked, v.Public, v.PublicLocked,
-			v.HoldResolve, string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, msPtr(v.AcknowledgedAt), msPtr(v.StableSince),
+			v.HoldResolve, string(v.OwnerKind), v.OwnerID, v.Summary, v.Postmortem, v.PostmortemPublic, ms(v.ActiveSince), msPtr(v.AcknowledgedAt), msPtr(v.StableSince),
 			msPtr(v.ResolvedAt), ms(now), v.ID, v.Version)
 		if errors.Is(err, domain.ErrNotFound) {
 			return domain.ErrConflict
@@ -188,15 +188,17 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 
 // Incident checks -------------------------------------------------------------
 
-// JoinIncidentCheck records a check in an incident; joining again clears cleared_at.
+// JoinIncidentCheck records a check in an incident. A cleared check that joins
+// again counts as joining now.
 func (s *Store) JoinIncidentCheck(ctx context.Context, incidentID, checkID string) error {
 	_, err := s.exec(ctx, `INSERT INTO incident_checks (incident_id, check_id, joined_at) VALUES (?, ?, ?)
-		ON CONFLICT (incident_id, check_id) DO UPDATE SET cleared_at = NULL`, incidentID, checkID, ms(s.clock.Now()))
+		ON CONFLICT (incident_id, check_id) DO UPDATE SET
+			joined_at = CASE WHEN incident_checks.cleared_at IS NULL THEN incident_checks.joined_at ELSE excluded.joined_at END, cleared_at = NULL`, incidentID, checkID, ms(s.clock.Now()))
 	return err
 }
 
 func (s *Store) ClearIncidentCheck(ctx context.Context, incidentID, checkID string) error {
-	return s.execOne(ctx, `UPDATE incident_checks SET cleared_at = ? WHERE incident_id = ? AND check_id = ?`, ms(s.clock.Now()), incidentID, checkID)
+	return s.execOne(ctx, `UPDATE incident_checks SET cleared_at = COALESCE(cleared_at, ?) WHERE incident_id = ? AND check_id = ?`, ms(s.clock.Now()), incidentID, checkID)
 }
 
 func (s *Store) IncidentChecks(ctx context.Context, incidentID string) ([]domain.IncidentCheck, error) {

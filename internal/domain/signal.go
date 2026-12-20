@@ -49,11 +49,14 @@ type Check struct {
 	ExternalKey     string            `json:"externalKey"`
 	Name            string            `json:"name"`
 	ComponentID     *string           `json:"componentId"`
-	Impact          Impact            `json:"impact" enum:"none,degraded,outage"`
+	Impact          *Impact           `json:"impact" enum:"none,degraded,outage" doc:"Null follows what the source reports"`
+	ReportedImpact  Impact            `json:"reportedImpact" enum:"none,degraded,outage"`
+	Configured      bool              `json:"configured" doc:"Edited by hand, so check rules no longer apply"`
 	GraceSeconds    *int64            `json:"graceSeconds" doc:"Null uses the default"`
 	Muted           bool              `json:"muted"`
 	State           CheckState        `json:"state" enum:"unknown,ok,firing"`
 	StateSince      time.Time         `json:"stateSince"`
+	BadSince        *time.Time        `json:"badSince" doc:"When the current bad spell began, flapping included"`
 	Summary         string            `json:"summary"`
 	Labels          map[string]string `json:"labels"`
 	URL             string            `json:"url"`
@@ -76,7 +79,7 @@ type Signal struct {
 	Labels         map[string]string
 	OccurredAt     time.Time
 	IdempotencyKey string
-	// Impact is a hint used only when the check is first seen.
+	// Impact is what this signal means for the component. Empty is outage.
 	Impact Impact
 	// Heartbeat marks a signal that only proves the source is alive.
 	Heartbeat bool
@@ -143,4 +146,85 @@ type Monitor struct {
 	LastLatencyMS   *int64        `json:"lastLatencyMs"`
 	CreatedAt       time.Time     `json:"createdAt"`
 	UpdatedAt       time.Time     `json:"updatedAt"`
+}
+
+// EffectiveImpact is what the check means for its component now.
+func (c Check) EffectiveImpact() Impact {
+	if c.Impact != nil {
+		return *c.Impact
+	}
+	if c.ReportedImpact == "" {
+		return ImpactOutage
+	}
+	return c.ReportedImpact
+}
+
+// Counts reports whether the check affects components and incidents at all.
+func (c Check) Counts() bool {
+	return c.State == CheckFiring && !c.Muted && c.EffectiveImpact() != ImpactNone
+}
+
+// Grace is how long the check must fire before anyone hears about it.
+func (c Check) Grace(s CorrelationSettings) time.Duration {
+	if c.GraceSeconds != nil {
+		return time.Duration(*c.GraceSeconds) * time.Second
+	}
+	return time.Duration(s.GraceSeconds) * time.Second
+}
+
+// DueAt is when a firing check starts to count towards status and incidents, and
+// false if it doesn't. lastResolvedAt is when its last incident resolved, if it did.
+func (c Check) DueAt(s CorrelationSettings, lastResolvedAt *time.Time) (at time.Time, ok bool) {
+	if !c.Counts() || c.SuppressedBy != nil {
+		return time.Time{}, false
+	}
+	if c.IncidentID != nil {
+		return c.StateSince, true
+	}
+	if lastResolvedAt != nil && !c.StateSince.Before(*lastResolvedAt) && c.StateSince.Sub(*lastResolvedAt) <= time.Duration(s.ReopenSeconds)*time.Second {
+		return c.StateSince, true
+	}
+	from := c.StateSince
+	if c.BadSince != nil {
+		from = *c.BadSince
+	}
+	if c.SuppressedUntil != nil && c.SuppressedUntil.After(from) {
+		from = *c.SuppressedUntil
+	}
+	return from.Add(c.Grace(s)), true
+}
+
+// CheckRule maps checks to a component when they're first seen. Empty matchers
+// match anything; names and label values are globs, ignoring case.
+type CheckRule struct {
+	ID           string            `json:"id"`
+	Position     int               `json:"position"`
+	SourceID     *string           `json:"sourceId"`
+	MatchName    string            `json:"matchName" example:"photos*"`
+	MatchLabels  map[string]string `json:"matchLabels"`
+	ComponentID  *string           `json:"componentId"`
+	Impact       *Impact           `json:"impact" enum:"none,degraded,outage"`
+	GraceSeconds *int64            `json:"graceSeconds"`
+	Muted        bool              `json:"muted"`
+	Managed      bool              `json:"managed"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	UpdatedAt    time.Time         `json:"updatedAt"`
+}
+
+// Matches reports whether the rule applies to a check.
+func (r CheckRule) Matches(c Check) bool {
+	if r.SourceID != nil && *r.SourceID != c.SourceID || r.MatchName != "" && !Glob(r.MatchName, c.Name) {
+		return false
+	}
+	for name, glob := range r.MatchLabels {
+		if value, ok := c.Labels[name]; !ok || !Glob(glob, value) {
+			return false
+		}
+	}
+	return true
+}
+
+// Apply sets what the rule decides.
+func (r CheckRule) Apply(c *Check) {
+	c.ComponentID, c.Impact, c.GraceSeconds, c.Muted = r.ComponentID, r.Impact, r.GraceSeconds, r.Muted
 }

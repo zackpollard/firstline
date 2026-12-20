@@ -13,28 +13,42 @@ import (
 
 // Events ----------------------------------------------------------------------
 
-// AppendEvent adds to the outbox and returns the event with its sequence number.
-func (s *Store) AppendEvent(ctx context.Context, e domain.Event) (domain.Event, error) {
+// AppendEvent adds to the outbox. Inside a Tx the event is written just before commit.
+func (s *Store) AppendEvent(ctx context.Context, e domain.Event) error {
 	if e.CreatedAt.IsZero() {
 		e.CreatedAt = s.clock.Now()
 	}
 	if len(e.Data) == 0 {
 		e.Data = json.RawMessage(`{}`)
 	}
-	err := s.Tx(ctx, func(ctx context.Context) error {
-		if s.dialect == dialectPostgres {
-			// Sequence numbers are handed out before commit. Holding this lock until
-			// commit makes them visible in order, so a reader that has seen N never
-			// finds a smaller one later.
-			if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602542)`); err != nil {
-				return err
-			}
+	if state, ok := ctx.Value(txKey{}).(*txState); ok {
+		state.events = append(state.events, e)
+		return nil
+	}
+	return s.Tx(ctx, func(ctx context.Context) error { return s.AppendEvent(ctx, e) })
+}
+
+// flushEvents writes queued events last, so the lock that keeps them in order is
+// held only for the commit itself.
+func (s *Store) flushEvents(ctx context.Context, state *txState) error {
+	if len(state.events) == 0 {
+		return nil
+	}
+	if s.dialect == dialectPostgres {
+		// Sequence numbers are handed out before commit. Holding this lock until
+		// commit makes them visible in order, so a reader that has seen N never
+		// finds a smaller one later.
+		if _, err := state.tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602542)`); err != nil {
+			return err
 		}
-		return s.q(ctx).QueryRowContext(ctx, s.rebind(
-			`INSERT INTO events (type, incident_id, object_id, data, created_at) VALUES (?, ?, ?, ?, ?) RETURNING seq`),
-			e.Type, e.IncidentID, e.ObjectID, string(e.Data), ms(e.CreatedAt)).Scan(&e.Seq)
-	})
-	return e, err
+	}
+	for _, e := range state.events {
+		if _, err := s.exec(ctx, `INSERT INTO events (type, incident_id, object_id, data, created_at) VALUES (?, ?, ?, ?, ?)`,
+			e.Type, e.IncidentID, e.ObjectID, string(e.Data), ms(e.CreatedAt)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func scanEvent(r scanner) (domain.Event, error) {
@@ -63,6 +77,43 @@ func (s *Store) FirstEventSeq(ctx context.Context) (int64, error) {
 // PruneEvents removes events older than before, always keeping the newest one.
 func (s *Store) PruneEvents(ctx context.Context, before time.Time) (int64, error) {
 	return s.exec(ctx, `DELETE FROM events WHERE created_at < ? AND seq < (SELECT MAX(seq) FROM events)`, ms(before))
+}
+
+// Cursor is how far a durable reader of events got.
+type Cursor struct {
+	Seq         int64
+	UpdatedAt   time.Time
+	AttemptedAt *time.Time
+	LastError   string
+}
+
+// Cursor returns a reader's position, and false when it has none yet.
+func (s *Store) Cursor(ctx context.Context, name string) (Cursor, bool, error) {
+	c, err := one(ctx, s, func(r scanner) (c Cursor, err error) {
+		err = r.Scan(&c.Seq, timeCol{&c.UpdatedAt}, timePtrCol{&c.AttemptedAt}, &c.LastError)
+		return c, err
+	}, `SELECT seq, updated_at, attempted_at, last_error FROM cursors WHERE name = ?`, name)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c, false, nil
+	}
+	return c, err == nil, err
+}
+
+// AdvanceCursor records success up to seq. A cursor never moves backwards.
+func (s *Store) AdvanceCursor(ctx context.Context, name string, seq int64) error {
+	now := ms(s.clock.Now())
+	_, err := s.exec(ctx, `INSERT INTO cursors (name, seq, updated_at, attempted_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET seq = CASE WHEN excluded.seq > cursors.seq THEN excluded.seq ELSE cursors.seq END,
+			updated_at = excluded.updated_at, attempted_at = excluded.attempted_at, last_error = ''`, name, seq, now, now)
+	return err
+}
+
+// FailCursor records a failed attempt without moving the cursor.
+func (s *Store) FailCursor(ctx context.Context, name, lastError string) error {
+	now := ms(s.clock.Now())
+	_, err := s.exec(ctx, `INSERT INTO cursors (name, seq, updated_at, attempted_at, last_error) VALUES (?, -1, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET attempted_at = excluded.attempted_at, last_error = excluded.last_error`, name, now, now, lastError)
+	return err
 }
 
 // Leases ----------------------------------------------------------------------
@@ -160,6 +211,14 @@ func (s *Store) PutSealedSecret(ctx context.Context, key, sealed string) error {
 	_, err := s.exec(ctx, `INSERT INTO secrets (key, value_enc, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT (key) DO UPDATE SET value_enc = excluded.value_enc, updated_at = excluded.updated_at`, key, sealed, ms(s.clock.Now()))
 	return err
+}
+
+// EnsureSealedSecret stores a secret only if there is none, and returns the one that's stored.
+func (s *Store) EnsureSealedSecret(ctx context.Context, key, sealed string) (string, error) {
+	if _, err := s.exec(ctx, `INSERT INTO secrets (key, value_enc, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`, key, sealed, ms(s.clock.Now())); err != nil {
+		return "", err
+	}
+	return s.SealedSecret(ctx, key)
 }
 
 func (s *Store) DeleteSecret(ctx context.Context, key string) error {

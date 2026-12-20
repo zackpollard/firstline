@@ -178,10 +178,16 @@ func (a *API) registerAuth() {
 		return a.Store.Users(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodPost, "/users", "createUser", "Add a person", func(ctx context.Context, in *Sent[userCreate]) (*domain.User, error) {
+		if err := adminPerson(ctx); err != nil {
+			return nil, err
+		}
 		b := in.Body
 		return a.Accounts.CreateUser(ctx, actor(ctx), domain.User{Name: b.Name, Email: b.Email, Role: b.Role, Timezone: b.Timezone}, b.Password)
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodPatch, "/users/{id}", "updateUser", "Change a person", func(ctx context.Context, in *ByIDSent[userEdit]) (*domain.User, error) {
+		if err := adminPerson(ctx); err != nil {
+			return nil, err
+		}
 		u, err := a.Store.User(ctx, in.ID)
 		if err != nil {
 			return nil, err
@@ -198,14 +204,24 @@ func (a *API) registerAuth() {
 		return out, a.Accounts.ResetPassword(ctx, actor(ctx), u.ID, *b.Password)
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/users/{id}", "deleteUser", "Remove a person", func(ctx context.Context, in *ByID) (None, error) {
+		if err := adminPerson(ctx); err != nil {
+			return None{}, err
+		}
 		return None{}, a.Accounts.DeleteUser(ctx, actor(ctx), in.ID)
+	})
+
+	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/users/{id}/sso", "unlinkSso", "Remove someone's single sign-on link", func(ctx context.Context, in *ByID) (*domain.User, error) {
+		if err := adminPerson(ctx); err != nil {
+			return nil, err
+		}
+		return a.Accounts.UnlinkSSO(ctx, actor(ctx), in.ID)
 	})
 
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodGet, "/tokens", "listTokens", "API tokens", func(ctx context.Context, _ *None) ([]domain.APIToken, error) {
 		return a.Accounts.Tokens(ctx)
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodPost, "/tokens", "createToken", "Create an API token", func(ctx context.Context, in *Sent[tokenCreate]) (CreatedToken, error) {
-		if _, err := person(ctx); err != nil {
+		if err := adminPerson(ctx); err != nil {
 			return CreatedToken{}, err
 		}
 		t, secret, err := a.Accounts.CreateToken(ctx, actor(ctx), in.Body.Name, in.Body.Scope, in.Body.ExpiresAt)
@@ -215,6 +231,9 @@ func (a *API) registerAuth() {
 		return CreatedToken{Token: *t, Secret: secret}, nil
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/tokens/{id}", "revokeToken", "Revoke an API token", func(ctx context.Context, in *ByID) (None, error) {
+		if err := adminPerson(ctx); err != nil {
+			return None{}, err
+		}
 		return None{}, a.Accounts.RevokeToken(ctx, actor(ctx), in.ID)
 	})
 }
