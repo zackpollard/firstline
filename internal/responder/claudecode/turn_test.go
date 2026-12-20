@@ -45,6 +45,7 @@ func TestTheCommandLine(t *testing.T) {
 	f := newFixture(t, script{First: "resumed.jsonl"})
 	f.engine.c.Secrets = secrets{"anthropic_api_key": "sk-ant-the-key"}
 	t.Setenv("FIRSTLINE_SECRET_KEY", "must not leak")
+	f.session.CostLeftUSD = 1.25
 	f.send("msg_1", "Photos is down.")
 	_, err := f.turn()
 	must(t, err)
@@ -55,7 +56,7 @@ func TestTheCommandLine(t *testing.T) {
 		"--session-id", f.session.SessionID,
 		"--tools", "", "--strict-mcp-config", "--mcp-config", run + "/mcp.json", "--allowedTools", "mcp__firstline__*",
 		"--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
-		"--system-prompt-file", run + "/prompt.md", "--model", "sonnet", "EXITED",
+		"--system-prompt-file", run + "/prompt.md", "--model", "sonnet", "--max-budget-usd", "1.2501", "EXITED",
 	}
 	if !slices.Equal(c.Args, want) {
 		t.Errorf("got  %q\nwant %q", c.Args, want)
@@ -213,7 +214,7 @@ func TestASessionTheToolCantFindStartsFresh(t *testing.T) {
 func TestWhatGoesWrong(t *testing.T) {
 	result := func(fields string) string {
 		return `{"type":"system","subtype":"session_state_changed","state":"running"}
-{"type":"system","subtype":"init","mcp_servers":[{"name":"firstline","status":"connected"}]}
+{"type":"system","subtype":"init","tools":["mcp__firstline__docker_ps"],"mcp_servers":[{"name":"firstline","status":"connected"}]}
 {"type":"user","isReplay":true,"uuid":"x","message":{"role":"user","content":"x"}}
 ` + fields + "\n"
 	}
@@ -262,6 +263,15 @@ func TestWhatGoesWrong(t *testing.T) {
 		"no tools": {
 			recording: `{"type":"system","subtype":"init","mcp_servers":[{"name":"firstline","status":"failed"}]}` + "\n",
 			kind:      responder.FailureOther, says: "couldn't connect to Firstline's tools",
+		},
+		// What it prints when the server answers but can't list its tools.
+		"an empty list of tools": {
+			recording: `{"type":"system","subtype":"init","tools":[],"mcp_servers":[{"name":"firstline","status":"connected","source":"dynamic"}]}` + "\n",
+			kind:      responder.FailureOther, says: "couldn't connect to Firstline's tools",
+		},
+		"out of budget": {
+			recording: result(`{"type":"result","subtype":"error_max_budget_usd","is_error":true,"terminal_reason":"budget_exhausted","errors":["Reached maximum budget ($1.5)"]}`),
+			kind:      responder.FailureOther, says: "cost limit",
 		},
 		"anything else": {
 			recording: result(`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["It fell over: password=hunter2000"]}`),
@@ -338,6 +348,52 @@ func TestAHungToolIsKilledWithItsChildren(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	c := f.calls("--print")[0]
+	gone(t, c.PID)
+	gone(t, c.Child)
+}
+
+// Something the tool started may outlive it and keep its output open.
+func TestWhatTheToolStartedCantHoldTheTurnUp(t *testing.T) {
+	recording := filepath.Join(t.TempDir(), "r.jsonl")
+	must(t, os.WriteFile(recording, []byte(`{"type":"user","isReplay":true,"uuid":"x"}`+"\n"), 0o600))
+	f := newFixture(t, script{First: recording, Hang: true, Escape: true})
+	f.engine.quiet = 300 * time.Millisecond
+	f.send("msg_1", "hello")
+	ended := make(chan error, 1)
+	go func() { _, err := f.turn(); ended <- err }()
+	defer func() { _ = syscall.Kill(f.calls("--print")[0].Child, syscall.SIGKILL) }()
+	select {
+	case err := <-ended:
+		if failed, ok := errors.AsType[*responder.EngineError](err); !ok || failed.Kind != responder.FailureHung {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Error("the turn is still waiting")
+	}
+	gone(t, f.calls("--print")[0].PID)
+}
+
+// The orchestrator turns a panic into a failed turn. The process mustn't go on working.
+func TestAPanicStopsTheTool(t *testing.T) {
+	recording := filepath.Join(t.TempDir(), "r.jsonl")
+	must(t, os.WriteFile(recording, []byte(`{"type":"user","isReplay":true,"uuid":"x"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it."}]}}
+`), 0o600))
+	f := newFixture(t, script{First: recording, Hang: true})
+	f.onText = func(string) { panic("broken sink") }
+	f.send("msg_1", "hello")
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		_, _ = f.engine.Turn(t.Context(), f.session, f.inbox, f)
+	}()
+	c := f.calls("--print")[0]
+	if alive(c.PID) {
+		t.Error("the tool is still there, or was never reaped")
+	}
 	gone(t, c.PID)
 	gone(t, c.Child)
 }

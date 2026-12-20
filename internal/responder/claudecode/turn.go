@@ -26,6 +26,11 @@ import (
 // server is what our MCP server is called in the tool's names, mcp__firstline__*.
 const server = "firstline"
 
+const (
+	exitLimit  = 10 * time.Second
+	drainLimit = 2 * time.Second
+)
+
 // errNoSession means the tool can't find the session it was asked to resume.
 var errNoSession = errors.New("session not found")
 
@@ -115,25 +120,39 @@ func (t *turn) run(ctx context.Context) error {
 		return err
 	}
 	defer t.tidy(dir)
-	ctx, stop := context.WithCancel(ctx)
+	ctx, kill := context.WithCancel(ctx)
+	defer kill()
 	proc, err := t.start(ctx, dir)
 	if err != nil {
-		stop()
 		return fmt.Errorf("start Claude Code: %w", err)
 	}
-	err = t.converse(ctx, proc)
-	close(proc.input)
-	// After a good turn it exits by itself once its input ends. That gives it time to
-	// save the session.
-	if err == nil && !proc.ends(10*time.Second) {
-		t.e.c.Log.Warn("Claude Code didn't exit after its turn, so it was stopped", "run", t.s.RunID)
-	}
-	stop()
-	exit := proc.wait()
+	exit, err := t.follow(ctx, proc, kill)
 	if errors.Is(err, errExited) {
 		return responder.Failed(responder.FailureOther, fmt.Sprintf("Claude Code stopped unexpectedly (%v). %s", exit, redact.Secrets(strings.TrimSpace(proc.stderr.String()))))
 	}
 	return err
+}
+
+// follow converses with the tool and leaves nothing of it running, even if the sink
+// panics. exit says how the process ended.
+func (t *turn) follow(ctx context.Context, proc *process, kill func()) (exit, err error) {
+	finished := false
+	defer func() {
+		close(proc.input)
+		// After a good turn it exits by itself once its input ends. That gives it time to
+		// save the session.
+		if finished && !proc.ends(exitLimit) {
+			t.e.c.Log.Warn("Claude Code didn't exit after its turn, so it was stopped", "run", t.s.RunID)
+		}
+		kill()
+		// Waiting closes the output, and why it failed may still be in there. Something it
+		// started can hold the output open for as long as it likes, though.
+		proc.ends(drainLimit)
+		exit = proc.cmd.Wait()
+	}()
+	err = t.converse(ctx, proc)
+	finished = err == nil
+	return nil, err
 }
 
 // prepare writes the run's private directory. The token goes in a file there, never
@@ -187,8 +206,14 @@ func (t *turn) args(dir string) []string {
 	} else {
 		args = append(args, "--no-session-persistence")
 	}
-	return append(args, "--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
+	args = append(args, "--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
 		"--system-prompt-file", filepath.Join(dir, "prompt.md"), "--model", t.s.Model)
+	if t.s.CostLeftUSD > 0 {
+		// It counts this process only, whatever the session cost before. Rounded up, so
+		// that the run has reached its limit when the tool says so.
+		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", t.s.CostLeftUSD+0.0001))
+	}
+	return args
 }
 
 // process is a running tool. Cancelling its context kills its whole process group.
@@ -270,12 +295,6 @@ func (p *process) ends(within time.Duration) bool {
 			return false
 		}
 	}
-}
-
-func (p *process) wait() error {
-	for range p.events { // the pipe has to be drained first
-	}
-	return p.cmd.Wait()
 }
 
 var errHung = responder.Failed(responder.FailureHung, "Claude Code stopped responding, so it was shut down.")
@@ -413,15 +432,14 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 	return false, nil
 }
 
-// checkTools fails the turn when the agent would have no tools to work with.
+// checkTools fails the turn when the agent would have no tools to work with. A server
+// that can't list them still counts as connected.
 func (t *turn) checkTools(ev event) error {
 	if t.s.MCPURL == "" {
 		return nil
 	}
-	for _, s := range ev.MCPServers {
-		if s.Name == server && s.Status != "failed" && s.Status != "needs-auth" {
-			return nil
-		}
+	if slices.ContainsFunc(ev.Tools, func(tool string) bool { return strings.HasPrefix(tool, "mcp__"+server+"__") }) {
+		return nil
 	}
 	return responder.Failed(responder.FailureOther, "Claude Code couldn't connect to Firstline's tools at "+t.s.MCPURL+".")
 }

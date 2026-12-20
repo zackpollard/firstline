@@ -82,11 +82,12 @@ func (s *server) identify(r *http.Request) (core.ToolCaller, error) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	token = strings.TrimSpace(token)
 	if strings.EqualFold(scheme, "Bearer") && strings.HasPrefix(token, runTokenPrefix) {
-		run, err := s.Store.RunByTokenHash(r.Context(), id.Hash(token))
+		hash := id.Hash(token)
+		run, err := s.Store.RunByTokenHash(r.Context(), hash)
 		if err != nil {
 			return core.ToolCaller{}, err
 		}
-		return core.ToolCaller{Actor: domain.AgentActor(run.ID), IncidentID: run.IncidentID, RunID: run.ID, Mode: run.Mode}, nil
+		return core.ToolCaller{Actor: domain.AgentActor(run.ID), IncidentID: run.IncidentID, RunID: run.ID, TokenHash: hash, Mode: run.Mode}, nil
 	}
 	p := auth.From(r.Context())
 	if p == nil {

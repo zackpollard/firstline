@@ -26,10 +26,21 @@ func (s *Store) IncidentForChange(ctx context.Context, id string) (domain.Incide
 	return s.incident(ctx, where, id)
 }
 
+// LockOpenings lets one transaction at a time open or reopen incidents, which also gives
+// them their numbers in order. An edit holds it too, so that no incident opens that the
+// edit didn't take. It comes before any incident.
+func (s *Store) LockOpenings(ctx context.Context) error {
+	if !s.Replicated() {
+		return nil
+	}
+	_, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602543)`)
+	return err
+}
+
 // LockForEdit holds everything an edit of checks, rules or components can reach, in the
-// order everyone takes it: monitors, sources, checks, open incidents, the projector. An
-// edit writes its own rows before it refreshes incidents, so without this it can deadlock
-// with someone working on one, and Postgres may pick them to fail.
+// order everyone takes it: monitors, sources, checks, openings, open incidents, the
+// projector. An edit writes its own rows before it refreshes incidents, so without this it
+// can deadlock with someone working on one, and Postgres may pick them to fail.
 func (s *Store) LockForEdit(ctx context.Context) error {
 	if !s.Replicated() {
 		return nil
@@ -38,13 +49,18 @@ func (s *Store) LockForEdit(ctx context.Context) error {
 		"monitors ORDER BY id FOR UPDATE",
 		"sources ORDER BY id" + s.signalRowLock(),
 		"checks ORDER BY id FOR UPDATE",
-		"incidents WHERE status <> 'resolved' ORDER BY id FOR NO KEY UPDATE",
 	} {
 		if _, err := s.exec(ctx, "SELECT id FROM "+rows); err != nil {
 			return err
 		}
 	}
-	return s.lockProjector(ctx)
+	if err := s.LockOpenings(ctx); err != nil {
+		return err
+	}
+	if _, err := s.exec(ctx, "SELECT id FROM incidents WHERE status <> 'resolved' ORDER BY id FOR NO KEY UPDATE"); err != nil {
+		return err
+	}
+	return s.LockProjector(ctx)
 }
 
 // MaintenanceForChange prevents a tick from completing a window on an old

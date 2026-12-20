@@ -301,8 +301,14 @@ func (w *night) person(inc domain.Incident) {
 		w.did("#%d gets a question", inc.Number)
 		err = w.db.InsertQuestion(w.ctx, &domain.Question{IncidentID: inc.ID, Body: "Restart it?"})
 	case 8:
-		w.did("#%d questions withdrawn", inc.Number)
-		_, err = w.db.WithdrawQuestions(w.ctx, inc.ID)
+		w.did("#%d questions answered", inc.Number)
+		asked, listErr := w.db.IncidentQuestions(w.ctx, inc.ID)
+		w.must(listErr)
+		for _, q := range asked {
+			if q.Status == domain.QuestionOpen {
+				w.must(w.db.AnswerQuestion(w.ctx, q.ID, "Yes.", ""))
+			}
+		}
 	}
 	w.allow(err)
 }

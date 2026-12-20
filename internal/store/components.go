@@ -239,6 +239,9 @@ func (s *Store) fillMaintenanceComponents(ctx context.Context, list []domain.Mai
 // use MoveMaintenance for that.
 func (s *Store) PutMaintenance(ctx context.Context, m *domain.Maintenance) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.LockProjector(ctx); err != nil {
+			return err
+		}
 		now := s.clock.Now()
 		if m.ID == "" {
 			m.ID, m.CreatedAt = id.New("mnt"), now

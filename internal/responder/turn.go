@@ -2,10 +2,12 @@ package responder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -15,8 +17,16 @@ import (
 	"github.com/zackpollard/firstline/internal/redact"
 )
 
-// inboxSize bounds how many messages wait for an engine. More stay in the database.
-const inboxSize = 64
+const (
+	// inboxSize bounds how many messages wait for an engine. More stay in the database.
+	inboxSize = 64
+
+	// settleLimit bounds one try at writing down how a turn ended. Until that's over, this
+	// replica can neither shut down nor lead again.
+	settleLimit = 5 * time.Second
+	// lastSettleWait is the longest pause between tries. The first is a second.
+	lastSettleWait = 8 * time.Second
+)
 
 // turn is an engine at work in this process.
 type turn struct {
@@ -39,6 +49,19 @@ func (s *Service) current(run domain.Run) *turn {
 		return nil
 	}
 	return t
+}
+
+// leaving reports whether an earlier run's turn on the same incident isn't over yet. Until
+// it is, what that run heard still looks like something nobody has been told.
+func (s *Service) leaving(run domain.Run) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.turns {
+		if t.run.IncidentID == run.IncidentID && t.run.ID != run.ID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) cancel(runID string) {
@@ -83,19 +106,19 @@ func (s *Service) startTurns(ctx context.Context, set domain.Settings, w *wake) 
 			working++
 		}
 	}
+	var errs []error
 	for _, run := range runs {
 		if run.Status == domain.RunWorking {
 			continue
 		}
 		started, err := s.startTurn(ctx, set, run, working < set.Responder.MaxConcurrent, w)
 		if moved(err) != nil {
-			return fmt.Errorf("run %s: %w", run.ID, err)
-		}
-		if started {
+			errs = append(errs, fmt.Errorf("run %s: %w", run.ID, err))
+		} else if started {
 			working++
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Service) startTurn(ctx context.Context, set domain.Settings, run domain.Run, room bool, w *wake) (bool, error) {
@@ -104,8 +127,12 @@ func (s *Service) startTurn(ctx context.Context, set domain.Settings, run domain
 		return false, nil
 	}
 	inc, err := s.d.Store.Incident(ctx, run.IncidentID)
-	if err != nil || !inc.Status.Open() {
-		return false, err
+	if err != nil || over(run, inc) {
+		return false, err // the next tick ends it
+	}
+	if s.leaving(run) {
+		w.at(s.d.Clock.Now().Add(time.Second))
+		return false, nil
 	}
 	_, briefed, err := s.d.Store.LastRunMessage(ctx, run.ID, domain.MessageBrief)
 	if err != nil {
@@ -187,6 +214,9 @@ func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Ru
 	session := Session{
 		RunID: run.ID, SessionID: run.SessionID, Attempt: run.Attempt, MCPURL: s.d.MCPURL, Token: o.token,
 		Model: run.Model, SystemPrompt: systemPrompt(set.Responder), Recap: o.recap,
+	}
+	if limit := set.Responder.MaxCostUSD; limit > 0 {
+		session.CostLeftUSD = limit - run.CostUSD
 	}
 	s.inTurn.Go(func() { s.play(t, engine, session) })
 	return nil
@@ -280,16 +310,28 @@ func (s *Service) play(t *turn, engine Engine, session Session) {
 	defer s.forget(t)
 	log := s.d.Log.With("run", t.run.ID, "attempt", t.run.Attempt)
 	res, err := takeTurn(t.ctx, engine, session, t.inbox, recorder{s: s, t: t})
+	t.used.stop(s.d.Clock.Now())
 	if err == nil && !slices.ContainsFunc(res.Consumed, func(id string) bool { return slices.Contains(t.first, id) }) {
 		err = Failed(FailureOther, "The engine finished without reading its messages.")
 	}
 	if err != nil && t.ctx.Err() == nil {
 		log.Warn("responder turn failed", "kind", failure(err).Kind, "error", err)
 	}
-	// What the turn did is recorded even if this replica stopped leading meanwhile. A
-	// run that moved on since is left alone.
-	if err := s.settle(context.WithoutCancel(t.ctx), t, res, err); err != nil {
-		log.Error("can't record the responder's turn", "error", err)
+	// Giving up would look like an interruption to the next tick, which would start the
+	// engine again and forget why it stopped.
+	for wait := time.Second; ; wait *= 2 {
+		unsettled := s.settle(t, res, err)
+		if unsettled == nil {
+			return
+		}
+		log.Error("can't record the responder's turn", "error", unsettled)
+		if t.ctx.Err() != nil || wait > lastSettleWait {
+			return
+		}
+		select {
+		case <-t.ctx.Done():
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -303,30 +345,53 @@ func takeTurn(ctx context.Context, engine Engine, session Session, inbox <-chan 
 	return engine.Turn(ctx, session, inbox, sink)
 }
 
-// settle records how a turn ended. What it used counts however it ended.
-func (s *Service) settle(ctx context.Context, t *turn, res TurnResult, turnErr error) error {
+// settle records how a turn ended, even if this replica stopped leading meanwhile. What
+// it used counts however it ended.
+func (s *Service) settle(t *turn, res TurnResult, turnErr error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), settleLimit)
+	defer cancel()
 	if err := s.record(ctx, t, res); err != nil {
 		return err
 	}
+	var err error
 	switch {
 	case turnErr == nil:
-		return moved(s.finish(ctx, t.run, res))
+		err = s.finish(ctx, t.run, res)
 	case t.ctx.Err() != nil:
 		// Someone stopped it, a limit ended it, or this replica no longer leads. In the
 		// last case the next leader finds the run working with nobody on it.
-		return nil //nolint:nilerr // the error is ours
+		err = domain.ErrConflict
+	default:
+		failed := failure(turnErr)
+		session := t.run.SessionID
+		if failed.Kind == FailureContext {
+			session = uuid.NewString()
+		}
+		err = s.retry(ctx, t.run, session, failed.Message, failed.Fatal())
 	}
-	failed := failure(turnErr)
-	session := t.run.SessionID
-	if failed.Kind == FailureContext {
-		session = uuid.NewString()
+	if errors.Is(err, domain.ErrConflict) {
+		return s.keepHeard(ctx, t.run.ID, res.Consumed)
 	}
-	return moved(s.retry(ctx, t.run, session, failed.Message, failed.Fatal()))
+	return err
+}
+
+// keepHeard marks what a turn took in as delivered if its run has ended, so that a later
+// run doesn't take it for something new to do. A run that goes on hears it again.
+func (s *Service) keepHeard(ctx context.Context, runID string, consumed []string) error {
+	run, err := s.d.Store.Run(ctx, runID)
+	if err != nil || run.Status.Live() {
+		return err
+	}
+	return s.d.Store.MarkDelivered(ctx, consumed)
 }
 
 // finish records a successful turn and what the agent heard in it.
 func (s *Service) finish(ctx context.Context, run domain.Run, res TurnResult) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		// The token stops working here, so a call that has shown it gets to be recorded first.
+		if err := s.d.Store.LockToolCalls(ctx, run.IncidentID); err != nil {
+			return err
+		}
 		if err := s.d.Store.FinishTurn(ctx, run, res.SessionID, s.d.Host); err != nil {
 			return err
 		}

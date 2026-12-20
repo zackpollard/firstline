@@ -35,7 +35,8 @@ type Session struct {
 	MCPURL, Token    string
 	Model            string
 	SystemPrompt     string
-	Recap            string // sent first when the engine has to start a fresh session
+	Recap            string  // sent first when the engine has to start a fresh session
+	CostLeftUSD      float64 // what the turn may cost before it has to stop; 0 means no limit
 }
 
 type Sink interface {

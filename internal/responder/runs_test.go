@@ -289,6 +289,7 @@ func TestAQuickReopenStartsAFreshRun(t *testing.T) {
 				h.reopen(inc.ID)
 				h.engine.set(nil)
 				h.settled()
+				h.settled() // the new run waits for the old turn to be over
 				runs := h.runs(inc.ID)
 				if len(runs) != 2 || runs[1].Status != domain.RunDone || runs[0].Status != domain.RunWaiting {
 					t.Errorf("got %+v", runs)
@@ -313,17 +314,18 @@ func TestSeverityLoweredBeforeTheRunStarts(t *testing.T) {
 	})
 }
 
-// A person starts the responder and stops it again while the tick is asking the
-// engine how it is. The tick must not put it back.
+// A person starts the responder and stops it again through another replica while the
+// tick is asking the engine how it is. The tick must not put it back.
 func TestTheTickDoesntUndoAStopItDidntSee(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
 		by := domain.UserActor(h.user.ID)
 		h.engine.onStatus = func() {
 			h.engine.onStatus = nil
-			_, err := h.service.Start(h.ctx, by, inc.ID)
+			other := New(h.service.d)
+			_, err := other.Start(h.ctx, by, inc.ID)
 			must(t, err)
-			must(t, h.service.Stop(h.ctx, by, inc.ID, "not this one"))
+			must(t, other.Stop(h.ctx, by, inc.ID, "not this one"))
 		}
 		h.settled()
 		h.wantStatus(inc.ID, domain.RunStopped)
@@ -386,5 +388,150 @@ func TestChecksThatJoinAfterTheRunEnded(t *testing.T) {
 			t.Fatalf("got %d pages, want 2", len(pages))
 		}
 		wantContains(t, pages[1].Text, "2 more checks joined")
+	})
+}
+
+// Another replica opened or reopened the incident, and its clock is ahead of this one's.
+func TestARunStartedOnASlowerClockIsKept(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.change(inc.ID, func(i *domain.Incident) { i.ActiveSince = h.clock.Now().Add(2 * time.Second) })
+		for range 3 {
+			h.settled()
+		}
+		h.wantStatus(inc.ID, domain.RunWaiting)
+		if n := len(h.engine.turns()); n != 1 {
+			t.Errorf("got %d turns, want 1", n)
+		}
+	})
+}
+
+// The incident resolves and reopens in the middle of a tick that has already looked at
+// the run. The old conversation must not go to work on the new problem.
+func TestAReopenDuringATickDoesntWakeTheOldRun(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		h.clock.Advance(statusFor)
+		h.say(inc.ID, "anything new?")
+		h.engine.onStatus = func() {
+			h.engine.onStatus = nil
+			h.resolve(inc.ID)
+			h.clock.Advance(time.Second)
+			h.reopen(inc.ID)
+		}
+		h.settled()
+		if n := len(h.engine.turns()); n != 1 {
+			t.Fatalf("got %d turns, want only the first", n)
+		}
+		h.settled()
+		if runs := h.runs(inc.ID); len(runs) != 2 || runs[0].Status != domain.RunWaiting || runs[1].Status != domain.RunDone {
+			t.Errorf("got %+v", runs)
+		}
+	})
+}
+
+func TestAnIncidentWhoseOwnerIsGoneHasNobody(t *testing.T) {
+	for name, gone := range map[string]func(h *harness, u domain.User){
+		"disabled": func(h *harness, u domain.User) { u.Disabled = true; must(h.t, h.store.PutUser(h.ctx, &u)) },
+		"deleted":  func(h *harness, u domain.User) { must(h.t, h.store.DeleteUser(h.ctx, u.ID)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				h.engine.status.SignedIn = false
+				inc := h.incident()
+				h.own(inc.ID, domain.OwnerUser, h.user.ID)
+				gone(h, h.user)
+				h.clock.Advance(time.Hour)
+				h.tick()
+				if n := len(h.pager.sent(domain.ReasonUnavailable)); n != 1 {
+					t.Errorf("got %d pages, want 1", n)
+				}
+			})
+		})
+	}
+}
+
+func (h *harness) failingTick() {
+	h.t.Helper()
+	if _, err := h.service.Tick(h.ctx); err == nil {
+		h.t.Error("the tick hid the error")
+	}
+	h.service.Wait()
+}
+
+// An incident that can't be handled is tried again on every tick. The others can't wait for it.
+func TestOneIncidentDoesntHoldUpTheOthers(t *testing.T) {
+	t.Run("starting turns", func(t *testing.T) {
+		each(t, func(t *testing.T, h *harness) {
+			stuck := h.incident()
+			h.settled()
+			h.settings.set(func(s *domain.Settings) { s.Responder.MaxCostUSD = 1 })
+			h.usage(stuck.ID, 0, 2)
+			h.say(stuck.ID, "keep going")
+			h.pager.failing(errBoom, stuck.ID)
+			inc := h.incident()
+			h.failingTick()
+			h.wantStatus(inc.ID, domain.RunWaiting)
+		})
+	})
+	t.Run("no responder", func(t *testing.T) {
+		each(t, func(t *testing.T, h *harness) {
+			h.engine.status.SignedIn = false
+			stuck := h.incident()
+			h.incident()
+			h.clock.Advance(unavailableAfter)
+			h.pager.failing(errBoom, stuck.ID)
+			h.failingTick()
+			if n := len(h.pager.sent(domain.ReasonUnavailable)); n != 1 {
+				t.Errorf("got %d pages, want 1", n)
+			}
+		})
+	})
+	t.Run("late checks", func(t *testing.T) {
+		each(t, func(t *testing.T, h *harness) {
+			stuck, inc := h.incident(), h.incident()
+			h.settled()
+			for _, i := range []domain.Incident{stuck, inc} {
+				must(t, h.service.Stop(h.ctx, domain.UserActor(h.user.ID), i.ID, ""))
+			}
+			h.clock.Advance(time.Minute)
+			h.join(stuck, h.check("late 1"))
+			h.join(inc, h.check("late 2"))
+			h.pager.failing(errBoom, stuck.ID)
+			h.failingTick()
+			if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+				t.Errorf("got %d pages, want 1", n)
+			}
+		})
+	})
+}
+
+// Another program asked. Nobody can tell its question from one about the new problem,
+// and while it's open the incident can't resolve by itself.
+func TestAQuestionFromBeforeAReopeningIsWithdrawn(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		before := domain.Question{IncidentID: inc.ID, Body: "Is the old disk still in?"}
+		must(t, h.store.InsertQuestion(h.ctx, &before))
+		h.clock.Advance(time.Minute)
+		h.resolve(inc.ID)
+		h.reopen(inc.ID)
+		h.clock.Advance(time.Minute)
+		after := domain.Question{IncidentID: inc.ID, Body: "Did you swap it?"}
+		must(t, h.store.InsertQuestion(h.ctx, &after))
+		h.settled()
+		for id, want := range map[string]domain.QuestionStatus{before.ID: domain.QuestionWithdrawn, after.ID: domain.QuestionOpen} {
+			q, err := h.store.Question(h.ctx, id)
+			must(t, err)
+			if q.Status != want {
+				t.Errorf("%q is %s, want %s", q.Body, q.Status, want)
+			}
+		}
+		h.resolve(inc.ID)
+		h.settled()
+		if q, err := h.store.Question(h.ctx, after.ID); err != nil || q.Status != domain.QuestionWithdrawn {
+			t.Errorf("got %+v, %v after resolving", q, err)
+		}
 	})
 }

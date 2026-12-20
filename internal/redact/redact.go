@@ -10,52 +10,92 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 )
 
-// escaped is a line break or tab as JSON writes it. A word or line can start after one.
-const escaped = `\\[nrt]`
+// The pieces the patterns share. They have to find the same credentials in plain text, in
+// JSON, and in text that's quoted inside JSON, and leave what's already masked as it is.
+const (
+	// escaped is a line break or tab as JSON writes it. A word or line can start after one.
+	escaped = `\\[nrt]`
+	start   = `(?:` + escaped + `|\b)`
+	gap     = `(?:\s|` + escaped + `)*`
 
-var secretShapes = []*regexp.Regexp{
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`),
+	credential = `(?:pass(?:w(?:or)?d|phrase)|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)`
+	// secretName is what a setting that holds one is called, such as POSTGRES_PASSWORD or DB_PASS.
+	secretName = `[A-Z0-9_.-]*(?:` + credential + `[A-Z0-9_]*|[_-]pass|[_-]pwd)`
+
+	masked = `\[redacted\]`
+	quoted = `(?:\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')`
+	list   = `\[` + gap + `(?:` + quoted + gap + `,?` + gap + `)+\]?`
+	known  = masked + `|` + quoted + `|` + list
+	value  = `(?:` + known + `|[^\s,;&"'}]+)`
+	// argument is a value on a command line, where more can follow a quoted part directly.
+	argument = `(?:` + quoted + `(?:[^\s,;&"'}\\]|\\[^nrt\s"'])*|` + value + `)`
+
+	// between is what may hide inside a tag: space, and what's invisible or gets dropped
+	// before the text is stored. A model reads past all of it.
+	between = `[\s\p{Z}\p{C}]*`
+)
+
+var privateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`)
+
+// tokens give themselves away by their shape, wherever they are.
+var tokens = []*regexp.Regexp{
 	regexp.MustCompile(`(` + escaped + `|\b)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
 	regexp.MustCompile(`(` + escaped + `|\b)(?:sk-ant-|sk-|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abprs]-|whsec_|AKIA|ASIA|tskey-|fl[a-z]{1,2}_)[A-Za-z0-9_-]{12,}`),
 	regexp.MustCompile(`(` + escaped + `|\b)\d{8,10}:[A-Za-z0-9_-]{35}\b`),
 }
 
-const (
-	credential = `(?:pass(?:w(?:or)?d|phrase)|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|client[_-]?secret)`
-	blank      = `[\s\p{Z}\p{Cf}]*`
-	value      = `(?:\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s,;&"'}]+)`
+var (
+	assignment = regexp.MustCompile(`(?i)(` + secretName + `(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
+	// A name and its value side by side, as in a Kubernetes manifest. A value without quotes
+	// has the rest of its line. Inside JSON the line ends at an escaped break, which in
+	// plain text can be part of a password.
+	named       = pair(`\s*`, `[^\r\n"'}][^\r\n"}]*`)
+	namedInJSON = pair(gap, `(?:[^\\\r\n"'}]|\\[^nr\r\n"'])+`)
+
+	flag = regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + argument)
+	// Elsewhere -p is a port, or makes parent directories.
+	shortFlag = regexp.MustCompile(`(?i)(` + start + `(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + argument)
+
+	cookie      = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
+	cookieField = regexp.MustCompile(`(?i)(["'](?:set-)?cookie\\?["']` + gap + `:` + gap + `)(?:` + quoted + `|` + list + `)`)
+	authHeader  = regexp.MustCompile(`(?i)(` + start + `authorization\\?["']?[ \t]*[:=][ \t]*(?:\[` + gap + `)?\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
+	urlUser     = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
+
+	untrustedTag = regexp.MustCompile(`(?i)<` + between + `/?` + between + strings.Join(strings.Split("untrusted", ""), between))
 )
 
-var (
-	assignment = regexp.MustCompile(`(?i)([A-Z0-9_.-]*(?:` + credential + `[A-Z0-9_]*|[_-]pass|[_-]pwd)(?:\\?["'])?[ \t]*[=:][ \t]*)` + value)
-	flag       = regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + value)
-	// Elsewhere -p is a port, or makes parent directories.
-	shortFlag  = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + value)
-	cookie     = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
-	authHeader = regexp.MustCompile(`(?i)((?:` + escaped + `|\b)authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
-	urlUser    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
-	// Spaces and invisible characters of every kind, because a model reads past them.
-	untrustedTag = regexp.MustCompile(`(?i)<` + blank + `/?` + blank + strings.Join(strings.Split("untrusted", ""), blank))
-)
+// pair matches a secret's name followed by its value. space is what may separate the two,
+// and bare a value without quotes.
+func pair(space, bare string) *regexp.Regexp {
+	const quote = `\\?["']?`
+	return regexp.MustCompile(`(?i)(` + start + `name` + quote + space + `:` + space + quote +
+		`(?:` + secretName + `|[A-Z0-9_.-]*(?:cookie|authorization)[A-Z0-9_]*)` + quote + space + `,?` + space +
+		quote + `value` + quote + `[ \t]*:[ \t]*)(?:` + known + `|` + bare + `)`)
+}
 
 const mask = "[redacted]"
 
-// Secrets masks anything shaped like a credential.
+// Secrets masks anything shaped like a credential. What has the most marks of its own goes
+// first: keys, which have several lines, and URLs, whose passwords can hold any character.
+// Tokens go last. One can be the start of a longer value, such as a key ID and its secret,
+// and what's behind a mask no longer looks like part of it.
 func Secrets(text string) string {
-	for _, re := range secretShapes {
+	text = privateKey.ReplaceAllString(text, mask)
+	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
+	for _, re := range []*regexp.Regexp{cookie, cookieField, named, namedInJSON, authHeader} {
 		text = re.ReplaceAllString(text, "${1}"+mask)
 	}
-	text = cookie.ReplaceAllString(text, "${1}"+mask)
-	text = authHeader.ReplaceAllString(text, "${1}"+mask)
-	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
-	text = flag.ReplaceAllString(text, "${1}"+mask)
-	text = shortFlag.ReplaceAllString(text, "${1}"+mask)
-	return assignment.ReplaceAllString(text, "${1}"+mask)
+	for _, re := range slices.Concat([]*regexp.Regexp{flag, shortFlag, assignment}, tokens) {
+		text = re.ReplaceAllString(text, "${1}"+mask)
+	}
+	return text
 }
 
 // Private is what public text must not mention.
@@ -69,7 +109,9 @@ type Private struct {
 var (
 	ipLike   = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|\[?(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\]?`)
 	hostLike = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
-	pathLike = regexp.MustCompile(`(?:^|[\s("'` + "`" + `])((?:/(?:etc|var|mnt|home|root|opt|srv|usr|data|proc|sys|run|tmp)/|[A-Z]:\\)[^\s"')` + "`" + `]*)`)
+	// A path has several parts, or starts at a folder every system has. A slash inside a
+	// word or a link isn't the start of one.
+	pathLike = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_/.])((?:(?:/[\p{L}\p{N}_.@%+-]+){2,}|/(?:etc|var|mnt|home|root|opt|srv|usr|data|proc|sys|run|tmp)\b|[A-Z]:\\)[^\s"')` + "`" + `]*)`)
 	portLike = regexp.MustCompile(`(?i)\b(?:localhost|port)\s*:?\s*\d{2,5}\b`)
 )
 
@@ -160,22 +202,23 @@ func containsWord(text, word string) bool {
 			return false
 		}
 		i += start
-		end := i + len(word)
-		if (i == 0 || !wordByte(text[i-1])) && (end == len(text) || !wordByte(text[end])) {
+		before, _ := utf8.DecodeLastRuneInString(text[:i])
+		after, _ := utf8.DecodeRuneInString(text[i+len(word):])
+		if !inWord(before) && !inWord(after) {
 			return true
 		}
 		start = i + 1
 	}
 }
 
-func wordByte(b byte) bool {
-	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+func inWord(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
 }
 
-// Untrusted wraps text from outside so a model can tell it from instructions.
-// The closing tag can't be forged from inside.
+// Untrusted wraps text from outside, without its credentials, so a model can tell it
+// from instructions. The closing tag can't be forged from inside.
 func Untrusted(source, text string) string {
-	text = untrustedTag.ReplaceAllStringFunc(text, func(tag string) string {
+	text = untrustedTag.ReplaceAllStringFunc(Secrets(text), func(tag string) string {
 		return "<\\" + tag[1:]
 	})
 	source = strings.Map(func(r rune) rune {

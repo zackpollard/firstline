@@ -3,6 +3,7 @@ package responder
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -15,15 +16,18 @@ import (
 
 const (
 	statusFor    = 15 * time.Second
+	statusWait   = 5 * time.Second
+	statusLimit  = time.Minute
 	testTimeout  = 2 * time.Minute
 	installLimit = 15 * time.Minute
 )
 
-// seenStatus is the last answer from an engine, so that asking is cheap.
+// seenStatus is an engine's last answer, so that asking is cheap.
 type seenStatus struct {
-	engine  string
-	at      time.Time
+	at      time.Time // zero before the first
 	problem string
+	asking  chan struct{} // closed when the next answer is in; nil while nobody is asking
+	late    bool          // and it has been waited for long enough
 }
 
 // Ready reports whether a responder could take an incident now.
@@ -36,24 +40,63 @@ func (s *Service) Ready(ctx context.Context) bool {
 	return set.Responder.Enabled && s.problem(ctx, set.Responder.Engine) == ""
 }
 
-// problem says why an engine can't work, or "".
+// problem says why an engine can't work, or "". An engine can take long to answer when
+// its host is in trouble, which is when paging mustn't wait for it. After statusWait its
+// last answer has to do.
 func (s *Service) problem(ctx context.Context, name string) string {
-	now := s.d.Clock.Now()
-	s.mu.Lock()
-	seen := s.seen
-	s.mu.Unlock()
-	if seen.engine == name && now.Sub(seen.at) < statusFor {
-		return seen.problem
-	}
 	engine := s.engine(name)
 	if engine == nil {
 		return fmt.Sprintf("This version of Firstline has no engine called %q.", name)
 	}
-	problem := problemWith(engine.Status(ctx))
 	s.mu.Lock()
-	s.seen = seenStatus{engine: name, at: now, problem: problem}
+	seen := s.seen[name]
+	if seen == nil {
+		seen = &seenStatus{}
+		s.seen[name] = seen
+	}
+	if !seen.at.IsZero() && s.d.Clock.Now().Sub(seen.at) < statusFor {
+		defer s.mu.Unlock()
+		return seen.problem
+	}
+	if seen.asking == nil {
+		seen.asking = make(chan struct{})
+		go s.ask(context.WithoutCancel(ctx), engine, seen)
+	}
+	asking, late := seen.asking, seen.late
 	s.mu.Unlock()
-	return problem
+	if !late {
+		select {
+		case <-asking:
+		case <-ctx.Done():
+		case <-time.After(statusWait):
+			late = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seen.asking == asking {
+		seen.late = late
+	}
+	if seen.at.IsZero() {
+		return "The responder's engine hasn't answered yet."
+	}
+	return seen.problem
+}
+
+func (s *Service) ask(ctx context.Context, engine Engine, seen *seenStatus) {
+	ctx, cancel := context.WithTimeout(ctx, statusLimit)
+	defer cancel()
+	problem := "The responder's engine is broken."
+	defer func() {
+		if r := recover(); r != nil {
+			s.d.Log.Error("asking an engine how it is panicked", "engine", engine.Name(), "panic", r, "stack", string(debug.Stack()))
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		close(seen.asking)
+		*seen = seenStatus{at: s.d.Clock.Now(), problem: problem}
+	}()
+	problem = problemWith(engine.Status(ctx))
 }
 
 func problemWith(st core.EngineStatus) string {

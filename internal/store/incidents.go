@@ -32,11 +32,8 @@ func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 		v.OwnerKind = domain.OwnerNone
 	}
 	return s.Tx(ctx, func(ctx context.Context) error {
-		if s.dialect == dialectPostgres {
-			// SQLite's immediate transactions already serialise numbering.
-			if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602543)`); err != nil {
-				return err
-			}
+		if err := s.LockOpenings(ctx); err != nil {
+			return err
 		}
 		number, err := one(ctx, s, scanInt64, `SELECT COALESCE(MAX(number), 0) + 1 FROM incidents`)
 		if err != nil {

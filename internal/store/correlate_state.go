@@ -60,6 +60,9 @@ func (s *Store) LockReopening(ctx context.Context, incidentID string, componentI
 	if s.dialect != dialectPostgres || len(componentIDs) == 0 {
 		return nil
 	}
+	if err := s.LockOpenings(ctx); err != nil {
+		return err
+	}
 	if _, err := one(ctx, s, scanString, `SELECT id FROM incidents WHERE id = ? FOR NO KEY UPDATE`, incidentID); err != nil {
 		return err
 	}

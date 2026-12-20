@@ -51,12 +51,26 @@ func (s *Store) HoldRun(ctx context.Context, run domain.Run) error {
 	return s.moveRun(ctx, `UPDATE responder_runs SET token_hash = token_hash WHERE id = ? AND status = 'working' AND attempt = ? AND turns = ?`, run.ID, run.Attempt, run.Turns)
 }
 
+// KeepRun makes whoever ends a run wait for this transaction. It comes before anything that
+// belongs to the run, because ending it clears those rows last. ErrConflict means it ended.
+func (s *Store) KeepRun(ctx context.Context, runID string) error {
+	query := `SELECT id FROM responder_runs WHERE id = ? AND ended_at IS NULL`
+	if s.dialect == dialectPostgres {
+		query += ` FOR NO KEY UPDATE`
+	}
+	_, err := one(ctx, s, scanString, query, runID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrConflict
+	}
+	return err
+}
+
 // LockIncident makes other transactions that lock the incident wait for this one.
 // SQLite's transactions already take turns.
 func (s *Store) LockIncident(ctx context.Context, incidentID string) error {
 	query := `SELECT id FROM incidents WHERE id = ?`
 	if s.dialect == dialectPostgres {
-		query += ` FOR UPDATE`
+		query += ` FOR NO KEY UPDATE`
 	}
 	_, err := one(ctx, s, scanString, query, incidentID)
 	return err

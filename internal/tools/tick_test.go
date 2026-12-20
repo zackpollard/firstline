@@ -106,8 +106,7 @@ func TestANewRunDoesNotInheritAStoppedRunsRequest(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		old := e.ask()
 		e.endRun(domain.RunStopped)
-		e.run = &domain.Run{IncidentID: e.incident.ID, Engine: "claude-code", Model: "m", Mode: domain.ModeAssist, Status: domain.RunWorking}
-		must(t, e.s.CreateRun(bg, e.run))
+		e.startRun()
 		fresh := e.ask()
 		if fresh.CallID == old.CallID || e.row(old.CallID).Status != domain.CallCancelled || len(e.pager.requests) != 2 {
 			t.Fatalf("%+v", e.row(old.CallID))

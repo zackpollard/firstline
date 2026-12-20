@@ -8,6 +8,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 const (
@@ -62,9 +63,7 @@ func (s *Service) advance(ctx context.Context, set domain.Settings, run domain.R
 	if run.Status == domain.RunWorking {
 		t = s.current(run)
 	}
-	// It may have resolved and reopened since the last tick. Then this run belongs to
-	// the time before, and the incident gets a new one.
-	if !inc.Status.Open() || run.CreatedAt.Before(inc.ActiveSince) {
+	if over(run, inc) {
 		return s.end(ctx, run, ending{to: domain.RunDone, by: domain.System, title: "The responder finished"})
 	}
 	if !set.Responder.Enabled {
@@ -96,6 +95,12 @@ func (s *Service) advance(ctx context.Context, set domain.Settings, run domain.R
 		}
 	}
 	return s.feed(ctx, t)
+}
+
+// over reports whether an incident has resolved since a run was put on it. If it has
+// reopened too, the run belongs to the time before and the incident gets a new one.
+func over(run domain.Run, inc domain.Incident) bool {
+	return !inc.Status.Open() || run.CreatedAt.Before(inc.ActiveSince)
 }
 
 // overLimit says which limit a run has reached, or "".
@@ -141,32 +146,20 @@ func overCost(set domain.ResponderSettings, run domain.Run) bool {
 	return set.MaxCostUSD > 0 && run.CostUSD >= set.MaxCostUSD
 }
 
-// withdrawQuestions closes questions about incidents that are over.
+// withdrawQuestions closes questions from before an incident resolved.
 func (s *Service) withdrawQuestions(ctx context.Context) error {
-	open, err := s.d.Store.OpenQuestions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, q := range open {
-		inc, err := s.d.Store.Incident(ctx, q.IncidentID)
+	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		incidents, err := s.d.Store.WithdrawStaleQuestions(ctx)
 		if err != nil {
 			return err
 		}
-		if inc.Status.Open() {
-			continue
-		}
-		err = s.d.Store.Tx(ctx, func(ctx context.Context) error {
-			n, err := s.d.Store.WithdrawQuestions(ctx, q.IncidentID)
-			if err != nil || n == 0 {
+		for _, incidentID := range incidents {
+			if err := s.d.Publisher.Publish(ctx, core.EventQuestionChanged, incidentID, "", nil); err != nil {
 				return err
 			}
-			return s.d.Publisher.Publish(ctx, core.EventQuestionChanged, q.IncidentID, q.ID, nil)
-		})
-		if err != nil {
-			return err
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // openRuns puts the responder on automatic incidents it isn't working yet. It returns
@@ -180,6 +173,7 @@ func (s *Service) openRuns(ctx context.Context, set domain.Settings, w *wake) (u
 		return nil, err
 	}
 	unserved = map[string]bool{}
+	var errs []error
 	// Asked on every tick, so that Ready, which paging calls, has a recent answer.
 	problem := s.problem(ctx, set.Responder.Engine)
 	for _, inc := range waiting {
@@ -187,20 +181,30 @@ func (s *Service) openRuns(ctx context.Context, set domain.Settings, w *wake) (u
 			continue
 		}
 		if problem != "" {
-			if inc.OwnerKind == domain.OwnerUser {
-				continue
+			owned, err := s.hasOwner(ctx, inc)
+			if err == nil && !owned {
+				unserved[inc.ID] = true
+				err = s.pageUnavailable(ctx, inc, problem, w)
 			}
-			unserved[inc.ID] = true
-			if err := s.pageUnavailable(ctx, inc, problem, w); err != nil {
-				return unserved, err
-			}
+			errs = append(errs, err)
 			continue
 		}
-		if err := s.openAutomatic(ctx, set, inc.ID); moved(err) != nil {
-			return unserved, err
-		}
+		errs = append(errs, moved(s.openAutomatic(ctx, set, inc.ID)))
 	}
-	return unserved, nil
+	return unserved, errors.Join(errs...)
+}
+
+// hasOwner reports whether a person leads an incident, and still has an account to do it with.
+func (s *Service) hasOwner(ctx context.Context, inc domain.Incident) (bool, error) {
+	owner := ownerRef(inc)
+	if owner == "" {
+		return false, nil
+	}
+	u, err := s.d.Store.User(ctx, owner)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && !u.Disabled, err
 }
 
 // openAutomatic looks at the incident again first: someone may have started and
@@ -245,36 +249,38 @@ func (s *Service) pageForLateChecks(ctx context.Context, set domain.Settings, un
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, l := range late {
-		if unserved[l.IncidentID] {
-			continue
-		}
-		last, err := s.lastReason(ctx, l.IncidentID, domain.ReasonHandover)
-		if err != nil {
-			return err
-		}
-		joined := 0
-		for _, at := range l.Joined {
-			if at.After(last) {
-				joined++
-			}
-		}
-		if joined == 0 {
-			continue
-		}
-		if due := last.Add(time.Duration(set.Paging.RemindMinutes) * time.Minute); s.d.Clock.Now().Before(due) {
-			w.at(due)
-			continue
-		}
-		_, err = s.d.Pager.Page(ctx, domain.System, core.PageRequest{
-			IncidentID: l.IncidentID, Kind: domain.ReasonHandover,
-			Text: fmt.Sprintf("%s joined this incident, and the responder is no longer working on it.", count(joined, "more check")),
-		})
-		if err != nil {
-			return err
+		if !unserved[l.IncidentID] {
+			errs = append(errs, s.pageForLateCheck(ctx, set, l, w))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func (s *Service) pageForLateCheck(ctx context.Context, set domain.Settings, l store.LateJoiner, w *wake) error {
+	last, err := s.lastReason(ctx, l.IncidentID, domain.ReasonHandover)
+	if err != nil {
+		return err
+	}
+	joined := 0
+	for _, at := range l.Joined {
+		if at.After(last) {
+			joined++
+		}
+	}
+	if joined == 0 {
+		return nil
+	}
+	if due := last.Add(time.Duration(set.Paging.RemindMinutes) * time.Minute); s.d.Clock.Now().Before(due) {
+		w.at(due)
+		return nil
+	}
+	_, err = s.d.Pager.Page(ctx, domain.System, core.PageRequest{
+		IncidentID: l.IncidentID, Kind: domain.ReasonHandover,
+		Text: fmt.Sprintf("%s joined this incident, and the responder is no longer working on it.", count(joined, "more check")),
+	})
+	return err
 }
 
 // lastReason is when an incident was last paged for a reason, or the zero time.

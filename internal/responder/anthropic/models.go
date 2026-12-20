@@ -60,17 +60,20 @@ var families = []family{
 	{prefix: "claude-haiku-4-5", input: 1, output: 5, cached: 0.10},
 }
 
-// familyOf returns the zero family, with no prices, for a model we don't know.
+// unknown stands for a model this version hasn't heard of. It has the highest of the
+// prices above, so that a cost limit holds whatever the model turns out to cost.
+var unknown = family{input: 10, output: 50, cached: 1}
+
 func familyOf(model string) family {
 	for _, f := range families {
 		if strings.HasPrefix(model, f.prefix) {
 			return f
 		}
 	}
-	return family{}
+	return unknown
 }
 
-// cost is what one request cost in dollars, or 0 for a model we don't know.
+// cost is what one request cost in dollars.
 func cost(model string, u sdk.BetaUsage) float64 {
 	f := familyOf(model)
 	written := float64(u.CacheCreation.Ephemeral5mInputTokens)*1.25 + float64(u.CacheCreation.Ephemeral1hInputTokens)*2

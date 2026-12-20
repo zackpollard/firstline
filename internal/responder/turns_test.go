@@ -2,13 +2,17 @@ package responder
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
 func TestMessagesArriveInOrderAndOnce(t *testing.T) {
@@ -464,6 +468,26 @@ func TestALimitStopsTheEngineEvenWhenPagingFails(t *testing.T) {
 	})
 }
 
+// Writing down how a turn ended can take a few tries. That isn't work.
+func TestTimeStopsWithTheEngine(t *testing.T) {
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	u := usage{since: at}
+	var active time.Duration
+	save := func(part store.TurnUsage) error { active += part.Active; return nil }
+	must(t, u.record(at.Add(30*time.Second), TurnResult{}, save))
+	u.stop(at.Add(time.Minute))
+	for range 2 {
+		at = at.Add(5 * time.Minute)
+		if u.running(at) > 30*time.Second {
+			t.Errorf("it has run for %s since it was last recorded", u.running(at))
+		}
+		must(t, u.record(at, TurnResult{}, save))
+	}
+	if active != time.Minute {
+		t.Errorf("recorded %s of work, want a minute", active)
+	}
+}
+
 func TestUsageIsRecordedOnceEvenWhenSavingFails(t *testing.T) {
 	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	u := usage{since: at}
@@ -617,4 +641,278 @@ func TestLimitsInTheBriefAndOnceAtHalfway(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The agent does what it's told and resolves the incident, which ends its run before the
+// turn is recorded. If the incident comes back, the next run mustn't be told to do it again.
+func TestWhatAnEndedRunHeardIsntSaidToTheNext(t *testing.T) {
+	ends := map[string]func(h *harness, inc domain.Incident){
+		"resolved": func(h *harness, inc domain.Incident) { h.resolve(inc.ID); h.tick() },
+		"stopped": func(h *harness, inc domain.Incident) {
+			must(h.t, New(h.service.d).Stop(h.ctx, domain.UserActor(h.user.ID), inc.ID, ""))
+			h.resolve(inc.ID)
+			h.tick()
+		},
+	}
+	for name, end := range ends {
+		for _, finishes := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, finishes %v", name, finishes), func(t *testing.T) {
+				each(t, func(t *testing.T, h *harness) {
+					inc := h.incident()
+					h.say(inc.ID, "restart the importer")
+					working, ended := make(chan struct{}), make(chan struct{})
+					h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+						res := h.engine.take(s, inbox)
+						close(working)
+						<-ended
+						if finishes {
+							return res, nil
+						}
+						return res, ctx.Err()
+					})
+					h.tick()
+					<-working
+					end(h, inc)
+					close(ended)
+					h.service.Wait()
+
+					h.say(inc.ID, "said when nobody was listening")
+					h.clock.Advance(time.Minute)
+					h.reopen(inc.ID)
+					h.engine.set(nil)
+					h.engine.said()
+					h.settled()
+					said := h.engine.said()
+					if len(said) != 2 {
+						t.Fatalf("heard %q, want the brief and what's new", said)
+					}
+					wantContains(t, said[1], "said when nobody was listening")
+				})
+			})
+		}
+	}
+}
+
+// The page can't be raised at the moment the engine gives up for good. The reason must
+// not get lost, and the engine mustn't be started again.
+func TestAFailedHandOverIsTriedAgain(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.engine.failing(Failed(FailurePlanLimit, "The Claude plan has reached its usage limit."))
+		h.pager.failing(errBoom, "")
+		h.tick()
+		within(t, "the first try", func() bool { return h.pager.attempts() > 0 })
+		h.pager.failing(nil, "")
+		h.service.Wait()
+		h.wantStatus(inc.ID, domain.RunHandedOver)
+		pages := h.pager.sent(domain.ReasonHandover)
+		if len(pages) != 1 || len(h.engine.turns()) != 1 {
+			t.Fatalf("got pages %+v after %d turns", pages, len(h.engine.turns()))
+		}
+		wantContains(t, pages[0].Text, "usage limit")
+	})
+}
+
+// A replica that lost its database has to notice it no longer leads, so the end of a
+// turn can't wait for the database forever.
+func TestEndingATurnDoesntWaitForAStuckDatabase(t *testing.T) {
+	url := storetest.Postgres(t)
+	h := newHarness(t, url, "pgx", url)
+	started, _ := h.engine.blocking()
+	inc := h.incident()
+	h.tick()
+	<-started
+	tx, err := h.pager.db.Begin()
+	must(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec(`SELECT id FROM responder_runs WHERE incident_id = $1 FOR UPDATE`, inc.ID)
+	must(t, err)
+	h.lose()
+	done := make(chan struct{})
+	go func() { h.service.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * settleLimit):
+		t.Error("still waiting")
+		must(t, tx.Rollback())
+		<-done
+	}
+}
+
+// Acknowledging a page holds the incident and then writes a message that refers to the
+// run. Everything else that touches both has to take them in the same order.
+func TestTheRunAndTheIncidentNeverDeadlock(t *testing.T) {
+	const ack = `SELECT id FROM responder_runs WHERE incident_id = $1 FOR KEY SHARE`
+	const end = `WITH q AS (UPDATE questions SET status = 'withdrawn' WHERE incident_id = $1) UPDATE responder_runs SET token_hash = NULL WHERE incident_id = $1`
+	for name, c := range map[string]struct {
+		holder string // what the other transaction does once it holds the incident
+		move   func(h *harness, run domain.Run, questionID string) error
+	}{
+		"stop": {ack, func(h *harness, run domain.Run, _ string) error {
+			return h.service.Stop(h.ctx, domain.UserActor(h.user.ID), run.IncidentID, "")
+		}},
+		"retry": {ack, func(h *harness, run domain.Run, _ string) error {
+			return h.service.retry(h.ctx, run, "s", "It broke.", false)
+		}},
+		"message": {end, func(h *harness, run domain.Run, _ string) error {
+			return h.service.Send(h.ctx, domain.Message{IncidentID: run.IncidentID, Kind: domain.MessageHuman, AuthorID: h.user.ID, Body: "hi"})
+		}},
+		"answer": {end, func(h *harness, _ domain.Run, questionID string) error {
+			err := h.service.Answer(h.ctx, h.user.ID, questionID, "Yes.")
+			if errors.Is(err, domain.ErrConflict) {
+				return nil // it was withdrawn meanwhile
+			}
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			url := storetest.Postgres(t)
+			h := newHarness(t, url, "pgx", url)
+			started, _ := h.engine.blocking()
+			inc := h.incident()
+			h.tick()
+			<-started
+			run := h.run(inc.ID)
+			q := domain.Question{IncidentID: inc.ID, RunID: &run.ID, Body: "May I?"}
+			must(t, h.store.InsertQuestion(h.ctx, &q))
+			other, err := h.pager.db.Begin()
+			must(t, err)
+			defer other.Rollback()
+			_, err = other.Exec(`SELECT id FROM incidents WHERE id = $1 FOR NO KEY UPDATE`, inc.ID)
+			must(t, err)
+			moved := make(chan error, 1)
+			go func() { moved <- c.move(h, run, q.ID) }()
+			h.waiting()
+			if _, err := other.Exec(c.holder, inc.ID); err != nil {
+				t.Errorf("the other transaction failed: %v", err)
+			}
+			must(t, other.Commit())
+			if err := <-moved; err != nil {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
+// Ending a run takes the run and then forgets what it was told.
+func TestNewsAndTheEndOfARunNeverDeadlock(t *testing.T) {
+	t.Parallel()
+	url := storetest.Postgres(t)
+	h := newHarness(t, url, "pgx", url)
+	started, _ := h.engine.blocking()
+	inc := h.incident()
+	h.tick()
+	<-started
+	run := h.run(inc.ID)
+	h.join(inc, h.check("late"))
+	h.tick() // the burst has begun
+	h.clock.Advance(maxSettle)
+	other, err := h.pager.db.Begin()
+	must(t, err)
+	defer other.Rollback()
+	_, err = other.Exec(`UPDATE responder_runs SET token_hash = NULL, ended_at = 1 WHERE id = $1`, run.ID)
+	must(t, err)
+	told := make(chan error, 1)
+	go func() {
+		told <- moved(h.service.tellChecks(h.ctx, run, inc, &wake{}))
+	}()
+	h.waiting()
+	if _, err := other.Exec(`DELETE FROM cursors WHERE name LIKE '%' || $1 || '%'`, run.ID); err != nil {
+		t.Errorf("ending the run failed: %v", err)
+	}
+	must(t, other.Commit())
+	if err := <-told; err != nil {
+		t.Errorf("got %v", err)
+	}
+	if n := len(h.messages(inc.ID, domain.MessageAlert)); n != 0 {
+		t.Errorf("a run that had ended got %d messages", n)
+	}
+}
+
+// waiting returns once a transaction on Postgres is waiting for another.
+func (h *harness) waiting() {
+	h.t.Helper()
+	within(h.t, "a transaction to wait", func() bool {
+		waiting := 0
+		must(h.t, h.pager.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting))
+		return waiting > 0
+	})
+}
+
+// A tool call checks its token and is then recorded, all under the incident's tool-call
+// lock. The token mustn't stop working in between.
+func TestATokenOutlivesACallBeingRecorded(t *testing.T) {
+	url := storetest.Postgres(t)
+	h := newHarness(t, url, "pgx", url)
+	started, release := h.engine.blocking()
+	inc := h.incident()
+	h.tick()
+	<-started
+	err := h.store.Tx(h.ctx, func(ctx context.Context) error {
+		if err := h.store.LockToolCalls(ctx, inc.ID); err != nil {
+			return err
+		}
+		close(release)
+		h.waiting()
+		h.wantStatus(inc.ID, domain.RunWorking)
+		return nil
+	})
+	must(t, err)
+	h.service.Wait()
+	h.wantStatus(inc.ID, domain.RunWaiting)
+}
+
+// The engine can take seconds to go away once its run has ended.
+func TestANewRunWaitsForTheOldTurnToBeOver(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.say(inc.ID, "restart the importer")
+		working, gone := make(chan struct{}), make(chan struct{})
+		leave := sync.OnceFunc(func() { close(gone) })
+		defer leave()
+		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+			res := h.engine.take(s, inbox)
+			close(working)
+			<-gone
+			return res, ctx.Err()
+		})
+		h.tick()
+		<-working
+		h.engine.set(nil)
+		h.engine.said()
+		h.resolve(inc.ID)
+		h.clock.Advance(time.Minute)
+		h.reopen(inc.ID)
+		for range 2 {
+			if next := h.tick(); next.IsZero() || next.After(h.clock.Now().Add(time.Second)) {
+				t.Errorf("the next tick is at %s", next)
+			}
+		}
+		if n := len(h.engine.turns()); n != 1 {
+			t.Fatalf("got %d turns while the first wasn't over", n)
+		}
+		leave()
+		h.service.Wait()
+		h.settled()
+		if said := h.engine.said(); len(said) != 1 || !strings.Contains(said[0], "You're the responder") {
+			t.Errorf("heard %q, want only the brief", said)
+		}
+	})
+}
+
+// Claude Code reports what a turn cost only once the agent pauses, so it has to stop by itself.
+func TestTheEngineKnowsWhatItMaySpend(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		h.settings.set(func(s *domain.Settings) { s.Responder.MaxCostUSD = 5 })
+		h.usage(inc.ID, 0, 1.5)
+		h.say(inc.ID, "go on")
+		h.settled()
+		turns := h.engine.turns()
+		if turns[0].CostLeftUSD != 0 || turns[1].CostLeftUSD != 3.5 {
+			t.Errorf("got $%v without a limit and $%v with one", turns[0].CostLeftUSD, turns[1].CostLeftUSD)
+		}
+	})
 }

@@ -20,6 +20,9 @@ type ending struct {
 // from it, and stops its turn. ErrConflict means the run changed since.
 func (s *Service) end(ctx context.Context, run domain.Run, e ending) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.hold(ctx, run.IncidentID); err != nil {
+			return err
+		}
 		problem := ""
 		if e.page {
 			problem = e.why
@@ -51,6 +54,16 @@ func (s *Service) end(ctx context.Context, run domain.Run, e ending) error {
 	})
 }
 
+// hold keeps tool calls from being recorded, and the incident from changing, until the
+// transaction ends. It comes before any change to a run whose token stops working:
+// everyone takes these locks in this order.
+func (s *Service) hold(ctx context.Context, incidentID string) error {
+	if err := s.d.Store.LockToolCalls(ctx, incidentID); err != nil {
+		return err
+	}
+	return s.d.Store.LockIncident(ctx, incidentID)
+}
+
 // handOver gives the incident to people, and pages them in the same transaction.
 func (s *Service) handOver(ctx context.Context, run domain.Run, why string) error {
 	return s.end(ctx, run, ending{to: domain.RunHandedOver, by: domain.System, title: "The responder handed over", why: why, page: true})
@@ -66,6 +79,9 @@ func (s *Service) retry(ctx context.Context, run domain.Run, sessionID, problem 
 		return s.handOver(ctx, run, "It failed three times in a row. The last problem: "+problem)
 	}
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.hold(ctx, run.IncidentID); err != nil {
+			return err
+		}
 		at := s.d.Clock.Now().Add(retryAfter(run.Failures))
 		if err := s.d.Store.RetryTurn(ctx, run, sessionID, problem, at); err != nil {
 			return err

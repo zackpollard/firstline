@@ -138,3 +138,48 @@ func TestRefusal(t *testing.T) {
 		t.Error("a turn that worked should clear it")
 	}
 }
+
+// Paging asks on every tick, for incidents that have nothing to do with the engine.
+func TestReadyDoesntWaitForASlowEngine(t *testing.T) {
+	h := newSQLite(t)
+	if !h.service.Ready(h.ctx) {
+		t.Fatal("not ready")
+	}
+	asked, answer := make(chan struct{}, 8), make(chan struct{})
+	h.engine.onStatus = func() { asked <- struct{}{}; <-answer }
+	h.clock.Advance(statusFor)
+	start := time.Now()
+	for range 3 {
+		if !h.service.Ready(h.ctx) {
+			t.Error("forgot the last answer")
+		}
+	}
+	if took := time.Since(start); took > 2*statusWait {
+		t.Errorf("waited %s", took)
+	}
+	if n := len(asked); n != 1 {
+		t.Errorf("asked %d times at once", n)
+	}
+	h.clock.Advance(statusFor)
+	h.engine.mu.Lock()
+	h.engine.status.SignedIn = false
+	h.engine.mu.Unlock()
+	close(answer)
+	within(t, "the new answer", func() bool { return !h.service.Ready(h.ctx) })
+	if n := len(asked); n != 1 {
+		t.Errorf("asked again though the answer had only just come: %d", n)
+	}
+}
+
+// It runs beside the loops, so nothing else would catch it.
+func TestAnEngineThatPanicsIsntReady(t *testing.T) {
+	h := newSQLite(t)
+	h.engine.onStatus = func() { h.engine.onStatus = nil; panic("broken engine") }
+	if h.service.Ready(h.ctx) {
+		t.Error("it's ready")
+	}
+	h.clock.Advance(statusFor)
+	if !h.service.Ready(h.ctx) {
+		t.Error("it never asked again")
+	}
+}

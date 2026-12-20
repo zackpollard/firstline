@@ -27,6 +27,7 @@ type Meter interface {
 type usage struct {
 	mu            sync.Mutex
 	since         time.Time
+	ended         time.Time // when the engine did; zero while it works
 	input, output int64
 	cost          float64
 }
@@ -36,6 +37,7 @@ type usage struct {
 func (u *usage) record(now time.Time, total TurnResult, save func(store.TurnUsage) error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	now = u.worked(now)
 	input, output, cost := max(total.InputTokens, u.input), max(total.OutputTokens, u.output), max(total.CostUSD, u.cost)
 	err := save(store.TurnUsage{Active: now.Sub(u.since), InputTokens: input - u.input, OutputTokens: output - u.output, CostUSD: cost - u.cost})
 	if err != nil {
@@ -49,5 +51,19 @@ func (u *usage) record(now time.Time, total TurnResult, save func(store.TurnUsag
 func (u *usage) running(now time.Time) time.Duration {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return now.Sub(u.since)
+	return u.worked(now).Sub(u.since)
+}
+
+// stop ends the time that counts as work. Writing the turn down comes after it.
+func (u *usage) stop(now time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.ended = now
+}
+
+func (u *usage) worked(now time.Time) time.Time {
+	if u.ended.IsZero() {
+		return now
+	}
+	return u.ended
 }

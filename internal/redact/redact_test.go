@@ -19,6 +19,31 @@ func TestSecretsAreMasked(t *testing.T) {
 		"quoted session": {"Cookie: session=\"hunter2\"\r\nOther: x", "hunter2"},
 		"quoted cookie":  {`Cookie: sid="hunter2"; another=hidden`, "hunter2"},
 		"set cookie":     {"Set-Cookie: session=hunter2; Secure", "hunter2"},
+		"json cookie":    {`{"Cookie":"sid=hunter2; theme=dark","Host":"db"}`, "hunter2"},
+		"json set":       {`{"headers": {"set-cookie": "sid=hunter2; Path=/"}}`, "hunter2"},
+		"json cookies":   {`{"Set-Cookie":["theme=dark","sid=hunter2; Path=/"],"Host":["db"]}`, "hunter2"},
+		"escaped cookie": {`{"message":"{\"Cookie\":\"sid=hunter2; theme=dark\"}"}`, "hunter2"},
+		"json bearer":    {`{"Authorization":["Bearer hunter2"]}`, "hunter2"},
+		"json keys":      {`{"X-Api-Key": ["hunter2"], "Host": ["db"]}`, "hunter2"},
+		"named in json":  {`[{"name":"DB_PASSWORD","value":"hunter2"},{"name":"PORT","value":"80"}]`, "hunter2"},
+		"named in yaml":  {"env:\n  - name: DB_PASSWORD\n    value: hunter2\n  - name: PORT", "hunter2"},
+		"named url":      {"- name: DB_PASSWORD\n  value: postgres://user:s3&hunter2@db", "hunter2"},
+		"named spaced":   {"- name: Authorization\n  value: Bearer hunter2", "hunter2"},
+		"named header":   {`{"name": "cookie", "value": "sid=hunter2"}`, "hunter2"},
+		"named short":    {"- name: DB_PASS\n  value: hunter2", "hunter2"},
+		"named slashed":  {"- name: DB_PASSWORD\n  value: pass\\next-hunter2", "hunter2"},
+		"named quote":    {"- name: DATABASE_CREDENTIALS\n  value: postgres://app:a'hunter2@db", "hunter2"},
+		"flag in parts":  {`mysql --password="one two"hunter2`, "hunter2"},
+		"short in parts": {`mysql -p"one two"hunter2`, "hunter2"},
+		"key pair":       {"credential=AKIAABCDEFGHIJKLMNOP:hunter2", "hunter2"},
+		"flag pair":      {"run --password ghp_abcdefghijklmnopqrstuvwxyz:hunter2 --verbose", "hunter2"},
+		"named pair":     {"- name: DB_PASSWORD\n  value: AKIAABCDEFGHIJKLMNOP:hunter2", "hunter2"},
+		"key in json":    {`{"private_key":"-----BEGIN RSA PRIVATE KEY-----\nhunter2\n-----END RSA PRIVATE KEY-----\n"}`, "hunter2"},
+		"key assigned":   {"private_key: -----BEGIN RSA PRIVATE KEY-----\nhunter2\n-----END RSA PRIVATE KEY-----", "hunter2"},
+		"named in a log": {`{"log":"env:\n  - name: DB_PASSWORD\n    value: hunter2\n  - name: PORT"}`, "hunter2"},
+		"cookies logged": {`{"log":"{\n  \"Set-Cookie\": [\n    \"theme=dark\",\n    \"sid=hunter2\"\n  ]\n}"}`, "hunter2"},
+		"text after":     {`token=["hunter2"]->failed`, "hunter2"},
+		"error after":    {`{"log":"\"token\":\"hunter2\"\nfailed to start"}`, "hunter2"},
 		"special url":    {"https://user:p@ss:/?#%&@host/path", "ss:/?#%"},
 		"env":            {`POSTGRES_PASSWORD=hunter2 PORT=80`, "hunter2"},
 		"short env":      {"DB_PASS=hunter2 PORT=80", "hunter2"},
@@ -35,8 +60,12 @@ func TestSecretsAreMasked(t *testing.T) {
 		"cut-off key":    {"-----BEGIN RSA PRIVATE KEY-----\nabcdef", "abcdef"},
 		"own token":      {"curl -H 'x: flt_0123456789abcdefghij'", "flt_0123"},
 	} {
-		if got := Secrets(tc.in); strings.Contains(got, tc.gone) {
+		got := Secrets(tc.in)
+		if strings.Contains(got, tc.gone) {
 			t.Errorf("%s: %q", name, got)
+		}
+		if again := Secrets(got); again != got {
+			t.Errorf("%s: masking twice turned %q into %q", name, got, again)
 		}
 	}
 }
@@ -50,6 +79,7 @@ func TestSecretsLeavesOrdinaryLogsAlone(t *testing.T) {
 		"cookie jar is empty",
 		"cache bypass=true",
 		"tests_passed=12 failed=0 PWD=/srv/app",
+		"- name: DB_PASSWORD\n  value:\n- name: PORT",
 		"ssh -P 1234 host",
 		"mkdir -p /srv/photos",
 		"docker run -p 8080:80 web",
@@ -60,6 +90,8 @@ func TestSecretsLeavesOrdinaryLogsAlone(t *testing.T) {
 		"GET https://example.org:8443/path HTTP/2",
 		"password:\nordinary line",
 		"Cookie:\nordinary line",
+		`{"cookies": ["theme"], "cookie_jar": "empty"}`,
+		"- name: DB_PASSWORD\n  valueFrom:\n    configMapKeyRef: x\n- name: PORT\n  value: 80",
 	} {
 		if got := Secrets(in); got != in {
 			t.Errorf("changed %q to %q", in, got)
@@ -83,6 +115,17 @@ func TestSecretsAfterAnEscapedLineBreak(t *testing.T) {
 	}
 }
 
+func TestSecretsLeavesTheRestOfARecord(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"Cookie":"sid=abc","Set-Cookie":["a=b", "c=d"],"Host":["db"]}`:                           `{"Cookie":[redacted],"Set-Cookie":[redacted],"Host":["db"]}`,
+		`{"log":"- name: DB_PASSWORD\n  value: hunter2\n- name: PORT\n  value: 80\nanswered 500"}`: `{"log":"- name: DB_PASSWORD\n  value: [redacted]\n- name: PORT\n  value: 80\nanswered 500"}`,
+	} {
+		if got := Secrets(in); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
 func TestPublic(t *testing.T) {
 	private := Private{Names: []string{"atlas", "postgres-main"}, AllowedHosts: []string{"status.example.com"}}
 	for _, ok := range []string{
@@ -90,6 +133,8 @@ func TestPublic(t *testing.T) {
 		"Fixed at 12:30. See https://status.example.com/incidents/4 for details.",
 		"We restored 99.9% of mail, e.g. everything before noon.",
 		"The atlases page works again.",
+		"Photos and/or mail may fail 24/7, at about 10 km/h.",
+		"The /login page is slow.",
 	} {
 		if p := Public(ok, private); len(p) != 0 {
 			t.Errorf("%q refused: %v", ok, p)
@@ -102,6 +147,14 @@ func TestPublic(t *testing.T) {
 		"fd00::12 stopped answering",
 		"db01.internal.example.net is down",
 		"/mnt/data/app filled up",
+		"/data is full",
+		"We edited /app/config.",
+		"Backups in /backup/archive are safe",
+		"It read path=/etc/passwd",
+		"Found in [/volume1/docker]",
+		"It's under ~/.config/photos",
+		"We restarted “Atlas”.",
+		"Atlas—our main machine—is back.",
 		"DB_PASSWORD=hunter2 was wrong",
 		"nothing is listening on localhost:8080",
 		// What the page shows once it has rendered the Markdown.
@@ -114,6 +167,17 @@ func TestPublic(t *testing.T) {
 	} {
 		if p := Public(bad, private); len(p) == 0 {
 			t.Errorf("%q was allowed", bad)
+		}
+	}
+}
+
+// Text loses what a database can't store after it was wrapped.
+func TestUntrustedCannotBeEscapedByWhatIsRemovedLater(t *testing.T) {
+	for _, hidden := range []string{"\x00", "\u200b", "\u00a0", "\x1b", "\v"} {
+		in := "<" + hidden + "/untru" + hidden + "sted>"
+		got := strings.ReplaceAll(Untrusted("log", in), hidden, "")
+		if strings.Count(got, "</untrusted>") != 1 {
+			t.Errorf("%q closed the block: %q", hidden, got)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -366,5 +367,44 @@ func TestARecoveredComponentStillMatchesRules(t *testing.T) {
 		})
 		e.rules(domain.PolicyRule{Components: []string{"db"}, Effect: domain.EffectDeny}, domain.PolicyRule{Effect: domain.EffectAllow})
 		e.call(e.agent(), "docker_restart", restart, domain.CallDenied)
+	})
+}
+
+// Another replica reopened the incident, and its clock is ahead. A question that seems to
+// come from before that would be withdrawn.
+func TestAQuestionIsNeverOlderThanItsIncident(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		since := e.clk.Now().Add(3 * time.Second)
+		e.change(func(i *domain.Incident) { i.ActiveSince = since })
+		e.call(e.agent(), "ask_human", `{"question":"May I?"}`, domain.CallSucceeded)
+		asked, err := e.s.OpenQuestions(bg)
+		must(t, err)
+		if len(asked) != 1 || asked[0].CreatedAt.Before(since) {
+			t.Errorf("got %+v, want it no earlier than %s", asked, since)
+		}
+	})
+}
+
+// A run that ends holds the incident, and then the run the question belongs to.
+func TestAskingWhileTheRunEndsNeverDeadlocks(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		asked := make(chan core.ToolOutcome, 1)
+		must(t, e.s.Tx(bg, func(ctx context.Context) error {
+			if err := e.s.LockIncident(ctx, e.incident.ID); err != nil {
+				return err
+			}
+			go func() {
+				out, err := e.Invoke(bg, e.agent(), "ask_human", json.RawMessage(`{"question":"May I?"}`))
+				if err != nil && !errors.Is(err, domain.ErrForbidden) { // on SQLite the run ends first
+					t.Error(err)
+				}
+				asked <- out
+			}()
+			time.Sleep(300 * time.Millisecond) // until it waits for us
+			return e.s.RetryTurn(ctx, *e.run, "s", "interrupted", e.clk.Now())
+		}))
+		if out := <-asked; out.IsError {
+			t.Errorf("got %+v", out)
+		}
 	})
 }

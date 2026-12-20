@@ -21,6 +21,9 @@ func (s *Service) Send(ctx context.Context, msg domain.Message) error {
 	}
 	msg.Direction, msg.DeliveredAt = domain.ToAgent, nil
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.d.Store.LockIncident(ctx, msg.IncidentID); err != nil {
+			return err // the message refers to the run, which comes after the incident
+		}
 		run, err := s.d.Store.LiveRun(ctx, msg.IncidentID)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
@@ -60,6 +63,9 @@ func (s *Service) Answer(ctx context.Context, userID, questionID, answer string)
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
 		q, err := s.d.Store.Question(ctx, questionID)
 		if err != nil {
+			return err
+		}
+		if err := s.d.Store.LockIncident(ctx, q.IncidentID); err != nil {
 			return err
 		}
 		if err := s.d.Store.AnswerQuestion(ctx, questionID, answer, userID); err != nil {
@@ -119,6 +125,8 @@ func (s *Service) open(ctx context.Context, by domain.Actor, set domain.Settings
 	run := &domain.Run{
 		IncidentID: inc.ID, Engine: set.Responder.Engine, Model: set.Responder.Model,
 		Mode: effectiveMode(set, inc), Status: domain.RunQueued, SessionID: uuid.NewString(),
+		// Another replica's clock may be ahead of ours, and a run from before this opening is over.
+		CreatedAt: inc.ActiveSince,
 	}
 	if err := s.d.Store.CreateRun(ctx, run); err != nil {
 		return nil, err
@@ -139,11 +147,16 @@ func effectiveMode(set domain.Settings, inc domain.Incident) domain.Mode {
 
 // Stop takes the responder off an incident.
 func (s *Service) Stop(ctx context.Context, by domain.Actor, incidentID, reason string) error {
+	runID := ""
 	for attempt := 0; ; attempt++ {
 		run, err := s.d.Store.LiveRun(ctx, incidentID)
+		if attempt > 0 && (errors.Is(err, domain.ErrNotFound) || err == nil && run.ID != runID) {
+			return nil // it ended, and whoever started another wants that one
+		}
 		if err != nil {
 			return err
 		}
+		runID = run.ID
 		err = s.end(ctx, run, ending{to: domain.RunStopped, by: by, title: "The responder was stopped", why: reason})
 		// The tick may have moved the run since it was read. A person's decision still stands.
 		if !errors.Is(err, domain.ErrConflict) || attempt == 4 {

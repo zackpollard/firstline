@@ -74,7 +74,7 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if err := s.runIsLive(ctx, caller.RunID, p.incidentID); err != nil {
+		if err := s.runIsLive(ctx, caller, p.incidentID); err != nil {
 			return err
 		}
 		incident, err := s.incident(ctx, p.incidentID)
@@ -231,20 +231,21 @@ func (s *Service) currentDecision(ctx context.Context, actor domain.Actor, runID
 	return s.decide(ctx, actor, p, incident, mode)
 }
 
-// runIsLive refuses a run that ended while its call was on the way.
-func (s *Service) runIsLive(ctx context.Context, runID, incidentID string) error {
-	if runID == "" {
+// runIsLive refuses a run that ended, or went on to another attempt, while its call was
+// on the way. Both take the tool-call lock too, so neither happens until this is recorded.
+func (s *Service) runIsLive(ctx context.Context, caller core.ToolCaller, incidentID string) error {
+	if caller.RunID == "" {
 		return nil
 	}
-	run, err := s.Store.Run(ctx, runID)
+	run, err := s.Store.Run(ctx, caller.RunID)
 	if err != nil {
 		return err
 	}
 	if run.IncidentID != incidentID {
 		return domain.ErrForbidden
 	}
-	if !run.Status.Live() {
-		return fmt.Errorf("%w: this run has ended", domain.ErrForbidden)
+	if run.TokenHash == nil || *run.TokenHash != caller.TokenHash {
+		return fmt.Errorf("%w: this run has ended or was taken over", domain.ErrForbidden)
 	}
 	return nil
 }

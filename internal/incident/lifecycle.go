@@ -53,7 +53,21 @@ func (s *Service) SetStatus(ctx context.Context, by domain.Actor, id string, in 
 	return s.change(ctx, by, id, in.IfVersion, prepare)
 }
 
-func (s *Service) Reopen(ctx context.Context, by domain.Actor, id, reason string) (*domain.Incident, error) {
+func (s *Service) Reopen(ctx context.Context, by domain.Actor, id, reason string) (i *domain.Incident, err error) {
+	err = s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.d.Store.LockOpenings(ctx); err != nil {
+			return err
+		}
+		i, err = s.reopen(ctx, by, id, reason)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return i, nil
+}
+
+func (s *Service) reopen(ctx context.Context, by domain.Actor, id, reason string) (*domain.Incident, error) {
 	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
 		if c.Status.Open() {
 			return domain.Conflict("the incident is already open")

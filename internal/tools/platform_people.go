@@ -44,7 +44,11 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 	if a.Urgent && why == "" {
 		return answer{}, domain.Invalid("urgent_reason", "is required when urgent is true")
 	}
-	q := domain.Question{IncidentID: c.incident.ID, RunID: c.call.RunID, Body: plainText(a.Question), Options: make([]string, len(a.Options))}
+	q := domain.Question{
+		IncidentID: c.incident.ID, RunID: c.call.RunID, Body: plainText(a.Question), Options: make([]string, len(a.Options)),
+		// Another replica's clock may be ahead, and a question from before this opening is withdrawn.
+		CreatedAt: c.incident.ActiveSince,
+	}
 	for i, o := range a.Options {
 		q.Options[i] = plainText(o)
 	}

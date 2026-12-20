@@ -45,12 +45,16 @@ func (s *Store) RunByTokenHash(ctx context.Context, hash string) (domain.Run, er
 	return one(ctx, s, scanRun, `SELECT `+runCols+` FROM responder_runs WHERE token_hash = ? AND ended_at IS NULL`, hash)
 }
 
-// CreateRun fails with ErrConflict when the incident already has a live run.
+// CreateRun fails with ErrConflict when the incident already has a live run. A CreatedAt
+// later than now is kept.
 func (s *Store) CreateRun(ctx context.Context, v *domain.Run) error {
 	now := s.clock.Now()
-	v.ID, v.CreatedAt, v.UpdatedAt = id.New("run"), now, now
+	v.ID, v.UpdatedAt = id.New("run"), now
+	if v.CreatedAt.Before(now) {
+		v.CreatedAt = now
+	}
 	_, err := s.exec(ctx, `INSERT INTO responder_runs (id, incident_id, engine, model, mode, status, session_id, next_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.IncidentID, v.Engine, v.Model, string(v.Mode), string(v.Status), v.SessionID, msPtr(v.NextAt), ms(now), ms(now))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.IncidentID, v.Engine, v.Model, string(v.Mode), string(v.Status), v.SessionID, msPtr(v.NextAt), ms(v.CreatedAt), ms(now))
 	return err
 }
 
@@ -100,8 +104,12 @@ func (s *Store) OpenQuestions(ctx context.Context) ([]domain.Question, error) {
 	return all(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE status = 'open' ORDER BY created_at, id`)
 }
 
+// InsertQuestion asks a question. A CreatedAt later than now is kept.
 func (s *Store) InsertQuestion(ctx context.Context, q *domain.Question) error {
-	q.ID, q.CreatedAt, q.Status = id.New("qst"), s.clock.Now(), domain.QuestionOpen
+	q.ID, q.Status = id.New("qst"), domain.QuestionOpen
+	if now := s.clock.Now(); q.CreatedAt.Before(now) {
+		q.CreatedAt = now
+	}
 	_, err := s.exec(ctx, `INSERT INTO questions (id, incident_id, run_id, body, options, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		q.ID, q.IncidentID, q.RunID, q.Body, asJSON(q.Options), string(q.Status), ms(q.CreatedAt))
 	return err
@@ -116,9 +124,11 @@ func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID s
 	return err
 }
 
-// WithdrawQuestions closes an incident's open questions without an answer.
-func (s *Store) WithdrawQuestions(ctx context.Context, incidentID string) (int64, error) {
-	return s.exec(ctx, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE incident_id = ? AND status = 'open'`, ms(s.clock.Now()), incidentID)
+// WithdrawStaleQuestions closes the open questions asked before their incident last
+// resolved, whether or not it reopened since. It returns the incident of each.
+func (s *Store) WithdrawStaleQuestions(ctx context.Context) ([]string, error) {
+	return all(ctx, s, scanString, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE status = 'open' AND EXISTS (
+		SELECT 1 FROM incidents i WHERE i.id = questions.incident_id AND (i.status = 'resolved' OR i.active_since > questions.created_at)) RETURNING incident_id`, ms(s.clock.Now()))
 }
 
 // Tool calls ------------------------------------------------------------------

@@ -532,3 +532,26 @@ func TestATrailingSlashDoesNotGetPastARule(t *testing.T) {
 		e.call(e.agent(), "list_dir", `{"runner":"web-1","path":"/"}`, domain.CallSucceeded)
 	})
 }
+
+// Another leader took the run over while this call was on its way. The new attempt was
+// told which calls the old one made, so there can't be one more.
+func TestACallFromAnEarlierAttemptIsRefused(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		old := e.agent()
+		must(t, e.s.RetryTurn(bg, *e.run, "s", "interrupted", e.clk.Now()))
+		next, err := e.s.Run(bg, e.run.ID)
+		must(t, err)
+		for range 2 { // while it waits for its next turn, and once that has started
+			if _, err := e.Invoke(bg, old, "docker_logs", json.RawMessage(`{"runner":"web-1","container":"app"}`)); !errors.Is(err, domain.ErrForbidden) {
+				t.Errorf("got %v", err)
+			}
+			if next.Status == domain.RunQueued {
+				must(t, e.s.ClaimRun(bg, next, "another token"))
+				next.Status = domain.RunWorking
+			}
+		}
+		if calls := e.runners.seen(); len(calls) != 0 {
+			t.Errorf("it ran %v", calls)
+		}
+	})
+}

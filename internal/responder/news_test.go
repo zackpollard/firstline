@@ -216,3 +216,25 @@ func TestABriefCoversWhoOwnsTheIncident(t *testing.T) {
 		}
 	})
 }
+
+// Each change of a check that flaps moves the time it last changed.
+func TestACheckThatKeepsFlappingIsTold(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		h.engine.said()
+		h.clock.Advance(time.Minute)
+		c := h.check("api")
+		for range 12 {
+			h.join(inc, c)
+			h.settled()
+			h.clock.Advance(settle - 2*time.Second)
+			h.clear(inc, c)
+			h.settled()
+			h.clock.Advance(settle - 2*time.Second)
+		}
+		if n := len(h.engine.said()); n < 2 || n > 4 {
+			t.Errorf("told %d times in 72 seconds, want once in about 20", n)
+		}
+	})
+}

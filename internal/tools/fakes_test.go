@@ -73,8 +73,7 @@ func each(t *testing.T, fn func(t *testing.T, e *env)) {
 		e.user = &domain.User{Email: "ada@example.com", Name: "Ada", Role: domain.RoleResponder}
 		must(t, s.PutUser(bg, e.user))
 		e.incident = e.addIncident("Photos is down")
-		e.run = &domain.Run{IncidentID: e.incident.ID, Engine: "claude-code", Model: "m", Mode: domain.ModeAssist, Status: domain.RunWorking}
-		must(t, s.CreateRun(bg, e.run))
+		e.startRun()
 		fn(t, e)
 	})
 }
@@ -148,8 +147,17 @@ func (e *env) takeOver() {
 	e.change(func(i *domain.Incident) { i.OwnerKind, i.OwnerID = domain.OwnerUser, e.user.ID })
 }
 
+// startRun puts a run on the incident, with a turn in progress.
+func (e *env) startRun() {
+	e.t.Helper()
+	e.run = &domain.Run{IncidentID: e.incident.ID, Engine: "claude-code", Model: "m", Mode: domain.ModeAssist, Status: domain.RunQueued}
+	must(e.t, e.s.CreateRun(bg, e.run))
+	must(e.t, e.s.ClaimRun(bg, *e.run, "token of "+e.run.ID))
+	e.run.Status = domain.RunWorking
+}
+
 func (e *env) endRun(status domain.RunStatus) {
-	e.exec(`UPDATE responder_runs SET status = ?, ended_at = ? WHERE id = ?`, string(status), e.clk.Now().UnixMilli(), e.run.ID)
+	e.exec(`UPDATE responder_runs SET status = ?, token_hash = NULL, ended_at = ? WHERE id = ?`, string(status), e.clk.Now().UnixMilli(), e.run.ID)
 }
 
 func (e *env) page(status domain.PageStatus) {
@@ -167,7 +175,7 @@ func (e *env) rules(rules ...domain.PolicyRule) {
 }
 
 func (e *env) agent() core.ToolCaller {
-	return core.ToolCaller{Actor: domain.AgentActor(e.run.ID), IncidentID: e.incident.ID, RunID: e.run.ID}
+	return core.ToolCaller{Actor: domain.AgentActor(e.run.ID), IncidentID: e.incident.ID, RunID: e.run.ID, TokenHash: "token of " + e.run.ID}
 }
 
 func (e *env) token() core.ToolCaller {
@@ -353,6 +361,7 @@ func (f *fakeIncidents) PostUpdate(ctx context.Context, by domain.Actor, id, bod
 	return u, f.s.InsertUpdate(ctx, u)
 }
 
+// Note holds the incident, as the real one does.
 func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, id string, n core.TimelineNote) (*domain.TimelineEntry, error) {
 	if f.noteFail != nil {
 		return nil, f.noteFail
@@ -362,7 +371,12 @@ func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, id string, n 
 		return nil, err
 	}
 	e := &domain.TimelineEntry{IncidentID: id, Kind: n.Kind, Actor: by, Title: n.Title, Body: n.Body, Data: raw}
-	return e, f.s.AppendTimeline(ctx, e)
+	return e, f.s.Tx(ctx, func(ctx context.Context) error {
+		if _, err := f.s.IncidentForChange(ctx, id); err != nil {
+			return err
+		}
+		return f.s.AppendTimeline(ctx, e)
+	})
 }
 
 type fakePager struct {

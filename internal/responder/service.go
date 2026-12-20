@@ -31,8 +31,8 @@ type Service struct {
 	d Deps
 
 	mu     sync.Mutex
-	turns  map[string]*turn // by run ID
-	seen   seenStatus
+	turns  map[string]*turn       // by run ID
+	seen   map[string]*seenStatus // by engine
 	inTurn sync.WaitGroup
 }
 
@@ -42,7 +42,7 @@ var (
 )
 
 func New(d Deps) *Service {
-	return &Service{d: d, turns: map[string]*turn{}}
+	return &Service{d: d, turns: map[string]*turn{}, seen: map[string]*seenStatus{}}
 }
 
 func (s *Service) Name() string { return "responder" }

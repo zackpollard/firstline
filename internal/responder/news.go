@@ -15,6 +15,11 @@ import (
 const (
 	settle    = 5 * time.Second
 	maxSettle = 20 * time.Second
+
+	// burst stands among the checks a run was told about for when the changes it hasn't
+	// heard of began. A check that keeps changing doesn't say so itself.
+	burst   = "burst"
+	noBurst = -1
 )
 
 // tellNews queues messages about what changed on the incident since the run was last
@@ -130,6 +135,9 @@ func worthTelling(told, now int64) bool {
 
 func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Incident, w *wake) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.d.Store.KeepRun(ctx, run.ID); err != nil {
+			return err
+		}
 		checks, err := s.members(ctx, inc.ID)
 		if err != nil {
 			return err
@@ -164,13 +172,25 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 		if len(firing)+len(recovered) == 0 {
 			return nil
 		}
+		began := told[burst]
+		if began > 0 {
+			oldest = time.UnixMilli(began)
+		}
 		due := newest.Add(settle)
 		if latest := oldest.Add(maxSettle); latest.Before(due) {
 			due = latest
 		}
 		if s.d.Clock.Now().Before(due) {
 			w.at(due)
-			return nil
+			if began > 0 {
+				return nil
+			}
+			return s.d.Store.TellCheck(ctx, run.ID, burst, began, oldest.UnixMilli())
+		}
+		if began > 0 {
+			if err := s.d.Store.TellCheck(ctx, run.ID, burst, began, noBurst); err != nil {
+				return err
+			}
 		}
 		for _, c := range append(firing, recovered...) {
 			if err := s.d.Store.TellCheck(ctx, run.ID, c.CheckID, told[c.CheckID], c.mark()); err != nil {
@@ -202,7 +222,7 @@ func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.Mes
 	for _, c := range group {
 		list = append(list, c.line(names))
 	}
-	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + "\n" + quoteList("checks", list)}
+	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + checkList(list)}
 	if len(group) == 1 {
 		m.RefID = group[0].CheckID
 	}
@@ -224,12 +244,12 @@ func (m member) line(components map[string]string) string {
 			state = "dismissed, or no longer watched,"
 		}
 	}
-	line := fmt.Sprintf("- %s: %s since %s, %s %s", cut(oneLine(c.Name), nameLimit), state, stamp(m.changedAt()), means, c.EffectiveImpact())
+	line := fmt.Sprintf("- %s: %s since %s, %s %s", short(c.Name, nameLimit), state, stamp(m.changedAt()), means, c.EffectiveImpact())
 	if c.ComponentID != nil {
 		line += " of " + components[*c.ComponentID]
 	}
 	if c.Summary != "" {
-		line += ". " + cut(oneLine(c.Summary), 500)
+		line += ". " + short(c.Summary, 500)
 	}
 	return line
 }

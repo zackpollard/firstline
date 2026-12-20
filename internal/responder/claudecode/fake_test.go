@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,6 +41,7 @@ type script struct {
 	First      string // the recording to play for a new session
 	Resumed    string // and for a resumed one
 	Hang       bool   // print the recording, then nothing, and don't exit
+	Escape     bool   // the child it starts when it hangs leaves the process group
 	Exit       int
 }
 
@@ -96,6 +98,7 @@ func fakeClaude(dir string, args []string) {
 	if s.Hang {
 		child := exec.Command("sleep", "300")
 		child.Stdout = os.Stdout // as a tool's own children would
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: s.Escape}
 		_ = child.Start()
 		c.Child = child.Process.Pid
 	}

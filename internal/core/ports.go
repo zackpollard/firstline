@@ -144,6 +144,9 @@ type ToolCaller struct {
 	Actor      domain.Actor
 	IncidentID string
 	RunID      string
+	// TokenHash is of the token a run's call came with. Each attempt has its own, and a
+	// call from an earlier one is refused.
+	TokenHash string
 	// Mode is read by Preview and List only. Invoke works out the effective mode itself.
 	Mode domain.Mode
 }

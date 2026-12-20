@@ -24,7 +24,7 @@ func (s *Service) forModel(ctx context.Context, m domain.Message) (domain.Messag
 	switch m.Kind {
 	case domain.MessageHuman:
 		if name != "" {
-			body = "From a person on the team.\n" + name + "\nThey say:\n" + m.Body
+			body = "From a person on the team.\n" + name + "\nThey say:\n" + redact.Secrets(m.Body)
 		} else {
 			body = "From another program using Firstline's tools, not from a person.\n" + redact.Untrusted("message from a program", m.Body)
 		}
@@ -33,15 +33,13 @@ func (s *Service) forModel(ctx context.Context, m domain.Message) (domain.Messag
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return m, err
 		}
-		answer := m.Body
+		answer := redact.Secrets(m.Body)
 		if name == "" {
 			answer = redact.Untrusted("answer", answer)
 		}
 		body = lines("Someone answered your question.", name, redact.Untrusted("your question", q.Body), "The answer:", answer)
 	case domain.MessageAck:
-		if name != "" {
-			body = "A person acknowledged the page and is now aware of the incident.\n" + name
-		}
+		body = lines("A person acknowledged the page and is now aware of the incident.", name)
 	case domain.MessageFollowup:
 		body = "The follow-up you scheduled is due.\n" + redact.Untrusted("your note to yourself", m.Body)
 	}
@@ -67,20 +65,35 @@ func (s *Service) name(ctx context.Context, userID string) (string, error) {
 
 const (
 	nameLimit  = 200      // bytes of a name that comes from outside
-	quoteLimit = 24 << 10 // bytes of one block in a message Firstline writes
+	listBudget = 16 << 10 // bytes of one list in a message Firstline writes
 )
 
 // quoteList marks a list from outside as data, and keeps whoever wrote it from filling
 // the model's context. It says how many items didn't fit.
 func quoteList(source string, items []string) string {
+	shown, _ := fitting(items)
+	return redact.Untrusted(source, strings.Join(shown, "\n"))
+}
+
+// checkList is a quoteList that follows the sentence counting the checks on it, and says
+// where the rest are.
+func checkList(list []string) string {
+	more := ""
+	if _, left := fitting(list); left > 0 {
+		more = fmt.Sprintf(" %d are left out here. `get_checks` has those that joined last.", left)
+	}
+	return more + "\n" + quoteList("checks", list)
+}
+
+func fitting(items []string) (shown []string, left int) {
 	size := 0
 	for i, item := range items {
-		if size += len(item) + 1; size > quoteLimit {
-			items = append(slices.Clone(items[:i]), fmt.Sprintf("- %d more, left out", len(items)-i))
-			break
+		if size += len(item) + 1; size > listBudget {
+			left = len(items) - i
+			return append(slices.Clone(items[:i]), fmt.Sprintf("- %d more, left out", left)), left
 		}
 	}
-	return redact.Untrusted(source, strings.Join(items, "\n"))
+	return items, 0
 }
 
 // lines joins the parts that aren't empty.
@@ -91,6 +104,10 @@ func lines(parts ...string) string {
 func stamp(t time.Time) string { return t.UTC().Format("2 Jan 15:04 UTC") }
 
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// short makes one line of at most n bytes from text from outside. Credentials go first,
+// because half of one no longer looks like one.
+func short(text string, n int) string { return cut(oneLine(redact.Secrets(text)), n) }
 
 // cut shortens text to at most n bytes without splitting a character.
 func cut(text string, n int) string {

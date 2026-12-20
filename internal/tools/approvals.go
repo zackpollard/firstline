@@ -52,7 +52,7 @@ func waitingText(call domain.ToolCall, held bool) string {
 
 // Decide records a person's answer. The tick runs the call if they said yes.
 func (s *Service) Decide(ctx context.Context, userID, callID string, decision core.ApprovalDecision) (*domain.ToolCall, error) {
-	decision.Comment = strings.TrimSpace(storable(decision.Comment))
+	decision.Comment = plainText(decision.Comment)
 	if utf8.RuneCountInString(decision.Comment) > maxComment {
 		return nil, domain.Invalid("comment", "is longer than %d characters", maxComment)
 	}

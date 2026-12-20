@@ -160,8 +160,8 @@ func TestRejecting(t *testing.T) {
 func TestApproversCommentReachesTheResponder(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		out := e.ask()
-		e.decide(out.CallID, core.ApprovalDecision{Approve: true, Comment: "Check the disk after."})
-		if msgs := e.messages(); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "its result will follow. The person who approved it says: Check the disk after.\n<untrusted") {
+		e.decide(out.CallID, core.ApprovalDecision{Approve: true, Comment: "Check the disk after, with password=hunter2"})
+		if msgs := e.messages(); len(msgs) != 1 || !strings.Contains(msgs[0].Body, "its result will follow. The person who approved it says: Check the disk after, with password=[redacted]\n<untrusted") {
 			t.Fatalf("%+v", msgs)
 		}
 	})

@@ -114,7 +114,7 @@ func (s *Service) briefHead(ctx context.Context, b briefing) (string, error) {
 	inc := b.inc
 	head := []string{
 		fmt.Sprintf("You're the responder for incident #%d. It's %s now.", inc.Number, b.now.UTC().Format("Monday 2 January 2006, 15:04 UTC")),
-		redact.Untrusted("incident title", cut(oneLine(inc.Title), nameLimit)),
+		redact.Untrusted("incident title", short(inc.Title, 300)),
 		fmt.Sprintf("- Severity: %s. Status: %s.", inc.Severity, inc.Status),
 		fmt.Sprintf("- Opened: %s, %s ago.", stamp(inc.OpenedAt), ago(b.now.Sub(inc.OpenedAt))),
 	}
@@ -154,7 +154,7 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 			continue
 		}
 		if len(firing) >= briefChecks {
-			firing = append(firing, "- "+cut(oneLine(c.Name), nameLimit))
+			firing = append(firing, "- "+short(c.Name, nameLimit))
 			continue
 		}
 		alerts, err := s.d.Store.Alerts(ctx, 1, c.ID)
@@ -166,10 +166,10 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 			if a.Summary != "" && a.Summary != c.Summary {
 				text += ": " + a.Summary
 			}
-			line += fmt.Sprintf("\n  Latest alert, %s: %s", stamp(a.OccurredAt), cut(oneLine(text), 500))
+			line += fmt.Sprintf("\n  Latest alert, %s: %s", stamp(a.OccurredAt), short(text, 500))
 		}
 		if c.URL != "" {
-			line += "\n  Link: " + cut(oneLine(c.URL), 300)
+			line += "\n  Link: " + short(c.URL, 300)
 		}
 		firing = append(firing, line)
 	}
@@ -177,7 +177,7 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 		return "## Checks\nNo check is attached. Someone opened this by hand.", nil
 	}
 	text := "## Checks\n" + fmt.Sprintf("%d firing, %d recovered.", len(firing), len(cleared))
-	return text + "\n" + quoteList("checks", append(firing, cleared...)), nil
+	return text + checkList(append(firing, cleared...)), nil
 }
 
 func (s *Service) briefComponents(_ context.Context, b briefing) (string, error) {
@@ -276,21 +276,21 @@ func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) 
 		if c.OccurredAt.After(b.inc.ActiveSince) {
 			when = ago(distance(c)) + " after it started"
 		}
-		line := fmt.Sprintf("- %s, %s: %s: %s", stamp(c.OccurredAt), when, c.Kind, oneLine(c.Title))
+		line := fmt.Sprintf("- %s, %s: %s: %s", stamp(c.OccurredAt), when, short(c.Kind, nameLimit), short(c.Title, 300))
 		if len(c.Components) > 0 {
-			line += " [" + cut(oneLine(strings.Join(c.Components, ", ")), nameLimit) + "]"
+			line += " [" + short(strings.Join(c.Components, ", "), 300) + "]"
 		}
 		if slices.ContainsFunc(c.Components, func(slug string) bool { return slices.Contains(b.affected, slug) }) {
 			line += " <- an affected component"
 		}
 		if c.Author != "" {
-			line += ", by " + c.Author
+			line += ", by " + short(c.Author, nameLimit)
 		}
 		if c.URL != "" {
-			line += ", " + cut(oneLine(c.URL), 300)
+			line += ", " + short(c.URL, 300)
 		}
 		if c.Body != "" {
-			line += "\n  " + cut(oneLine(c.Body), 300)
+			line += "\n  " + short(c.Body, 300)
 		}
 		lines = append(lines, line)
 	}
@@ -309,6 +309,7 @@ func (s *Service) briefRunbooks(ctx context.Context, b briefing) (string, error)
 	parts := []string{"## Runbooks\nWritten by the people who run this. Follow them unless what you see says otherwise."}
 	left := runbookBudget
 	for _, r := range books {
+		r.Body = redact.Secrets(r.Body)
 		head := fmt.Sprintf("### %s (%s)\n", oneLine(r.Title), r.Slug)
 		if len(r.Body) > left {
 			parts = append(parts, head+"Too long to include. Read it before you act on what it covers.")
@@ -327,14 +328,14 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 	}
 	var lines []string
 	for _, inc := range past {
-		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), cut(oneLine(inc.Title), nameLimit))
+		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), short(inc.Title, 300))
 		if inc.ResolvedAt != nil {
 			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)))
 		}
 		if summary := inc.Summary; summary != "" {
-			line += "\n  " + cut(oneLine(summary), 600)
+			line += "\n  " + short(summary, 600)
 		} else if inc.Postmortem != "" {
-			line += "\n  " + cut(oneLine(inc.Postmortem), 600)
+			line += "\n  " + short(inc.Postmortem, 600)
 		}
 		lines = append(lines, line)
 	}

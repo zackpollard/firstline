@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 
@@ -242,7 +243,7 @@ func TestTheToolLoop(t *testing.T) {
 		if !slices.Equal(f.tools.invoked, []string{"docker_logs {}", `docker_restart {"container":"web"}`}) {
 			t.Errorf("invoked %q", f.tools.invoked)
 		}
-		if c := f.tools.callers[0]; c.Actor != domain.AgentActor(f.run.ID) || c.RunID != f.run.ID || c.IncidentID != f.run.IncidentID {
+		if c := f.tools.callers[0]; c.Actor != domain.AgentActor(f.run.ID) || c.RunID != f.run.ID || c.IncidentID != f.run.IncidentID || c.TokenHash != id.Hash("flr_now") {
 			t.Errorf("called as %+v", c)
 		}
 
@@ -307,10 +308,16 @@ func TestCost(t *testing.T) {
 	usage := sdk.BetaUsage{InputTokens: 1_000_000, OutputTokens: 1_000_000}
 	for model, want := range map[string]float64{
 		"claude-opus-5-5": 24, "claude-opus-5": 30, "claude-opus-4-8": 30, "claude-sonnet-5-5": 12, "claude-sonnet-4-6": 18,
-		"claude-haiku-5-5": 3, "claude-haiku-4-5-20251001": 6, "claude-fable-5-2": 48, "gpt-9": 0, "": 0,
+		"claude-haiku-5-5": 3, "claude-haiku-4-5-20251001": 6, "claude-fable-5-2": 48,
 	} {
 		if got := cost(model, usage); math.Abs(got-want) > 1e-9 {
 			t.Errorf("%s costs %v, want %v", model, got, want)
+		}
+	}
+	// A cost limit has to hold for a model this version hasn't heard of.
+	for model := range aliases {
+		if got := cost("claude-next-1", usage); got < cost(modelID(model), usage) {
+			t.Errorf("an unknown model costs %v, less than %s", got, model)
 		}
 	}
 	short := sdk.BetaUsage{InputTokens: 100_000}
@@ -523,6 +530,7 @@ func TestWhatGoesWrong(t *testing.T) {
 		"overloaded":   {reply: "529 overloaded_error", kind: responder.FailureOverloaded, says: "having problems"},
 		"too large":    {reply: "413 request_too_large", kind: responder.FailureContext, says: "no longer accepts"},
 		"bad request":  {reply: "400 invalid_request_error", kind: responder.FailureOther, says: "refused the request"},
+		"cut off":      {reply: message("max_tokens"), kind: responder.FailureOther, says: "cut off before it said anything"},
 		"refusal":      {reply: message("refusal"), kind: responder.FailureOther, says: "declined"},
 		"context full": {reply: message("model_context_window_exceeded", text("x")), kind: responder.FailureContext, says: "too long"},
 	}
@@ -531,10 +539,13 @@ func TestWhatGoesWrong(t *testing.T) {
 			each(t, func(t *testing.T, f *fixture) {
 				f.api.replies = []string{c.reply}
 				f.send("msg_1", "x")
-				_, err := f.turn()
+				res, err := f.turn()
 				failed, ok := errors.AsType[*responder.EngineError](err)
 				if !ok || failed.Kind != c.kind || !strings.Contains(failed.Message, c.says) {
 					t.Errorf("got %#v, want %s saying %q", err, c.kind, c.says)
+				}
+				if strings.HasPrefix(c.reply, "4") && len(res.Consumed) != 0 {
+					t.Error("a message the model never saw counts as taken in")
 				}
 				blocked := f.engine.Status(context.Background()).Problem != ""
 				if want := c.kind == responder.FailureSignedOut || c.kind == responder.FailurePlanLimit; blocked != want {
@@ -588,5 +599,39 @@ func TestATestHasNoToolsAndLeavesNothing(t *testing.T) {
 		if raw, err := f.store.Transcript(context.Background(), f.run.ID); err != nil || raw != "" {
 			t.Errorf("saved %q, %v", raw, err)
 		}
+	})
+}
+
+// A script may run for a quarter of an hour. This replica can't lead again, or shut
+// down, until the turn is over.
+func TestATurnDoesntOutliveItsContext(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		f.api.replies = []string{message("tool_use", use("t1", "script_backup", `{}`))}
+		ctx, cancel := context.WithCancel(context.Background())
+		finish := make(chan struct{})
+		defer close(finish)
+		f.tools.answer = func(string) (core.ToolOutcome, error) { cancel(); <-finish; return core.ToolOutcome{}, nil }
+		f.send("msg_1", "x")
+		ended := make(chan error, 1)
+		go func() { _, err := f.engine.Turn(ctx, f.session, f.inbox, f.sink); ended <- err }()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the turn is still waiting for the tool")
+		}
+	})
+}
+
+func TestAToolThatPanicsIsAProblemForTheModel(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		f.tools.answer = func(string) (core.ToolOutcome, error) { panic("broken tool") }
+		f.api.replies = []string{message("tool_use", use("t1", "docker_logs", `{}`)), message("end_turn", text("OK."))}
+		f.send("msg_1", "x")
+		_, err := f.turn()
+		must(t, err)
+		wantContains(t, f.api.requests[1].last(), "a problem of its own")
 	})
 }

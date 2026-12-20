@@ -283,7 +283,8 @@ func (f *fakePublisher) Publish(ctx context.Context, eventType, incidentID, obje
 	return f.Publisher.Publish(ctx, eventType, incidentID, objectID, data)
 }
 
-// fakeIncidents only writes notes. The responder must not use anything else.
+// fakeIncidents only writes notes, holding the incident as the real one does. The
+// responder must not use anything else.
 type fakeIncidents struct {
 	core.Incidents
 	store *store.Store
@@ -291,7 +292,12 @@ type fakeIncidents struct {
 
 func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, incidentID string, n core.TimelineNote) (*domain.TimelineEntry, error) {
 	e := &domain.TimelineEntry{IncidentID: incidentID, Kind: n.Kind, Actor: by, Title: n.Title, Body: n.Body}
-	return e, f.store.AppendTimeline(ctx, e)
+	return e, f.store.Tx(ctx, func(ctx context.Context) error {
+		if _, err := f.store.IncidentForChange(ctx, incidentID); err != nil {
+			return err
+		}
+		return f.store.AppendTimeline(ctx, e)
+	})
 }
 
 // fakePager keeps one live page per incident, as the real one does. It writes after
@@ -303,21 +309,39 @@ type fakePager struct {
 	db    *sql.DB
 	clock clock.Clock
 
-	mu    sync.Mutex
-	fail  error
-	pages []core.PageRequest
-	onNow []core.OnCallNow
+	mu      sync.Mutex
+	fail    error
+	failFor string // fail for this incident only
+	tried   int
+	pages   []core.PageRequest
+	onNow   []core.OnCallNow
 }
 
 func (f *fakePager) Page(ctx context.Context, _ domain.Actor, req core.PageRequest) (*domain.Page, error) {
 	f.mu.Lock()
+	f.tried++
 	fail := f.fail
+	if f.failFor != "" && f.failFor != req.IncidentID {
+		fail = nil
+	}
 	f.mu.Unlock()
 	if fail != nil {
 		return nil, fail
 	}
 	f.store.AfterCommit(ctx, func() { f.save(req) })
 	return &domain.Page{IncidentID: req.IncidentID}, nil
+}
+
+func (f *fakePager) failing(err error, incidentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail, f.failFor = err, incidentID
+}
+
+func (f *fakePager) attempts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tried
 }
 
 func (f *fakePager) save(req core.PageRequest) {

@@ -362,3 +362,100 @@ func TestResolvingAndFilesNeverDeadlock(t *testing.T) {
 		}
 	})
 }
+
+// Whoever opens an incident or plans maintenance refers to components and then projects
+// them. An edit of those components holds the projector first, and no incident tells it to wait.
+func TestNewIncidentsAndEditsNeverDeadlock(t *testing.T) {
+	hit := domain.ImpactOutage
+	open := func(ctx context.Context, s *incident.Service, component string) (*domain.Incident, error) {
+		return s.Open(ctx, operator, core.OpenIncident{Title: "Photos is slow", Components: []domain.IncidentComponent{{ComponentID: component, ManualImpact: &hit}}})
+	}
+	for name, tc := range map[string]struct {
+		pauseOn string
+		start   func(f *fixture, d incident.Deps, component string) func() error
+	}{
+		"opened by hand": {core.EventIncidentOpened, func(f *fixture, d incident.Deps, component string) func() error {
+			return func() error { _, err := open(f.ctx, incident.New(d), component); return err }
+		}},
+		"reopened": {core.EventIncidentReopened, func(f *fixture, d incident.Deps, component string) func() error {
+			i, err := open(f.ctx, f.incidents, component)
+			f.must(err)
+			_, err = f.incidents.SetStatus(f.ctx, operator, i.ID, core.StatusChange{To: domain.IncidentResolved})
+			f.must(err)
+			return func() error { _, err := incident.New(d).Reopen(f.ctx, operator, i.ID, ""); return err }
+		}},
+		"maintenance planned": {core.EventMaintenance, func(f *fixture, d incident.Deps, component string) func() error {
+			w := domain.Maintenance{Title: "Upgrade", ComponentIDs: []string{component}, StartsAt: f.clk.Now().Add(time.Hour), EndsAt: f.clk.Now().Add(2 * time.Hour)}
+			return func() error { _, err := incident.NewMaintenance(d).Schedule(f.ctx, operator, w); return err }
+		}},
+	} {
+		for _, edit := range []struct{ name, method, body string }{
+			{"address changed", http.MethodPut, `{"slug":"gallery","name":"Gallery","public":true}`},
+			{"component deleted", http.MethodDelete, ""},
+		} {
+			t.Run(name+"/"+edit.name, func(t *testing.T) {
+				each(t, func(f *fixture) {
+					if !f.db.Replicated() {
+						f.t.Skip("SQLite has one writer at a time")
+					}
+					photos := f.component("Photos")
+					pub := &halfway{Publisher: f.deps.Publisher, kind: tc.pauseOn, reached: make(chan struct{}), carryOn: make(chan struct{})}
+					start := tc.start(f, incident.Deps{Store: f.db, Publisher: pub, Projector: f.status, Settings: f.deps.Settings, Clock: f.clk, Log: f.deps.Log}, photos)
+					person, admin := make(chan error, 1), make(chan error, 1)
+					go func() { person <- start() }()
+					<-pub.reached
+					go func() { admin <- f.call(f.deps.Publisher, edit.method, "/components/"+photos, edit.body) }()
+					// As above, so that it would be the person who loses.
+					time.Sleep(1200 * time.Millisecond)
+					close(pub.carryOn)
+					if err := <-person; err != nil {
+						f.t.Error("person:", err)
+					}
+					if err := <-admin; err != nil {
+						f.t.Error("edit:", err)
+					}
+				})
+			})
+		}
+	}
+}
+
+// An edit takes the incidents that are open, and then waits for the projector. One that
+// opens meanwhile is an incident it never took, and somebody may be working on it already.
+func TestAnIncidentOpenedDuringAnEditNeverDeadlocks(t *testing.T) {
+	each(t, func(f *fixture) {
+		if !f.db.Replicated() {
+			f.t.Skip("SQLite has one writer at a time")
+		}
+		photos := f.component("Photos")
+		pub := &halfway{Publisher: f.deps.Publisher, kind: core.EventIncidentUpdated, reached: make(chan struct{}), carryOn: make(chan struct{})}
+		slow := incident.New(incident.Deps{Store: f.db, Publisher: pub, Projector: f.status, Settings: f.deps.Settings, Clock: f.clk, Log: f.deps.Log})
+		admin, person := make(chan error, 1), make(chan error, 1)
+		f.must(f.db.Tx(f.ctx, func(ctx context.Context) error {
+			if err := f.db.LockProjector(ctx); err != nil {
+				return err
+			}
+			go func() {
+				admin <- f.call(f.deps.Publisher, http.MethodPut, "/components/"+photos, `{"slug":"gallery","name":"Gallery","public":true}`)
+			}()
+			time.Sleep(200 * time.Millisecond) // until the edit waits for the projector
+			go func() {
+				i, err := slow.Open(f.ctx, operator, core.OpenIncident{Title: "Photos is slow"})
+				if err == nil {
+					_, err = slow.SetComponentImpact(f.ctx, operator, i.ID, photos, domain.ImpactOutage)
+				}
+				person <- err
+			}()
+			time.Sleep(200 * time.Millisecond)
+			return nil
+		}))
+		time.Sleep(1200 * time.Millisecond) // as above, so that it would be the person who loses
+		close(pub.carryOn)
+		if err := <-person; err != nil {
+			f.t.Error("person:", err)
+		}
+		if err := <-admin; err != nil {
+			f.t.Error("edit:", err)
+		}
+	})
+}

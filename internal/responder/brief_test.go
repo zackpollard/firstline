@@ -147,6 +147,79 @@ func TestOutsidersCannotFlood(t *testing.T) {
 	})
 }
 
+// A source can send anything, and all of it ends up with the model's provider.
+func TestTheModelNeverReadsCredentials(t *testing.T) {
+	const key = "-----BEGIN RSA PRIVATE KEY-----"
+	each(t, func(t *testing.T, h *harness) {
+		c := h.check("backup password=hunter2")
+		c.Summary, c.URL = strings.Repeat("x", 480)+" https://app:hunter2hunter2@db/x", "https://app:hunter2@monitor/1"
+		must(t, h.store.ObserveCheck(h.ctx, &c))
+		must(t, h.store.InsertChange(h.ctx, &domain.Change{Kind: "deploy", Title: "set token=hunter2", Body: key + " hunter2", URL: "https://ci:hunter2@ci/1", OccurredAt: h.clock.Now()}))
+		must(t, h.store.PutRunbook(h.ctx, &domain.Runbook{Slug: "photos", Title: "Photos", Body: "Use db_password=hunter2.", Components: []string{"photos"}}))
+		inc := h.incident(func(i *domain.Incident) { i.Title = "secret: hunter2" })
+		h.join(inc, c)
+		h.say(inc.ID, "Try password=hunter2")
+		h.settled()
+		h.clock.Advance(time.Minute)
+		late := h.check("late")
+		late.Summary = "api_key=hunter2"
+		must(t, h.store.ObserveCheck(h.ctx, &late))
+		h.join(inc, late)
+		must(t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: inc.ID, Kind: domain.TimelineNote, Actor: domain.System, Title: "Note", Body: strings.Repeat("x", 580) + " https://app:hunter2hunter2@db/x"}))
+		h.clock.Advance(maxSettle)
+		h.settled()
+		turns := h.engine.turns()
+		heard := strings.Join(append(h.engine.said(), turns[len(turns)-1].Recap), "\n")
+		for rest := heard; ; {
+			_, after, found := strings.Cut(rest, "hunter2")
+			if !found {
+				break
+			}
+			t.Errorf("it read a credential: ...%s", heard[max(0, len(heard)-len(after)-90):len(heard)-len(after)])
+			rest = after
+		}
+		wantContains(t, heard, "Use db_password=", "They say:\nTry password=", "late: firing", "## Runbooks")
+	})
+}
+
+// One source can fire thousands of checks at once. The model has to get a brief it can read.
+func TestABurstOfChecksFits(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		burst := func(name string) {
+			must(t, h.store.Tx(h.ctx, func(ctx context.Context) error {
+				for i := range 400 {
+					c := domain.Check{SourceID: h.source.ID, ExternalKey: fmt.Sprint(name, i), Name: name + strings.Repeat(" long", 1000), ComponentID: &h.photos.ID, State: domain.CheckFiring}
+					if err := h.store.CreateCheck(ctx, &c); err != nil {
+						return err
+					}
+					if err := h.store.JoinIncidentCheck(ctx, inc.ID, c.ID); err != nil {
+						return err
+					}
+				}
+				return nil
+			}))
+		}
+		burst("first")
+		h.settled()
+		h.clock.Advance(time.Minute)
+		burst("second")
+		h.clock.Advance(maxSettle)
+		h.settled()
+		said := h.engine.said()
+		if len(said) != 2 {
+			t.Fatalf("heard %d messages", len(said))
+		}
+		for i, want := range []string{"401 firing", "400 checks started firing"} {
+			outside, _ := split(said[i])
+			wantContains(t, outside, want, "left out", "`get_checks`")
+			if len(said[i]) > listBudget+4000 {
+				t.Errorf("message %d is %d bytes", i+1, len(said[i]))
+			}
+		}
+	})
+}
+
 func TestBriefOfAnInternalIncidentOpenedByHand(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := domain.Incident{Title: "Backups look odd", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor}
@@ -184,6 +257,23 @@ func TestTheRecapComesFromTheTimeline(t *testing.T) {
 		if len(recap) > historyBudget+6000 {
 			t.Errorf("the recap is %d bytes", len(recap))
 		}
+	})
+}
+
+func TestTheRecapOfALongIncidentEndsWithTheNewest(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		must(t, h.store.Tx(h.ctx, func(ctx context.Context) error {
+			for i := range 5100 {
+				if err := h.store.AppendTimeline(ctx, &domain.TimelineEntry{IncidentID: inc.ID, Kind: domain.TimelineNote, Actor: domain.System, Title: fmt.Sprintf("Note %d.", i)}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		recap, err := h.service.recap(h.ctx, inc)
+		must(t, err)
+		wantContains(t, recap, "Note 0.", "Note 4.", "entries left out]", "Note 5099.")
 	})
 }
 

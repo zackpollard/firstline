@@ -13,7 +13,7 @@ import (
 // component, because a transaction can project twice, and the second set of
 // components could deadlock with a projector working through all of them in order.
 func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domain.Component, error) {
-	if err := s.lockProjector(ctx); err != nil {
+	if err := s.LockProjector(ctx); err != nil {
 		return nil, err
 	}
 	query := "SELECT " + componentCols + " FROM components"
@@ -26,7 +26,10 @@ func (s *Store) ProjectionComponents(ctx context.Context, ids []string) ([]domai
 	return all(ctx, s, scanComponent, query+" ORDER BY id", args...)
 }
 
-func (s *Store) lockProjector(ctx context.Context) error {
+// LockProjector makes other projections wait. An edit holds this while it changes
+// components, so a transaction that refers to some and then projects them takes it before
+// it writes, unless it holds something else that edits wait for.
+func (s *Store) LockProjector(ctx context.Context) error {
 	if !s.Replicated() {
 		return nil
 	}

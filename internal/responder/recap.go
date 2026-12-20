@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	historyBudget = 24 << 10 // bytes
-	entryLimit    = 600
+	historyOpening = 5
+	historyNewest  = 1000     // more than fit in historyBudget
+	historyBudget  = 24 << 10 // bytes
+	entryLimit     = 600
 )
 
 // recap stands in for a conversation the engine no longer has.
@@ -30,9 +32,18 @@ func (s *Service) recap(ctx context.Context, inc domain.Incident) (string, error
 // history tells an incident from its timeline and what the responder said, oldest
 // first. When it's too long the middle goes: how it started and what's newest matter most.
 func (s *Service) history(ctx context.Context, incidentID string) (string, error) {
-	entries, err := s.d.Store.Timeline(ctx, incidentID, 0, 5000)
+	entries, err := s.d.Store.Timeline(ctx, incidentID, 0, historyOpening)
 	if err != nil {
 		return "", err
+	}
+	newest, err := s.d.Store.TimelineTail(ctx, incidentID, historyNewest)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range newest {
+		if len(entries) == 0 || e.Seq > entries[len(entries)-1].Seq {
+			entries = append(entries, e)
+		}
 	}
 	texts, err := s.d.Store.AgentTexts(ctx, incidentID, 100)
 	if err != nil {
@@ -48,22 +59,21 @@ func (s *Service) history(ctx context.Context, incidentID string) (string, error
 		if e.Body != "" {
 			text += ": " + e.Body
 		}
-		lines = append(lines, line{e.CreatedAt, fmt.Sprintf("%s (%s) %s", stamp(e.CreatedAt), e.Actor.Kind, cut(oneLine(text), entryLimit))})
+		lines = append(lines, line{e.CreatedAt, fmt.Sprintf("%s (%s) %s", stamp(e.CreatedAt), e.Actor.Kind, short(text, entryLimit))})
 	}
 	for _, m := range texts {
-		lines = append(lines, line{m.CreatedAt, fmt.Sprintf("%s (agent) said: %s", stamp(m.CreatedAt), cut(oneLine(m.Body), entryLimit))})
+		lines = append(lines, line{m.CreatedAt, fmt.Sprintf("%s (agent) said: %s", stamp(m.CreatedAt), short(m.Body, entryLimit))})
 	}
 	slices.SortStableFunc(lines, func(a, b line) int { return a.at.Compare(b.at) })
 
-	const opening = 5
 	var head, tail []string
-	for _, l := range lines[:min(opening, len(lines))] {
+	for _, l := range lines[:min(historyOpening, len(lines))] {
 		head = append(head, l.text)
 	}
 	rest, size := lines[len(head):], 0
 	for i := len(rest) - 1; i >= 0; i-- {
 		if size += len(rest[i].text) + 1; size > historyBudget {
-			tail = append(tail, fmt.Sprintf("[%d entries left out]", i+1))
+			tail = append(tail, "[older entries left out]")
 			break
 		}
 		tail = append(tail, rest[i].text)
@@ -75,7 +85,7 @@ func (s *Service) history(ctx context.Context, incidentID string) (string, error
 // restartNote opens the first turn after a failure. It lists the tool calls made
 // in the interrupted turn, because the agent may not remember them.
 func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Message, error) {
-	since := run.CreatedAt
+	var since time.Time
 	last, err := s.d.Store.LastTurnEnd(ctx, run)
 	if err != nil {
 		return domain.Message{}, err
@@ -97,7 +107,7 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 		}
 		var lines []string
 		for _, c := range calls {
-			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, cut(redact.Secrets(string(c.Args)), 300))
+			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, short(string(c.Args), 300))
 			if c.RunnerID != nil {
 				if i := slices.IndexFunc(runners, func(r domain.Runner) bool { return r.ID == *c.RunnerID }); i >= 0 {
 					line += " on " + runners[i].Name
@@ -120,7 +130,7 @@ func outcome(c domain.ToolCall) string {
 	case domain.CallRunning:
 		return "still running, or lost"
 	case domain.CallSucceeded, domain.CallFailed:
-		return string(c.Status) + ": " + cut(oneLine(c.Output), 300)
+		return string(c.Status) + ": " + short(c.Output, 300)
 	default:
 		return string(c.Status)
 	}

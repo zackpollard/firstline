@@ -156,7 +156,7 @@ func TestTheSequenceClaudeCodeSends(t *testing.T) {
 		if len(e.tools.calls) != 1 || e.tools.calls[0] != `docker_logs {"container":"app"}` {
 			t.Fatalf("%v", e.tools.calls)
 		}
-		want := core.ToolCaller{Actor: domain.AgentActor(e.run.ID), IncidentID: e.run.IncidentID, RunID: e.run.ID, Mode: domain.ModeObserve}
+		want := core.ToolCaller{Actor: domain.AgentActor(e.run.ID), IncidentID: e.run.IncidentID, RunID: e.run.ID, TokenHash: id.Hash(e.token), Mode: domain.ModeObserve}
 		if e.tools.caller != want {
 			t.Fatalf("%+v", e.tools.caller)
 		}

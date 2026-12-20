@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
@@ -55,7 +56,7 @@ func (c *conversation) load(ctx context.Context, s responder.Session) error {
 		return err
 	}
 	c.runID, c.token = run.ID, id.Hash(s.Token)
-	c.caller = core.ToolCaller{Actor: domain.AgentActor(run.ID), IncidentID: run.IncidentID, RunID: run.ID, Mode: run.Mode}
+	c.caller = core.ToolCaller{Actor: domain.AgentActor(run.ID), IncidentID: run.IncidentID, RunID: run.ID, TokenHash: c.token, Mode: run.Mode}
 	specs, err := c.e.c.Tools.List(ctx, c.caller)
 	if err != nil {
 		return err
@@ -108,19 +109,19 @@ func (c *conversation) save(ctx context.Context) error {
 	return nil
 }
 
-// listen takes in every message that has arrived. One it already holds, sent again
-// after a failure, only counts as taken in.
-func (c *conversation) listen(inbox <-chan domain.Message) {
+// listen adds every message that has arrived to the conversation, except one it already
+// holds that was sent again after a failure. It returns the IDs of them all.
+func (c *conversation) listen(inbox <-chan domain.Message) (heard []string) {
 	for {
 		select {
 		case m := <-inbox:
-			c.res.Consumed = append(c.res.Consumed, m.ID)
+			heard = append(heard, m.ID)
 			if !slices.Contains(c.t.Seen, m.ID) {
 				c.t.Seen = append(c.t.Seen, m.ID)
 				c.t.say(textBlock(m.Body))
 			}
 		default:
-			return
+			return heard
 		}
 	}
 }
@@ -129,18 +130,24 @@ func (c *conversation) listen(inbox <-chan domain.Message) {
 // said anything new. The conversation is saved before and after every step.
 func (c *conversation) run(ctx context.Context, inbox <-chan domain.Message) error {
 	for {
-		c.listen(inbox)
+		heard := c.listen(inbox)
 		if err := c.save(ctx); err != nil {
 			return err
 		}
 		if !c.t.waiting() {
+			c.res.Consumed = append(c.res.Consumed, heard...)
 			return nil
 		}
 		reply, err := c.ask(ctx)
 		if err != nil {
 			return err
 		}
+		c.res.Consumed = append(c.res.Consumed, heard...)
+		cutOff := reply.StopReason == sdk.BetaStopReasonMaxTokens
 		if len(reply.Content) == 0 {
+			if cutOff {
+				return responder.Failed(responder.FailureOther, "The model's reply was cut off before it said anything.")
+			}
 			return nil
 		}
 		calls, err := c.hear(ctx, reply)
@@ -150,7 +157,6 @@ func (c *conversation) run(ctx context.Context, inbox <-chan domain.Message) err
 		if err := c.save(ctx); err != nil {
 			return err
 		}
-		cutOff := reply.StopReason == sdk.BetaStopReasonMaxTokens
 		for _, call := range calls {
 			if cutOff {
 				c.t.say(resultBlock(call.ID, "Not run: your reply was cut off because it was too long, so this call may be incomplete.", true))
@@ -263,7 +269,7 @@ func (c *conversation) call(ctx context.Context, call sdk.BetaToolUseBlock) (jso
 	if _, err := c.e.c.Store.RunByTokenHash(ctx, c.token); err != nil {
 		return nil, superseded(err)
 	}
-	out, err := c.e.c.Tools.Invoke(ctx, c.caller, call.Name, json.RawMessage(call.JSON.Input.Raw()))
+	out, err := c.invoke(ctx, call.Name, json.RawMessage(call.JSON.Input.Raw()))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -275,6 +281,31 @@ func (c *conversation) call(ctx context.Context, call sdk.BetaToolUseBlock) (jso
 		text = redact.Untrusted(call.Name, text)
 	}
 	return resultBlock(call.ID, text, out.IsError), nil
+}
+
+// invoke waits for a tool no longer than the turn lasts. A call that has started runs to
+// its end without us and is recorded, and the next attempt hears about it.
+func (c *conversation) invoke(ctx context.Context, tool string, args json.RawMessage) (core.ToolOutcome, error) {
+	type answer struct {
+		out core.ToolOutcome
+		err error
+	}
+	answers := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				answers <- answer{err: fmt.Errorf("panic: %v\n%s", r, debug.Stack())}
+			}
+		}()
+		out, err := c.e.c.Tools.Invoke(ctx, c.caller, tool, args)
+		answers <- answer{out, err}
+	}()
+	select {
+	case a := <-answers:
+		return a.out, a.err
+	case <-ctx.Done():
+		return core.ToolOutcome{}, ctx.Err()
+	}
 }
 
 // superseded explains the errors that mean this attempt no longer owns its run.

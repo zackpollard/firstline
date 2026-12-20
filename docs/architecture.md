@@ -58,9 +58,27 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 
 **Loops are reconcilers.** State lives in the database. Every background service has `Tick(ctx) (next time.Time, err error)`, which does all work that is due, judged from state and not from the event that woke it, and returns when it next wants to run. `loop` calls it on the leader at `next`, when a bus event wakes it, and at least every 30 seconds. Running a tick twice, or crashing halfway and running it again, must not duplicate an effect or lose one. Each ticker has its own goroutine. The context given to `Tick` lasts as long as this replica leads. Work longer than a few seconds, such as an engine turn, runs in goroutines bound to that context, and `Tick` returns without waiting for it.
 
-**Hand-offs commit together.** When a change obliges another service to act, the caller makes both inside one `store.Tx`: ending a run as `handed_over` and its page; a question or pending approval and its page; an answer, acknowledgement or approval result and the message to the responder. Methods of `Incidents`, `Pager`, `Conversation` and `Projector` only write to the database, and join the transaction in `ctx`. Nothing inside a `Tx` touches the network, an engine or `Runners.Call`; ticks do that after commit. Inside a shared `Tx`, never insert and then handle the unique violation, because it aborts the whole transaction on Postgres. Use `ON CONFLICT DO NOTHING` and check the row count. A transaction that changes several checks locks them all first, in ID order, or two of them can deadlock on Postgres.
+**Hand-offs commit together.** When a change obliges another service to act, the caller makes both inside one `store.Tx`: ending a run as `handed_over` and its page; a question or pending approval and its page; an answer, acknowledgement or approval result and the message to the responder. Methods of `Incidents`, `Pager`, `Conversation` and `Projector` only write to the database, and join the transaction in `ctx`. Nothing inside a `Tx` touches the network, an engine or `Runners.Call`; ticks do that after commit. Inside a shared `Tx`, never insert and then handle the unique violation, because it aborts the whole transaction on Postgres. Use `ON CONFLICT DO NOTHING` and check the row count.
 
 **Retries.** Signal intake (including HTTP), platform tools, config-file apply and console API edits to checks, rules, components, groups, runbooks, settings and policy use `Store.RetryTx`. Those edits hold the same lock as an apply, so that files can't take something over between the check that it isn't managed and the write. On Postgres the outermost transaction can retry up to three times after a deadlock (`40P01`) or serialization failure (`40001`), with a short jittered pause. Nested calls join their caller. Each attempt starts afresh and only a committed attempt publishes its queued events and runs its after-commit hooks. The callback must have no effects outside the database.
+
+**Lock order.** On Postgres, transactions take their locks in one order, each leaving out what it doesn't need. Otherwise two of them can deadlock. Where there are several rows of a kind, they're taken in ID order. SQLite has one writer at a time.
+
+1. the lock for edits (`LockConfigApply`), which a config-file apply and the console edits above hold;
+2. monitors, then sources;
+3. the incident's tool-call lock (`LockToolCalls`), for recording, deciding on and refusing tool calls, and for anything that stops a run's token from working;
+4. the rows of a tool call that ends: `runner_calls`, then `tool_calls`;
+5. checks;
+6. the lock for openings (`LockOpenings`), which opening and reopening an incident take, and every edit;
+7. the incident, or the maintenance window;
+8. its run, then the run's questions, messages and record of what it was told;
+9. its page, then deliveries;
+10. the projector's lock (`LockProjector`);
+11. components, and new rows that refer to them;
+12. accounts, then channels;
+13. the lock that keeps `events` in order, taken by the store just before commit.
+
+Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers to one doesn't wait. A platform tool records its own result last, while it holds the incident. Nobody else touches that `tool_calls` row before the call's deadline, and the tool's transaction is cut off before then.
 
 **Ticks never overwrite people.** Rows that both ticks and people change (`pages`, `maintenances`, `responder_runs`, `tool_calls`, `questions`) change state only through `UPDATE ... WHERE id = ? AND status = ?`, and for pages also `step` and `round`. Zero rows means someone else moved it: read it again, never write over it.
 
@@ -121,7 +139,7 @@ Rules from config files run first. `PUT /check-rules` replaces only console rule
 
 **Repeats.** A signal whose idempotency key is already logged adds no alert. If that alert is still the newest one for its check, its state is applied to the check again; otherwise it's ignored. So a source that repeats itself brings back a check someone cleared too early, and a late duplicate can't undo a recovery. Built-in monitors call `Record` with their current state on every run, using one idempotency key per run of the same state. An untimed signal counts as newer than anything logged. It reuses the last key for the same state and gets a fresh key on each transition. Alertmanager and Grafana use this rule for both firing and resolved alerts. They can fire again with the original `startsAt` after a disconnect. The summary keeps that start time for readers. Healthchecks uses `now`, Kuma the heartbeat time and Netdata the alarm event time. Map a generic webhook's `time` to a distinct event time or leave it empty for untimed transitions. `check.changed` is published only when something about the check changed, so repeats wake nobody.
 
-**Locks.** A transaction that changes several checks locks them in ID order first. Intake, incidents and the correlator all meet there. An edit to checks, rules or components, from the console or from files, writes its own rows before it refreshes incidents. So it starts with `Store.LockForEdit`, which takes everything it can reach in the usual order: monitors, sources, checks, open incidents, the projector's lock. Otherwise someone working on an incident could lose a deadlock to it, and only the edit would be retried. The retry rules in section 2 apply if Postgres aborts a transaction.
+**Locks.** Section 2 gives the order. Intake, incidents and the correlator all meet at the checks. An edit, from the console or from files, writes its own rows before it refreshes incidents. So it starts by taking everything it can reach (`Store.LockForEdit`): monitors, sources, checks, openings, open incidents and the projector's lock. Otherwise someone working on an incident could lose a deadlock to it, and only the edit would be retried. The lock for openings keeps out incidents that the edit would find later and hasn't taken. Planning maintenance takes the projector's lock before it writes rows that refer to components.
 
 Each tick, on the leader, in one pass:
 
@@ -155,14 +173,14 @@ The status page says how long an incident lasted without the time it spent resol
 
 `triggered -> investigating -> identified -> monitoring -> resolved`. Any open state can move to any other open state or to resolved. `resolved` goes back to `investigating` only through reopen. Publicly, `triggered` reads as "Investigating".
 
-`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. It holds the row while it decides, so changes queue and never clash. A caller that decided on an earlier version passes it and gets `ErrConflict` if the incident moved on; automatic `resolved` changes do. Locks are taken in one order everywhere: checks, then the incident, then the projector's.
+`incident.Service` is the only writer. Each method changes the row, appends to the timeline and publishes an event in one transaction. It holds the row while it decides, so changes queue and never clash. A caller that decided on an earlier version passes it and gets `ErrConflict` if the incident moved on; automatic `resolved` changes do. Section 2 gives the order of its locks.
 
 **Resolving.** Explicit resolution clears all hand-set impacts. Resolution ends all remaining component impacts, and reopening alone restores none of them. In the same transaction it detaches every check. On each check, `checks.incident_id` becomes null and `incident_checks.cleared_at` is set. Only a signed-in user can mark firing checks as incorrect by listing their IDs in `clearChecks` on the status request. If any attached check counts and is missing from that list, resolution returns `ErrConflict` naming the remaining checks and changes nothing. The responder, tokens and the system cannot override any check. On success the listed attached checks that still count become `unknown` with `state_since` set to now, and the timeline records who cleared them. Only a new firing signal opens or reopens an incident after that.
 
 Resolving ends whatever was waiting on the incident. Each owner closes its own rows on its next tick, from state, so a missed event does no harm:
 
 - paging cancels live pages and raises nothing more for the incident, reminders included;
-- the responder withdraws open questions, and ends the run as `done`;
+- the responder withdraws open questions asked before the resolution, even if the incident has reopened by then, and ends the run as `done`;
 - tools cancels pending approvals.
 
 **What only people can do.** A user setting severity, including on opening, locks it. Only a user may change it after that. Other actors receive `ErrConflict` naming the user who locked it and asking them to contact that user. Without a lock, non-users can change severity down to the current `domain.SeverityFor` floor and never set the lock. The responder's `set_component_status` tool calls `SetComponentImpact` and never writes `components.override_status`.
@@ -239,7 +257,7 @@ Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and
 - For a script offered by several runners, policy uses the class reported by the chosen runner. The listing shows the strictest.
 - `PolicyRequest.Target` is the value of the spec's `targetArg`, or empty when it has none. `maxPerIncident` counts per tool, runner and target. The registry trims surrounding space from container and unit names, removes a leading slash from a container name, adds `.service` to a unit name without a unit type, such as `nginx` or `php8.2-fpm`, and cleans the path given to `read_file` and `list_dir`, before validation, policy, storage and dispatch. So every spelling the host reads as one target meets the same rule. A rule's `unit` pattern and the runner's `units` may use either name. Kubernetes targets also distinguish namespace and kind.
 
-**Invocation.** `Invoke` validates the arguments against the tool schema. A connected server's schema that uses references is the exception: only the names of its arguments are checked, because such a schema can take for ever to evaluate. In one transaction under the incident's tool-call lock it checks the run's action limit, asks policy and records the decision. On `allow` it runs the call after commit. On `deny` it returns the reason. On `ask` it stores the call as `pending_approval`, requests a page in the same transaction and tells the model to expect the result in a message. An error from `Invoke` means nothing ran. If the result of a call that did run can't be saved, the caller gets its ID and hears that it may have run, and the tick settles it.
+**Invocation.** `Invoke` validates the arguments against the tool schema. A connected server's schema that uses references is the exception: only the names of its arguments are checked, because such a schema can take for ever to evaluate. In one transaction under the incident's tool-call lock it refuses a call from a run that has ended or from an earlier attempt, checks the run's action limit, asks policy and records the decision. On `allow` it runs the call after commit. On `deny` it returns the reason. On `ask` it stores the call as `pending_approval`, requests a page in the same transaction and tells the model to expect the result in a message. An error from `Invoke` means nothing ran. If the result of a call that did run can't be saved, the caller gets its ID and hears that it may have run, and the tick settles it.
 
 A platform tool that only makes sense on an open incident holds the incident's checks and then the incident while it runs, so nobody can resolve it halfway.
 
@@ -271,7 +289,7 @@ A platform tool that only makes sense on an open incident holds the incident's c
 
 When dispatch fails, `reach` says "It didn't run" if Firstline knows nothing was sent. A lost answer or uncertain commit still calls for checking the result before repeating the action. Recording a call as ended withdraws its `runner_calls` row if that's still `queued`, and no replica sends a row whose tool call has ended, so a call that counts as failed never runs later.
 
-Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, flags such as `--password`, `-p` for commands that take a password there (`mysql`, `sshpass`), Cookie and Set-Cookie headers and basic-auth URLs, including special characters in passwords.
+Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, settings such as `POSTGRES_PASSWORD` and `DB_PASS`, flags such as `--password`, `-p` for commands that take a password there (`mysql`, `sshpass`), Cookie and Set-Cookie headers, the same headers as JSON fields or arrays, `name` and `value` pairs as in Kubernetes manifests, and basic-auth URLs, including special characters in passwords. Masking text twice changes nothing more.
 
 The incident room returns at most the first 2,000 Unicode code points of each stored output and sets `outputCut: true` only when it omits text. Viewers can fetch the complete stored call with `GET /toolcalls/{id}`. Both responses use the same redacted output.
 
@@ -279,8 +297,10 @@ The incident room returns at most the first 2,000 Unicode code points of each st
 
 One live **run** per incident. The orchestrator ticks on the leader:
 
-- an incident opened automatically at or above `responder.minSeverity` gets a run when the responder is enabled and ready. A reopen counts as an opening: a run that ended before `incidents.active_since` doesn't stop a new one from starting. `maxConcurrent` (default 3) limits `working` runs; others wait as `queued`;
+- an incident opened automatically at or above `responder.minSeverity` gets a run when the responder is enabled and ready. A reopen counts as an opening: a run that ended before `incidents.active_since` doesn't stop a new one from starting. A run created before it is over, so a new run's `created_at` is never before it, whichever replica's clock set it. `maxConcurrent` (default 3) limits `working` runs; others wait as `queued`;
 - when a check joins an open incident whose last run has ended, there is no agent to tell, so the orchestrator raises a page with reason `handover`, at most once per `paging.remindMinutes`. It finds these from state: `incident_checks.joined_at` is later than the run's `ended_at`;
+- an incident that should get a run while no engine can take one raises a page with reason `unavailable` two minutes after it opened, once per opening, unless a person whose account still works owns it. Paging asks whether an engine is ready on every tick, so after 5 seconds an engine that's slow to answer counts as it last did;
+- one incident that can't be handled, for example because its page can't be raised, doesn't hold up the others;
 - inbound messages queue in `responder_messages`. Undelivered restart notes come first, then the brief, then the rest in sequence order.
 - a run with nothing queued is `waiting` and holds no process;
 - the brief gives the remaining actions (default 20), minutes of active work (default 60) and cost in dollars if limited, on one line. The first time any budget is half spent, a single reminder gives all remaining amounts. The reminder and its mark on the run commit together. Hitting a limit ends the run as `handed_over` and pages.
@@ -301,6 +321,7 @@ type Session struct {
     Model            string
     SystemPrompt     string
     Recap            string // sent first when the engine has to start a fresh session
+    CostLeftUSD      float64 // what the turn may cost before it has to stop; 0 means no limit
 }
 type Sink interface {
     Text(ctx context.Context, text string) error // what the agent says, as it says it
@@ -313,7 +334,9 @@ type TurnResult struct {
 }
 ```
 
-`delivered_at` is set only for `Consumed` messages, in the transaction that records a successful turn, which also sets `failures` to 0. After a failure or crash the messages are sent again. Each carries its ID, so the agent can recognise a repeat.
+`delivered_at` is set only for `Consumed` messages, in the transaction that records a successful turn, which also sets `failures` to 0. After a failure or crash the messages are sent again. Each carries its ID, so the agent can recognise a repeat. If the run ended while the turn ran, as it does when the agent resolves the incident, what the turn consumed is marked delivered too, so a later run doesn't act on it again. That run's first turn waits until the earlier one is over.
+
+A turn's outcome is written down with a 5-second limit on each try, and tried again for about 15 seconds while this replica leads. That way a page that can't be raised at that moment still goes out with its reason, and a stuck database can't keep a replica from shutting down.
 
 A `working` run with no turn in progress on this leader was interrupted. That is handled like an engine failure: `failures` and `attempt` go up, the token rotates and the run goes back to `queued`. In the same transaction as the retry, the orchestrator saves a run-specific `note` listing the interrupted work and its tool outcomes. It appears in the console and keeps its message ID across further crashes until consumed. Notes never pass to a later run.
 
@@ -327,17 +350,21 @@ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 claude --print
   --session-id <uuid> | --resume <uuid>
   --tools "" --strict-mcp-config --mcp-config <file> --allowedTools mcp__firstline__*
   --permission-mode dontAsk --setting-sources "" --disable-slash-commands
-  --system-prompt-file <file> --model <model>
+  --system-prompt-file <file> --model <model> [--max-budget-usd <what's left>]
 ```
 
 - The MCP config points at this process's `/mcp` with a token that is valid only for this run and attempt. A new attempt rotates it, which cuts off a process left over from an old leader.
+- It prints what a turn cost only when the agent pauses, so with a cost limit it gets the remaining budget and stops itself. It counts what this process spends, not what the session cost before.
+- A turn fails at once if the list of tools it starts with has none of ours. It calls a server connected even when listing its tools failed.
 - A message is consumed when it's echoed. The turn ends at `session_state_changed` with state `idle`, not at a `result`, because one process can emit several. `total_cost_usd` is cumulative within a process, so use the last one.
 - If the session file isn't on this machine, the engine starts a fresh session with `Recap`, a transcript summary built from the timeline.
 - Claude Code is installed by Anthropic's installer into `<data>/claude`, unmodified. Firstline never reads its credentials. Sign-in is an Anthropic API key, or `firstline claude login` in the container, which hands the terminal to `claude auth login`.
 
+**Anthropic API engine.** The cost is checked after every request, from a table of list prices. A model that isn't in the table is charged at the highest price in it. A call still running when the turn has to end is left to finish on its own and is recorded as usual.
+
 **Untrusted input.** Only these reach the model as plain text: the system prompt, `responder.instructions`, runbooks, Firstline's own fixed messages (confirmations, validation errors, policy decisions, approval notices), and chat, answers and approval comments from signed-in users.
 
-Everything else goes in an `<untrusted source="...">` block, with embedded opening and closing tags neutralised regardless of case, whitespace or invisible characters: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction. In the brief and in news about checks, a name from outside is cut at 200 bytes, and a list at 24 KiB with a count of what's left out, so an alert source or a token that records changes can't fill the model's context.
+Everything else goes in an `<untrusted source="...">` block, with embedded opening and closing tags neutralised regardless of case, whitespace or invisible characters: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction. `redact.Untrusted` masks credentials before it wraps, and they are masked in runbooks and people's messages too. Text is masked before it's shortened. In the brief and in news about checks, a name from outside is cut at 200 bytes, a title at 300 and a list at 16 KiB, with a count of what's left out. So an alert source or a token that records changes can't fill the model's context.
 
 **Public writing.** `incident.Service` runs `redact.Public` on every public field written by an agent or token: the public title, update bodies and `PublicBody`. It rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes with `domain.Invalid`, which tells the model what to change. It looks at the text as written and as the page shows it, because Markdown can hide a name from the one and not the other. No tool does this check itself.
 

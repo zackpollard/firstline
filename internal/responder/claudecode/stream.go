@@ -17,11 +17,8 @@ type event struct {
 	UUID    string `json:"uuid"`
 
 	// type system
-	State      string `json:"state"`
-	MCPServers []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-	} `json:"mcp_servers"`
+	State string   `json:"state"`
+	Tools []string `json:"tools"`
 
 	// types user and assistant
 	Message struct {
@@ -116,6 +113,10 @@ func explain(ev event, t troubles) error {
 		said = strings.Join(ev.Errors, "; ")
 	}
 	said = redact.Secrets(said)
+	if ev.Subtype == "error_max_budget_usd" {
+		// The run hasn't reached its limit, or it would have been stopped for that already.
+		return responder.Failed(responder.FailureOther, "Claude Code reached the cost limit it was started with, which has been raised since.")
+	}
 	switch t.apiError {
 	case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required":
 		return responder.Failed(responder.FailureSignedOut, "Claude Code isn't signed in, or its sign-in was refused: "+said)
