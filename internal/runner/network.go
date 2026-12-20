@@ -15,7 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-var errDenied = errors.New("target is not allowed on this host")
+var errDenied = errors.New("that is not allowed on this host")
 
 func (c config) allowsNetwork(address string) bool {
 	host, port, err := net.SplitHostPort(address)
@@ -34,7 +34,7 @@ func (c config) allowsNetwork(address string) bool {
 
 func (c config) checkURL(u *url.URL) error {
 	if u.User != nil || u.Opaque != "" || u.Scheme != "http" && u.Scheme != "https" {
-		return errDenied
+		return errors.New("only plain http and https URLs without credentials are allowed")
 	}
 	port := u.Port()
 	if port == "" {
@@ -44,15 +44,18 @@ func (c config) checkURL(u *url.URL) error {
 		}
 	}
 	if !c.allowsNetwork(net.JoinHostPort(u.Hostname(), port)) {
-		return errDenied
+		return denied("network", c.Network)
 	}
 	return nil
 }
 
 func (c config) httpCheck(ctx context.Context, a runnerproto.Arguments) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, a.String("method"), a.String("url"), nil)
-	if err != nil || c.checkURL(req.URL) != nil {
-		return "", errDenied
+	if err != nil {
+		return "", errors.New("the URL is invalid")
+	}
+	if err := c.checkURL(req.URL); err != nil {
+		return "", err
 	}
 	client := outbound.Client(outbound.Options{})
 	redirect := client.CheckRedirect
@@ -65,10 +68,12 @@ func (c config) httpCheck(ctx context.Context, a runnerproto.Arguments) (string,
 	req.Close = true
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, errDenied) {
-			return "", errDenied
+		// The URL is the caller's own and may hold a token. Only the reason matters.
+		var wrapped *url.Error
+		if errors.As(err, &wrapped) {
+			err = wrapped.Err
 		}
-		return "", errors.New("HTTP request failed")
+		return "", fmt.Errorf("the HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	return fmt.Sprintf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode)), nil
@@ -76,11 +81,11 @@ func (c config) httpCheck(ctx context.Context, a runnerproto.Arguments) (string,
 
 func (c config) tcpCheck(ctx context.Context, address string) (string, error) {
 	if !c.allowsNetwork(address) {
-		return "", errDenied
+		return "", denied("network", c.Network)
 	}
 	conn, err := outbound.Dialer(outbound.Options{})(ctx, "tcp", address)
 	if err != nil {
-		return "", errors.New("TCP connection failed")
+		return "", fmt.Errorf("the TCP connection failed: %w", err)
 	}
 	defer conn.Close()
 	return "TCP connection succeeded", nil

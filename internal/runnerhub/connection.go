@@ -22,6 +22,14 @@ type connection struct {
 	cancel context.CancelFunc
 	at     time.Time
 	runner domain.Runner
+	work   chan struct{} // holds a value while there may be calls to send
+}
+
+func (c *connection) wake() {
+	select {
+	case c.work <- struct{}{}:
+	default:
+	}
 }
 
 func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
@@ -73,6 +81,7 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 	if err != nil || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, runnerproto.Auth(nonce, r.ID), m.Signature) {
 		return domain.ErrForbidden
 	}
+	c.runner.ID = r.ID // it has proved who it is, so what goes wrong from here is worth logging
 	r.Tools, err = capabilities(m.Host)
 	if err != nil {
 		return err
@@ -98,10 +107,12 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	socket.SetReadLimit(32 << 10)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	c := &connection{socket: socket, cancel: cancel}
+	c := &connection{socket: socket, cancel: cancel, work: make(chan struct{}, 1)}
 	if err := h.authenticate(ctx, c); err != nil {
 		if errors.Is(err, domain.ErrForbidden) {
 			_ = runnerproto.Write(ctx, socket, runnerproto.Message{Type: "rejected"})
+		} else if c.runner.ID != "" {
+			h.d.Log.Warn("A runner could not connect", "runner", c.runner.ID, "error", err)
 		}
 		return
 	}
@@ -122,6 +133,8 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	socket.SetReadLimit(runnerproto.MaxFrame)
+	go h.send(ctx, c)
+	c.wake()
 	go func() {
 		defer cancel()
 		runnerproto.KeepAlive(ctx, socket.Ping, func(ctx context.Context) error { return h.d.Store.TouchRunner(ctx, c.runner.ID, h.d.ReplicaID, c.at) })
@@ -132,6 +145,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := h.acceptResult(ctx, c, *m.Result); err != nil {
+			if ctx.Err() == nil {
+				h.d.Log.Warn("Could not take a runner's result", "runner", c.runner.ID, "error", err)
+			}
 			return
 		}
 		if runnerproto.Write(ctx, socket, runnerproto.Message{Type: "ack", Ack: m.Result.ID}) != nil {
@@ -156,7 +172,7 @@ func (h *Hub) disconnect(c *connection) {
 		return h.changed(ctx, c.runner.ID)
 	})
 	if err != nil {
-		h.d.Log.Warn("Could not record runner disconnect", "runner", c.runner.ID)
+		h.d.Log.Warn("Could not record runner disconnect", "runner", c.runner.ID, "error", err)
 	}
 }
 
@@ -173,6 +189,9 @@ func (h *Hub) acceptResult(ctx context.Context, c *connection, result runnerprot
 		}
 		if !done {
 			existing, err := h.d.Store.RunnerDispatch(ctx, result.ID)
+			if errors.Is(err, domain.ErrNotFound) {
+				return nil // The row was pruned. Unless it's confirmed, the runner offers the result on every connection.
+			}
 			if err != nil {
 				return err
 			}

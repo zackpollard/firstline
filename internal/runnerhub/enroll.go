@@ -24,13 +24,15 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := h.key(r.Context())
 	if err != nil {
-		http.Error(w, "Runner signing key unavailable", 500)
+		h.d.Log.Error("Could not read the runner signing key", "error", err)
+		http.Error(w, "Runner signing key unavailable", http.StatusInternalServerError)
 		return
 	}
+	hash, public := id.Hash(in.Token), base64.StdEncoding.EncodeToString(in.PublicKey)
 	var runner domain.Runner
 	err = h.d.Store.Tx(r.Context(), func(ctx context.Context) error {
 		var err error
-		runner, err = h.d.Store.EnrollRunner(ctx, id.Hash(in.Token), base64.StdEncoding.EncodeToString(in.PublicKey))
+		runner, err = h.d.Store.EnrollRunner(ctx, hash, public)
 		if err != nil {
 			return err
 		}
@@ -39,12 +41,16 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 		}
 		return h.changed(ctx, runner.ID)
 	})
+	if errors.Is(err, domain.ErrForbidden) {
+		runner, err = h.d.Store.EnrolledRunner(r.Context(), hash, public)
+	}
 	switch {
 	case errors.Is(err, domain.ErrConflict):
 		http.Error(w, "A runner with that name already exists", http.StatusConflict)
-	case errors.Is(err, domain.ErrForbidden):
+	case errors.Is(err, domain.ErrNotFound):
 		http.Error(w, "Unknown, used or expired runner token", http.StatusForbidden)
 	case err != nil:
+		h.d.Log.Error("Could not enrol a runner", "error", err)
 		http.Error(w, "Runner enrolment failed", http.StatusInternalServerError)
 	default:
 		w.Header().Set("Content-Type", "application/json")

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,7 +17,7 @@ import (
 
 type state struct {
 	ID      string                        `json:"id"`
-	Seed    []byte                        `json:"seed"`
+	Seed    []byte                        `json:"privateKey"` // redact masks this name, should a tool ever read the file
 	CoreKey ed25519.PublicKey             `json:"coreKey"`
 	Seen    map[string]time.Time          `json:"seen"`
 	Pending map[string]runnerproto.Result `json:"pending"`
@@ -79,7 +80,7 @@ func (s *state) save() error {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	if err = json.NewEncoder(f).Encode(s); err == nil {
+	if err = json.NewEncoder(f).Encode(s); err == nil { //nolint:gosec // CreateTemp gives the file mode 0600. It has to hold the runner's own key.
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -95,11 +96,14 @@ func (s *state) save() error {
 	return s.dir.Sync()
 }
 
+var errForged = errors.New("the call is not signed by the core this runner enrolled with")
+
 // Persist a claim before anything on the host can change. An interrupted
 // claim stays seen even if the runner never got to record the outcome.
+// A call that can't be claimed but hasn't been seen before gets its refusal as a result.
 func (s *state) claim(c runnerproto.Call, now time.Time) (bool, error) {
-	if !c.Verify(s.CoreKey, s.ID, now) {
-		return false, nil
+	if !c.Authentic(s.CoreKey, s.ID) {
+		return false, errForged
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,7 +119,19 @@ func (s *state) claim(c runnerproto.Call, now time.Time) (bool, error) {
 		return false, nil
 	}
 	s.Seen[c.ID] = c.Deadline
-	return true, s.save()
+	refuse := func(reason string) {
+		s.Pending[c.ID] = runnerproto.Result{ID: c.ID, IsError: true, Output: reason}
+	}
+	if !c.Deadline.After(now) {
+		refuse(fmt.Sprintf("The call arrived after its deadline, so it did not run. The deadline was %s and this host's clock says %s.",
+			c.Deadline.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339)))
+		return false, s.save()
+	}
+	if err := s.save(); err != nil {
+		refuse("The runner could not save its state, so the call did not run: " + err.Error())
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *state) record(r runnerproto.Result) error {

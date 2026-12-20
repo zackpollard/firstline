@@ -97,9 +97,9 @@ func TestEnrollment(t *testing.T) {
 		if err != nil || !bytes.Equal(identity.PublicKey, private.Public().(ed25519.PublicKey)) {
 			t.Fatal("replicas use different signing keys")
 		}
-		enroll(t, other, token, key, 403)
 		another := issue(t, h, "db")
 		newKey, _, _ := ed25519.GenerateKey(rand.Reader)
+		enroll(t, other, token, newKey, 403)
 		enroll(t, other, another, newKey, 409)
 		rows, err := s.RunnerTokens(ctx)
 		if err != nil || len(rows) != 2 || rows[0].UsedAt != nil || rows[1].UsedAt == nil || *rows[1].RunnerID != row.ID {
@@ -137,6 +137,20 @@ func TestCapabilities(t *testing.T) {
 			t.Fatal("invalid capabilities accepted")
 		}
 	}
+}
+
+// listen serves a hub until the test ends. It waits for the handlers, which record the
+// disconnects, because closing the server doesn't wait for WebSockets.
+func listen(t *testing.T, h *Hub) *httptest.Server {
+	t.Helper()
+	var handlers sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		h.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() { srv.Close(); handlers.Wait() })
+	return srv
 }
 
 func connect(t *testing.T, url, runnerID string, priv ed25519.PrivateKey, want string) *websocket.Conn {
@@ -180,8 +194,7 @@ func eventually(t *testing.T, fn func() bool) {
 func TestReplacementAndLiveness(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		h := testHub(t, s, clk, "one")
-		srv := httptest.NewServer(h.Handler())
-		defer srv.Close()
+		srv := listen(t, h)
 		pk, sk, _ := ed25519.GenerateKey(rand.Reader)
 		_, bad, _ := ed25519.GenerateKey(rand.Reader)
 		r := enroll(t, h, issue(t, h, "db"), pk, 200)
@@ -242,8 +255,7 @@ func TestRecoveryAndDuplicateResults(t *testing.T) {
 			t.Fatal(ok, err)
 		}
 		fresh := testHub(t, s, clk, "new")
-		srv := httptest.NewServer(fresh.Handler())
-		defer srv.Close()
+		srv := listen(t, fresh)
 		conn := connect(t, srv.URL, r.ID, sk, "ready")
 		row.ID = "next"
 		if err := s.QueueRunnerCall(ctx, row); err != nil {

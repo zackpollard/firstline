@@ -211,8 +211,8 @@ type RunnerResult struct {
 
 // Runners reaches tools on hosts, wherever the runner is connected.
 type Runners interface {
-	// Call runs a tool on a runner and waits. It returns an error only when the
-	// call couldn't be carried out; a tool that ran and failed has IsError set.
+	// Call runs a tool on a runner and waits. An error means nobody knows whether it ran.
+	// A tool that failed, or a call that never reached the runner, has IsError set.
 	Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (RunnerResult, error)
 }
 

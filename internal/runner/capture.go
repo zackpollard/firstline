@@ -2,14 +2,21 @@ package runner
 
 import (
 	"bytes"
-	"errors"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/redact"
 )
+
+// longestLine is how much of a line without an end is kept to search it.
+const longestLine = 1 << 20
 
 // Filter whole lines before limiting output so a match in the middle of a
 // large journal is retained. A Docker frame may end in the middle of a line.
 type capture struct {
 	grep       string
 	line       []byte
+	inKey      bool // the last line was inside a private key
+	split      bool // a line was too long to search in one piece
 	head, tail []byte
 	next       int
 }
@@ -21,28 +28,49 @@ func (b *capture) Write(p []byte) (int, error) {
 	}
 	n := len(p)
 	for len(p) > 0 {
-		end := bytes.IndexByte(p, '\n') + 1
-		size := end
-		if end == 0 {
+		size := bytes.IndexByte(p, '\n') + 1
+		if size == 0 {
 			size = len(p)
 		}
-		if len(b.line)+size > 1<<20 {
-			return n - len(p), errors.New("log line too long to filter")
-		}
+		size = min(size, longestLine-len(b.line))
 		b.line = append(b.line, p[:size]...)
 		p = p[size:]
-		if end > 0 {
+		if b.line[len(b.line)-1] == '\n' {
+			b.finishLine()
+		} else if len(b.line) == longestLine {
+			b.split = true
 			b.finishLine()
 		}
 	}
 	return n, nil
 }
 
+// finishLine keeps a line only if it still matches once its secrets are masked, so that
+// a search can't confirm a guess at a password. Lines of a private key are dropped here
+// because nothing can recognise them later, on their own.
 func (b *capture) finishLine() {
-	if len(b.line) > 0 && bytes.Contains(b.line, []byte(b.grep)) {
-		b.keep(b.line)
-	}
+	line := string(b.line)
 	b.line = b.line[:0]
+	if b.inKey {
+		b.inKey = !strings.Contains(line, keyEnd)
+		return
+	}
+	b.inKey = endsInKey(line)
+	if !strings.Contains(line, b.grep) {
+		return
+	}
+	if line = redact.Secrets(line); strings.Contains(line, b.grep) {
+		b.keep([]byte(line))
+	}
+}
+
+const keyEnd = "-----END"
+
+// endsInKey reports whether text stops partway through a private key, which is the only
+// secret that runs over the end of a line.
+func endsInKey(text string) bool {
+	const next = "\n."
+	return strings.Contains(text, "-----BEGIN") && !strings.HasSuffix(redact.Secrets(text+next), next)
 }
 
 // Keep extra context on both sides for redaction. The tail is a ring so
@@ -70,5 +98,9 @@ func (b *capture) keep(p []byte) {
 
 func (b *capture) String() string {
 	b.finishLine()
-	return string(b.head) + string(b.tail[b.next:]) + string(b.tail[:b.next])
+	text := string(b.head) + string(b.tail[b.next:]) + string(b.tail[:b.next])
+	if b.split {
+		text += "\n... lines over 1 MiB were searched in pieces, so a match may be missing or cut short ..."
+	}
+	return text
 }

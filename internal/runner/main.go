@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -14,8 +15,10 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -24,9 +27,9 @@ import (
 )
 
 var (
-	errRejected = errors.New("runner is unknown or revoked")
-	errConflict = errors.New("a runner with that name already exists")
-	errBadToken = errors.New("runner token is unknown, expired or already used")
+	errRejected = errors.New("this runner is unknown or revoked. To use it again, delete it in the console, empty its data directory and enrol it with a new token")
+	errConflict = errors.New("a runner with this token's name already exists. Delete it in the console, or create a token with another name")
+	errBadToken = errors.New("the enrolment token is unknown, expired or already used. Create a new one in the console")
 )
 
 type client struct {
@@ -38,6 +41,7 @@ type client struct {
 	workers sync.WaitGroup
 	ready   chan struct{}
 	slots   chan struct{}
+	hung    atomic.Int32 // tools still running after the runner stopped waiting for them
 }
 
 func Main(ctx context.Context, args []string, lookup func(string) (string, bool), log *slog.Logger) error {
@@ -45,9 +49,21 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 		return errors.New("runner takes no arguments")
 	}
 	get := func(key string) string { v, _ := lookup("FIRSTLINE_RUNNER_" + key); return strings.TrimSpace(v) }
-	base, err := serverURL(get("URL"))
+	allowHTTP := false
+	if v := get("ALLOW_HTTP"); v != "" {
+		var err error
+		if allowHTTP, err = strconv.ParseBool(v); err != nil {
+			return errors.New("FIRSTLINE_RUNNER_ALLOW_HTTP must be true or false")
+		}
+	}
+	base, exposed, err := serverURL(get("URL"), allowHTTP)
 	if err != nil {
 		return err
+	}
+	if exposed {
+		log.Warn("The connection to Firstline is not encrypted, because FIRSTLINE_RUNNER_ALLOW_HTTP is true. " +
+			"Anyone on the network between this host and Firstline can read the logs, files and other output this runner sends, and can fake its answers. " +
+			"Anyone there while it enrols can take control of it. Use https unless you trust that network")
 	}
 	h := newHost(get("HOST_ROOT"), get("CONFIG"))
 	if _, err := loadConfig(h.configFile); err != nil {
@@ -83,24 +99,27 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	return c.run(ctx, token)
 }
 
-func serverURL(raw string) (string, error) {
+// serverURL returns the core's base URL, and whether its traffic can be read on the way.
+func serverURL(raw string, allowHTTP bool) (base string, exposed bool, err error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("set FIRSTLINE_RUNNER_URL to the core URL")
+		return "", false, errors.New("set FIRSTLINE_RUNNER_URL to Firstline's address, such as https://firstline.example.com")
 	}
 	switch u.Scheme {
 	case "https", "wss":
 		u.Scheme = "https"
 	case "http", "ws":
 		addr, _ := netip.ParseAddr(u.Hostname())
-		if !addr.IsLoopback() && u.Hostname() != "localhost" {
-			return "", errors.New("runner connections require HTTPS outside loopback")
+		exposed = !addr.IsLoopback() && u.Hostname() != "localhost"
+		if exposed && !allowHTTP {
+			return "", false, errors.New("FIRSTLINE_RUNNER_URL uses http, so anyone on the network in between could read this runner's output or take control of it while it enrols. " +
+				"Use https, or set FIRSTLINE_RUNNER_ALLOW_HTTP=true if Firstline is on a private network you trust")
 		}
 		u.Scheme = "http"
 	default:
-		return "", errors.New("invalid runner URL scheme")
+		return "", false, errors.New("FIRSTLINE_RUNNER_URL must start with https://")
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(u.String(), "/"), "/runner/ws"), nil
+	return strings.TrimSuffix(strings.TrimSuffix(u.String(), "/"), "/runner/ws"), exposed, nil
 }
 
 func (c *client) enroll(ctx context.Context, token string) error {
@@ -126,12 +145,12 @@ func (c *client) enroll(ctx context.Context, token string) error {
 		return errBadToken
 	case http.StatusOK:
 	default:
-		return errors.New("runner enrolment failed")
+		return fmt.Errorf("enrolment failed: Firstline answered HTTP %d", resp.StatusCode)
 	}
 	var identity runnerproto.Identity
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
 	if err != nil || len(b) > 4096 || json.Unmarshal(b, &identity) != nil || identity.Version != runnerproto.Version || !runnerproto.ValidID(identity.RunnerID) || len(identity.PublicKey) != ed25519.PublicKeySize {
-		return errors.New("invalid enrolment response")
+		return errors.New("enrolment failed: the answer did not come from Firstline. Check FIRSTLINE_RUNNER_URL")
 	}
 	c.state.ID = identity.RunnerID
 	c.state.CoreKey = identity.PublicKey
@@ -151,7 +170,7 @@ func (c *client) run(ctx context.Context, token string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer c.workers.Wait()
 	defer cancel()
-	var warned error
+	logged := ""
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		var err error
 		if c.state.ID == "" {
@@ -165,24 +184,24 @@ func (c *client) run(ctx context.Context, token string) error {
 			connected, err = c.session(ctx)
 			if connected {
 				attempt = 0
-				warned = nil
+				logged = ""
 			}
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
+		if errors.Is(err, errConfigChanged) {
+			c.log.Info("The runner configuration or the tools on this host changed. Reconnecting")
+			continue
+		}
 		delay := backoff(attempt)
 		if errors.Is(err, errRejected) {
-			if !errors.Is(warned, errRejected) {
-				c.log.Warn("Runner is unknown or revoked. Retrying in one minute")
-			}
-			warned = errRejected
 			delay = time.Minute
-		} else if errors.Is(err, errConfigChanged) {
-			continue
-		} else if warned == nil {
-			c.log.Warn("Runner connection lost. Retrying")
-			warned = err
+		}
+		// Say each reason once, not on every attempt.
+		if reason := err.Error(); reason != logged {
+			c.log.Warn("Not connected to Firstline. Retrying", "error", reason)
+			logged = reason
 		}
 		select {
 		case <-ctx.Done():

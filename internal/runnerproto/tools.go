@@ -2,6 +2,7 @@ package runnerproto
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -63,14 +64,14 @@ func builtins() map[string]Tool {
 	tools := []Tool{
 		tool("docker_list", read, 10, "List allowed running and stopped containers with image and status to find a failing service.", "", nil),
 		tool("docker_inspect", read, 10, "Check one container's state, restart count, image, and environment variable names. Values are omitted.", "container", containers),
-		tool("docker_logs", read, 15, "Read stdout and stderr once to diagnose a container. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since and literal text for grep.", "container", logs("container", container)),
-		tool("docker_stats", read, 15, "Get one Docker resource snapshot for a container to investigate CPU or memory pressure. Does not stream.", "container", containers),
+		tool("docker_logs", read, 15, "Read stdout and stderr once to diagnose a container. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since. grep keeps those of the tailed lines that contain a literal text, so raise tail when searching.", "container", logs("container", container)),
+		tool("docker_stats", read, 15, "Get Docker's resource use for a container, with two CPU samples a second apart, to investigate CPU or memory pressure.", "container", containers),
 		tool("http_check", read, 15, "Check a listed HTTP endpoint from this host. Returns the response status for GET or HEAD without the body.", "url", props{"url": text(4096, `^https?://`), "method": choice("GET", "HEAD")}),
 		tool("tcp_check", read, 10, "Test whether a listed host:port accepts a TCP connection. Sends no application data.", "address", props{"address": text(320, "")}),
 		tool("host_info", read, 5, "Read host load averages, memory, uptime and kernel release to check for resource pressure.", "", nil),
 		tool("disk_usage", read, 5, "Check total and available bytes on the host root filesystem when storage may be full.", "", nil),
 		tool("processes", read, 10, "Find the busiest processes by lifetime CPU usage or resident memory. Returns up to 100 names and PIDs without command lines.", "", props{"sort": choice("cpu", "memory"), "limit": number(1, 100)}),
-		tool("journal", read, 15, "Read recent entries for a listed systemd unit once. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since and literal text for grep.", "unit", logs("unit", unit)),
+		tool("journal", read, 15, "Read recent entries for a listed systemd unit once. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since. grep keeps those of the tailed lines that contain a literal text, so raise tail when searching.", "unit", logs("unit", unit)),
 		tool("systemd_status", read, 10, "Read one listed unit's current state and recent status to diagnose a service failure.", "unit", units),
 		tool("systemd_failed", read, 10, "List failed systemd units visible on this host, restricted to allowed unit names.", "", nil),
 		tool("read_file", read, 10, "Read a regular text file under a listed root. Offset and limit count bytes, up to 49152 per call.", "path", props{"path": path, "offset": number(0, 1<<50), "limit": number(1, MaxOutput)}),
@@ -81,8 +82,8 @@ func builtins() map[string]Tool {
 		tool("docker_start", operate, 30, "Start a stopped, listed container and return the Engine status. Does not create containers.", "container", containers),
 		tool("systemd_restart", operate, 60, "Restart one listed systemd unit to recover a service. Returns command output and may interrupt requests.", "unit", units),
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started.", "container", containers),
-		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory. Returns command output and may recreate containers.", "project", props{"project": path}),
-		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, "")}),
+		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
+		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
 	for _, t := range tools {
@@ -130,11 +131,11 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 			return nil, domain.Invalid("args", "unexpected argument or null value")
 		}
 		if p.Type == "integer" {
-			var n int
-			if json.Unmarshal(b, &n) != nil || n < *p.Minimum || n > p.Maximum {
-				return nil, domain.Invalid(key, "integer is outside the allowed range")
+			var n float64 // JSON Schema counts 50.0 as an integer
+			if json.Unmarshal(b, &n) != nil || n != math.Trunc(n) || n < float64(*p.Minimum) || n > float64(p.Maximum) {
+				return nil, domain.Invalid(key, "must be a whole number from %d to %d", *p.Minimum, p.Maximum)
 			}
-			out[key] = n
+			out[key] = int(n)
 			continue
 		}
 		var s string

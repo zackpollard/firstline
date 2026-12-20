@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,7 +37,7 @@ func TestClaimAndResultSurviveRestart(t *testing.T) {
 	c.Sign(priv, s.ID)
 	forged := c
 	forged.Tool = "docker_restart"
-	if ok, err := s.claim(forged, clk.Now()); ok || err != nil {
+	if ok, err := s.claim(forged, clk.Now()); ok || !errors.Is(err, errForged) {
 		t.Fatal("accepted forgery")
 	}
 	if ok, err := s.claim(c, clk.Now()); !ok || err != nil {
@@ -90,12 +92,12 @@ func TestClaimAndResultSurviveRestart(t *testing.T) {
 }
 
 func TestConfigurationSources(t *testing.T) {
-	for _, url := range []string{"http://example.org", "https://user:pw@example.org", "ftp://host", "ws://host"} {
-		if _, err := serverURL(url); err == nil {
+	for _, url := range []string{"", "https://user:pw@example.org", "ftp://host"} {
+		if _, _, err := serverURL(url, true); err == nil {
 			t.Fatal(url)
 		}
 	}
-	if got, err := serverURL("wss://core.example/runner/ws"); err != nil || got != "https://core.example" {
+	if got, _, err := serverURL("wss://core.example/runner/ws", false); err != nil || got != "https://core.example" {
 		t.Fatal(got, err)
 	}
 	for i := range 20 {
@@ -129,7 +131,7 @@ func TestOnlyValidCallsReachHost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &client{host: h, clock: clk, state: s, ready: make(chan struct{}, 1), slots: make(chan struct{}, 1)}
+		return &client{host: h, clock: clk, state: s, log: slog.New(slog.DiscardHandler), ready: make(chan struct{}, 1), slots: make(chan struct{}, 1)}
 	}
 	c := open()
 	c.state.ID = "host"
@@ -143,24 +145,20 @@ func TestOnlyValidCallsReachHost(t *testing.T) {
 	late.Deadline = clk.Now().Add(-time.Second)
 	late.Sign(sk, "host")
 	for _, msg := range []runnerproto.Call{forged, late, call, call} {
-		if err := c.start(t.Context(), msg); err != nil {
-			t.Fatal(err)
-		}
+		c.start(t.Context(), msg)
 	}
 	c.workers.Wait()
 	c.state.dir.Close()
 	fresh := open()
 	defer fresh.state.dir.Close()
-	if err := fresh.start(t.Context(), call); err != nil {
-		t.Fatal(err)
-	}
+	fresh.start(t.Context(), call)
 	fresh.workers.Wait()
 	b, err := os.ReadFile(count)
 	if err != nil || string(b) != "ran\n" {
 		t.Fatalf("script executions %q: %v", b, err)
 	}
-	results := fresh.state.pending()
-	if len(results) != 1 || results[0].ID != "work" || results[0].Output != "token=[redacted]\n" {
+	results := fresh.state.Pending
+	if len(results) != 2 || results["work"].Output != "token=[redacted]\n" || !results["late"].IsError {
 		t.Fatal(results)
 	}
 }

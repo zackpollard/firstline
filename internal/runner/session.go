@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"maps"
 	"runtime"
 	"slices"
@@ -66,13 +67,13 @@ func (c *client) authenticate(ctx context.Context, conn *websocket.Conn, host *r
 	return nil
 }
 
-func (c *client) session(parent context.Context) (bool, error) {
+func (c *client) session(parent context.Context) (connected bool, err error) {
 	host, err := c.host.capabilities()
 	if err != nil {
 		return false, err
 	}
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
 	address := "ws" + strings.TrimPrefix(c.url, "http") + "/runner/ws"
 	conn, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: outbound.Client(outbound.Options{NoRedirects: true})}) //nolint:bodyclose // Dial closes failed handshakes and transfers successful ones to conn.
 	if err != nil {
@@ -83,13 +84,14 @@ func (c *client) session(parent context.Context) (bool, error) {
 	if err := c.authenticate(ctx, conn, host); err != nil {
 		return false, err
 	}
+	c.log.Info("Connected to Firstline", "runner", c.state.ID)
 
 	messages := make(chan runnerproto.Message)
 	go func() {
-		defer cancel()
 		for {
 			m, err := runnerproto.Read(ctx, conn)
 			if err != nil {
+				cancel(err)
 				return
 			}
 			select {
@@ -99,7 +101,10 @@ func (c *client) session(parent context.Context) (bool, error) {
 			}
 		}
 	}()
-	go func() { defer cancel(); runnerproto.KeepAlive(ctx, conn.Ping, nil) }()
+	go func() {
+		runnerproto.KeepAlive(ctx, conn.Ping, nil)
+		cancel(errors.New("the core stopped answering pings"))
+	}()
 	reload := time.NewTicker(2 * time.Second)
 	defer reload.Stop()
 	sent := map[string]bool{}
@@ -115,7 +120,7 @@ func (c *client) session(parent context.Context) (bool, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return true, ctx.Err()
+			return true, context.Cause(ctx)
 		case <-reload.C:
 			next, err := c.host.capabilities()
 			if err != nil || !slices.Equal(next.Tools, host.Tools) || !maps.Equal(next.Scripts, host.Scripts) {
@@ -126,13 +131,11 @@ func (c *client) session(parent context.Context) (bool, error) {
 			switch {
 			case m.Type == "ack" && sent[m.Ack]:
 				if err := c.state.ack(m.Ack); err != nil {
-					return true, err
+					c.log.Error("Cannot save that a result was delivered. It will be sent again after a restart", "error", err)
 				}
 				delete(sent, m.Ack)
 			case m.Type == "call" && m.Call != nil:
-				if err := c.start(parent, *m.Call); err != nil {
-					return true, err
-				}
+				c.start(parent, *m.Call)
 			default:
 				return true, errors.New("unexpected core message")
 			}
@@ -141,31 +144,65 @@ func (c *client) session(parent context.Context) (bool, error) {
 }
 
 // A call belongs to the runner process, not to the socket it arrived on.
-func (c *client) start(parent context.Context, call runnerproto.Call) error {
+func (c *client) start(parent context.Context, call runnerproto.Call) {
 	claimed, err := c.state.claim(call, c.clock.Now())
-	if err != nil || !claimed {
-		return err
+	if err != nil {
+		c.log.Error("Refused a call", "call", call.ID, "error", err)
+	}
+	if !claimed {
+		c.resultReady() // There may be a refusal to send.
+		return
 	}
 	c.workers.Go(func() {
 		wait := min(call.Deadline.Sub(c.clock.Now()), runnerproto.Timeout(call.Tool))
 		ctx, cancel := context.WithTimeout(parent, wait)
 		defer cancel()
-		result := runnerproto.Result{ID: call.ID, IsError: true, Output: "The call deadline passed before execution"}
+		result := runnerproto.Result{ID: call.ID, IsError: true, Output: "The host was busy with other calls until the deadline, so the call did not run."}
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
 			if ctx.Err() == nil && call.Deadline.After(c.clock.Now()) {
-				result = c.host.execute(ctx, call, c.clock.Now())
+				result = c.execute(ctx, call)
 			}
 		case <-ctx.Done():
 		}
 		if err := c.state.record(result); err != nil {
-			c.log.Error("Cannot save the runner result")
+			c.log.Error("Cannot save a result. It will be lost if the runner restarts before delivering it", "call", call.ID, "error", err)
 		}
-		select {
-		case c.ready <- struct{}{}:
-		default:
-		}
+		c.resultReady()
 	})
-	return nil
+}
+
+// maxHung is how many tools may hang before the runner refuses more work. Each one ties
+// up a thread until whatever it waits for answers.
+const maxHung = 64
+
+// execute runs a call, but waits only a moment past its deadline. A tool that reads from
+// a disk or mount that no longer answers can't be stopped, and would keep its slot forever.
+func (c *client) execute(ctx context.Context, call runnerproto.Call) runnerproto.Result {
+	if c.hung.Load() >= maxHung {
+		return runnerproto.Result{ID: call.ID, IsError: true, Output: fmt.Sprintf("%d earlier calls on this host are still hanging, so this one did not run. Look for a disk or mount that stopped answering, then restart the runner", maxHung)}
+	}
+	done := make(chan runnerproto.Result, 1)
+	go func() { done <- c.host.execute(ctx, call, c.clock.Now()) }()
+	select {
+	case r := <-done:
+		return r
+	case <-ctx.Done():
+	}
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(stopDelay + 500*time.Millisecond):
+		c.hung.Add(1)
+		go func() { <-done; c.hung.Add(-1) }()
+		return runnerproto.Result{ID: call.ID, IsError: true, Output: interrupted(ctx).Error()}
+	}
+}
+
+func (c *client) resultReady() {
+	select {
+	case c.ready <- struct{}{}:
+	default:
+	}
 }

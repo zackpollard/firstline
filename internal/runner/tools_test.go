@@ -184,11 +184,10 @@ func TestScripts(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	h := testHost(t, `tools: {enable: [compose_up, systemd_restart]}
-units: ['web*']
-projects: [/work]
-paths: [/dev]
-`)
+	h := testHost(t, "")
+	work := filepath.Join(h.root, "work")
+	put(t, filepath.Join(work, "compose.yml"), "services: {}")
+	put(t, h.configFile, "tools: {enable: [compose_up, systemd_restart]}\nunits: ['web*']\npaths: [/dev]\nprojects: ["+work+"]")
 	t.Setenv("PATH", h.root)
 	for _, name := range []string{"docker", "journalctl", "systemctl", "smartctl", "zpool"} {
 		file := filepath.Join(h.root, name)
@@ -197,11 +196,8 @@ paths: [/dev]
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(h.root, "work"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct{ name, args, want string }{
-		{"compose_up", `{"project":"/work"}`, "compose\nup\n-d\n"},
+		{"compose_up", fmt.Sprintf(`{"project":%q}`, work), "compose\nup\n-d\n"},
 		{"systemd_status", `{"unit":"web.service"}`, "status\n--\nweb.service"},
 		{"systemd_restart", `{"unit":"web.service"}`, "restart\n--\nweb.service"},
 		{"journal", `{"unit":"web","tail":5,"since":"1m"}`, "--unit\nweb\n--lines\n5\n--root\n" + h.root + "\n--since\n@940"},
@@ -251,10 +247,10 @@ func TestMetrics(t *testing.T) {
 }
 
 func TestDockerBounds(t *testing.T) {
-	if out, err := dockerLogs(strings.NewReader("tty"), ""); out != "tty" || err != nil {
+	if out, err := dockerLogs(strings.NewReader("tty"), true, ""); out != "tty" || err != nil {
 		t.Fatal(out, err)
 	}
-	if _, err := dockerLogs(strings.NewReader("\x01\x00\x00\x00\x00\x00\x00\x0aabc"), ""); err == nil {
+	if _, err := dockerLogs(strings.NewReader("\x01\x00\x00\x00\x00\x00\x00\x0aabc"), false, ""); err == nil {
 		t.Fatal("short frame accepted")
 	}
 	var buf capture

@@ -33,10 +33,23 @@ func (s *Store) RunnerDispatch(ctx context.Context, callID string) (domain.Runne
 	return one(ctx, s, scanRunnerDispatch, `SELECT `+runnerCallColumns+` FROM runner_calls WHERE id=?`, callID)
 }
 
-func (s *Store) QueuedRunnerCalls(ctx context.Context, replica string) ([]domain.RunnerCall, error) {
+// RunnersWithCalls returns the runners connected to a replica that have calls to send.
+func (s *Store) RunnersWithCalls(ctx context.Context, replica string) ([]string, error) {
+	return all(ctx, s, func(r scanner) (id string, err error) { err = r.Scan(&id); return }, `SELECT DISTINCT runner_id FROM runner_calls
+ WHERE status='queued' AND deadline_at>? AND runner_id IN (SELECT id FROM runners WHERE replica_id=? AND revoked_at IS NULL)`, ms(s.clock.Now()), replica)
+}
+
+func (s *Store) QueuedRunnerCalls(ctx context.Context, runnerID string) ([]domain.RunnerCall, error) {
 	return all(ctx, s, scanRunnerDispatch, `SELECT `+runnerCallColumns+` FROM runner_calls
- WHERE status='queued' AND deadline_at>? AND runner_id IN (SELECT id FROM runners WHERE replica_id=? AND revoked_at IS NULL)
- ORDER BY created_at,id LIMIT 128`, ms(s.clock.Now()), replica)
+ WHERE status='queued' AND runner_id=? AND deadline_at>? ORDER BY created_at,id LIMIT 128`, runnerID, ms(s.clock.Now()))
+}
+
+// WithdrawRunnerCall closes a call that no replica has sent yet, so that none can send
+// it later. A call that was already sent stays as it is.
+func (s *Store) WithdrawRunnerCall(ctx context.Context, callID, reason string) error {
+	_, err := s.exec(ctx, `UPDATE runner_calls SET status='done',finished_at=?,is_error=TRUE,output=? WHERE id=? AND status='queued'`,
+		ms(s.clock.Now()), reason, callID)
+	return err
 }
 
 func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (bool, error) {

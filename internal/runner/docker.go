@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,19 +20,41 @@ import (
 )
 
 func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time) (string, error) {
-	container := a.String("container")
-	if name != "docker_list" && !matches(c.Containers, container) {
-		return "", errDenied
+	if name == "docker_list" {
+		data, err := h.engineJSON(ctx, "/containers/json?all=1")
+		if err != nil {
+			return "", err
+		}
+		return c.containers(data)
 	}
-	method := http.MethodGet
-	endpoint := "/containers/" + url.PathEscape(container) + "/"
+	wanted := a.String("container")
+	if !matches(c.Containers, wanted) {
+		return "", denied("containers", c.Containers)
+	}
+	data, err := h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json")
+	if err != nil {
+		return "", err
+	}
+	var found struct {
+		ID     string `json:"Id"`
+		Name   string
+		Config struct{ Tty bool }
+	}
+	if err := json.Unmarshal(data, &found); err != nil {
+		return "", errors.New("the Docker Engine described the container in an unknown format")
+	}
+	// When no container has the name, the Engine tries it as the start of an ID, and
+	// could answer with one that isn't listed here.
+	if strings.TrimPrefix(found.Name, "/") != wanted || found.ID == "" {
+		return "", fmt.Errorf("no container is named %s", wanted)
+	}
+	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
 	switch name {
-	case "docker_list":
-		endpoint = "/containers/json?all=1"
 	case "docker_inspect":
-		endpoint += "json"
+		return inspect(data)
 	case "docker_stats":
-		endpoint += "stats?stream=false&one-shot=true"
+		data, err := h.engineJSON(ctx, endpoint+"stats?stream=false")
+		return string(data), err
 	case "docker_logs":
 		q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "follow": {"0"}, "tail": {strconv.Itoa(a.Int("tail", 100))}}
 		if s := a.String("since"); s != "" {
@@ -41,48 +64,75 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 			}
 			q.Set("since", at)
 		}
-		endpoint += "logs?" + q.Encode()
+		resp, err := h.engine(ctx, http.MethodGet, endpoint+"logs?"+q.Encode())
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		out, err := dockerLogs(resp.Body, found.Config.Tty, a.String("grep"))
+		if err != nil && ctx.Err() != nil {
+			return out, interrupted(ctx)
+		}
+		return out, err
 	case "docker_restart", "docker_start", "docker_stop":
-		method = http.MethodPost
-		endpoint += strings.TrimPrefix(name, "docker_")
-	default:
-		return "", errDenied
+		action := strings.TrimPrefix(name, "docker_")
+		resp, err := h.engine(ctx, http.MethodPost, endpoint+action)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusNotModified {
+			return fmt.Sprintf("Nothing to %s: the container was already in that state", action), nil
+		}
+		return fmt.Sprintf("Docker Engine returned HTTP %d", resp.StatusCode), nil
 	}
+	return "", errors.New("unknown Docker tool")
+}
+
+// engine sends one request to the Docker Engine, which is reachable only through its
+// socket. RoundTrip never follows redirects. The caller closes the body.
+func (h host) engine(ctx context.Context, method, endpoint string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	// RoundTrip never follows redirects. The Engine is reachable only via this socket.
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", h.socket)
 	}}
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
-		return "", errors.New("cannot reach the Docker Engine")
+		if ctx.Err() != nil {
+			return nil, interrupted(ctx)
+		}
+		return nil, fmt.Errorf("cannot reach the Docker Engine: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
+		defer resp.Body.Close()
+		var problem struct {
+			Message string `json:"message"`
+		}
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		_ = json.Unmarshal(data, &problem)
+		return nil, fmt.Errorf("the Docker Engine returned HTTP %d: %s", resp.StatusCode, cmp.Or(problem.Message, "no reason given"))
+	}
+	return resp, nil
+}
+
+func (h host) engineJSON(ctx context.Context, endpoint string) ([]byte, error) {
+	resp, err := h.engine(ctx, http.MethodGet, endpoint)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("the Docker Engine returned HTTP %d", resp.StatusCode)
-	}
-	if method == http.MethodPost {
-		return fmt.Sprintf("Docker Engine returned HTTP %d", resp.StatusCode), nil
-	}
-	if name == "docker_logs" {
-		return dockerLogs(resp.Body, a.String("grep"))
-	}
 	const maxJSON = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSON+1))
+	if err != nil && ctx.Err() != nil {
+		return nil, interrupted(ctx)
+	}
 	if err != nil || len(data) > maxJSON || !json.Valid(data) {
-		return "", errors.New("invalid or oversized Docker response")
+		return nil, errors.New("invalid or oversized Docker response")
 	}
-	switch name {
-	case "docker_inspect":
-		return inspect(data)
-	case "docker_list":
-		return c.containers(data)
-	default:
-		return string(data), nil
-	}
+	return data, nil
 }
 
 func (c config) containers(data []byte) (string, error) {
@@ -130,27 +180,27 @@ func inspect(data []byte) (string, error) {
 	return string(out), err
 }
 
-func dockerLogs(r io.Reader, grep string) (string, error) {
+// dockerLogs reads a container's log. A container with a terminal sends plain bytes.
+// Any other sends frames, each with a header for the stream it belongs to. Only the
+// container's configuration says which, because a terminal can print a frame header too.
+func dockerLogs(r io.Reader, tty bool, grep string) (string, error) {
 	out := capture{grep: grep}
-	first := true
+	if tty {
+		_, err := io.Copy(&out, r)
+		return out.String(), err
+	}
 	var header [8]byte
 	for {
-		n, err := io.ReadFull(r, header[:])
-		if errors.Is(err, io.EOF) {
+		if _, err := io.ReadFull(r, header[:]); errors.Is(err, io.EOF) {
 			return out.String(), nil
+		} else if err != nil {
+			return out.String(), fmt.Errorf("the Docker log broke off: %w", err)
 		}
-		// TTY containers send plain bytes instead of multiplexed frames.
-		if first && n > 0 && (header[0] > 2 || n >= 4 && !bytes.Equal(header[1:4], []byte{0, 0, 0})) {
-			_, _ = out.Write(header[:n])
-			_, err = io.Copy(&out, r)
-			return out.String(), err
-		}
-		first = false
-		if err != nil || header[0] > 2 || !bytes.Equal(header[1:4], []byte{0, 0, 0}) {
-			return "", errors.New("invalid Docker log frame")
+		if header[0] > 2 || !bytes.Equal(header[1:4], []byte{0, 0, 0}) {
+			return out.String(), errors.New("the Docker log has an invalid frame")
 		}
 		if _, err := io.CopyN(&out, r, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
-			return "", errors.New("incomplete Docker log frame")
+			return out.String(), fmt.Errorf("the Docker log broke off: %w", err)
 		}
 	}
 }

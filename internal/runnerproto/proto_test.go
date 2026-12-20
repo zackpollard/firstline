@@ -77,6 +77,9 @@ func TestTable(t *testing.T) {
 	if _, err := s.Arguments([]byte(`{"arg":1}`)); err == nil {
 		t.Fatal("script took arguments")
 	}
+	if a, err := Builtins["docker_logs"].Arguments([]byte(`{"container":"a","tail":50.0}`)); err != nil || a.Int("tail", 0) != 50 {
+		t.Error("a whole number that JSON Schema accepts:", err)
+	}
 	for _, raw := range []string{`null`, `[]`, `{"container":"-n"}`, `{"container":"a/.."}`, `{"container":"a","since":null}`, `{"container":"a","tail":-1}`, `{"container":"a","tail":5001}`, `{"container":"a","tail":2.1}`} {
 		if _, err := Builtins["docker_logs"].Arguments([]byte(raw)); err == nil {
 			t.Error(raw)

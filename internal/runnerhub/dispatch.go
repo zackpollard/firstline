@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,8 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
+const neverSent = "The call never reached the runner, so it did not run. Check that the runner is online."
+
 func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (core.RunnerResult, error) {
 	if !runnerproto.ValidID(callID) || !runnerproto.ValidID(tool) || len(args) > runnerproto.MaxArgs || !utf8.Valid(args) || !json.Valid(args) || timeout <= 0 {
 		return core.RunnerResult{}, domain.Invalid("call", "invalid tool call or timeout")
@@ -21,13 +24,7 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 	row := domain.RunnerCall{ID: callID, RunnerID: runnerID, Tool: tool, Args: args, DeadlineAt: deadline}
 	events, cancel := h.d.Subscriber.Subscribe(core.EventRunnerResult)
 	defer cancel()
-	err := h.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := h.d.Store.QueueRunnerCall(ctx, row); err != nil {
-			return err
-		}
-		return h.d.Publisher.Publish(ctx, core.EventRunnerCall, "", callID, nil)
-	})
-	if err != nil {
+	if err := h.queue(ctx, row); err != nil {
 		return core.RunnerResult{}, err
 	}
 	poll := time.NewTicker(time.Second)
@@ -39,7 +36,7 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 		expired := false
 		select {
 		case <-ctx.Done():
-			return core.RunnerResult{}, ctx.Err()
+			return h.giveUp(ctx, callID, ctx.Err())
 		case e, ok := <-events:
 			if !ok {
 				events = nil
@@ -52,15 +49,53 @@ func (h *Hub) Call(ctx context.Context, runnerID, callID, tool string, args json
 		}
 		r, err := h.d.Store.RunnerDispatch(ctx, callID)
 		if err != nil {
-			return core.RunnerResult{}, err
+			return h.giveUp(ctx, callID, err)
 		}
 		if r.Status == domain.RunnerCallDone {
-			return core.RunnerResult{Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}, nil
+			return result(r), nil
 		}
 		if expired || !h.d.Clock.Now().Before(until) {
-			return core.RunnerResult{}, context.DeadlineExceeded
+			return h.giveUp(ctx, callID, context.DeadlineExceeded)
 		}
 	}
+}
+
+// queue doesn't stop when the caller does. A commit cut off halfway may still go through,
+// and would leave a call that can run but that nobody knows to withdraw.
+func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := h.d.Store.QueueRunnerCall(ctx, row); err != nil {
+			return err
+		}
+		return h.d.Publisher.Publish(ctx, core.EventRunnerCall, "", row.ID, nil)
+	})
+}
+
+func result(r domain.RunnerCall) core.RunnerResult {
+	return core.RunnerResult{Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
+}
+
+// giveUp stops waiting for a call. One that's still queued is withdrawn first, or it
+// could run on the host after its caller has gone.
+func (h *Hub) giveUp(ctx context.Context, callID string, cause error) (core.RunnerResult, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := h.d.Store.WithdrawRunnerCall(ctx, callID, neverSent); err != nil {
+		return core.RunnerResult{}, fmt.Errorf("%w; withdrawing the call: %w", cause, err)
+	}
+	r, err := h.d.Store.RunnerDispatch(ctx, callID)
+	if err != nil {
+		return core.RunnerResult{}, fmt.Errorf("%w; reading the call: %w", cause, err)
+	}
+	if r.Status != domain.RunnerCallDone {
+		return core.RunnerResult{}, cause
+	}
+	return result(r), nil
 }
 
 func (h *Hub) Run(ctx context.Context) error {
@@ -101,7 +136,8 @@ func (h *Hub) Run(ctx context.Context) error {
 	return nil
 }
 
-// Tick runs on every replica. Only the current socket owner can claim a queued call.
+// Tick runs on every replica. It drops connections that have been replaced or revoked,
+// and wakes the ones that have calls to send.
 func (h *Hub) Tick(ctx context.Context) (time.Time, error) {
 	next := h.d.Clock.Now().Add(time.Second)
 	h.mu.Lock()
@@ -120,19 +156,43 @@ func (h *Hub) Tick(ctx context.Context) (time.Time, error) {
 			delete(local, id)
 		}
 	}
-	rows, err := h.d.Store.QueuedRunnerCalls(ctx, h.d.ReplicaID)
-	if err != nil || len(rows) == 0 {
-		return next, err
-	}
-	key, err := h.key(ctx)
+	waiting, err := h.d.Store.RunnersWithCalls(ctx, h.d.ReplicaID)
 	if err != nil {
 		return next, err
 	}
-	for _, row := range rows {
-		c := local[row.RunnerID]
-		if c == nil {
-			continue
+	for _, id := range waiting {
+		if c := local[id]; c != nil {
+			c.wake()
 		}
+	}
+	return next, nil
+}
+
+// send delivers a connection's queued calls whenever it's woken. Each connection sends
+// for itself, so a host that stops reading holds up nobody else's calls.
+func (h *Hub) send(ctx context.Context, c *connection) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.work:
+		}
+		if err := h.sendQueued(ctx, c); err != nil && ctx.Err() == nil {
+			h.d.Log.Warn("Could not send calls to a runner", "runner", c.runner.ID, "error", err)
+		}
+	}
+}
+
+func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
+	rows, err := h.d.Store.QueuedRunnerCalls(ctx, c.runner.ID)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	key, err := h.key(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
 		call := runnerproto.Call{ID: row.ID, Tool: row.Tool, Args: row.Args, Deadline: row.DeadlineAt}
 		for _, spec := range c.runner.Tools {
 			if spec.Name == row.Tool {
@@ -146,20 +206,20 @@ func (h *Hub) Tick(ctx context.Context) (time.Time, error) {
 		if err == nil {
 			call.Class = audit.Class
 		} else if !errors.Is(err, domain.ErrNotFound) {
-			return next, err
+			return err
 		}
 		call.Sign(key, row.RunnerID)
 		claimed, err := h.d.Store.ClaimRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at)
 		if err != nil {
-			return next, err
+			return err
 		}
 		if !claimed {
 			continue
 		}
 		if err := runnerproto.Write(ctx, c.socket, runnerproto.Message{Type: "call", Call: &call}); err != nil {
 			c.cancel()
-			delete(local, row.RunnerID)
+			return err
 		}
 	}
-	return next, nil
+	return nil
 }

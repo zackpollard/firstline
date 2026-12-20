@@ -83,7 +83,7 @@ func (h host) processes(ctx context.Context, a runnerproto.Arguments) (string, e
 	var out strings.Builder
 	out.WriteString("PID\tCPU %\tRSS bytes\tName\n")
 	for _, p := range list[:min(len(list), a.Int("limit", 10))] {
-		fmt.Fprintf(&out, "%d\t%.1f\t%d\t%s\n", p.pid, p.cpu, p.memory, p.name)
+		fmt.Fprintf(&out, "%d\t%.1f\t%d\t%s\n", p.pid, p.cpu, p.memory, oneLine(p.name))
 	}
 	return out.String(), nil
 }

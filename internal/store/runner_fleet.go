@@ -42,6 +42,13 @@ func (s *Store) EnrollRunner(ctx context.Context, hash, key string) (domain.Runn
 	return runner, err
 }
 
+// EnrolledRunner returns the runner that a token and key already enrolled, until the
+// token expires. It lets a runner that lost the reply ask again.
+func (s *Store) EnrolledRunner(ctx context.Context, hash, key string) (domain.Runner, error) {
+	return one(ctx, s, scanRunner, `SELECT `+runnerCols+` FROM runners WHERE public_key=? AND revoked_at IS NULL
+ AND id IN (SELECT runner_id FROM runner_tokens WHERE token_hash=? AND expires_at>?)`, key, hash, ms(s.clock.Now()))
+}
+
 func (s *Store) RevokeRunner(ctx context.Context, runnerID string) error {
 	return s.execOne(ctx, `UPDATE runners SET revoked_at=COALESCE(revoked_at,?),replica_id=NULL WHERE id=?`, ms(s.clock.Now()), runnerID)
 }

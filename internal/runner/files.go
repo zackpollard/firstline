@@ -1,15 +1,19 @@
 package runner
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -44,15 +48,19 @@ func (h host) openAllowed(c config, name string) (*os.File, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() && !info.IsDir() {
-			return nil, errDenied
+			return nil, errors.New("expected a regular file or a directory")
 		}
 		return allowed.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	}
-	return nil, errDenied
+	return nil, denied("paths", c.Paths)
 }
 
-func (h host) files(c config, name string, a runnerproto.Arguments) (string, error) {
-	f, err := h.openAllowed(c, a.String("path"))
+func (h host) files(c config, tool string, a runnerproto.Arguments) (string, error) {
+	name := a.String("path")
+	if len(name) > 1 {
+		name = strings.TrimSuffix(name, "/")
+	}
+	f, err := h.openAllowed(c, name)
 	if err != nil {
 		return "", err
 	}
@@ -61,56 +69,112 @@ func (h host) files(c config, name string, a runnerproto.Arguments) (string, err
 	if err != nil {
 		return "", err
 	}
-	if name == "list_dir" {
+	if tool == "list_dir" {
 		if !info.IsDir() {
 			return "", errors.New("expected a directory")
 		}
-		entries, err := f.ReadDir(1001)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-		var names []string
-		for _, e := range entries[:min(len(entries), 1000)] {
-			n := e.Name()
-			if e.IsDir() {
-				n += "/"
-			}
-			names = append(names, n)
-		}
-		slices.Sort(names)
-		if len(entries) > 1000 {
-			names = append(names, "... more entries omitted ...")
-		}
-		return strings.Join(names, "\n"), nil
+		return listDir(f)
 	}
 	if !info.Mode().IsRegular() {
 		return "", errors.New("expected a regular file")
 	}
-	limit, offset := a.Int("limit", runnerproto.MaxOutput), int64(a.Int("offset", 0))
-	// Check the header independently of the requested slice. A short limit
-	// or a later offset must not make a binary file look like plain text.
-	if offset != 0 || limit < 4096 {
-		var header [4096]byte
-		n, err := f.ReadAt(header[:], 0)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-		if binaryData(header[:n]) {
-			return "", errors.New("cannot read binary data")
-		}
-	}
-	b := make([]byte, limit)
-	n, err := f.ReadAt(b, offset)
+	return readSlice(f, int64(a.Int("offset", 0)), a.Int("limit", runnerproto.MaxOutput))
+}
+
+func listDir(f *os.File) (string, error) {
+	entries, err := f.ReadDir(1001)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
-	b = b[:n]
-	if !utf8.Valid(b) || binaryData(b) {
-		return "", errors.New("cannot read binary data")
+	var names []string
+	for _, e := range entries[:min(len(entries), 1000)] {
+		n := oneLine(e.Name())
+		if e.IsDir() {
+			n += "/"
+		}
+		names = append(names, n)
 	}
-	return string(b), nil
+	slices.Sort(names)
+	if len(entries) > 1000 {
+		names = append(names, "... more entries omitted ...")
+	}
+	return strings.Join(names, "\n"), nil
 }
 
-func binaryData(b []byte) bool {
-	return slices.ContainsFunc(b, func(v byte) bool { return v < 32 && v != '\t' && v != '\r' && v != '\n' })
+// oneLine quotes a name with a line break or another control character in it, which
+// could otherwise pass for several rows of output.
+func oneLine(name string) string {
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return strconv.Quote(name)
+	}
+	return name
+}
+
+// readSlice reads up to limit bytes from offset. A NUL in the slice or at the start of
+// the file marks it as binary.
+func readSlice(f *os.File, offset int64, limit int) (string, error) {
+	var header [4096]byte
+	n, err := f.ReadAt(header[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	// Read some of what comes before too. Only that shows that the slice starts
+	// partway through a secret.
+	before := min(offset, 16<<10)
+	data := make([]byte, int(before)+limit)
+	m, err := f.ReadAt(data, offset-before)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	data = data[:m]
+	if bytes.IndexByte(header[:n], 0) >= 0 || bytes.IndexByte(data, 0) >= 0 {
+		return "", errors.New("cannot read binary data")
+	}
+	if int64(len(data)) <= before {
+		return "", nil
+	}
+	return dropPartialRunes(afterSecret(string(data), int(before))), nil
+}
+
+// afterSecret returns text from start on, with the rest of any secret that began before
+// start masked.
+func afterSecret(text string, start int) string {
+	const mask = "[redacted]"
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	lineEnd := len(text)
+	if i := strings.IndexByte(text[start:], '\n'); i >= 0 {
+		lineEnd = start + i
+	}
+	checked := start // where the key, if there is one, is known to have begun
+	if lineStart < start {
+		checked = lineEnd
+	}
+	if endsInKey(text[:checked]) {
+		_, after, _ := strings.Cut(text[checked:], keyEnd)
+		_, after, _ = strings.Cut(after, "\n")
+		return mask + "\n" + after
+	}
+	if line := text[lineStart:lineEnd]; lineStart < start && redact.Secrets(line) != line {
+		return mask + text[lineEnd:]
+	}
+	return text[start:]
+}
+
+// dropPartialRunes removes what's left of characters that a slice cut in two.
+func dropPartialRunes(s string) string {
+	for range utf8.UTFMax - 1 {
+		if s == "" || utf8.RuneStart(s[0]) {
+			break
+		}
+		s = s[1:]
+	}
+	for i := 1; i <= min(utf8.UTFMax-1, len(s)); i++ {
+		if tail := s[len(s)-i:]; utf8.RuneStart(tail[0]) {
+			if !utf8.FullRuneInString(tail) {
+				s = s[:len(s)-i]
+			}
+			break
+		}
+	}
+	return s
 }

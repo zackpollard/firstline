@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -130,8 +129,7 @@ func TestResultMustBelongToAuthenticatedHost(t *testing.T) {
 		if ok, err := s.ClaimRunnerCall(ctx, row.ID, "r", at); err != nil || !ok {
 			t.Fatal(err)
 		}
-		srv := httptest.NewServer(h.Handler())
-		defer srv.Close()
+		srv := listen(t, h)
 		for _, raw := range []string{
 			`{"version":1,"type":"result","result":{"id":"call","output":"wrong runner"}}`,
 			`{"version":2,"type":"result","result":{"id":"call"}}`,

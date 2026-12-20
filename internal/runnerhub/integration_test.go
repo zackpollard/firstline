@@ -124,7 +124,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 		resume := sync.OnceFunc(func() { close(release) })
 		engine := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/containers/web/restart":
+			case "/containers/web-id/restart":
 				if r.Method != "POST" {
 					t.Error("expected POST")
 				}
@@ -136,8 +136,8 @@ func TestCrossReplicaRunner(t *testing.T) {
 				<-release
 				w.WriteHeader(204)
 			case "/containers/web/json":
-				fmt.Fprint(w, `{"Name":"/web","Config":{"Env":["VISIBLE=never-print-this","FOO=bar"]},"Other":{"Env":["other-secret"]}}`)
-			case "/containers/web/logs":
+				fmt.Fprint(w, `{"Id":"web-id","Name":"/web","Config":{"Env":["VISIBLE=never-print-this","FOO=bar"]},"Other":{"Env":["other-secret"]}}`)
+			case "/containers/web-id/logs":
 				q := r.URL.Query()
 				if q.Get("tail") != "5" || q.Get("since") != "100" || q.Get("follow") != "0" || q.Get("stdout") != "1" || q.Get("stderr") != "1" {
 					t.Error(q)
@@ -150,7 +150,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 				}
 			case "/containers/json":
 				fmt.Fprint(w, `[{"Names":["/web"],"Status":"running"},{"Names":["/blocked"],"Status":"failed"}]`)
-			case "/containers/web/stats":
+			case "/containers/web-id/stats":
 				if r.URL.Query().Get("stream") != "false" {
 					t.Error("streaming stats")
 				}

@@ -4,13 +4,16 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -47,48 +50,73 @@ func loadConfig(file string) (config, error) {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return c, err
+		return c, fmt.Errorf("read the runner configuration: %w", err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return c, nil
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
 	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
-		return c, errors.New("invalid runner YAML or unknown setting")
+		return c, fmt.Errorf("%s: %s", file, yaml.FormatError(err, false, false))
 	}
 	if err := dec.Decode(new(config)); !errors.Is(err, io.EOF) {
-		return c, errors.New("expected a single runner configuration")
+		return c, fmt.Errorf("%s: it must hold a single YAML document", file)
 	}
-	for _, list := range [][]string{c.Tools.Enable, c.Tools.Disable, c.Containers, c.Units, c.Network} {
+	if err := c.check(); err != nil {
+		return c, fmt.Errorf("%s: %w", file, err)
+	}
+	return c, nil
+}
+
+func (c *config) check() error {
+	for setting, list := range map[string][]string{"tools.enable": c.Tools.Enable, "tools.disable": c.Tools.Disable, "containers": c.Containers, "units": c.Units} {
 		for _, p := range list {
-			if _, err := path.Match(p, ""); err != nil || p == "" {
-				return c, errors.New("invalid allowlist pattern")
+			if !validPattern(p) {
+				return fmt.Errorf("%s: %q isn't a valid pattern", setting, p)
 			}
 		}
 	}
-	for _, list := range [][]string{c.Paths, c.Projects} {
+	for _, target := range c.Network {
+		host, port, err := net.SplitHostPort(target)
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || n == 0 || !validPattern(host) {
+			return fmt.Errorf("network: %q must be a host and a port number, such as db.internal:5432", target)
+		}
+	}
+	for setting, list := range map[string][]string{"paths": c.Paths, "projects": c.Projects} {
 		for _, dir := range list {
 			if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-				return c, errors.New("paths and projects must be clean absolute paths")
+				return fmt.Errorf("%s: %q must be a clean absolute path, such as /srv/app", setting, dir)
 			}
 		}
 	}
 	for _, expr := range c.Shell.Allow {
 		re, err := domain.WholeMatch(expr)
 		if err != nil {
-			return c, errors.New("invalid shell allow expression")
+			return fmt.Errorf("shell.allow: %w", err)
 		}
 		c.commands = append(c.commands, re)
 	}
 	if len(c.Scripts) > runnerproto.MaxScripts {
-		return c, errors.New("too many runner scripts")
+		return fmt.Errorf("scripts: there are %d, and %d is the most", len(c.Scripts), runnerproto.MaxScripts)
 	}
 	for name, s := range c.Scripts {
-		if _, ok := runnerproto.Script(name, s.Class); !ok || len(s.Command) == 0 || s.Command[0] == "" {
-			return c, errors.New("invalid script name, class or command")
+		if len(s.Command) == 0 || s.Command[0] == "" {
+			return fmt.Errorf("scripts: %s needs a command", name)
+		}
+		if _, ok := runnerproto.Script(name, domain.ClassRead); !ok {
+			return fmt.Errorf("scripts: %q must be up to 40 lowercase letters, digits, _ and -", name)
+		}
+		if _, ok := runnerproto.Script(name, s.Class); !ok {
+			return fmt.Errorf("scripts: the class of %s must be read, operate, write or dangerous", name)
 		}
 	}
-	return c, nil
+	return nil
+}
+
+func validPattern(p string) bool {
+	_, err := path.Match(p, "")
+	return err == nil && p != ""
 }
 
 func matches(list []string, s string) bool {

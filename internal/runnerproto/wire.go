@@ -128,9 +128,15 @@ func (c *Call) Sign(key ed25519.PrivateKey, runnerID string) {
 	c.Signature = ed25519.Sign(key, c.signed(runnerID))
 }
 
-func (c Call) Verify(key ed25519.PublicKey, runnerID string, now time.Time) bool {
+// Authentic reports whether the core with this key made the call for this runner.
+func (c Call) Authentic(key ed25519.PublicKey, runnerID string) bool {
 	return len(key) == ed25519.PublicKeySize && ValidID(c.ID) && ValidID(c.Tool) && len(c.Args) <= MaxArgs && utf8.Valid(c.Args) &&
-		c.Deadline.After(now) && ed25519.Verify(key, c.signed(runnerID), c.Signature)
+		ed25519.Verify(key, c.signed(runnerID), c.Signature)
+}
+
+// Verify reports whether a call is authentic and its deadline is still ahead.
+func (c Call) Verify(key ed25519.PublicKey, runnerID string, now time.Time) bool {
+	return c.Deadline.After(now) && c.Authentic(key, runnerID)
 }
 
 func (r *Result) Sanitize() {
