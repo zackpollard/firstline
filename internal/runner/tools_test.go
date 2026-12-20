@@ -1,0 +1,283 @@
+package runner
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
+)
+
+func put(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testHost(t *testing.T, yaml string) host {
+	t.Helper()
+	root := t.TempDir()
+	file := filepath.Join(root, "config")
+	put(t, file, yaml)
+	return host{root: root, socket: filepath.Join(root, "absent.sock"), configFile: file}
+}
+
+func execute(t *testing.T, h host, name, args string, fail bool) string {
+	t.Helper()
+	class := runnerproto.Builtins[name].Class
+	if strings.HasPrefix(name, "script_") {
+		class = domain.ClassOperate
+	}
+	call := runnerproto.Call{ID: "one", Tool: name, Class: class, Args: []byte(args)}
+	result := h.execute(t.Context(), call, clock.NewFake(time.Unix(1000, 0)).Now())
+	if result.IsError != fail {
+		t.Fatalf("%s %s: %+v", name, args, result)
+	}
+	return result.Output
+}
+
+func TestConfig(t *testing.T) {
+	for _, bad := range []string{
+		"unknown: 34", "tools: {unknown: []}", "tools: {enable: '['}", "shell: {allow: ['[']}", "paths: [relative]", "paths: [/a/../b]",
+		"scripts: {invalid: {class: platform, command: [echo]}}", "scripts: {ABC: {class: operate, command: [echo]}}", "scripts: {bad: {class: read, command: []}}",
+		"tools: {enable: [shell]}\n---\npaths: [/]", "scripts: {bad: {class: read, command: [echo], ignored: true}}",
+	} {
+		h := testHost(t, bad)
+		if _, err := loadConfig(h.configFile); err == nil {
+			t.Error(bad)
+		}
+	}
+	h := testHost(t, "")
+	c, _ := loadConfig(h.configFile)
+	for name, spec := range runnerproto.Builtins {
+		if c.enabled(name) != (spec.Class == domain.ClassRead) {
+			t.Fatal(name)
+		}
+	}
+	if c.enabled("invented") || c.enabled("script_fake") {
+		t.Fatal("unknown name enabled")
+	}
+	t.Setenv("PATH", h.root)
+	v, err := h.capabilities()
+	if err != nil || !slices.Equal(v.Tools, []string{"disk_usage"}) {
+		t.Fatal(v, err)
+	}
+	put(t, h.configFile, "tools: {enable: ['docker_*', shell], disable: [docker_stop]}\nshell: {allow: ['echo ok']}\n")
+	c, err = loadConfig(h.configFile)
+	if err != nil || !c.enabled("docker_restart") || c.enabled("docker_stop") || h.available(c, "docker_restart") {
+		t.Fatal(c, err)
+	}
+	if out := execute(t, h, "shell", `{"command":"echo ok"}`, false); out != "ok\n" {
+		t.Fatal(out)
+	}
+	execute(t, h, "shell", `{"command":"echo ok; echo more"}`, true)
+	put(t, h.configFile, "shell: {allow: ['.*']}")
+	execute(t, h, "shell", `{"command":"echo ok"}`, true)
+}
+
+func TestFilesAndReload(t *testing.T) {
+	h := testHost(t, "paths: [/allowed]")
+	put(t, filepath.Join(h.root, "allowed/file"), "abcdef")
+	put(t, filepath.Join(h.root, "allowed/binary"), "abc\x00x")
+	put(t, filepath.Join(h.root, "outside"), "private")
+	if err := os.Symlink("../outside", filepath.Join(h.root, "allowed/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("file", filepath.Join(h.root, "allowed/safe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(h.root, "allowed/fifo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/allowed/link", "/allowed/../outside", "/outside", "/allowed", "/allowed/binary", "/allowed/fifo", "--help"} {
+		execute(t, h, "read_file", fmt.Sprintf(`{"path":%q}`, p), true)
+	}
+	execute(t, h, "read_file", `{"path":"/allowed/binary","limit":2}`, true)
+	execute(t, h, "read_file", `{"path":"/allowed/binary","offset":4}`, true)
+	if out := execute(t, h, "read_file", `{"path":"/allowed/safe","offset":2,"limit":3}`, false); out != "cde" {
+		t.Fatal(out)
+	}
+	if out := execute(t, h, "list_dir", `{"path":"/allowed"}`, false); !strings.Contains(out, "file") {
+		t.Fatal(out)
+	}
+	execute(t, h, "list_dir", `{"path":"/"}`, true)
+	put(t, h.configFile, "paths: []")
+	execute(t, h, "read_file", `{"path":"/allowed/file"}`, true)
+	put(t, h.configFile, "paths: [/allowed]\nextra: invalid")
+	execute(t, h, "read_file", `{"path":"/allowed/file"}`, true)
+}
+
+func TestNetwork(t *testing.T) {
+	var hits atomic.Int32
+	blocked := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer blocked.Close()
+	allowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > 0 || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected body or credentials")
+		}
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, blocked.URL, http.StatusFound)
+		case "/same":
+			http.Redirect(w, r, "/", http.StatusFound)
+		case "/head":
+			if r.Method != "HEAD" {
+				t.Error(r.Method)
+			}
+		default:
+			if r.Method != "GET" {
+				t.Error(r.Method)
+			}
+		}
+	}))
+	defer allowed.Close()
+	address := allowed.Listener.Addr().String()
+	h := testHost(t, fmt.Sprintf("network: [%q]", address))
+	for _, tc := range []struct {
+		url, extra string
+		fail       bool
+	}{
+		{allowed.URL, "", false}, {allowed.URL + "/same", "", false}, {allowed.URL + "/head", `,"method":"HEAD"`, false},
+		{allowed.URL + "/redirect", "", true}, {blocked.URL, "", true}, {"http://unlisted.invalid", "", true},
+		{"http://user:pass@" + address, "", true}, {allowed.URL, `,"method":"POST"`, true}, {allowed.URL, `,"headers":{"Authorization":"test"}`, true}, {allowed.URL, `,"body":"test"`, true},
+	} {
+		execute(t, h, "http_check", fmt.Sprintf(`{"url":%q%s}`, tc.url, tc.extra), tc.fail)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("unlisted host contacted")
+	}
+	execute(t, h, "tcp_check", fmt.Sprintf(`{"address":%q}`, address), false)
+	execute(t, h, "tcp_check", fmt.Sprintf(`{"address":%q}`, blocked.Listener.Addr().String()), true)
+}
+
+func TestScripts(t *testing.T) {
+	h := testHost(t, `scripts:
+  rerun-backup:
+    command: [/bin/echo, 'literal; password=hidden']
+    class: operate
+`)
+	v, err := h.capabilities()
+	if err != nil || v.Scripts["rerun-backup"] != domain.ClassOperate {
+		t.Fatal(v, err)
+	}
+	if out := execute(t, h, "script_rerun-backup", "{}", false); out != "literal; password=[redacted]\n" {
+		t.Fatal(out)
+	}
+	execute(t, h, "script_rerun-backup", `{"extra":"x"}`, true)
+	execute(t, h, "script_unknown", "{}", true)
+	put(t, h.configFile, "scripts: {rerun-backup: {command: [/bin/echo], class: write}}")
+	execute(t, h, "script_rerun-backup", "{}", true)
+}
+
+func TestCommands(t *testing.T) {
+	h := testHost(t, `tools: {enable: [compose_up, systemd_restart]}
+units: ['web*']
+projects: [/work]
+paths: [/dev]
+`)
+	t.Setenv("PATH", h.root)
+	for _, name := range []string{"docker", "journalctl", "systemctl", "smartctl", "zpool"} {
+		file := filepath.Join(h.root, name)
+		put(t, file, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+		if err := os.Chmod(file, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(h.root, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, args, want string }{
+		{"compose_up", `{"project":"/work"}`, "compose\nup\n-d\n"},
+		{"systemd_status", `{"unit":"web.service"}`, "status\n--\nweb.service"},
+		{"systemd_restart", `{"unit":"web.service"}`, "restart\n--\nweb.service"},
+		{"journal", `{"unit":"web","tail":5,"since":"1m"}`, "--unit\nweb\n--lines\n5\n--root\n" + h.root + "\n--since\n@940"},
+		{"journal", `{"unit":"web","grep":"web"}`, "web\n"},
+		{"smart_status", `{"device":"/dev/sda"}`, "-a\n/dev/sda"},
+		{"zfs_status", "{}", "status"},
+	} {
+		if got := execute(t, h, tc.name, tc.args, false); !strings.Contains(got, tc.want) {
+			t.Error(tc.name, got)
+		}
+	}
+	execute(t, h, "compose_up", `{"project":"/unknown"}`, true)
+	execute(t, h, "systemd_restart", `{"unit":"other"}`, true)
+	execute(t, h, "systemd_restart", `{"unit":"--help"}`, true)
+	execute(t, h, "journal", `{"unit":"web","since":"--follow"}`, true)
+	execute(t, h, "smart_status", `{"device":"--all"}`, true)
+	put(t, filepath.Join(h.root, "systemctl"), "#!/bin/sh\necho web.service failed\necho secret.service failed\n")
+	if out := execute(t, h, "systemd_failed", "{}", false); out != "web.service failed" {
+		t.Fatal(out)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	h := testHost(t, "")
+	for file, data := range map[string]string{"loadavg": "1.0", "meminfo": "memory", "sys/kernel/osrelease": "kernel", "uptime": "60 1"} {
+		put(t, filepath.Join(h.root, "proc", file), data)
+	}
+	for _, pid := range []int{1, 2} {
+		fields := strings.Fields(strings.Repeat("0 ", 22))
+		fields[11] = fmt.Sprint(3 - pid)
+		fields[21] = fmt.Sprint(pid)
+		put(t, filepath.Join(h.root, "proc", fmt.Sprint(pid), "stat"), fmt.Sprintf("%d (proc %d) %s", pid, pid, strings.Join(fields, " ")))
+	}
+	info := execute(t, h, "host_info", "{}", false)
+	for _, s := range []string{"1.0", "memory", "kernel", "60 1"} {
+		if !strings.Contains(info, s) {
+			t.Error(info)
+		}
+	}
+	execute(t, h, "disk_usage", "{}", false)
+	for _, order := range []string{"memory", "cpu"} {
+		out := execute(t, h, "processes", fmt.Sprintf(`{"sort":%q,"limit":1}`, order), false)
+		if strings.Contains(out, "proc 1") != (order == "cpu") || strings.Contains(out, "proc 2") != (order == "memory") {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestDockerBounds(t *testing.T) {
+	if out, err := dockerLogs(strings.NewReader("tty"), ""); out != "tty" || err != nil {
+		t.Fatal(out, err)
+	}
+	if _, err := dockerLogs(strings.NewReader("\x01\x00\x00\x00\x00\x00\x00\x0aabc"), ""); err == nil {
+		t.Fatal("short frame accepted")
+	}
+	var buf capture
+	for range 500 {
+		buf.Write([]byte(strings.Repeat("a", 1000)))
+	}
+	buf.Write([]byte("end"))
+	r := runnerproto.Result{Output: buf.String()}
+	r.Sanitize()
+	if !r.Truncated || len(r.Output) > runnerproto.MaxOutput || !strings.HasSuffix(r.Output, "end") {
+		t.Fatal(len(r.Output))
+	}
+}
+
+func TestGrepBeforeTruncation(t *testing.T) {
+	var b capture
+	b.grep = "important"
+	for _, s := range []string{strings.Repeat("ignore\n", 50000), "imp", "ortant line\n", strings.Repeat("ignore\n", 50000), "important end"} {
+		if _, err := b.Write([]byte(s)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := b.String(); got != "important line\nimportant end" {
+		t.Fatal(got)
+	}
+}

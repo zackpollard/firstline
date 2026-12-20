@@ -1,0 +1,81 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+)
+
+func (s *Store) InsertRunnerToken(ctx context.Context, t *domain.RunnerToken) error {
+	t.ID, t.CreatedAt = id.New("rtk"), s.clock.Now()
+	_, err := s.exec(ctx, `INSERT INTO runner_tokens (id,name,token_hash,labels,created_by,created_at,expires_at) VALUES (?,?,?,?,?,?,?)`, t.ID, t.Name, t.TokenHash, asJSON(t.Labels), t.CreatedBy, ms(t.CreatedAt), ms(t.ExpiresAt))
+	return err
+}
+
+func (s *Store) EnrollRunner(ctx context.Context, hash, key string) (domain.Runner, error) {
+	var runner domain.Runner
+	err := s.Tx(ctx, func(ctx context.Context) error {
+		now := s.clock.Now()
+		t, err := one(ctx, s, func(r scanner) (v domain.RunnerToken, err error) {
+			err = r.Scan(&v.ID, &v.Name, jsonCol{&v.Labels})
+			return
+		}, `UPDATE runner_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? RETURNING id,name,labels`, ms(now), hash, ms(now))
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+		runner = domain.Runner{ID: id.New("rnr"), Name: t.Name, Labels: t.Labels, PublicKey: key, CreatedAt: now}
+		n, err := s.exec(ctx, `INSERT INTO runners (id,name,public_key,labels,created_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING`, runner.ID, t.Name, key, asJSON(t.Labels), ms(now))
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return domain.ErrConflict
+		}
+		return s.execOne(ctx, `UPDATE runner_tokens SET runner_id=? WHERE id=?`, runner.ID, t.ID)
+	})
+	return runner, err
+}
+
+func (s *Store) RevokeRunner(ctx context.Context, runnerID string) error {
+	return s.execOne(ctx, `UPDATE runners SET revoked_at=COALESCE(revoked_at,?),replica_id=NULL WHERE id=?`, ms(s.clock.Now()), runnerID)
+}
+
+// The connection timestamp doubles as a generation. Two logins may share a
+// millisecond, and cleanup from the first must never disconnect the second.
+func (s *Store) ConnectRunner(ctx context.Context, replica string, v domain.Runner) (time.Time, error) {
+	now := ms(s.clock.Now())
+	return one(ctx, s, func(r scanner) (at time.Time, err error) { err = r.Scan(timeCol{&at}); return },
+		`UPDATE runners SET replica_id=?, connected_at=CASE WHEN connected_at>=? THEN connected_at+1 ELSE ? END,
+ last_seen_at=?,version=?,os=?,arch=?,tools=? WHERE id=? AND public_key=? AND revoked_at IS NULL RETURNING connected_at`,
+		replica, now, now, now, v.Version, v.OS, v.Arch, asJSON(v.Tools), v.ID, v.PublicKey)
+}
+
+func (s *Store) DisconnectRunner(ctx context.Context, runnerID, replica string, at time.Time) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE runners SET replica_id=NULL WHERE id=? AND replica_id=? AND connected_at=?`, runnerID, replica, ms(at))
+	return n > 0, err
+}
+
+func (s *Store) TouchRunner(ctx context.Context, runnerID, replica string, at time.Time) error {
+	return s.execOne(ctx, `UPDATE runners SET last_seen_at=? WHERE id=? AND replica_id=? AND connected_at=? AND revoked_at IS NULL`, ms(s.clock.Now()), runnerID, replica, ms(at))
+}
+
+func (s *Store) RunnerConnections(ctx context.Context, replica string) (map[string]time.Time, error) {
+	rows, err := all(ctx, s, func(r scanner) (v domain.Runner, err error) {
+		err = r.Scan(&v.ID, timePtrCol{&v.ConnectedAt})
+		return
+	}, `SELECT id,connected_at FROM runners WHERE replica_id=? AND revoked_at IS NULL AND connected_at IS NOT NULL`, replica)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]time.Time, len(rows))
+	for _, r := range rows {
+		result[r.ID] = *r.ConnectedAt
+	}
+	return result, nil
+}

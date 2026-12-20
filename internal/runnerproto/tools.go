@@ -1,0 +1,153 @@
+package runnerproto
+
+import (
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+type Tool struct {
+	domain.ToolSpec
+	Timeout time.Duration
+	inputs  map[string]property
+}
+
+type property struct {
+	Type      string   `json:"type"`
+	Pattern   string   `json:"pattern,omitempty"`
+	MaxLength int      `json:"maxLength,omitempty"`
+	Enum      []string `json:"enum,omitempty"`
+	Minimum   *int     `json:"minimum,omitempty"`
+	Maximum   int      `json:"maximum,omitempty"`
+}
+
+func text(n int, pattern string) property {
+	return property{Type: "string", MaxLength: n, Pattern: pattern}
+}
+func choice(v ...string) property { return property{Type: "string", Enum: v} }
+func number(minimum, maximum int) property {
+	return property{Type: "integer", Minimum: &minimum, Maximum: maximum}
+}
+
+func tool(name string, class domain.ToolClass, seconds int, description, target string, inputs map[string]property) Tool {
+	if inputs == nil {
+		inputs = map[string]property{}
+	}
+	schema := map[string]any{"type": "object", "properties": inputs, "additionalProperties": false}
+	if target != "" {
+		schema["required"] = []string{target}
+	}
+	b, _ := json.Marshal(schema)
+	return Tool{ToolSpec: domain.ToolSpec{Name: name, Class: class, Description: description, TargetArg: target, Schema: b}, Timeout: time.Duration(seconds) * time.Second, inputs: inputs}
+}
+
+var Builtins = builtins()
+
+func builtins() map[string]Tool {
+	type props = map[string]property
+	const read = domain.ClassRead
+	const operate = domain.ClassOperate
+	container := text(128, `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	unit := text(255, `^[a-zA-Z0-9][a-zA-Z0-9_.@:-]*$`)
+	path := text(4096, `^/[a-zA-Z0-9_./+@ -]*$`)
+	containers := props{"container": container}
+	units := props{"unit": unit}
+	logs := func(key string, p property) props {
+		return props{key: p, "tail": number(1, 5000), "since": text(64, ""), "grep": text(256, "")}
+	}
+	tools := []Tool{
+		tool("docker_list", read, 10, "List allowed running and stopped containers with image and status to find a failing service.", "", nil),
+		tool("docker_inspect", read, 10, "Check one container's state, restart count, image, and environment variable names. Values are omitted.", "container", containers),
+		tool("docker_logs", read, 15, "Read stdout and stderr once to diagnose a container. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since and literal text for grep.", "container", logs("container", container)),
+		tool("docker_stats", read, 15, "Get one Docker resource snapshot for a container to investigate CPU or memory pressure. Does not stream.", "container", containers),
+		tool("http_check", read, 15, "Check a listed HTTP endpoint from this host. Returns the response status for GET or HEAD without the body.", "url", props{"url": text(4096, `^https?://`), "method": choice("GET", "HEAD")}),
+		tool("tcp_check", read, 10, "Test whether a listed host:port accepts a TCP connection. Sends no application data.", "address", props{"address": text(320, "")}),
+		tool("host_info", read, 5, "Read host load averages, memory, uptime and kernel release to check for resource pressure.", "", nil),
+		tool("disk_usage", read, 5, "Check total and available bytes on the host root filesystem when storage may be full.", "", nil),
+		tool("processes", read, 10, "Find the busiest processes by lifetime CPU usage or resident memory. Returns up to 100 names and PIDs without command lines.", "", props{"sort": choice("cpu", "memory"), "limit": number(1, 100)}),
+		tool("journal", read, 15, "Read recent entries for a listed systemd unit once. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since and literal text for grep.", "unit", logs("unit", unit)),
+		tool("systemd_status", read, 10, "Read one listed unit's current state and recent status to diagnose a service failure.", "unit", units),
+		tool("systemd_failed", read, 10, "List failed systemd units visible on this host, restricted to allowed unit names.", "", nil),
+		tool("read_file", read, 10, "Read a regular text file under a listed root. Offset and limit count bytes, up to 49152 per call.", "path", props{"path": path, "offset": number(0, 1<<50), "limit": number(1, MaxOutput)}),
+		tool("list_dir", read, 10, "List up to 1000 entries in one allowed directory. Does not recurse.", "path", props{"path": path}),
+		tool("zfs_status", read, 15, "Check pool health, device errors and rebuild progress from zpool status. Does not start a scrub.", "", nil),
+		tool("smart_status", read, 20, "Read SMART health and attributes for one listed disk device. Does not start tests.", "device", props{"device": text(128, `^/dev/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)}),
+		tool("docker_restart", operate, 60, "Restart a listed container to recover a stuck service. Interrupts requests and returns the Engine status.", "container", containers),
+		tool("docker_start", operate, 30, "Start a stopped, listed container and return the Engine status. Does not create containers.", "container", containers),
+		tool("systemd_restart", operate, 60, "Restart one listed systemd unit to recover a service. Returns command output and may interrupt requests.", "unit", units),
+		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started.", "container", containers),
+		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory. Returns command output and may recreate containers.", "project", props{"project": path}),
+		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, "")}),
+	}
+	out := make(map[string]Tool, len(tools))
+	for _, t := range tools {
+		out[t.Name] = t
+	}
+	return out
+}
+
+var scriptName = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
+
+func Script(name string, class domain.ToolClass) (Tool, bool) {
+	if !scriptName.MatchString(name) || !class.Valid() || class == domain.ClassPlatform {
+		return Tool{}, false
+	}
+	return tool("script_"+name, class, 60, "Run the host owner's fixed script "+name+" and return combined output. Takes no arguments.", "", nil), true
+}
+
+func Timeout(name string) time.Duration {
+	if strings.HasPrefix(name, "script_") {
+		return time.Minute
+	}
+	return Builtins[name].Timeout
+}
+
+type Arguments map[string]any
+
+func (a Arguments) String(key string) string { v, _ := a[key].(string); return v }
+func (a Arguments) Int(key string, fallback int) int {
+	if n, ok := a[key].(int); ok {
+		return n
+	}
+	return fallback
+}
+
+// Arguments enforces the same small schema on the host even if the caller skipped validation.
+func (t Tool) Arguments(raw []byte) (Arguments, error) {
+	var obj map[string]json.RawMessage
+	if !utf8.Valid(raw) || len(raw) > MaxArgs || json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return nil, domain.Invalid("args", "expected a JSON object")
+	}
+	out := Arguments{}
+	for key, b := range obj {
+		p, ok := t.inputs[key]
+		if !ok || string(b) == "null" {
+			return nil, domain.Invalid("args", "unexpected argument or null value")
+		}
+		if p.Type == "integer" {
+			var n int
+			if json.Unmarshal(b, &n) != nil || n < *p.Minimum || n > p.Maximum {
+				return nil, domain.Invalid(key, "integer is outside the allowed range")
+			}
+			out[key] = n
+			continue
+		}
+		var s string
+		if json.Unmarshal(b, &s) != nil || strings.ContainsRune(s, 0) || p.MaxLength > 0 && utf8.RuneCountInString(s) > p.MaxLength || len(p.Enum) > 0 && !slices.Contains(p.Enum, s) {
+			return nil, domain.Invalid(key, "invalid value")
+		}
+		if p.Pattern != "" && !regexp.MustCompile(p.Pattern).MatchString(s) {
+			return nil, domain.Invalid(key, "invalid format")
+		}
+		out[key] = s
+	}
+	if t.TargetArg != "" && out.String(t.TargetArg) == "" {
+		return nil, domain.Invalid(t.TargetArg, "is required")
+	}
+	return out, nil
+}

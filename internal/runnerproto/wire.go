@@ -1,0 +1,153 @@
+// Package runnerproto defines the versioned protocol between a runner and the core.
+package runnerproto
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/coder/websocket"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+const (
+	Version    = 1
+	MaxArgs    = 64 << 10
+	MaxOutput  = 48 << 10
+	MaxScripts = 128
+	MaxFrame   = 320 << 10
+)
+
+type Enrollment struct {
+	Version   int    `json:"version"`
+	Token     string `json:"token"`
+	PublicKey []byte `json:"publicKey"`
+	Name      string `json:"name,omitempty"`
+}
+
+type Identity struct {
+	Version   int    `json:"version"`
+	RunnerID  string `json:"runnerId"`
+	PublicKey []byte `json:"publicKey"`
+}
+
+type Capabilities struct {
+	OS      string                      `json:"os"`
+	Arch    string                      `json:"arch"`
+	Version string                      `json:"version"`
+	Tools   []string                    `json:"tools"`
+	Scripts map[string]domain.ToolClass `json:"scripts"`
+}
+
+type Message struct {
+	Version   int           `json:"version"`
+	Type      string        `json:"type"`
+	Nonce     string        `json:"nonce,omitempty"`
+	RunnerID  string        `json:"runnerId,omitempty"`
+	Signature []byte        `json:"signature,omitempty"`
+	Host      *Capabilities `json:"host,omitempty"`
+	Call      *Call         `json:"call,omitempty"`
+	Result    *Result       `json:"result,omitempty"`
+	Ack       string        `json:"ack,omitempty"`
+}
+
+type Call struct {
+	ID    string           `json:"id"`
+	Tool  string           `json:"tool"`
+	Class domain.ToolClass `json:"class"`
+	// Base64 preserves the exact signed bytes, including whitespace and escapes.
+	Args      []byte    `json:"args"`
+	Deadline  time.Time `json:"deadline"`
+	Signature []byte    `json:"signature"`
+}
+
+type Result struct {
+	ID        string `json:"id"`
+	Output    string `json:"output"`
+	IsError   bool   `json:"isError"`
+	Truncated bool   `json:"truncated"`
+}
+
+var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$`)
+
+func ValidID(s string) bool { return identifier.MatchString(s) }
+
+func Read(ctx context.Context, conn *websocket.Conn) (Message, error) {
+	var m Message
+	kind, b, err := conn.Read(ctx)
+	if err != nil {
+		return m, err
+	}
+	if kind != websocket.MessageText || !utf8.Valid(b) || !json.Valid(b) {
+		return m, errors.New("invalid runner message")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&m) != nil || m.Version != Version {
+		return m, errors.New("unsupported runner message")
+	}
+	return m, nil
+}
+
+func Write(ctx context.Context, conn *websocket.Conn, m Message) error {
+	m.Version = Version
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return conn.Write(ctx, websocket.MessageText, b)
+}
+
+// Encoding the fields as a string array keeps their boundaries unambiguous.
+func fields(parts ...string) []byte {
+	b, _ := json.Marshal(parts)
+	return b
+}
+
+func Auth(nonce, runnerID string) []byte {
+	return fields("firstline-runner-auth-v1", nonce, runnerID)
+}
+
+func (c Call) signed(runnerID string) []byte {
+	digest := sha256.Sum256(c.Args)
+	return fields("firstline-runner-call-v1", runnerID, c.ID, c.Tool, string(c.Class), hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
+}
+
+func (c *Call) Sign(key ed25519.PrivateKey, runnerID string) {
+	c.Signature = ed25519.Sign(key, c.signed(runnerID))
+}
+
+func (c Call) Verify(key ed25519.PublicKey, runnerID string, now time.Time) bool {
+	return len(key) == ed25519.PublicKeySize && ValidID(c.ID) && ValidID(c.Tool) && len(c.Args) <= MaxArgs && utf8.Valid(c.Args) &&
+		c.Deadline.After(now) && ed25519.Verify(key, c.signed(runnerID), c.Signature)
+}
+
+func (r *Result) Sanitize() {
+	s := redact.Secrets(strings.ToValidUTF8(strings.ReplaceAll(r.Output, "\x00", "�"), "�"))
+	if len(s) <= MaxOutput {
+		r.Output = s
+		return
+	}
+	const note = "\n... output truncated ...\n"
+	n := (MaxOutput - len(note)) / 2
+	i, j := n, len(s)-n
+	for !utf8.RuneStart(s[i]) {
+		i--
+	}
+	for !utf8.RuneStart(s[j]) {
+		j++
+	}
+	r.Output = s[:i] + note + s[j:]
+	r.Truncated = true
+}

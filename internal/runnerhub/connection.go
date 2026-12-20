@@ -1,0 +1,186 @@
+package runnerhub
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/runnerproto"
+)
+
+type connection struct {
+	socket *websocket.Conn
+	cancel context.CancelFunc
+	at     time.Time
+	runner domain.Runner
+}
+
+func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
+	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(v.Version) {
+		return nil, errors.New("invalid runner capabilities")
+	}
+	seen := map[string]bool{}
+	specs := []domain.ToolSpec{}
+	for _, name := range v.Tools {
+		if !runnerproto.ValidID(name) {
+			return nil, errors.New("invalid runner tool name")
+		}
+		if t, ok := runnerproto.Builtins[name]; ok && !seen[name] {
+			specs = append(specs, t.ToolSpec)
+			seen[name] = true
+		}
+	}
+	for name, class := range v.Scripts {
+		if t, ok := runnerproto.Script(name, class); ok {
+			specs = append(specs, t.ToolSpec)
+		}
+	}
+	slices.SortFunc(specs, func(a, b domain.ToolSpec) int { return strings.Compare(a.Name, b.Name) })
+	return specs, nil
+}
+
+func (h *Hub) authenticate(ctx context.Context, c *connection) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	nonce := id.Token("")
+	if err := runnerproto.Write(ctx, c.socket, runnerproto.Message{Type: "challenge", Nonce: nonce}); err != nil {
+		return err
+	}
+	m, err := runnerproto.Read(ctx, c.socket)
+	if err != nil {
+		return err
+	}
+	if m.Type != "auth" || !runnerproto.ValidID(m.RunnerID) {
+		return domain.ErrForbidden
+	}
+	r, err := h.d.Store.Runner(ctx, m.RunnerID)
+	if errors.Is(err, domain.ErrNotFound) || r.RevokedAt != nil {
+		return domain.ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	key, err := base64.StdEncoding.DecodeString(r.PublicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, runnerproto.Auth(nonce, r.ID), m.Signature) {
+		return domain.ErrForbidden
+	}
+	r.Tools, err = capabilities(m.Host)
+	if err != nil {
+		return err
+	}
+	r.OS, r.Arch, r.Version = m.Host.OS, m.Host.Arch, m.Host.Version
+	c.runner = r
+	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		at, err := h.d.Store.ConnectRunner(ctx, h.d.ReplicaID, r)
+		if err != nil {
+			return err
+		}
+		c.at = at
+		return h.changed(ctx, r.ID)
+	})
+}
+
+func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
+	socket, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = socket.CloseNow() }()
+	socket.SetReadLimit(32 << 10)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	c := &connection{socket: socket, cancel: cancel}
+	if err := h.authenticate(ctx, c); err != nil {
+		if errors.Is(err, domain.ErrForbidden) {
+			_ = runnerproto.Write(ctx, socket, runnerproto.Message{Type: "rejected"})
+		}
+		return
+	}
+	defer h.disconnect(c)
+	if runnerproto.Write(ctx, socket, runnerproto.Message{Type: "ready"}) != nil {
+		return
+	}
+	h.mu.Lock()
+	old := h.connections[c.runner.ID]
+	if old != nil && old.at.After(c.at) {
+		h.mu.Unlock()
+		return
+	}
+	h.connections[c.runner.ID] = c
+	h.mu.Unlock()
+	if old != nil {
+		old.cancel()
+	}
+
+	socket.SetReadLimit(runnerproto.MaxFrame)
+	go func() {
+		defer cancel()
+		runnerproto.KeepAlive(ctx, socket.Ping, func(ctx context.Context) error { return h.d.Store.TouchRunner(ctx, c.runner.ID, h.d.ReplicaID, c.at) })
+	}()
+	for {
+		m, err := runnerproto.Read(ctx, socket)
+		if err != nil || m.Type != "result" || m.Result == nil {
+			return
+		}
+		if err := h.acceptResult(ctx, c, *m.Result); err != nil {
+			return
+		}
+		if runnerproto.Write(ctx, socket, runnerproto.Message{Type: "ack", Ack: m.Result.ID}) != nil {
+			return
+		}
+	}
+}
+
+func (h *Hub) disconnect(c *connection) {
+	h.mu.Lock()
+	if h.connections[c.runner.ID] == c {
+		delete(h.connections, c.runner.ID)
+	}
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		changed, err := h.d.Store.DisconnectRunner(ctx, c.runner.ID, h.d.ReplicaID, c.at)
+		if err != nil || !changed {
+			return err
+		}
+		return h.changed(ctx, c.runner.ID)
+	})
+	if err != nil {
+		h.d.Log.Warn("Could not record runner disconnect", "runner", c.runner.ID)
+	}
+}
+
+func (h *Hub) acceptResult(ctx context.Context, c *connection, result runnerproto.Result) error {
+	if !runnerproto.ValidID(result.ID) || len(result.Output) > 128<<10 {
+		return domain.ErrForbidden
+	}
+	result.Sanitize()
+	row := domain.RunnerCall{ID: result.ID, RunnerID: c.runner.ID, Output: result.Output, IsError: result.IsError, Truncated: result.Truncated}
+	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		done, err := h.d.Store.FinishRunnerCall(ctx, row, h.d.ReplicaID, c.at)
+		if err != nil {
+			return err
+		}
+		if !done {
+			existing, err := h.d.Store.RunnerDispatch(ctx, result.ID)
+			if err != nil {
+				return err
+			}
+			if existing.RunnerID != c.runner.ID || existing.Status != domain.RunnerCallDone {
+				return domain.ErrForbidden
+			}
+			return nil // An earlier commit succeeded but its acknowledgement was lost.
+		}
+		return h.d.Publisher.Publish(ctx, core.EventRunnerResult, "", row.ID, nil)
+	})
+}
