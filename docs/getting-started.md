@@ -28,7 +28,7 @@ Under **Signals**, connect what already watches your services: Uptime Kuma, Heal
 
 Checks appear as they report in. Map them to components, or write rules that do it by name, so a check you add next year is mapped before it ever fires.
 
-A monitoring system that dies goes quiet, and quiet looks like good news. For each one, add a **heartbeat** under **Signals > Monitors**, have the monitoring system call it every minute or so, and map it to an internal component marked critical. Uptime Kuma can do it with a push-style webhook, Alertmanager with its always-firing `Watchdog` alert.
+A monitoring system that dies goes quiet, and quiet looks like good news. For each one, add a **heartbeat** under **Signals > Monitors**, have the monitoring system call it every minute or so, and map it to an internal component marked critical. In Uptime Kuma, that's an HTTP monitor pointed at the heartbeat's address. In Alertmanager, it's a webhook for an alert that always fires, such as `Watchdog`.
 
 No monitors yet? Firstline has simple ones of its own: web addresses, ports, DNS, and heartbeats for scheduled jobs.
 
