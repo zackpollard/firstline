@@ -4,7 +4,9 @@ AI-first incident response you can host yourself.
 
 Firstline listens to the monitoring you already have. When something breaks, it opens an incident, posts it on your public status page, and puts an AI agent on it. The agent looks around, says what it found, fixes what you've allowed it to fix, and pages you when it needs a decision. You can answer from your phone, join in, or take over at any time.
 
-> **Still being built.** It works end to end, but there's no release yet and the database may change without an upgrade path until there is. When you try it, start with the responder in **observe**, where it asks before every action, and keep the alerts you have.
+> **This is a first release.** It's young, so start with the responder in **observe**, where it asks before every action, and keep the alerts you have until you trust it.
+
+![An incident in Firstline: what broke, what the agent found, the command it wants to run with Approve and Reject, and the story so far](docs/images/incident-room.png)
 
 ## What it does
 
@@ -17,7 +19,7 @@ Firstline listens to the monitoring you already have. When something breaks, it 
 ## Try it
 
 ```sh
-docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:edge
+docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:0.1.0
 docker logs -f firstline
 ```
 
