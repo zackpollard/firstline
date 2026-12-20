@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,11 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	now := s.Clock.Now()
-	jobs, err := s.Store.DueNotifications(ctx, now, cap(s.workers)-len(s.workers))
+	free := cap(s.workers) - len(s.workers)
+	if free == 0 {
+		return now.Add(time.Second), nil
+	}
+	jobs, err := s.Store.DueNotifications(ctx, now, free)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -48,8 +54,8 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		go func() {
 			err := s.deliver(ctx, n)
 			<-s.workers
-			if err != nil && ctx.Err() == nil && s.Log != nil {
-				s.Log.Error("Could not record notification result", "notification", n.ID)
+			if err != nil && ctx.Err() == nil {
+				s.Log.Error("Could not record notification result", "notification", n.ID, "error", err)
 			}
 			done <- err
 		}()
@@ -83,29 +89,30 @@ func (s *Service) deliver(ctx context.Context, n domain.Notification) error {
 		n.Status = domain.DeliverySent
 		n.SentAt = &now
 	default:
-		n.Error = "Could not deliver the notification"
-		if status, ok := errors.AsType[httpFailure](err); ok {
-			n.Error = status.Error()
-		}
-		n.Status = domain.DeliveryFailed
+		n.Error = err.Error()
 		if n.Attempts <= 3 {
 			next := now.Add(time.Minute << (n.Attempts - 1))
 			n.Status, n.NextAttemptAt = domain.DeliveryPending, &next
+			break
 		}
+		n.Status = domain.DeliveryFailed
+		s.Log.Warn("Gave up on telling a subscriber", "subscription", n.SubscriptionID, "problem", n.Error)
 	}
 	return s.Store.FinishNotification(ctx, n)
 }
 
+// send returns ErrNotFound when there's nothing left to say. Other errors are safe to
+// store and log: they never hold the address it was going to.
 func (s *Service) send(ctx context.Context, n domain.Notification) error {
 	sub, err := s.Store.Subscription(ctx, n.SubscriptionID)
 	if err != nil {
 		return err
 	}
+	cfg, err := s.Settings.Settings(ctx)
+	if err != nil {
+		return err
+	}
 	if sub.Kind == domain.SubscribeEmail {
-		cfg, err := s.Settings.Settings(ctx)
-		if err != nil {
-			return err
-		}
 		if !cfg.StatusPage.Subscriptions {
 			return domain.ErrNotFound
 		}
@@ -117,7 +124,7 @@ func (s *Service) send(ctx context.Context, n domain.Notification) error {
 				return domain.ErrNotFound
 			}
 			link := s.StatusURL.JoinPath("subscribe", s.token(sub.ID, false)).String()
-			return s.Mailer.Send(ctx, core.Mail{
+			return s.mail(ctx, core.Mail{
 				To:      sub.Target,
 				Subject: "Confirm your status subscription",
 				Text:    "Confirm your subscription to status updates here.\n\n" + link,
@@ -146,15 +153,39 @@ func (s *Service) send(ctx context.Context, n domain.Notification) error {
 		return s.webhook(ctx, sub, item)
 	}
 	link := s.StatusURL.JoinPath("subscribe", s.token(sub.ID, true)).String()
-	body := strings.Join([]string{item.Title, item.Status, domain.JoinNames(item.Components), item.Update, "Unsubscribe\n" + link}, "\n\n")
-	return s.Mailer.Send(ctx, core.Mail{To: sub.Target, Subject: item.Title, Text: body, Headers: map[string]string{
+	parts := []string{item.Title, item.Status, item.when(cfg.StatusPage.Timezone), domain.JoinNames(item.Components), item.Update, "Unsubscribe\n" + link}
+	parts = slices.DeleteFunc(parts, func(part string) bool { return part == "" })
+	return s.mail(ctx, core.Mail{To: sub.Target, Subject: item.Title, Text: strings.Join(parts, "\n\n"), Headers: map[string]string{
 		"List-Unsubscribe": "<" + link + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 	}})
 }
 
-type httpFailure int
+func (s *Service) mail(ctx context.Context, m core.Mail) error {
+	if err := s.Mailer.Send(ctx, m); err != nil {
+		// Mail servers repeat the address when they refuse it.
+		return errors.New(strings.ReplaceAll(err.Error(), m.To, "the subscriber"))
+	}
+	return nil
+}
 
-func (f httpFailure) Error() string { return fmt.Sprintf("Webhook returned HTTP %d", f) }
+// when is a maintenance window's time in the status page's zone, or "".
+func (n news) when(zone string) string {
+	if n.StartsAt == nil || n.EndsAt == nil {
+		return ""
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		loc = time.UTC
+	}
+	const day, clock = "2 January 2006", "15:04"
+	from, to := n.StartsAt.In(loc), n.EndsAt.In(loc)
+	end := to.Format(clock + " MST")
+	if from.Format(day) != to.Format(day) {
+		end = to.Format(day + ", " + clock + " MST")
+	}
+	return from.Format(day+", "+clock) + " to " + end
+}
+
 func (s *Service) webhook(ctx context.Context, sub domain.Subscription, item news) error {
 	secret, err := s.Box.Open(sub.ID, sub.SecretEnc)
 	if err != nil {
@@ -177,11 +208,15 @@ func (s *Service) webhook(ctx context.Context, sub domain.Subscription, item new
 	req.Header.Set("X-Firstline-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	resp, err := s.client.Do(req)
 	if err != nil {
+		// The outer error repeats the whole URL, which may hold a token.
+		if request, ok := errors.AsType[*url.Error](err); ok {
+			err = request.Err
+		}
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return httpFailure(resp.StatusCode)
+		return fmt.Errorf("the webhook returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

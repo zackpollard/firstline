@@ -26,7 +26,7 @@ func TestCorrelationBlockedByPendingApproval(t *testing.T) {
 }
 
 // A webhook may carry more alerts than a statement may have parameters.
-func TestLockSourceChecksForHugePayload(t *testing.T) {
+func TestLockChecksForHugePayload(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, _ *clock.Fake) {
 		src := domain.Source{Kind: domain.SourceWebhook, Name: "Example"}
 		must(t, s.CreateSource(t.Context(), &src, "hash"))
@@ -35,7 +35,7 @@ func TestLockSourceChecksForHugePayload(t *testing.T) {
 		for i := range keys {
 			keys[i] = strconv.Itoa(i)
 		}
-		got, err := s.LockSourceChecks(t.Context(), src.ID, keys...)
+		got, err := s.LockChecksByKey(t.Context(), src.ID, keys)
 		must(t, err)
 		if len(got) != 1 {
 			t.Fatal(got)

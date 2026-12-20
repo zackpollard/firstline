@@ -48,7 +48,9 @@ type files struct {
 	policies    []item[policyRule]
 	books       []item[runbook]
 	settings    map[string]any
-	errors      []error
+	// defined is whether the files say anything at all, if only that a list is empty.
+	defined bool
+	errors  []error
 }
 
 func (f *files) bad(pos position, msg string, args ...any) {
@@ -63,7 +65,7 @@ func readDir(dir string) (map[string]string, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the configuration files: %w", err)
 		}
 		for _, e := range entries {
 			ext := filepath.Ext(e.Name())
@@ -73,7 +75,7 @@ func readDir(dir string) (map[string]string, error) {
 			name := filepath.Join(sub, e.Name())
 			b, err := os.ReadFile(filepath.Join(dir, name))
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read the configuration files: %w", err)
 			}
 			out[name] = strings.ReplaceAll(string(b), "\r\n", "\n")
 		}
@@ -130,6 +132,7 @@ func (f *files) load(name, text string) {
 			f.bad(at(name, d.Body), "Expected a mapping")
 			continue
 		}
+		f.defined = f.defined || md
 		if md {
 			book := decode[runbook](f, name, root)
 			book.v.Body = body
@@ -140,6 +143,7 @@ func (f *files) load(name, text string) {
 			key := kv.Key.GetToken().Value
 			if key == "settings" {
 				f.sections(name, kv.Value)
+				f.defined = f.defined || len(f.settings) > 0
 				continue
 			}
 			seq, ok := kv.Value.(*ast.SequenceNode)
@@ -147,6 +151,7 @@ func (f *files) load(name, text string) {
 				f.bad(at(name, kv.Key), "Unknown key or missing list for %s", key)
 				continue
 			}
+			f.defined = true
 			switch key {
 			case "groups":
 				loadList(f, name, seq, &f.groups)
@@ -181,6 +186,9 @@ func loadList[T any](f *files, name string, seq *ast.SequenceNode, target *[]ite
 }
 
 func decode[T any](f *files, name string, n ast.Node) item[T] {
+	if anchor, ok := n.(*ast.AnchorNode); ok {
+		n = anchor.Value
+	}
 	x := item[T]{pos: at(name, n), fields: map[string]position{}}
 	if m, ok := n.(*ast.MappingNode); ok {
 		for _, kv := range m.Values {
@@ -189,7 +197,13 @@ func decode[T any](f *files, name string, n ast.Node) item[T] {
 	}
 	f.keys(name, n, reflect.TypeFor[T]())
 	data, err := asJSON(n)
-	if err != nil || json.Unmarshal(data, &x.v) != nil {
+	if err == nil {
+		err = json.Unmarshal(data, &x.v)
+	}
+	if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && wrong.Field != "" {
+		key, _, _ := strings.Cut(wrong.Field, ".")
+		f.bad(x.field(key), "%s can't be a %s", wrong.Field, wrong.Value)
+	} else if err != nil {
 		f.bad(x.pos, "Invalid field type or value")
 	}
 	return x
@@ -209,6 +223,8 @@ func (f *files) keys(name string, n ast.Node, t reflect.Type) {
 		t = t.Elem()
 	}
 	switch node := n.(type) {
+	case *ast.AnchorNode:
+		f.keys(name, node.Value, t)
 	case *ast.MappingNode:
 		if t.Kind() != reflect.Struct {
 			return

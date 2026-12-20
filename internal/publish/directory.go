@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +11,15 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
+// The web server that serves these files usually runs as another user.
+const (
+	dirMode  = 0o755
+	fileMode = 0o644
+)
+
+// directory replaces files one at a time, pages after the files they need. It never
+// swaps the whole directory for a new one: a container that mounts it would be
+// left holding the old one.
 func directory(ctx context.Context, dir string, files snapshot) error {
 	if dir == "" {
 		return errors.New("the publish directory is missing")
@@ -21,7 +31,7 @@ func directory(ctx context.Context, dir string, files snapshot) error {
 	if filepath.Dir(dir) == dir {
 		return errors.New("choose a publish directory below the filesystem root")
 	}
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil { //nolint:gosec // public pages
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -29,42 +39,13 @@ func directory(ctx context.Context, dir string, files snapshot) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	old := manifest{}
-	data, err := root.ReadFile(manifestName)
-	if err == nil {
-		old, err = parseManifest(data)
-		if err != nil {
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	old, err := published(root, files)
+	if err != nil {
 		return err
-	}
-	for name, hash := range old {
-		b, err := root.ReadFile(name)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err != nil || digest(b) != hash {
-			old[name] = ""
-		}
 	}
 	delta := files.diff(old)
 	if len(delta.put)+len(delta.remove) == 0 {
 		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// Reuse unchanged and unrelated files by hard link. A mount point
-	// cannot be exchanged, so it gets individual atomic replacements.
-	if stage, err := os.MkdirTemp(filepath.Dir(dir), ".firstline-"); err == nil {
-		defer func() { _ = os.RemoveAll(stage) }()
-		if err := stageDirectory(ctx, dir, stage, files, delta); err == nil {
-			return nil
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	if err := replace(root, manifestName, delta.pending.bytes()); err != nil {
 		return err
@@ -85,72 +66,58 @@ func directory(ctx context.Context, dir string, files snapshot) error {
 	return replace(root, manifestName, delta.hashes.bytes())
 }
 
-func stageDirectory(ctx context.Context, dir, stage string, files snapshot, d changes) error {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
+// published is what Firstline put in the directory, as it is there now. It refuses
+// if a new file would replace one that someone else put there.
+func published(root *os.Root, files snapshot) (manifest, error) {
+	old := manifest{}
+	data, err := root.ReadFile(manifestName)
+	if err == nil {
+		old, err = parseManifest(data)
 	}
-	if !info.IsDir() {
-		return errors.ErrUnsupported
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
-	if err := os.Chmod(stage, info.Mode().Perm()); err != nil {
-		return err
-	}
-	err = fs.WalkDir(os.DirFS(dir), ".", func(name string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	onDisk := len(old)
+	for name, hash := range old {
+		b, err := root.ReadFile(name)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
 		}
-		if e.IsDir() && name != "." {
-			info, err := e.Info()
-			if err != nil {
-				return err
-			}
-			return os.Mkdir(filepath.Join(stage, name), info.Mode().Perm())
-		}
-		if name == "." || name == manifestName {
-			return nil
-		}
-		hash, owned := d.pending[name]
-		if !e.Type().IsRegular() {
-			return errors.ErrUnsupported
-		}
-		if owned && hash == "" {
-			return nil
-		}
-		dest := filepath.Join(stage, name)
-		if err := os.MkdirAll(filepath.Dir(dest), 0750); err != nil {
-			return err
-		}
-		return os.Link(filepath.Join(dir, name), dest)
-	})
-	if err != nil {
-		return err
-	}
-	r, err := os.OpenRoot(stage)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = r.Close() }()
-	for _, name := range d.put {
-		if err := replace(r, name, files[name]); err != nil {
-			return err
+		_, wanted := files[name]
+		switch {
+		case err != nil:
+			old[name] = ""
+		case digest(b) == hash:
+		case wanted || hash == "":
+			old[name] = ""
+		default:
+			delete(old, name) // someone has put their own there since
 		}
 	}
-	if err := replace(r, manifestName, d.hashes.bytes()); err != nil {
-		return err
+	if len(old) < onDisk {
+		if err := replace(root, manifestName, old.bytes()); err != nil {
+			return nil, err
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	for name := range files {
+		if _, ours := old[name]; ours {
+			continue
+		}
+		if _, err := root.Lstat(name); err == nil {
+			return nil, fmt.Errorf("%s already has a file %s that Firstline didn't publish: move it away, or publish to an empty directory", root.Name(), name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
-	return exchange(dir, stage)
+	return old, nil
 }
 
 func replace(r *os.Root, name string, data []byte) error {
-	if err := r.MkdirAll(filepath.Dir(name), 0750); err != nil {
+	if err := r.MkdirAll(filepath.Dir(name), dirMode); err != nil {
 		return err
 	}
 	temp := id.New(".publish")
-	f, err := r.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0640)
+	f, err := r.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
 	if err != nil {
 		return err
 	}

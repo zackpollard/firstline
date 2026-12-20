@@ -123,7 +123,7 @@ func TestEmail(t *testing.T) {
 		if duplicate.Code != result.Code || duplicate.Body.String() != result.Body.String() {
 			t.Fatal("revealed membership")
 		}
-		update := domain.Update{IncidentID: &incident.ID, Body: "Public news"}
+		update := domain.Update{IncidentID: &incident.ID, Body: "Public news", Status: "investigating"}
 		must(t, db.InsertUpdate(ctx, &update))
 		must(t, db.AppendEvent(ctx, domain.Event{Type: core.EventUpdatePosted, ObjectID: update.ID, IncidentID: incident.ID, Data: []byte(`{"secret":true}`)}))
 		tick(t, d)

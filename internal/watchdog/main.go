@@ -31,10 +31,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return err
 	}
-	w, err := open(cfg, clock.System, log)
-	if err != nil {
-		return err
-	}
+	w := open(cfg, clock.System, log)
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -46,9 +43,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	timer := time.NewTicker(cfg.Interval)
 	defer timer.Stop()
 	for {
-		if err := w.tick(ctx); err != nil && ctx.Err() == nil {
-			return err
-		}
+		w.tick(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -65,15 +60,17 @@ func health() http.Handler {
 	return mux
 }
 
-func open(cfg settings, clk clock.Clock, log *slog.Logger) (*watch, error) {
-	st, err := readState(cfg.State)
-	if err != nil {
-		return nil, err
-	}
+func open(cfg settings, clk clock.Clock, log *slog.Logger) *watch {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &watch{cfg: cfg, state: st, clk: clk, log: log, mail: mail.New(cfg.SMTP, clk), client: outbound.Client(outbound.Options{Timeout: cfg.Timeout, NoRedirects: true})}, nil
+	st, err := readState(cfg.State)
+	if err != nil {
+		log.Error("Could not read the watchdog state, so it starts afresh", "file", cfg.State, "error", err)
+	}
+	w := &watch{cfg: cfg, state: st, clk: clk, log: log, mail: mail.New(cfg.SMTP, clk), client: outbound.Client(outbound.Options{Timeout: cfg.Timeout, NoRedirects: true})}
+	w.save() // say now, not during an outage, that the state can't be kept
+	return w
 }
 
 type report struct {
@@ -81,6 +78,7 @@ type report struct {
 	Leader struct {
 		Held bool `json:"held"`
 	} `json:"leader"`
+	// Loops is null from a replica that isn't the leader.
 	Loops map[string]struct {
 		LastOK    time.Time `json:"lastOk"`
 		Failures  int       `json:"failures"`
@@ -89,22 +87,32 @@ type report struct {
 	Paging string `json:"paging"`
 }
 
+// A loop runs at least every 30 seconds, so one that hasn't finished for this long is stuck.
+const stuckAfter = 3 * time.Minute
+
+// poll returns what's wrong now, each with when it began as far as this poll can tell.
 func (w *watch) poll(ctx context.Context) map[string]time.Time {
 	now := w.clk.Now()
-	unavailable := map[string]time.Time{"Firstline is not responding": now}
+	problem := func(text string) map[string]time.Time { return map[string]time.Time{text: now} }
+	const unavailable = "Firstline is not responding"
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(w.cfg.Core, "/")+"/watch", nil)
 	if err != nil {
-		return unavailable
+		return problem(unavailable)
 	}
 	req.Header.Set("Authorization", "Bearer "+w.cfg.Token)
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return unavailable
+		w.log.Warn("Could not reach Firstline", "error", err)
+		return problem(unavailable)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return problem("Firstline refuses the watchdog's token")
+	}
 	var r report
 	if (resp.StatusCode != 200 && resp.StatusCode != 503) || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r) != nil || r.Paging != "ok" && r.Paging != "failing" {
-		return unavailable
+		w.log.Warn("Firstline sent no usable report", "status", resp.StatusCode)
+		return problem(unavailable)
 	}
 	issues := map[string]time.Time{}
 	if !r.Leader.Held {
@@ -113,31 +121,50 @@ func (w *watch) poll(ctx context.Context) map[string]time.Time {
 	if r.Paging == "failing" {
 		issues[pagingProblem] = now
 	}
-	for name, loop := range r.Loops {
-		if loop.Failures == 0 && loop.LastError == "" {
-			continue
-		}
-		since := loop.LastOK
-		if since.IsZero() || since.After(now) {
-			since = now
-		}
-		issues["The "+name+" loop is failing"] = since
+	for _, text := range w.loops(r, resp.Header.Get("Date")) {
+		issues[text] = now
 	}
 	if (!r.OK || resp.StatusCode != 200) && len(issues) == 0 {
-		return unavailable
+		return problem("Firstline says it isn't healthy")
 	}
 	return issues
 }
 
-func (w *watch) tick(ctx context.Context) error {
+// loops names the loops in trouble. Only the leader knows, so another replica's
+// answer leaves the leader's last one standing for a while.
+func (w *watch) loops(r report, date string) []string {
+	st, now := &w.state, w.clk.Now()
+	if r.Loops == nil {
+		if waiting(now, st.LoopsAt.Add(w.cfg.After), w.cfg.After) {
+			return st.Loops
+		}
+		return nil
+	}
+	st.Loops, st.LoopsAt = nil, now
+	at := now // judged by the server's clock when it sent it
+	if t, err := http.ParseTime(date); err == nil {
+		at = t
+	}
+	for name, loop := range r.Loops {
+		switch {
+		case loop.Failures > 0 || loop.LastError != "":
+			st.Loops = append(st.Loops, "The "+name+" loop is failing")
+		case !loop.LastOK.IsZero() && at.Sub(loop.LastOK) > stuckAfter:
+			st.Loops = append(st.Loops, "The "+name+" loop is stuck")
+		}
+	}
+	return st.Loops
+}
+
+func (w *watch) tick(ctx context.Context) {
 	issues := w.poll(ctx)
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return
 	}
 	if len(issues) == 0 && w.cfg.Ping != "" {
 		if err := w.request(ctx, "GET", w.cfg.Ping, "", nil, "", nil); err != nil {
-			w.log.Warn("Watchdog heartbeat failed")
+			w.log.Warn("Watchdog heartbeat failed", "error", err)
 		}
 	}
-	return w.reconcile(ctx, issues)
+	w.reconcile(ctx, issues)
 }

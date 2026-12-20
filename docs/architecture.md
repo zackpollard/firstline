@@ -79,7 +79,7 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 - `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
 - Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
 - Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
-- `managed = true` marks rows that came from config files. The API refuses to edit them.
+- `managed = true` marks rows that came from config files. The API refuses to edit them. Files that define nothing, or would leave no admin who can sign in, are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
 
 ## 4. Status
 
@@ -333,7 +333,7 @@ A runner dials `wss://<core>/runner/ws`. Nothing dials a runner.
 | `/runner/enroll`, `/runner/ws` | runners | |
 | `/mcp` | agents | bearer token: a run's, or an API token with the `agent` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
 | `/healthz`, `/readyz` | orchestrators | liveness; database reachable |
-| `/watch` | watchdog | bearer token; leader freshness, loop health, and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
+| `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader), and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
@@ -360,5 +360,5 @@ Replicas learn about each other's writes by polling `events` every second.
 
 Both read `events` after their row in `cursors`, so a new leader carries on where the last one stopped.
 
-- `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event.
-- `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed` or `settings.changed` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute.
+- `subscribe` inserts `notifications` and moves its cursor in one transaction, only for subscriptions with `confirmed_at <= event.created_at`. With no cursor it starts at the newest event. Operator webhooks marked internal get every event. Public webhooks don't get `incident.updated`, which every internal note causes. Emails also leave out edits, and a change that has its own update: people get one email for each piece of news.
+- `publish` has one cursor per target, `publish:<target id>`. It reads the newest sequence number, renders, uploads, then stores that number. A target is due when its cursor is missing or behind the newest `incident.*`, `update.posted`, `component.status`, `components.changed`, `maintenance.changed`, `settings.changed` or `publish.requested` event. A failed upload leaves `seq` alone, records `attempted_at` and `last_error`, and is retried after a minute. A directory is updated file by file and never swapped for another, because a web server's container may have it mounted.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -20,7 +21,7 @@ type gitAPI struct {
 	base, token string
 }
 
-var errMissing = errors.New("GitHub could not find the requested object")
+var errMissing = errors.New("GitHub can't find the repository, or the token has no access to it")
 
 func (g gitAPI) call(ctx context.Context, method, resource string, body, out any) error {
 	data, err := json.Marshal(body)
@@ -45,7 +46,7 @@ func (g gitAPI) call(ctx context.Context, method, resource string, body, out any
 		return errMissing
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("GitHub returned HTTP %d", resp.StatusCode)
+		return fmt.Errorf("GitHub returned HTTP %d to %s %s", resp.StatusCode, method, resource)
 	}
 	if out == nil {
 		return nil
@@ -94,11 +95,18 @@ func (s *Service) github(ctx context.Context, t domain.PublishTarget, files snap
 		if name == manifestName {
 			data = d.hashes.bytes()
 		}
+		entry := map[string]any{"path": base + name, "mode": "100644", "type": "blob"}
+		entries = append(entries, entry)
+		// GitHub limits requests that create something, so text goes in with the tree.
+		if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+			entry["content"] = string(data)
+			continue
+		}
 		var blob struct{ SHA string }
 		if err := git.call(ctx, "POST", "blobs", map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(data)}, &blob); err != nil {
 			return err
 		}
-		entries = append(entries, map[string]any{"path": base + name, "mode": "100644", "type": "blob", "sha": blob.SHA})
+		entry["sha"] = blob.SHA
 	}
 	for _, name := range d.remove {
 		entries = append(entries, map[string]any{"path": base + name, "mode": "100644", "type": "blob", "sha": nil})

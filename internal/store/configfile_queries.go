@@ -2,26 +2,46 @@ package store
 
 import (
 	"context"
-	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 )
 
+// LockConfigApply lets one apply run at a time. It also holds everything an alert or a
+// probe writes to, in the order they take it and before any component, so that neither
+// can deadlock with the apply or add history to a check that's about to go.
 func (s *Store) LockConfigApply(ctx context.Context) error {
 	if !s.Replicated() {
 		return nil
 	}
-	_, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602544)`)
-	return err
+	if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(4602544)`); err != nil {
+		return err
+	}
+	for _, table := range []string{"monitors", "sources", "checks"} {
+		if _, err := s.exec(ctx, `SELECT id FROM `+table+` ORDER BY id FOR UPDATE`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
+// ConfigComponentHistory holds the component, so it can't gain history before the
+// caller deletes it.
 func (s *Store) ConfigComponentHistory(ctx context.Context, key string) (bool, error) {
+	if _, err := all(ctx, s, scanString, `SELECT id FROM components WHERE id=?`+s.signalRowLock(), key); err != nil {
+		return false, err
+	}
 	var history bool
 	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`SELECT EXISTS(SELECT 1 FROM incident_components WHERE component_id=?)
  OR EXISTS(SELECT 1 FROM status_intervals WHERE component_id=? AND ended_at IS NOT NULL)
  OR EXISTS(SELECT 1 FROM maintenance_components WHERE component_id=?)`), key, key, key).Scan(&history)
 	return history, err
+}
+
+// ConfigChecksInIncidents reports whether any check of a source, or the one check of a
+// monitor, is part of an incident's record. Deleting it would take that away.
+func (s *Store) ConfigChecksInIncidents(ctx context.Context, sourceID, checkID string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks ic JOIN checks c ON c.id=ic.check_id WHERE c.source_id=? OR c.id=?)`, sourceID, checkID)
 }
 
 func (s *Store) ConfigRemoveSetting(ctx context.Context, key string) error {
@@ -51,50 +71,32 @@ func (s *Store) ConfigTokenHashes(ctx context.Context) (map[string]string, error
 	return out, err
 }
 
-func (s *Store) ConfigMonitors(ctx context.Context) ([]domain.Monitor, error) {
-	return all(ctx, s, func(r scanner) (m domain.Monitor, err error) {
-		err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.TokenHint, &m.Enabled, &m.Managed)
-		return
-	}, `SELECT id,kind,name,check_id,config,interval_seconds,timeout_seconds,failures_to_fire,token_hint,enabled,managed FROM monitors ORDER BY name`)
-}
-
-func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain.Check, token string, now time.Time) error {
-	var hash *string
-	if token != "" {
-		v := id.Hash(token)
-		hash = &v
-	}
+// ConfigPutMonitor saves a monitor and its check. The token is kept when hash is nil.
+func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain.Check, hash *string) error {
 	if m.ID == "" {
-		m.ID = id.New("mon")
-		c.ExternalKey = m.ID
-		c.SourceID = domain.BuiltinSourceID
-		if _, err := s.exec(ctx, `INSERT INTO sources(id,kind,name,token_hash,created_at,updated_at) VALUES(?,'builtin','Built-in monitors',?,?,?) ON CONFLICT(id) DO NOTHING`, c.SourceID, id.Hash(id.Token("")), ms(now), ms(now)); err != nil {
+		if err := s.EnsureBuiltinSource(ctx); err != nil {
 			return err
 		}
+		m.ID, m.CreatedAt = id.New("mon"), m.UpdatedAt
+		c.SourceID, c.ExternalKey = domain.BuiltinSourceID, m.ID
 		if err := s.CreateCheck(ctx, &c); err != nil {
 			return err
 		}
-	} else {
-		if err := s.ConfigureCheck(ctx, &c); err != nil {
+		m.CheckID = c.ID
+		return s.CreateMonitor(ctx, m, hash)
+	}
+	if err := s.ConfigureCheck(ctx, &c); err != nil {
+		return err
+	}
+	if !m.Enabled {
+		if err := s.MarkCheckUnknown(ctx, c.ID, m.UpdatedAt); err != nil {
 			return err
 		}
-		if !m.Enabled {
-			if err := s.MarkCheckUnknown(ctx, c.ID, now); err != nil {
-				return err
-			}
-		}
 	}
-	next := now
-	if m.Kind == domain.MonitorHeartbeat {
-		// Give the next ping a full interval. Being due now would mean being overdue.
-		next = now.Add(time.Duration(m.IntervalSeconds+m.Config.HeartbeatGrace) * time.Second)
+	if err := s.UpdateMonitor(ctx, m); err != nil {
+		return err
 	}
-	_, err := s.exec(ctx, `INSERT INTO monitors (id,kind,name,check_id,config,interval_seconds,timeout_seconds,failures_to_fire,token_hash,token_hint,enabled,managed,next_run_at,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config,interval_seconds=excluded.interval_seconds,
- timeout_seconds=excluded.timeout_seconds,failures_to_fire=excluded.failures_to_fire,token_hash=excluded.token_hash,token_hint=excluded.token_hint,
- enabled=excluded.enabled,managed=excluded.managed,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at`,
-		m.ID, m.Kind, m.Name, c.ID, asJSON(m.Config), m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, hash, m.TokenHint, m.Enabled, m.Managed, ms(next), ms(now), ms(now))
-	return err
+	return s.execOne(ctx, `UPDATE monitors SET token_hash=COALESCE(?,token_hash),token_hint=?,managed=? WHERE id=?`, hash, m.TokenHint, m.Managed, m.ID)
 }
 
 func (s *Store) ConfigReleaseMonitor(ctx context.Context, m domain.Monitor) error {

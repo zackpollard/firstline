@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -30,13 +31,25 @@ type Service struct {
 
 var _ core.Ticker = (*Service)(nil)
 
-func New(d Deps) *Service     { return &Service{d, outbound.Client(outbound.Options{})} }
+func New(d Deps) *Service {
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	return &Service{d, outbound.Client(outbound.Options{})}
+}
+
+// uploadTime is less than the minute after which an unfinished attempt is retried.
+const uploadTime = 55 * time.Second
+
+// requested asks for a publish although nothing on the page changed.
+const requested = "publish.requested"
+
 func (*Service) Name() string { return "publish" }
 func (*Service) Wakes() []string {
 	return []string{
 		core.EventIncidentOpened, core.EventIncidentResolved, core.EventIncidentUpdated, core.EventIncidentReopened,
 		core.EventUpdatePosted, core.EventComponentStatus, core.EventComponentsChanged,
-		core.EventMaintenance, core.EventSettingsChanged, "publish.requested",
+		core.EventMaintenance, core.EventSettingsChanged, requested,
 	}
 }
 
@@ -65,7 +78,7 @@ func (s *Service) Status(ctx context.Context) ([]core.PublishTargetStatus, error
 
 // The request must survive a throttled attempt and a leadership change.
 func (s *Service) PublishNow(ctx context.Context) error {
-	return s.Store.AppendEvent(ctx, domain.Event{Type: "publish.requested"})
+	return s.Store.AppendEvent(ctx, domain.Event{Type: requested})
 }
 
 func (s *Service) Tick(ctx context.Context) (time.Time, error) {
@@ -117,15 +130,19 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		}
 		jobs++
 		go func() {
-			work, cancel := context.WithTimeout(ctx, 55*time.Second)
+			work, cancel := context.WithTimeout(ctx, uploadTime)
 			defer cancel()
 			problem := ""
 			if err := s.upload(work, t); err != nil {
 				problem = err.Error()
+				if errors.Is(work.Err(), context.DeadlineExceeded) {
+					problem = fmt.Sprintf("the upload didn't finish within %s", uploadTime)
+				}
+				s.Log.Warn("Could not publish the status page", "target", t.ID, "problem", problem)
 			}
 			err := s.Store.FinishPublish(ctx, name, now, latest, problem)
-			if err != nil && ctx.Err() == nil && s.Log != nil {
-				s.Log.Error("Could not record publish result", "target", t.ID)
+			if err != nil && ctx.Err() == nil {
+				s.Log.Error("Could not record publish result", "target", t.ID, "error", err)
 			}
 			results <- err
 		}()
@@ -156,6 +173,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 func (s *Service) upload(ctx context.Context, t domain.PublishTarget) error {
 	tree, err := s.Renderer.Render(ctx)
 	if err != nil {
+		s.Log.Error("Could not render the status page", "target", t.ID, "error", err)
 		return errors.New("could not render the status page")
 	}
 	files, err := readFiles(tree)
@@ -166,11 +184,14 @@ func (s *Service) upload(ctx context.Context, t domain.PublishTarget) error {
 		return directory(ctx, t.Path, files)
 	}
 	if t.SecretName == "" || s.Secrets == nil {
-		return errors.New("a publish credential is required")
+		return errors.New("set secretName to the stored secret that holds the credential")
 	}
 	secret, err := s.Secrets.Secret(ctx, t.SecretName)
-	if err != nil || secret == "" {
-		return errors.New("could not read the publish credential")
+	if err != nil {
+		return fmt.Errorf("read the stored secret %s: %w", t.SecretName, err)
+	}
+	if secret == "" {
+		return fmt.Errorf("there's no stored secret called %s", t.SecretName)
 	}
 	switch t.Kind {
 	case "s3":

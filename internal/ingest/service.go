@@ -143,13 +143,6 @@ func (s *Service) retire(ctx context.Context, sourceID string, remove bool) erro
 	if err != nil {
 		return err
 	}
-	ids := make([]string, len(checks))
-	for i, c := range checks {
-		ids[i] = c.ID
-	}
-	if checks, err = s.Store.LockCorrelationChecks(ctx, ids); err != nil {
-		return err
-	}
 	if remove {
 		if err := s.Store.DeleteSource(ctx, sourceID); err != nil {
 			return err

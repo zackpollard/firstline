@@ -21,20 +21,28 @@ func (s *Service) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		cfg, err := s.Settings.Settings(r.Context())
-		if err != nil {
-			http.Error(w, "Could not read subscription settings", 500)
-			return
-		}
-		if !cfg.StatusPage.Subscriptions || s.Mailer == nil || !s.Mailer.Enabled() {
-			http.NotFound(w, r)
-			return
-		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
+// open reports whether people can subscribe, and answers the request if they can't.
+func (s *Service) open(w http.ResponseWriter, r *http.Request) bool {
+	cfg, err := s.Settings.Settings(r.Context())
+	if err != nil {
+		http.Error(w, "Could not read subscription settings", 500)
+		return false
+	}
+	if !cfg.StatusPage.Subscriptions || s.Mailer == nil || !s.Mailer.Enabled() {
+		http.NotFound(w, r)
+		return false
+	}
+	return true
+}
+
 func (s *Service) signup(w http.ResponseWriter, r *http.Request) {
+	if !s.open(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid subscription form", 400)
@@ -96,6 +104,10 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		http.Error(w, "Could not read the subscription", 500)
+		return
+	}
+	// Unsubscribing works even while signing up is switched off.
+	if sub.ConfirmedAt == nil && !s.open(w, r) {
 		return
 	}
 	action := "Confirm subscription"

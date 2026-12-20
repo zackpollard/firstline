@@ -38,6 +38,8 @@ smtp:
 
 Keep at least one channel. Remove `ping` to disable the external heartbeat. The watchdog sends it after each healthy poll. Its own `GET /healthz` checks that the watchdog process is serving HTTP.
 
+It pages when a problem lasts longer than `after`, or `pagingAfter` when Firstline can't deliver pages. Different problems that take turns page after the longer of the two.
+
 For environment-only configuration, set `FIRSTLINE_WATCHDOG_CORE`, `FIRSTLINE_WATCH_TOKEN` and `FIRSTLINE_WATCHDOG_WEBHOOK`. Other keys under `FIRSTLINE_WATCHDOG_` are `TOKEN` (overrides the shared token), `STATE`, `LISTEN`, `INTERVAL`, `TIMEOUT`, `AFTER`, `PAGING_AFTER`, `REPEAT` and `PING`. Channel keys are `NTFY` with optional `NTFY_TOKEN`, `TELEGRAM_TOKEN` with `TELEGRAM_CHAT_ID`, `PUSHOVER_TOKEN` with `PUSHOVER_USER`, and `EMAIL` with the standard `FIRSTLINE_SMTP_*` settings. Setting `FIRSTLINE_WATCHDOG_CONFIG` selects a YAML file instead.
 
-The watchdog saves a delivery's next due time before the network call. Restarting during a send waits until that deadline to page again. Acknowledging a Telegram or Pushover page stops repeats for the outage on every channel. Recovery goes to the channels that were paged.
+The watchdog saves a delivery's next due time before the network call. Restarting during a send waits until that deadline to page again. If the state can't be read or saved, it logs that and goes on paging. Acknowledging a Telegram or Pushover page stops repeats on every channel until Firstline recovers or another problem lasts long enough to page for. Recovery goes to the channels that were paged.

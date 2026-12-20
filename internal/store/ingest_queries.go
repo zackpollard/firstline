@@ -73,13 +73,17 @@ func (s *Store) LockChecksByKey(ctx context.Context, sourceID string, keys []str
 		}
 		ids = append(ids, found...)
 	}
-	checks, err := s.LockCorrelationChecks(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]domain.Check, len(checks))
-	for _, c := range checks {
-		out[c.ExternalKey] = c
+	slices.Sort(ids)
+	out := make(map[string]domain.Check, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		marks, args := in(batch)
+		checks, err := all(ctx, s, scanCheck, `SELECT `+checkCols+` FROM checks WHERE id IN `+marks+` ORDER BY id`+s.signalRowLock(), args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range checks {
+			out[c.ExternalKey] = c
+		}
 	}
 	return out, nil
 }

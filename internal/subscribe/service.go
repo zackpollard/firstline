@@ -40,6 +40,9 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
 	return &Service{d, outbound.Client(outbound.Options{NoRedirects: true}), make(chan struct{}, 8)}
 }
 

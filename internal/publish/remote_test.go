@@ -77,7 +77,7 @@ func TestGitHub(t *testing.T) {
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(reply))}, nil
 		})
 		must(t, s.github(t.Context(), domain.PublishTarget{Repository: "team/pages"}, files, "test"))
-		if commits != 1 || refs != 1 || exists && blobs != 2 || !exists && blobs != 3 {
+		if commits != 1 || refs != 1 || blobs != 1 {
 			t.Fatal(commits, refs, blobs)
 		}
 	}

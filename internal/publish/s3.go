@@ -11,7 +11,9 @@ import (
 	"mime"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -67,13 +69,9 @@ func (s *Service) s3(ctx context.Context, t domain.PublishTarget, files snapshot
 	if len(d.put)+len(d.remove) == 0 {
 		return nil
 	}
-	put := func(name string, data []byte) error {
-		content := mime.TypeByExtension(path.Ext(name))
-		if content == "" {
-			content = "application/octet-stream"
-		}
+	put := func(ctx context.Context, name string, data []byte) error {
 		_, err := client.PutObject(ctx, t.Bucket, base+name, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
-			ContentType:      content,
+			ContentType:      contentType(name),
 			CacheControl:     "public, max-age=30, must-revalidate",
 			DisableMultipart: true,
 		})
@@ -82,20 +80,71 @@ func (s *Service) s3(ctx context.Context, t domain.PublishTarget, files snapshot
 		}
 		return nil
 	}
-	if err := put(manifestName, d.pending.bytes()); err != nil {
+	if err := put(ctx, manifestName, d.pending.bytes()); err != nil {
 		return err
 	}
-	for _, name := range d.put {
-		if err := put(name, files[name]); err != nil {
-			return err
-		}
-	}
-	for _, name := range d.remove {
+	upload := func(ctx context.Context, name string) error { return put(ctx, name, files[name]) }
+	remove := func(ctx context.Context, name string) error {
 		if err := client.RemoveObject(ctx, t.Bucket, base+name, minio.RemoveObjectOptions{}); err != nil {
 			return s3Error("remove a stale file", err)
 		}
+		return nil
 	}
-	return put(manifestName, d.hashes.bytes())
+	pages := slices.IndexFunc(d.put, isPage)
+	if pages < 0 {
+		pages = len(d.put)
+	}
+	if err := parallel(ctx, d.put[:pages], upload); err != nil {
+		return err
+	}
+	if err := parallel(ctx, d.put[pages:], upload); err != nil {
+		return err
+	}
+	if err := parallel(ctx, d.remove, remove); err != nil {
+		return err
+	}
+	return put(ctx, manifestName, d.hashes.bytes())
+}
+
+// parallel runs do for every name, a few at a time, and stops at the first error.
+func parallel(ctx context.Context, names []string, do func(context.Context, string) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	queue := make(chan string, len(names))
+	for _, name := range names {
+		queue <- name
+	}
+	close(queue)
+	var wg sync.WaitGroup
+	for range min(16, len(names)) {
+		wg.Go(func() {
+			for name := range queue {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := do(ctx, name); err != nil {
+					stop(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(ctx)
+}
+
+// Go's own table lacks these, and not every system has /etc/mime.types to add them.
+var contentTypes = map[string]string{".rss": "application/rss+xml", ".atom": "application/atom+xml", ".woff2": "font/woff2"}
+
+func contentType(name string) string {
+	ext := path.Ext(name)
+	if t := contentTypes[ext]; t != "" {
+		return t
+	}
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
 }
 
 func s3Manifest(ctx context.Context, c *minio.Client, bucket, key string) (manifest, error) {

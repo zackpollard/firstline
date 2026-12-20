@@ -1,6 +1,7 @@
 package configfile
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -34,6 +35,14 @@ type source struct {
 	Enabled *bool             `json:"enabled"`
 }
 
+func (s source) source() (domain.Source, error) {
+	if s.Config == nil {
+		s.Config = map[string]any{}
+	}
+	config, err := json.Marshal(s.Config)
+	return domain.Source{Name: s.Name, Kind: s.Kind, Config: config, Enabled: enabled(s.Enabled)}, err
+}
+
 type checkRule struct {
 	Source       string            `json:"source"`
 	MatchName    string            `json:"matchName"`
@@ -59,6 +68,20 @@ type monitor struct {
 	Enabled      *bool                `json:"enabled"`
 }
 
+func (v monitor) monitor() domain.Monitor {
+	// What's stored leaves out empty collections, so they compare as missing.
+	if len(v.Config.Headers) == 0 {
+		v.Config.Headers = nil
+	}
+	if len(v.Config.ExpectStatus) == 0 {
+		v.Config.ExpectStatus = nil
+	}
+	return domain.Monitor{
+		Kind: v.Kind, Name: v.Name, Config: v.Config, IntervalSeconds: v.Interval, TimeoutSeconds: v.Timeout,
+		FailuresToFire: v.Failures, Enabled: enabled(v.Enabled),
+	}
+}
+
 type user struct {
 	Name     string               `json:"name"`
 	Email    string               `json:"email"`
@@ -74,6 +97,10 @@ type channel struct {
 	Config     map[string]any     `json:"config"`
 	Enabled    *bool              `json:"enabled"`
 	UrgentOnly bool               `json:"urgentOnly"`
+
+	// What validation makes of Config.
+	stored  string
+	summary string
 }
 
 type rota struct {

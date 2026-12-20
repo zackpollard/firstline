@@ -2,8 +2,8 @@ package configfile
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"time"
@@ -12,7 +12,33 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
+// setUsers holds off other account changes, so nobody can remove the last admin who
+// can sign in at the same time as the files do.
 func (a *apply) setUsers(ctx context.Context) error {
+	return a.Store.AuthTx(ctx, func(ctx context.Context) error {
+		before, err := a.Store.HasOtherAdmin(ctx, "", a.OIDCIssuer)
+		if err != nil {
+			return err
+		}
+		if err := a.saveUsers(ctx); err != nil {
+			return err
+		}
+		after, err := a.Store.HasOtherAdmin(ctx, "", a.OIDCIssuer)
+		if err != nil || after {
+			return err
+		}
+		if before {
+			return errors.New("these files would leave no admin who can sign in. Keep one admin who has a password or has signed in through single sign-on")
+		}
+		exists, err := a.Store.HasAdmin(ctx)
+		if exists && a.OIDCIssuer == "" {
+			a.Log.Warn("No admin can sign in yet. Set a password with: firstline reset-password <email>")
+		}
+		return err
+	})
+}
+
+func (a *apply) saveUsers(ctx context.Context) error {
 	rows, err := a.Store.Users(ctx)
 	if err != nil {
 		return err
@@ -29,7 +55,7 @@ func (a *apply) setUsers(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := a.channels(ctx, u, v.Channels); err != nil {
+		if err := a.channels(ctx, x.field("channels"), u, v.Channels); err != nil {
 			return err
 		}
 		a.users[u.Email] = u.ID
@@ -39,14 +65,17 @@ func (a *apply) setUsers(ctx context.Context) error {
 		if !u.Managed {
 			continue
 		}
-		if err := a.channels(ctx, u, nil); err != nil {
+		if err := a.channels(ctx, position{}, u, nil); err != nil {
 			return err
 		}
 		if a.adopted[u.ID] {
-			a.remove("user "+u.Email, u.ID, true)
+			a.remove("user "+u.Email, u.ID, false)
 		} else {
+			a.disable("user "+u.Email, u.ID)
 			u.Disabled = true
-			a.plan = append(a.plan, "Disable user "+u.Email)
+			if err := a.Store.DeleteOtherSessions(ctx, u.ID, ""); err != nil {
+				return err
+			}
 		}
 		u.Managed = false
 		if err := a.Store.ConfigUser(ctx, &u); err != nil {
@@ -56,7 +85,7 @@ func (a *apply) setUsers(ctx context.Context) error {
 	return nil
 }
 
-func (a *apply) channels(ctx context.Context, u domain.User, list []channel) error {
+func (a *apply) channels(ctx context.Context, pos position, u domain.User, list []channel) error {
 	rows, err := a.Store.Channels(ctx, u.ID)
 	if err != nil {
 		return err
@@ -65,31 +94,19 @@ func (a *apply) channels(ctx context.Context, u domain.User, list []channel) err
 	for i, v := range list {
 		old := existing[v.Name]
 		if old.ID != "" && old.Kind != v.Kind {
-			return errors.New("cannot change the kind of an existing channel")
+			return fmt.Errorf("%s:%d: Channel %s can't change its kind from %s: give the new one another name", pos.file, pos.line, v.Name, old.Kind)
 		}
 		c := old
 		c.UserID, c.Name, c.Kind, c.Managed = u.ID, v.Name, v.Kind, true
 		c.Enabled, c.UrgentOnly, c.Position = enabled(v.Enabled), v.UrgentOnly, i
-		c.Summary = string(v.Kind)
-		if v.Config == nil {
-			v.Config = map[string]any{}
-		}
-		raw, err := json.Marshal(v.Config)
-		if err != nil {
-			return err
-		}
+		c.Summary = v.summary
 		if c.ID == "" {
 			c.ID = id.New("chn")
 		}
-		plain := ""
-		if old.ID != "" {
-			plain, err = a.Box.Open(c.ID, c.ConfigEnc)
-			if err != nil {
-				return err
-			}
-		}
-		if plain != string(raw) {
-			c.ConfigEnc = a.Box.Seal(c.ID, string(raw))
+		// The files hold the settings, so a copy that can't be opened is just replaced.
+		sealed := "channel/" + c.ID
+		if plain, err := a.Box.Open(sealed, c.ConfigEnc); err != nil || plain != v.stored {
+			c.ConfigEnc = a.Box.Seal(sealed, v.stored)
 			c.TestedAt = nil
 			c.LastError = ""
 		}

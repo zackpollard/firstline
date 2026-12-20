@@ -15,6 +15,9 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/ingest"
+	probes "github.com/zackpollard/firstline/internal/monitor"
+	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
@@ -30,8 +33,12 @@ func must(t *testing.T, err error) {
 func fixture(db *store.Store, clk clock.Clock) Deps {
 	box, _ := secretbox.New(strings.Repeat("a", 32))
 	u, _ := url.Parse("https://example.org")
-	return Deps{Store: db, Clock: clk, Publisher: bus.New(db, slog.Default()), PublicURL: u, Box: box, Lookup: func(name string) (string, bool) { return "secret-" + name, true }}
+	return Deps{Store: db, Clock: clk, Publisher: bus.New(db, slog.Default()), PublicURL: u, Box: box, Lookup: func(name string) (string, bool) { return "secret-" + name, true },
+		ValidateMonitor: probes.Validate, ValidateSource: ingest.ValidateSource, ValidateChannel: paging.ValidateChannel}
 }
+
+// emptied is a directory that says the files define nothing any more.
+func emptied(t *testing.T) string { return newFolder(t, Deps{}).write(nothing).dir }
 
 func TestExample(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
@@ -87,7 +94,7 @@ func TestExample(t *testing.T) {
 		must(t, err)
 		ch, err := db.Channels(ctx, users[0].ID)
 		must(t, err)
-		plain, err := d.Box.Open(ch[0].ID, ch[0].ConfigEnc)
+		plain, err := d.Box.Open("channel/"+ch[0].ID, ch[0].ConfigEnc)
 		must(t, err)
 		if !strings.Contains(plain, "secret-NTFY_TOKEN") || strings.Contains(ch[0].ConfigEnc, "secret-") {
 			t.Fatal("channel sealing")
@@ -97,14 +104,14 @@ func TestExample(t *testing.T) {
 		if !strings.Contains(book.Body, "free space") {
 			t.Fatal(book)
 		}
-		monitors, err := db.ConfigMonitors(ctx)
+		monitors, err := db.Monitors(ctx)
 		must(t, err)
 		if len(monitors) != 4 {
 			t.Fatal(monitors)
 		}
 		_, err = db.SetComponentStatus(ctx, storage.ID, domain.StatusOutage, clk.Now())
 		must(t, err)
-		p, err = New(d).Apply(ctx, t.TempDir(), false)
+		p, err = New(d).Apply(ctx, emptied(t), false)
 		must(t, err)
 		if !strings.Contains(strings.Join(p, " "), "with history") {
 			t.Fatal(p)
@@ -125,7 +132,7 @@ func TestExample(t *testing.T) {
 		if checks, _ := db.Checks(ctx, store.CheckFilter{}); len(checks) != 0 {
 			t.Fatal(checks)
 		}
-		p, err = New(d).Apply(ctx, t.TempDir(), false)
+		p, err = New(d).Apply(ctx, emptied(t), false)
 		must(t, err)
 		if len(p) != 0 {
 			t.Fatal(p)
@@ -163,7 +170,7 @@ func TestAdoptionAndRollback(t *testing.T) {
 		if !strings.Contains(strings.Join(p, " "), "Adopt component db") {
 			t.Fatal(p)
 		}
-		_, err = New(d).Apply(ctx, t.TempDir(), false)
+		_, err = New(d).Apply(ctx, emptied(t), false)
 		must(t, err)
 		after, err := db.Component(ctx, c.ID)
 		must(t, err)
@@ -233,7 +240,7 @@ users:
     channels:
       - name: chat
         kind: telegram
-        config: {token: "${TELEGRAM}"}
+        config: {botToken: "${TELEGRAM}", chatId: 5}
 settings:
   statusPage: {title: New}
 `
@@ -247,7 +254,7 @@ settings:
 		must(t, err)
 		check := domain.Check{SourceID: src.ID, Name: "Firing", ExternalKey: "one", State: domain.CheckFiring}
 		must(t, db.CreateCheck(ctx, &check))
-		monitors, err := db.ConfigMonitors(ctx)
+		monitors, err := db.Monitors(ctx)
 		must(t, err)
 		mc, err := db.Check(ctx, monitors[0].CheckID)
 		must(t, err)
@@ -282,7 +289,7 @@ settings:
 		if _, err := New(d).Apply(ctx, dir, false); err == nil || !strings.Contains(err.Error(), "TELEGRAM") {
 			t.Fatal(err)
 		}
-		_, err = New(d).Apply(ctx, t.TempDir(), false)
+		_, err = New(d).Apply(ctx, emptied(t), false)
 		must(t, err)
 		after, err := db.User(ctx, u.ID)
 		must(t, err)

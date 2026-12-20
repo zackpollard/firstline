@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -25,44 +27,67 @@ type Deps struct {
 	Clock     clock.Clock
 	Log       *slog.Logger
 	PublicURL *url.URL
-	Lookup    func(string) (string, bool)
+	// Lookup reads the environment, for ${VAR}.
+	Lookup func(string) (string, bool)
+	// OIDCIssuer is who signs people in, or empty when that's off.
+	OIDCIssuer string
+	// What the console lets through: monitor.Validate, ingest.ValidateSource and
+	// paging.ValidateChannel. The first also fills in defaults; the last returns a summary.
+	ValidateMonitor func(*domain.Monitor) error
+	ValidateSource  func(domain.Source) error
+	ValidateChannel func(domain.ChannelKind, json.RawMessage) (string, error)
 }
 
 type Service struct{ Deps }
 
-func New(d Deps) *Service { return &Service{d} }
+func New(d Deps) *Service {
+	if d.ValidateMonitor == nil || d.ValidateSource == nil || d.ValidateChannel == nil {
+		panic("configfile: Deps needs ValidateMonitor, ValidateSource and ValidateChannel")
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	return &Service{d}
+}
 
+// Plan lists what an apply changes, or would change, in words.
 type Plan []string
+
+func (p Plan) Lines() []string { return p }
 
 func (s *Service) Apply(ctx context.Context, dir string, dryRun bool) (Plan, error) {
 	data, err := readDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	return s.apply(ctx, parse(data), dryRun)
+	return s.apply(ctx, dir, data, dryRun)
 }
 
+// Watch applies the files when it starts and whenever they change, until the context
+// ends. Files it can't use leave everything as it is.
 func (s *Service) Watch(ctx context.Context, dir string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	var last map[string]string
-	for {
+	same := func(a, b map[string]string) bool { return a != nil && b != nil && maps.Equal(a, b) }
+	var seen, tried, applied map[string]string
+	var complaint string
+	for n := 0; ; n++ {
 		data, err := readDir(dir)
-		if err == nil && (last == nil || !maps.Equal(data, last)) {
-			if _, err = s.apply(ctx, parse(data), false); err == nil {
-				last = data
+		// Files that differ from a second ago may still be half written. One that was
+		// refused can become right without changing, when its runner enrols.
+		ready := same(data, seen) && !same(data, applied) && (!same(data, tried) || n%30 == 0)
+		seen = data
+		if err == nil && ready {
+			var plan Plan
+			tried = data
+			if plan, err = s.apply(ctx, dir, data, false); err == nil {
+				applied, complaint = data, ""
+				s.Log.Info("Applied configuration files", "changes", plan)
 			}
 		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			if last == nil {
-				return err
-			}
-			if s.Log != nil {
-				s.Log.Error("Could not apply configuration files. The previous configuration is still active.")
-			}
+		if err != nil && ctx.Err() == nil && err.Error() != complaint {
+			complaint = err.Error()
+			s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -75,7 +100,10 @@ func (s *Service) Watch(ctx context.Context, dir string) error {
 type apply struct {
 	*Service
 	*files
-	plan       Plan
+	plan Plan
+	// adopted remembers who made an object, by ID: true for one the console made, which
+	// goes back to it when it leaves the files, and false for one the files made and
+	// left behind, which is theirs again if it returns.
 	adopted    map[string]bool
 	runners    map[string]string
 	groups     map[string]string
@@ -90,7 +118,11 @@ const adoptionKey = "configfile.adopted"
 
 var errDryRollback = errors.New("dry run completed")
 
-func (s *Service) apply(ctx context.Context, f *files, dry bool) (Plan, error) {
+func (s *Service) apply(ctx context.Context, dir string, data map[string]string, dry bool) (Plan, error) {
+	f := parse(data)
+	if !f.defined && len(f.errors) == 0 {
+		return nil, fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
+	}
 	a := &apply{
 		Service:    s,
 		files:      f,
@@ -178,7 +210,11 @@ func (a *apply) change(label, key string, managed, changed bool) bool {
 		a.plan = append(a.plan, "Create "+label)
 	case !managed:
 		a.plan = append(a.plan, "Adopt "+label)
-		a.adopted[key] = true
+		if _, left := a.adopted[key]; left {
+			delete(a.adopted, key)
+		} else {
+			a.adopted[key] = true
+		}
 	case changed:
 		a.plan = append(a.plan, "Update "+label)
 	default:
@@ -187,14 +223,26 @@ func (a *apply) change(label, key string, managed, changed bool) bool {
 	return true
 }
 
-func (a *apply) remove(label, key string, keep bool) bool {
-	if a.adopted[key] || keep {
+// remove reports whether to delete an object that left the files. One that came from
+// the console, or that has history, stays.
+func (a *apply) remove(label, key string, history bool) bool {
+	switch {
+	case a.adopted[key]:
 		delete(a.adopted, key)
-		a.plan = append(a.plan, "Keep "+label+" and stop managing it")
-		return false
+	case history:
+		a.adopted[key] = false
+	default:
+		a.plan = append(a.plan, "Remove "+label)
+		return true
 	}
-	a.plan = append(a.plan, "Remove "+label)
-	return true
+	a.plan = append(a.plan, "Keep "+label+" and stop managing it")
+	return false
+}
+
+// disable notes that the files made an object that stays but is switched off.
+func (a *apply) disable(label, key string) {
+	a.adopted[key] = false
+	a.plan = append(a.plan, "Disable "+label)
 }
 
 func index[T any](rows []T, key func(T) string) map[string]T {

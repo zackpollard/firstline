@@ -43,9 +43,12 @@ func readFiles(tree fs.FS) (snapshot, error) {
 }
 
 func digest(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
+
+func isPage(name string) bool { return strings.EqualFold(path.Ext(name), ".html") }
+
 func parseManifest(data []byte) (manifest, error) {
 	var m manifest
-	bad := errors.New("the publish manifest is invalid")
+	bad := errors.New(manifestName + " is damaged, so Firstline can't tell which files are its own: delete everything it published, that file included, to start again")
 	if json.Unmarshal(data, &m) != nil || m == nil {
 		return nil, bad
 	}
@@ -60,6 +63,7 @@ func parseManifest(data []byte) (manifest, error) {
 
 func (m manifest) bytes() []byte { b, _ := json.Marshal(m); return b }
 
+// changes is what an upload has to do. put has pages after the files they need.
 type changes struct {
 	hashes, pending manifest
 	put, remove     []string
@@ -72,8 +76,8 @@ func (f snapshot) diff(old manifest) changes {
 		d.hashes[name] = hash
 		if old[name] != hash {
 			d.put = append(d.put, name)
-			// Before a non-atomic upload record uncertain paths so a retry can
-			// replace or remove them even if the next render is different.
+			// An upload can stop halfway. Writing down first which files it was
+			// about to touch lets the next one replace or remove them.
 			d.pending[name] = ""
 		}
 	}
@@ -85,9 +89,8 @@ func (f snapshot) diff(old manifest) changes {
 	}
 	slices.Sort(d.remove)
 	slices.SortFunc(d.put, func(a, b string) int {
-		html := func(name string) bool { return strings.EqualFold(path.Ext(name), ".html") }
-		if html(a) != html(b) {
-			if html(a) {
+		if isPage(a) != isPage(b) {
+			if isPage(a) {
 				return 1
 			}
 			return -1

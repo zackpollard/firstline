@@ -75,7 +75,11 @@ func TestSourceAndCorrelatorNeverDeadlock(t *testing.T) {
 						source <- err
 						return
 					}
-					source <- slow.Record(f.ctx, f.source, "", signals(tc.order...))
+					again := signals(tc.order...)
+					for i := range again {
+						again[i].Summary = "still down" // an unchanged repeat would touch nothing
+					}
+					source <- slow.Record(f.ctx, f.source, "", again)
 				}()
 				<-pub.reached
 				go func() { _, err := New(f.deps).Tick(f.ctx); tick <- err }()

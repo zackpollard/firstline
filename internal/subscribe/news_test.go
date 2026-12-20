@@ -1,0 +1,286 @@
+package subscribe
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/bus"
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/incident"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
+)
+
+type projector struct{}
+
+func (projector) Recompute(context.Context, ...string) error { return nil }
+
+func incidentDeps(t *testing.T, d Deps) incident.Deps {
+	return incident.Deps{Store: d.Store, Publisher: bus.New(d.Store, testLog(t)), Projector: projector{}, Settings: d.Settings, Clock: d.Clock, Log: testLog(t)}
+}
+
+func subscriber(t *testing.T, d Deps, address string) {
+	t.Helper()
+	now := d.Clock.Now()
+	sub := domain.Subscription{ID: "sub_" + address, Kind: domain.SubscribeEmail, Target: address, TokenHash: address, ConfirmedAt: &now, CreatedAt: now}
+	ok, err := d.Store.CreateSubscription(t.Context(), sub)
+	must(t, err)
+	if !ok {
+		t.Fatal("subscription")
+	}
+}
+
+func texts(m *mailbox) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, v := range m.sent {
+		out = append(out, strings.ReplaceAll(v.Text[:strings.Index(v.Text, "Unsubscribe")], "\n\n", " | "))
+	}
+	return out
+}
+
+// An automatic incident's life, with the responder working on it in between.
+func TestOneEmailForEachPieceOfNews(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		subscriber(t, d, "reader@example.org")
+		c := domain.Component{Slug: "photos", Name: "Photos", Public: true}
+		must(t, db.PutComponent(ctx, &c))
+		tick(t, d)
+		incidents := incident.New(incidentDeps(t, d))
+		expect := func(when string, want int) {
+			t.Helper()
+			clk.Advance(time.Second)
+			tick(t, d)
+			if got := texts(m); len(got) != want {
+				t.Fatalf("%s: %d emails, want %d: %q", when, len(got), want, got)
+			}
+		}
+		i, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: "disk on nas1", Automatic: true, Components: []domain.IncidentComponent{{ComponentID: c.ID, Impact: domain.ImpactOutage}}})
+		must(t, err)
+		expect("opened", 1)
+		if !strings.Contains(texts(m)[0], "We're investigating a problem with Photos") {
+			t.Fatal(texts(m))
+		}
+		for range 3 {
+			_, err = incidents.Note(ctx, domain.AgentActor("run"), i.ID, core.TimelineNote{Kind: domain.TimelineNote, Title: "Looked at the logs"})
+			must(t, err)
+		}
+		summary := "It's the disk"
+		_, err = incidents.Edit(ctx, domain.AgentActor("run"), i.ID, core.IncidentEdit{Summary: &summary})
+		must(t, err)
+		expect("internal work", 1)
+		u, err := incidents.PostUpdate(ctx, domain.UserActor("me"), i.ID, "Fixed soon.")
+		must(t, err)
+		expect("update", 2)
+		_, err = incidents.EditUpdate(ctx, domain.UserActor("me"), u.ID, "Fixed soon!")
+		must(t, err)
+		expect("a corrected typo", 2)
+		_, err = incidents.SetStatus(ctx, domain.UserActor("me"), i.ID, core.StatusChange{To: domain.IncidentResolved})
+		must(t, err)
+		expect("resolved", 3)
+		if last := texts(m)[2]; !strings.Contains(last, "resolved") {
+			t.Fatal(last)
+		}
+	})
+}
+
+func TestAnUpdateKeepsTheStatusItWasPostedWith(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		subscriber(t, d, "reader@example.org")
+		tick(t, d)
+		i := domain.Incident{Title: "x", PublicTitle: "Photos", Public: true, Status: domain.IncidentResolved}
+		must(t, db.CreateIncident(ctx, &i))
+		u := domain.Update{IncidentID: &i.ID, Body: "We're looking into it.", Status: "investigating"}
+		must(t, db.InsertUpdate(ctx, &u))
+		must(t, db.AppendEvent(ctx, domain.Event{Type: core.EventUpdatePosted, IncidentID: i.ID, ObjectID: u.ID}))
+		tick(t, d)
+		if got := texts(m); len(got) != 1 || strings.Contains(got[0], "resolved") {
+			t.Fatalf("an old update says it's over: %q", got)
+		}
+	})
+}
+
+func TestUnsubscribeAlwaysWorks(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		req(d, "POST", "/subscribe", "email=a@example.org")
+		tick(t, d)
+		fields := strings.Fields(m.sent[0].Text)
+		if code := req(d, "POST", fields[len(fields)-1], "").Code; code != 200 {
+			t.Fatal(code)
+		}
+		subs, err := New(d).List(ctx)
+		must(t, err)
+		link := "/subscribe/" + New(d).token(subs[0].ID, true)
+		must(t, db.PutSetting(ctx, "statusPage", map[string]bool{"subscriptions": false}, false))
+		if code := req(d, "POST", link, "List-Unsubscribe=One-Click").Code; code != 200 {
+			t.Fatal("told to go away, and will get mail again once it's back on", code)
+		}
+		if subs, _ := New(d).List(ctx); len(subs) != 0 {
+			t.Fatal(subs)
+		}
+	})
+}
+
+func TestBusyWorkersDontSpin(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, _ := setup(t, db, clk)
+		subscriber(t, d, "reader@example.org")
+		must(t, db.QueueNotification(ctx, "sub_reader@example.org", "1", []byte("{}")))
+		s := New(d)
+		for range cap(s.workers) {
+			s.workers <- struct{}{}
+		}
+		next, err := s.Tick(ctx)
+		must(t, err)
+		if !next.After(clk.Now()) {
+			t.Fatal("asked to run again at once while every worker waits on a slow webhook")
+		}
+	})
+}
+
+func TestScheduledMaintenanceSaysWhen(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		must(t, db.PutSetting(ctx, "statusPage", map[string]any{"subscriptions": true, "timezone": "Europe/Berlin"}, false))
+		subscriber(t, d, "reader@example.org")
+		c := domain.Component{Slug: "photos", Name: "Photos", Public: true}
+		must(t, db.PutComponent(ctx, &c))
+		tick(t, d)
+		windows := incident.NewMaintenance(incidentDeps(t, d))
+		_, err := windows.Schedule(ctx, domain.UserActor("me"), domain.Maintenance{
+			Title: "New disks", Public: true, ComponentIDs: []string{c.ID}, StartsAt: clk.Now().Add(24 * time.Hour), EndsAt: clk.Now().Add(26 * time.Hour),
+		})
+		must(t, err)
+		tick(t, d)
+		got := texts(m)
+		if len(got) != 1 || !strings.Contains(got[0], "21 December 2026, 13:00") || !strings.Contains(got[0], "15:00 CET") {
+			t.Fatalf("%q", got)
+		}
+		clk.Advance(24 * time.Hour)
+		_, err = windows.Tick(ctx)
+		must(t, err)
+		tick(t, d)
+		if got := texts(m); len(got) != 2 || !strings.Contains(got[1], "Maintenance has started") {
+			t.Fatalf("%q", got)
+		}
+	})
+}
+
+func TestPublicWebhookHearsOnlyPublicNews(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, _ := setup(t, db, clk)
+		var public, internal atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			if r.URL.Path == "/internal" {
+				internal.Add(1)
+			} else {
+				public.Add(1)
+			}
+		}))
+		defer srv.Close()
+		for _, inside := range []bool{false, true} {
+			target := srv.URL
+			if inside {
+				target += "/internal"
+			}
+			_, _, err := New(d).AddWebhook(ctx, domain.System, target, nil, inside)
+			must(t, err)
+		}
+		c := domain.Component{Slug: "photos", Name: "Photos", Public: true}
+		must(t, db.PutComponent(ctx, &c))
+		tick(t, d)
+		incidents := incident.New(incidentDeps(t, d))
+		i, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: "disk", Automatic: true, Components: []domain.IncidentComponent{{ComponentID: c.ID, Impact: domain.ImpactOutage}}})
+		must(t, err)
+		_, err = incidents.Note(ctx, domain.AgentActor("run"), i.ID, core.TimelineNote{Kind: domain.TimelineNote, Title: "Looked at the logs"})
+		must(t, err)
+		tick(t, d)
+		// It opened and has a first update. Only insiders hear that someone is working on it.
+		if public.Load() != 2 || internal.Load() != 3 {
+			t.Fatal(public.Load(), internal.Load())
+		}
+	})
+}
+
+func TestGivingUpIsLogged(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, _ := setup(t, db, clk)
+		var lines strings.Builder
+		d.Log = logTo(&lines)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+		defer srv.Close()
+		_, _, err := New(d).AddWebhook(ctx, domain.System, srv.URL+"/private-path", nil, false)
+		must(t, err)
+		tick(t, d)
+		m := domain.Maintenance{Public: true, Title: "Maintenance", Status: domain.MaintenanceActive}
+		must(t, db.PutMaintenance(ctx, &m))
+		must(t, db.AppendEvent(ctx, domain.Event{Type: core.EventMaintenance, ObjectID: m.ID}))
+		for range 4 {
+			tick(t, d)
+			clk.Advance(10 * time.Minute)
+		}
+		if got := lines.String(); !strings.Contains(got, "HTTP 500") || strings.Contains(got, "private-path") {
+			t.Fatalf("%q", got)
+		}
+	})
+}
+
+func TestNeighbouringNewsIsntSwallowed(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		subscriber(t, d, "reader@example.org")
+		c := domain.Component{Slug: "photos", Name: "Photos", Public: true}
+		must(t, db.PutComponent(ctx, &c))
+		windows := incident.NewMaintenance(incidentDeps(t, d))
+		me := domain.UserActor("me")
+		var ids []string
+		for _, title := range []string{"New disks", "New router"} {
+			w, err := windows.Schedule(ctx, me, domain.Maintenance{Title: title, Public: true, ComponentIDs: []string{c.ID}, StartsAt: clk.Now().Add(time.Hour), EndsAt: clk.Now().Add(2 * time.Hour)})
+			must(t, err)
+			ids = append(ids, w.ID)
+		}
+		tick(t, d)
+		_, err := windows.Cancel(ctx, me, ids[0])
+		must(t, err)
+		for _, body := range []string{"First", "Second"} {
+			_, err = windows.PostUpdate(ctx, me, ids[1], body)
+			must(t, err)
+		}
+		tick(t, d)
+		_, err = windows.Cancel(ctx, me, ids[1])
+		must(t, err)
+		updates, err := db.MaintenanceUpdates(ctx, ids[1])
+		must(t, err)
+		_, err = incident.New(incidentDeps(t, d)).EditUpdate(ctx, me, updates[0].ID, "Corrected")
+		must(t, err)
+		clk.Advance(time.Second)
+		tick(t, d)
+		if len(m.sent) != 4 || !strings.Contains(texts(m)[3], "cancelled") {
+			t.Fatalf("%q", texts(m))
+		}
+		if got := strings.Join(texts(m)[:3], "\n"); !strings.Contains(got, "cancelled") || !strings.Contains(got, "First") || !strings.Contains(got, "Second") {
+			t.Fatalf("%q", got)
+		}
+	})
+}

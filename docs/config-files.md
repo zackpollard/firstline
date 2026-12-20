@@ -1,8 +1,8 @@
 # Managing Firstline from files
 
-Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. A dry run lists changes and rolls them back. The server checks for file changes every second.
+Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. A dry run lists changes and rolls them back. The server looks at the files every second and applies a change once they've stayed the same for a second. If it can't use them, it logs why and changes nothing.
 
-Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens. Firstline hashes URL tokens and seals channel configuration. Only tokens and channel config expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
+Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens and channel config expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
 ## firstline.yaml
 
@@ -150,6 +150,16 @@ checks: ["disk*"]
 Check free space on the storage host before restarting Photos.
 ```
 
-A matching console object keeps its ID. Removing an adopted object releases it back to the console with its current values. Removing a file-created user disables the account. Components with incident, maintenance or past status history stay available. Other file-created objects are deleted when omitted. An empty directory requests removal of all managed objects.
+A matching console object keeps its ID and is adopted. Taking an adopted object out of the files releases it back to the console with its current values. An object the files created is deleted when you take it out, except that:
 
-For a GitHub publish target, set `repository` to `owner/repo`, optionally set `branch` (default `gh-pages`), and use `secretName` to name a stored access token. For S3 set `bucket`, `endpoint`, `region` and `secretName`. The stored credential is a JSON object with `accessKey`, `secretKey` and optionally `sessionToken`. Both targets accept a `prefix`. Give each target a dedicated location. Reserve `.firstline-manifest.json` for Firstline.
+- a user is disabled and signed out
+- a component with incident, maintenance or past status history stays, and the console can edit it
+- a source or monitor that was part of an incident is disabled and stays, so the incident keeps its record
+
+To rename a source or heartbeat, change its name and keep its token. It stays the same object. Other monitors are told apart by name only.
+
+Files that define nothing are refused, because a failed mount looks the same. To remove everything the files created, leave one file that says `components: []`.
+
+Files can't set passwords. An admin who comes from a file signs in through single sign-on, or with a password set by `firstline reset-password <email>`. Files that would take away the last admin who has a password or has signed in through single sign-on are refused.
+
+For a GitHub publish target, set `repository` to `owner/repo`, optionally set `branch` (default `gh-pages`), and use `secretName` to name a stored access token. For S3 set `bucket`, `endpoint`, `region` and `secretName`. The stored credential is a JSON object with `accessKey`, `secretKey` and optionally `sessionToken`. Both targets accept a `prefix`. Give each target a location of its own. If a directory target already has a file that a page needs to go in, and Firstline didn't publish it, publishing is refused. Leave `.firstline-manifest.json` alone: it lists which files are Firstline's.

@@ -488,7 +488,9 @@ func TestApplyingConfigKeepsAHeartbeatWaiting(t *testing.T) {
 		s := service(t, db, clk)
 		m := heartbeat()
 		m.Managed = true
-		must(t, db.ConfigPutMonitor(ctx, m, domain.Check{Name: m.Name, Managed: true}, "flhb_token", clk.Now()))
+		m.CreatedAt, m.UpdatedAt = clk.Now(), clk.Now()
+		hash := id.Hash("flhb_token")
+		must(t, db.ConfigPutMonitor(ctx, m, domain.Check{Name: m.Name, Managed: true}, &hash))
 		tick(t, s)
 		clk.Advance(5 * time.Minute)
 		ping(t, s, "GET", "/hb/flhb_token", 200)
@@ -499,7 +501,8 @@ func TestApplyingConfigKeepsAHeartbeatWaiting(t *testing.T) {
 		must(t, err)
 		m = list[0]
 		m.Config.HeartbeatGrace = 20
-		must(t, db.ConfigPutMonitor(ctx, m, c, "flhb_token", clk.Now()))
+		m.UpdatedAt = clk.Now()
+		must(t, db.ConfigPutMonitor(ctx, m, c, &hash))
 		tick(t, s)
 		checkState(t, db, c.ID, domain.CheckOK)
 	})

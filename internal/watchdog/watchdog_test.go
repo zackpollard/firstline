@@ -82,7 +82,7 @@ func TestPollingAndRestart(t *testing.T) {
 						t.Error("missing bearer")
 					}
 					if good.Load() {
-						io.WriteString(w, `{"ok":true,"leader":{"held":true},"paging":"ok"}`)
+						io.WriteString(w, `{"ok":true,"leader":{"held":true},"loops":{},"paging":"ok"}`)
 					} else {
 						w.WriteHeader(503)
 						io.WriteString(w, tc.report)
@@ -118,7 +118,7 @@ func TestPollingAndRestart(t *testing.T) {
 			cfg.Ping = srv.URL + "/ping"
 			cfg.State = filepath.Join(t.TempDir(), "state")
 			cfg.Channels = []channel{{Kind: "webhook", URL: srv.URL + "/page"}}
-			tick := func() { t.Helper(); w, err := open(cfg, clk, nil); must(t, err); must(t, w.tick(t.Context())) }
+			tick := func() { t.Helper(); open(cfg, clk, nil).tick(t.Context()) }
 			tick()
 			clk.Advance(tc.delay - time.Second)
 			tick()
@@ -166,15 +166,19 @@ func TestProviderAcknowledgement(t *testing.T) {
 		t.Run(by, func(t *testing.T) {
 			cfg.State = filepath.Join(t.TempDir(), "state")
 			var sent, cancelled, acknowledged int
-			var outage string
+			var button string
 			client := transport(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Path {
 				case "/botbot/sendMessage":
+					body, _ := io.ReadAll(r.Body)
+					if _, data, ok := strings.Cut(string(body), `"callback_data":"`); ok {
+						button, _, _ = strings.Cut(data, `"`)
+					}
 					sent++
 					return reply(`{"ok":true}`), nil
 				case "/botbot/getUpdates":
 					if by == "telegram" {
-						return reply(fmt.Sprintf(`{"ok":true,"result":[{"update_id":2,"callback_query":{"id":"id","data":"%s","message":{"chat":{"id":123}}}}]}`, outage)), nil
+						return reply(fmt.Sprintf(`{"ok":true,"result":[{"update_id":2,"callback_query":{"id":"id","data":"%s","message":{"chat":{"id":123}}}}]}`, button)), nil
 					}
 					return reply(`{"ok":true,"result":[]}`), nil
 				case "/botbot/answerCallbackQuery":
@@ -203,15 +207,13 @@ func TestProviderAcknowledgement(t *testing.T) {
 				return reply("{}"), nil
 			})
 			step := func(good bool) {
-				w, err := open(cfg, clk, nil)
-				must(t, err)
+				w := open(cfg, clk, nil)
 				w.client.Transport = client
 				issues := map[string]time.Time{}
 				if !good {
 					issues["problem"] = clk.Now().Add(-time.Hour)
 				}
-				must(t, w.reconcile(t.Context(), issues))
-				outage = w.state.Outage
+				w.reconcile(t.Context(), issues)
 			}
 			step(false)
 			clk.Advance(cfg.Repeat)
@@ -240,14 +242,13 @@ func TestUnreachableAndTimeout(t *testing.T) {
 		cfg.Core = "https://example.org"
 		cfg.State = filepath.Join(t.TempDir(), "state")
 		cfg.Channels = []channel{{Kind: "email", To: "admin@example.org"}}
-		w, err := open(cfg, clk, nil)
-		must(t, err)
+		w := open(cfg, clk, nil)
 		m := &mailbox{}
 		w.mail = m
 		w.client.Transport = transport(func(r *http.Request) (*http.Response, error) { return nil, failure })
-		must(t, w.tick(t.Context()))
+		w.tick(t.Context())
 		clk.Advance(cfg.After)
-		must(t, w.tick(t.Context()))
+		w.tick(t.Context())
 		if m.message.To != "admin@example.org" || !strings.Contains(m.message.Text, "not responding") {
 			t.Fatal(m.message)
 		}
@@ -261,8 +262,7 @@ func TestPartialDeliveryAndTransientRecovery(t *testing.T) {
 	cfg.Channels = []channel{{Kind: "webhook", URL: "https://example.org/a"}, {Kind: "webhook", URL: "https://example.org/b"}}
 	attempts := map[string]int{}
 	poll := func(problem string) {
-		w, err := open(cfg, clk, nil)
-		must(t, err)
+		w := open(cfg, clk, nil)
 		w.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 			key := r.URL.Path
 			attempts[key]++
@@ -276,7 +276,7 @@ func TestPartialDeliveryAndTransientRecovery(t *testing.T) {
 		if problem != "" {
 			issues[problem] = clk.Now()
 		}
-		must(t, w.reconcile(t.Context(), issues))
+		w.reconcile(t.Context(), issues)
 	}
 	poll("offline")
 	clk.Advance(time.Minute)
@@ -307,16 +307,15 @@ func TestPartialDeliveryAndTransientRecovery(t *testing.T) {
 func TestTelegramIgnoresOldOrUnrelatedAcknowledgements(t *testing.T) {
 	cfg := defaults()
 	cfg.State = filepath.Join(t.TempDir(), "state")
-	w, err := open(cfg, clock.NewFake(time.Unix(200000, 0)), nil)
-	must(t, err)
+	w := open(cfg, clock.NewFake(time.Unix(200000, 0)), nil)
 	w.state.Outage = "current"
-	w.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		if !strings.HasSuffix(r.URL.Path, "/getUpdates") {
-			t.Fatal(r.URL)
-		}
-		return reply(`{"result":[{"update_id":5,"callback_query":{"id":"a","data":"old","message":{"chat":{"id":123}}}},{"update_id":6,"callback_query":{"id":"b","data":"current","message":{"chat":{"id":456}}}}]}`), nil
-	})
 	d := &delivery{}
+	w.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
+			return reply(`{}`), nil
+		}
+		return reply(fmt.Sprintf(`{"result":[{"update_id":5,"callback_query":{"id":"a","data":"old","message":{"chat":{"id":123}}}},{"update_id":6,"callback_query":{"id":"b","data":%q,"message":{"chat":{"id":456}}}}]}`, w.button(d))), nil
+	})
 	if w.telegramAck(t.Context(), channel{Token: "bot", ChatID: "123"}, d) || d.Offset != 7 {
 		t.Fatal(d)
 	}

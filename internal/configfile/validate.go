@@ -1,11 +1,11 @@
 package configfile
 
 import (
-	"net"
+	"encoding/json"
 	"net/mail"
-	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +40,11 @@ func (f *files) expandConfig(pos position, v any, lookup func(string) (string, b
 		for i, a := range x {
 			x[i] = f.expandConfig(pos, a, lookup)
 		}
+	// Channel settings are text, but YAML reads an unquoted chat ID as a number.
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
 	}
 	return v
 }
@@ -79,6 +84,9 @@ func (f *files) validate(d Deps, runners map[string]string) {
 			return ""
 		}
 		v := f.expand(pos, raw, d.Lookup)
+		if v == "" {
+			return ""
+		}
 		if tokens[v] {
 			f.bad(pos, "Duplicate token")
 		}
@@ -115,10 +123,12 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	}
 	for i, x := range f.sources {
 		f.unique(x.field("name"), sources, "source name", x.v.Name)
-		switch x.v.Kind {
-		case domain.SourceAlertmanager, domain.SourceWebhook, domain.SourceGrafana, domain.SourceHealthchecks, domain.SourceKuma, domain.SourceNetdata:
-		default:
-			f.bad(x.field("kind"), "Unknown source kind")
+		src, err := x.v.source()
+		if err == nil {
+			err = d.ValidateSource(src)
+		}
+		if err != nil {
+			f.bad(x.pos, "Source %q: %v", x.v.Name, err)
 		}
 		f.sources[i].v.Token = token(x.field("token"), x.v.Token)
 	}
@@ -138,30 +148,15 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		v := x.v
 		f.unique(x.field("name"), monitors, "monitor name", v.Name)
 		f.check(x.field("component"), components, v.Component, v.Impact, v.GraceSeconds)
-		if v.Interval <= 0 || v.Timeout < 0 || v.Failures < 0 {
-			f.bad(x.pos, "Invalid monitor interval, timeout or failure count")
+		m := v.monitor()
+		if err := d.ValidateMonitor(&m); err != nil {
+			f.bad(x.pos, "Monitor %q: %v", v.Name, err)
 		}
-		if v.Kind != domain.MonitorHeartbeat && v.Token != "" {
-			f.bad(x.pos, "Only heartbeats use tokens")
-		}
-		switch v.Kind {
-		case domain.MonitorHeartbeat:
+		f.monitors[i].v.Config, f.monitors[i].v.Timeout, f.monitors[i].v.Failures = m.Config, m.TimeoutSeconds, m.FailuresToFire
+		if v.Kind == domain.MonitorHeartbeat {
 			f.monitors[i].v.Token = token(x.field("token"), v.Token)
-		case domain.MonitorHTTP:
-			u, err := url.Parse(v.Config.URL)
-			if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
-				f.bad(x.pos, "Invalid HTTP monitor URL")
-			}
-		case domain.MonitorTCP:
-			if h, p, err := net.SplitHostPort(v.Config.Address); err != nil || h == "" || p == "" {
-				f.bad(x.pos, "TCP monitors need a host and port")
-			}
-		case domain.MonitorDNS:
-			if v.Config.Hostname == "" {
-				f.bad(x.pos, "DNS monitors need a hostname")
-			}
-		default:
-			f.bad(x.pos, "Unknown monitor kind")
+		} else if v.Token != "" {
+			f.bad(x.field("token"), "Only heartbeats use tokens")
 		}
 	}
 	f.people(d)
@@ -212,6 +207,25 @@ func (f *files) zone(pos position, zone string) {
 	}
 }
 
+func (f *files) channel(pos position, ch *channel, d Deps) {
+	if ch.Config == nil {
+		ch.Config = map[string]any{}
+	}
+	problems := len(f.errors)
+	f.expandConfig(pos, ch.Config, d.Lookup)
+	if len(f.errors) > problems {
+		return
+	}
+	raw, err := json.Marshal(ch.Config)
+	if err == nil {
+		ch.summary, err = d.ValidateChannel(ch.Kind, raw)
+	}
+	if err != nil {
+		f.bad(pos, "Channel %q: %v", ch.Name, err)
+	}
+	ch.stored = string(raw)
+}
+
 func (f *files) people(d Deps) {
 	users, rotas, policies := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i, x := range f.users {
@@ -244,24 +258,17 @@ func (f *files) people(d Deps) {
 			}
 		}
 		names := map[string]bool{}
-		for _, ch := range v.Channels {
-			f.unique(x.pos, names, "channel name", ch.Name)
-			switch ch.Kind {
-			case domain.ChannelPushover, domain.ChannelTelegram, domain.ChannelNtfy, domain.ChannelWebhook,
-				domain.ChannelEmail, domain.ChannelWebPush, domain.ChannelTwilioSMS, domain.ChannelTwilioVoice,
-				domain.ChannelDiscord, domain.ChannelSlack:
-			default:
-				f.bad(x.field("channels"), "Unknown channel kind")
-			}
-			f.expandConfig(x.field("channels"), ch.Config, d.Lookup)
+		for n := range v.Channels {
+			f.unique(x.pos, names, "channel name", v.Channels[n].Name)
+			f.channel(x.field("channels"), &v.Channels[n], d)
 		}
 	}
 	for _, x := range f.rotas {
 		v := x.v
 		f.named(x.field("slug"), rotas, v.Slug, v.Name)
 		f.zone(x.field("timezone"), v.Timezone)
-		if v.ShiftDays < 1 || len(v.Members) == 0 || v.StartsAt.IsZero() {
-			f.bad(x.pos, "A rota needs a start, a positive shift length and members")
+		if v.ShiftDays < 1 || v.ShiftDays > 90 || len(v.Members) == 0 || v.StartsAt.IsZero() {
+			f.bad(x.pos, "A rota needs a start, shifts of 1 to 90 days and members")
 		}
 		for _, email := range v.Members {
 			f.ref(x.field("members"), users, "user", strings.ToLower(email))
@@ -275,12 +282,12 @@ func (f *files) people(d Deps) {
 			f.bad(x.pos, "Only one escalation policy can be the default")
 		}
 		hasDefault = hasDefault || v.Default
-		if v.Repeat < 1 || len(v.Steps) == 0 {
-			f.bad(x.pos, "An escalation policy needs steps and a positive repeat count")
+		if v.Repeat < 1 || v.Repeat > 10 || len(v.Steps) == 0 || len(v.Steps) > 10 {
+			f.bad(x.pos, "An escalation policy needs 1 to 10 steps, repeated 1 to 10 times")
 		}
 		for _, st := range v.Steps {
-			if st.Wait < 1 || len(st.Targets) == 0 {
-				f.bad(x.pos, "Each step needs targets and a positive wait")
+			if st.Wait < 1 || st.Wait > 10080 || len(st.Targets) == 0 {
+				f.bad(x.pos, "Each step needs targets and a wait of 1 to 10080 minutes")
 			}
 			for _, target := range st.Targets {
 				if (target.User == "") == (target.Rota == "") {
