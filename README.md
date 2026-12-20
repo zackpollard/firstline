@@ -2,14 +2,55 @@
 
 AI-first incident response you can host yourself.
 
-Firstline watches what you run through the monitors you already have, keeps a public status page, and puts an AI agent on every incident first. The agent works out what's wrong, fixes what you allow it to, keeps the page updated, and pages a person only when it needs a decision.
+Firstline listens to the monitoring you already have. When something breaks, it opens an incident, posts it on your public status page, and puts an AI agent on it. The agent looks around, says what it found, fixes what you've allowed it to fix, and pages you when it needs a decision. You can answer from your phone, join in, or take over at any time.
 
-> Early development. Nothing here is ready to rely on yet.
+> Firstline is young. Start with the responder in **observe**, where it asks before every action, and keep the alerts you have until you trust it.
 
-- [Design](docs/design.md): what it is and why
-- [Architecture](docs/architecture.md): the contract the code follows
+## What it does
 
-Firstline runs [Claude Code](https://code.claude.com), installed with Anthropic's own installer under your own credentials. It isn't made or endorsed by Anthropic.
+- **One incident, not forty alerts.** Tell it what depends on what. When a host dies, you get one incident that names the host.
+- **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. Everything it does is in the incident's timeline.
+- **A status page that keeps itself honest.** It opens, updates and closes with your checks. It never shows alert text, hostnames or addresses. A copy can be published elsewhere, so it stays up when you don't.
+- **Paging that respects your evenings.** You set your hours and say what's worth waking up for. Pushover, ntfy, Telegram, email, web push and webhooks, with rotas and escalation.
+- **A watchdog.** A second, tiny process on another machine pages you when Firstline itself goes quiet.
+
+## Try it
+
+```sh
+docker run -d --name firstline -p 8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline
+docker logs firstline
+```
+
+Open <http://localhost:8080/app/> and use the setup token from the log. [Getting started](docs/getting-started.md) goes on from there.
+
+It's one container with SQLite. For more, there's [Compose](deploy/compose), [Docker Swarm](deploy/swarm) and [Kubernetes](deploy/helm/firstline), with Postgres when you want several replicas.
+
+## The AI
+
+The agent is [Claude Code](https://code.claude.com), with your own sign-in or an API key, or the Anthropic API directly. Firstline installs Claude Code with Anthropic's own installer, turns off its built-in tools and gives it only Firstline's. What your hosts report is sent to Anthropic under your account, with anything that looks like a credential masked first. You can also run Firstline without an agent: incidents then go straight to people.
+
+Firstline isn't made or endorsed by Anthropic.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md)
+- [The responder](docs/responder.md): modes, policy, approvals, runbooks
+- [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
+- [Configuration](docs/configuration.md) and [config files](docs/config-files.md)
+- [Security](docs/security.md): what's trusted, what isn't, and how to report a problem
+- [Design](docs/design.md) and [architecture](docs/architecture.md), for working on it
+
+## Working on it
+
+You need Go, Node and Docker. With [mise](https://mise.jdx.dev):
+
+```sh
+mise run build      # the console, then the binary
+mise run postgres   # a throwaway database for the tests
+mise run test
+```
+
+`internal/e2e` plays out whole incidents against a real server with a stand-in for the model.
 
 ## Licence
 

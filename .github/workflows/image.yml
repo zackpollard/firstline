@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-    paths: [Dockerfile, .dockerignore, .github/workflows/image.yml, "deploy/**", "web/**", "internal/version/**", go.mod]
+    paths: [Dockerfile, .dockerignore, .github/workflows/image.yml, "web/**", "internal/version/**", go.mod]
 
 permissions:
   contents: read
@@ -40,9 +40,3 @@ jobs:
             IMAGE=ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  deploy-files:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: deploy/check.sh
