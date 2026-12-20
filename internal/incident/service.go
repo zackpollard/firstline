@@ -41,6 +41,7 @@ type change struct {
 	event               string
 	checks              []domain.Check // only from changeWithChecks and Open
 	entries             []pendingEntry
+	corrections         []correction
 	join, clear, forget []string
 	update              *domain.Update
 	editUpdate          bool
@@ -159,7 +160,18 @@ func (s *Service) finish(ctx context.Context, c *change) error {
 	for n, ic := range c.Components {
 		ids[n] = ic.ComponentID
 	}
-	return s.d.Projector.Recompute(ctx, ids...)
+	for _, m := range c.corrections {
+		ids = append(ids, m.from)
+	}
+	if err := s.d.Projector.Recompute(ctx, ids...); err != nil {
+		return err
+	}
+	for _, m := range c.corrections {
+		if err := s.correctHistory(ctx, m); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // affectsStatus reports whether components may now show something else. Notes are

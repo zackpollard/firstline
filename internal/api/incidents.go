@@ -157,7 +157,7 @@ func (a *API) registerIncidents() {
 			if err != nil {
 				return nil, err
 			}
-			return a.Incidents.SetOwner(ctx, actor(ctx), in.ID, domain.OwnerUser, u.ID)
+			return a.takeOwnership(ctx, in.ID, u.ID)
 		case "agent":
 			return a.Incidents.SetOwner(ctx, actor(ctx), in.ID, domain.OwnerAgent, "")
 		default:

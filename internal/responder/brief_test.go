@@ -332,3 +332,21 @@ func TestBriefIncludesForbiddenWordsAsData(t *testing.T) {
 		}
 	})
 }
+
+func TestBriefExcludesTimeResolved(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		past := h.incident()
+		for _, kind := range []domain.TimelineKind{domain.TimelineResolved, domain.TimelineReopened, domain.TimelineResolved} {
+			h.clock.Advance(10 * time.Minute)
+			if kind == domain.TimelineReopened {
+				h.reopen(past.ID)
+			} else {
+				h.resolve(past.ID)
+			}
+			must(t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: past.ID, Kind: kind, Actor: domain.System}))
+		}
+		text, err := h.service.briefSimilar(h.ctx, briefing{inc: h.incident()})
+		must(t, err)
+		wantContains(t, text, "lasted 20 minutes")
+	})
+}

@@ -160,6 +160,9 @@ func (s *Service) refresh(ctx context.Context, c *change, byID map[string]domain
 	c.visibility(byID)
 	if c.Public != before {
 		c.visibilityEntry(before, "")
+		if err := s.dropForbiddenTitle(ctx, c); err != nil {
+			return err
+		}
 		return s.announce(ctx, c, byID)
 	}
 	return nil

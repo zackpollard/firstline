@@ -68,17 +68,30 @@ func TestConsoleEditsDuringIncident(t *testing.T) {
 		c := f.fire("web", photos)
 		f.tick(time.Minute)
 		f.publicPage("Photos")
+		f.clk.Advance(10 * time.Minute)
 		f.must(f.call(f.deps.Publisher, http.MethodPatch, "/checks", fmt.Sprintf(`{"ids":[%q],"edit":{"componentId":%q}}`, c.ID, mail)))
 		f.publicPage("Mail")
 		f.must(f.call(f.deps.Publisher, http.MethodPut, "/components/"+mail, `{"slug":"mail","name":"Inbox","public":true,"critical":true}`))
 		f.publicPage("Inbox")
 		i := f.only(domain.IncidentTriggered)
-		if i.Severity != domain.SeverityCritical || f.part(i, photos).RecoveredAt == nil {
+		if i.Severity != domain.SeverityCritical || len(i.Components) != 1 || !f.part(i, mail).Root || i.Title != "Inbox is down" {
 			f.t.Fatal(i)
+		}
+		entries, err := f.db.Timeline(f.ctx, i.ID, 0, 100)
+		f.must(err)
+		if !slices.ContainsFunc(entries, func(e domain.TimelineEntry) bool {
+			return e.Title == "Photos was removed, because its check belongs to Mail"
+		}) {
+			f.t.Fatal(entries)
+		}
+		rows, err := f.status.Uptime(f.ctx, 1, photos, mail)
+		f.must(err)
+		if rows[0].Days[0].OutageSeconds != 0 || len(rows[0].Days[0].IncidentNumber) != 0 || rows[1].Days[0].OutageSeconds != 600 || !slices.Equal(rows[1].Days[0].IncidentNumber, []int64{i.Number}) {
+			f.t.Fatal(rows)
 		}
 		f.must(f.call(f.deps.Publisher, http.MethodDelete, "/components/"+photos, ""))
 		f.publicPage("Inbox")
-		_, err := f.incidents.SetPostmortem(f.ctx, operator, i.ID, "Details", true)
+		_, err = f.incidents.SetPostmortem(f.ctx, operator, i.ID, "Details", true)
 		f.must(err)
 		f.must(f.call(f.deps.Publisher, http.MethodDelete, "/components/"+mail, ""))
 		f.publicPage("")
@@ -172,5 +185,36 @@ func TestEditsRetryFromFreshState(t *testing.T) {
 			f.t.Fatal(plan)
 		}
 		f.publicPage("Gallery")
+	})
+}
+
+func TestRemovingManagedOwnerReleasesIncident(t *testing.T) {
+	each(t, func(f *fixture) {
+		dir := f.t.TempDir()
+		apply := func(data string) {
+			f.must(os.WriteFile(filepath.Join(dir, "firstline.yaml"), []byte(data), 0600))
+			_, err := configfile.New(f.fileDeps()).Apply(f.ctx, dir, false)
+			f.must(err)
+		}
+		apply("users: [{email: grace@example.org, role: responder}]")
+		u, err := f.db.UserByEmail(f.ctx, "grace@example.org")
+		f.must(err)
+		f.fire("web", f.component("Photos"))
+		f.tick(time.Minute)
+		i := f.only(domain.IncidentTriggered)
+		_, err = f.incidents.SetOwner(f.ctx, domain.UserActor(u.ID), i.ID, domain.OwnerUser, u.ID)
+		f.must(err)
+		apply("users: []")
+		if got := f.only(domain.IncidentTriggered); got.OwnerKind != domain.OwnerNone || got.OwnerID != "" {
+			f.t.Fatal(got)
+		}
+		f.tick(0)
+		entries, err := f.db.Timeline(f.ctx, i.ID, 0, 100)
+		f.must(err)
+		if !slices.ContainsFunc(entries, func(e domain.TimelineEntry) bool {
+			return e.Kind == domain.TimelineOwner && e.Title == "Ownership released because the owner's account was disabled"
+		}) {
+			f.t.Fatal(entries)
+		}
 	})
 }

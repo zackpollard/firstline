@@ -98,6 +98,11 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		if err := s.Store.InsertToolCall(ctx, &call); err != nil {
 			return err
 		}
+		if call.Status == domain.CallPendingApproval && p.tool.external {
+			if err := s.Store.BindToolServer(ctx, call); err != nil {
+				return err
+			}
+		}
 		if err := s.changed(ctx, call); err != nil {
 			return err
 		}

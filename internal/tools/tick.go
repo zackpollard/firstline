@@ -15,7 +15,7 @@ import (
 func (s *Service) Name() string { return "tools" }
 
 func (s *Service) Wakes() []string {
-	return []string{core.EventToolCallChanged, core.EventPageChanged, core.EventRunChanged, core.EventIncidentResolved}
+	return []string{core.EventToolCallChanged, core.EventPageChanged, core.EventRunChanged, core.EventIncidentResolved, core.EventRunnerChanged, core.EventSettingsChanged}
 }
 
 // Tick settles calls that were lost, looks after approvals, and runs approved calls.
@@ -23,6 +23,7 @@ func (s *Service) Wakes() []string {
 func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	var next time.Time
 	var errs []error
+	errs = append(errs, s.withdrawGrants(ctx))
 	for _, step := range []struct {
 		status domain.ToolCallStatus
 		handle func(context.Context, domain.ToolCall) (time.Time, error)
@@ -62,12 +63,21 @@ func (s *Service) settle(ctx context.Context, call domain.ToolCall) (time.Time, 
 // tend cancels, dates or expires a call that's waiting for a person.
 func (s *Service) tend(ctx context.Context, call domain.ToolCall) (next time.Time, err error) {
 	err = s.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.Store.LockToolCalls(ctx, deref(call.IncidentID)); err != nil {
+			return err
+		}
 		err := s.over(ctx, call)
 		var no refused
 		if errors.As(err, &no) {
 			return s.cancel(ctx, call, no)
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.changedTool(ctx, call); err != nil {
+			if errors.As(err, &no) {
+				return s.withdraw(ctx, call, no)
+			}
 			return err
 		}
 		if call.ExpiresAt == nil {

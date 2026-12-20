@@ -203,30 +203,26 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 	return out, nil
 }
 
+// DeleteUser needs the lock for edits, which the caller holds to release the person's incidents.
 func (s *Service) DeleteUser(ctx context.Context, by domain.Actor, userID string) error {
-	return s.store.RetryTx(ctx, func(ctx context.Context) error {
-		if err := s.store.LockConfigApply(ctx); err != nil {
+	return s.adminTx(ctx, by, func(ctx context.Context) error {
+		u, err := s.store.User(ctx, userID)
+		if err != nil {
 			return err
 		}
-		return s.adminTx(ctx, by, func(ctx context.Context) error {
-			u, err := s.store.User(ctx, userID)
-			if err != nil {
-				return err
-			}
-			if u.Managed {
-				return domain.ErrManaged
-			}
-			if err := s.keepAdmin(ctx, u, domain.User{}); err != nil {
-				return err
-			}
-			if err := s.store.CheckUserRemoval(ctx, u); err != nil {
-				return err
-			}
-			if err := s.store.DeleteUser(ctx, userID); err != nil {
-				return err
-			}
-			return s.store.AppendAudit(ctx, by, "user.delete", "user", userID, u.Name, nil)
-		})
+		if u.Managed {
+			return domain.ErrManaged
+		}
+		if err := s.keepAdmin(ctx, u, domain.User{}); err != nil {
+			return err
+		}
+		if err := s.store.CheckUserRemoval(ctx, u); err != nil {
+			return err
+		}
+		if err := s.store.DeleteUser(ctx, userID); err != nil {
+			return err
+		}
+		return s.store.AppendAudit(ctx, by, "user.delete", "user", userID, u.Name, nil)
 	})
 }
 

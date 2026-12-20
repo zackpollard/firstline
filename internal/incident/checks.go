@@ -79,6 +79,11 @@ func (s *Service) attach(ctx context.Context, c *change, ids []string, root stri
 		}
 	}
 	if len(ids) > 0 {
+		if c.ID != "" {
+			if err := s.correctAssignments(ctx, c, byID); err != nil {
+				return err
+			}
+		}
 		c.checkImpacts(byID)
 	}
 	if root != "" {
@@ -166,6 +171,9 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 				remaining = true
 			}
 		}
+		if err := s.correctAssignments(ctx, c, byID); err != nil {
+			return err
+		}
 		c.checkImpacts(byID)
 		if err := s.refresh(ctx, c, byID); err != nil {
 			return err
@@ -209,13 +217,6 @@ func (c *change) resolve(clearChecks []string) error {
 	if c.by.Kind == domain.ActorSystem && c.HasManualImpact() {
 		return domain.Conflict("Clear the hand-set impact before resolving automatically.")
 	}
-	for j := range c.Components {
-		ic := &c.Components[j]
-		ic.Impact, ic.ManualImpact = domain.ImpactNone, nil
-		if ic.RecoveredAt == nil {
-			ic.RecoveredAt = &c.now
-		}
-	}
 	c.ResolvedAt = &c.now
 	c.event = core.EventIncidentResolved
 	return nil
@@ -228,6 +229,19 @@ func (s *Service) saveChecks(ctx context.Context, c *change) error {
 			return err
 		}
 		if err := db.JoinIncidentCheck(ctx, c.ID, id); err != nil {
+			return err
+		}
+	}
+	if len(c.join) > 0 {
+		if err := db.RememberAssignments(ctx, c.ID); err != nil {
+			return err
+		}
+	}
+	for _, m := range c.corrections {
+		if err := db.RemoveIncidentComponent(ctx, c.ID, m.from); err != nil {
+			return err
+		}
+		if err := db.SetIncidentComponentStart(ctx, c.ID, m.to, c.component(m.to).AddedAt); err != nil {
 			return err
 		}
 	}
@@ -271,6 +285,12 @@ func (s *Service) RefreshComponents(ctx context.Context, ids []string) error {
 		_, err := s.changeWithChecks(ctx, domain.System, id, 0, nil, func(ctx context.Context, c *change) error {
 			if !c.Status.Open() {
 				return nil
+			}
+			if err := s.releaseMissingOwner(ctx, c); err != nil {
+				return err
+			}
+			if err := s.correctAssignments(ctx, c, byID); err != nil {
+				return err
 			}
 			c.checkImpacts(byID)
 			return s.refresh(ctx, c, byID)

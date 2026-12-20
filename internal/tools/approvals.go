@@ -14,6 +14,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 const (
@@ -112,6 +113,9 @@ func (s *Service) alreadyDecided(ctx context.Context, call domain.ToolCall) erro
 		}
 		if call.Status == domain.CallCancelled {
 			if err := s.over(ctx, call); err != nil {
+				return err
+			}
+			if err := s.changedTool(ctx, call); err != nil {
 				return err
 			}
 		}
@@ -289,7 +293,11 @@ func (s *Service) sameServer(ctx context.Context, call domain.ToolCall) error {
 	if i < 0 {
 		return refused("the tool server " + slug + " isn't connected any more")
 	}
-	if servers[i].UpdatedAt.After(call.RequestedAt) {
+	version, err := s.Store.CallServerVersion(ctx, call.ID)
+	if err != nil {
+		return err
+	}
+	if servers[i].UpdatedAt.After(call.RequestedAt) || version != "" && version != store.ServerVersion(servers[i]) {
 		return refused("the settings of the tool server " + slug + " changed since this was asked for")
 	}
 	return nil
@@ -347,7 +355,13 @@ func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolC
 		}
 		g.Args[name] = pattern
 	}
-	return g, s.Store.InsertGrant(ctx, &g)
+	if err := s.Store.InsertGrant(ctx, &g); err != nil {
+		return g, err
+	}
+	if isExternal(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
+		return g, s.Store.BindGrant(ctx, g, call)
+	}
+	return g, nil
 }
 
 func grantText(g domain.Grant) string {

@@ -52,7 +52,7 @@ func TestIncidentDaysAcrossRecoveryAndReopen(t *testing.T) {
 		require(t, err)
 		for n, day := range rows[0].Days {
 			var want []int64
-			if n == 0 || n == 2 {
+			if n == 0 || n == 2 || n == 4 {
 				want = []int64{i.Number}
 			}
 			if !slices.Equal(day.IncidentNumber, want) {
@@ -227,10 +227,10 @@ func TestManualFloorThroughPartialRecovery(t *testing.T) {
 		require(t, err)
 		i, err = f.Reopen(f.ctx, user, i.ID, "Checking")
 		require(t, err)
-		if i.Components[0].ManualImpact != nil || i.Components[0].RecoveredAt == nil {
+		if i.Components[0].ManualImpact == nil || *i.Components[0].ManualImpact != domain.ImpactOutage || i.Components[0].RecoveredAt != nil {
 			t.Fatal(i)
 		}
-		f.status(t, p.ID, domain.StatusOperational)
+		f.status(t, p.ID, domain.StatusOutage)
 		rows, err := f.d.Projector.(*status.Service).Uptime(f.ctx, 1, p.ID)
 		require(t, err)
 		if day := rows[0].Days[0]; day.OutageSeconds != 120 || day.DegradedSecs != 60 || !slices.Equal(day.IncidentNumber, []int64{i.Number}) {
@@ -333,5 +333,238 @@ func TestAutomaticTitleKeepsUpWithItsComponents(t *testing.T) {
 		host.Name = "Atlas"
 		require(t, db.PutComponent(f.ctx, &host))
 		refreshed("Titan is down, affecting Mail, Photos and Files")
+	})
+}
+
+func TestOnlyExplicitReopeningRestoresTheLastFloors(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		photos, mail := f.component(t, "Photos", true), f.component(t, "Mail", true)
+		i, err := f.Open(f.ctx, user, core.OpenIncident{Title: "Networking", Components: []domain.IncidentComponent{{ComponentID: photos.ID, Impact: domain.ImpactOutage}, {ComponentID: mail.ID, Impact: domain.ImpactDegraded}}})
+		require(t, err)
+		for n, by := range []domain.Actor{agent, user, token, domain.System, user} {
+			_, err = f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved})
+			require(t, err)
+			f.status(t, photos.ID, domain.StatusOperational)
+			clk.Advance(time.Minute)
+			i, err = New(f.d).Reopen(f.ctx, by, i.ID, "Check again")
+			require(t, err)
+			if n >= 3 {
+				if i.HasManualImpact() {
+					t.Fatal(i)
+				}
+				f.status(t, photos.ID, domain.StatusOperational)
+				f.status(t, mail.ID, domain.StatusOperational)
+			} else {
+				f.status(t, photos.ID, domain.StatusOutage)
+				f.status(t, mail.ID, domain.StatusDegraded)
+			}
+		}
+	})
+}
+
+func TestMovingOneCheckKeepsSupportedComponent(t *testing.T) {
+	for _, kind := range []string{"manual", "cleared", "firing", "before reopening"} {
+		t.Run(kind, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				f := setup(t, db, clk)
+				a, b := f.component(t, "Photos", true), f.component(t, "Mail", true)
+				web := f.firing(t, "Web", &a.ID, domain.ImpactOutage)
+				i := f.automatic(t, web)
+				if kind == "manual" {
+					_, err := f.SetComponentImpact(f.ctx, user, i.ID, a.ID, domain.ImpactDegraded)
+					require(t, err)
+				} else {
+					second := f.firing(t, "Sync", &a.ID, domain.ImpactOutage)
+					_, err := f.AttachChecks(f.ctx, i.ID, []domain.Check{second}, "")
+					require(t, err)
+					if kind == "cleared" {
+						f.observe(t, &second, domain.CheckOK)
+						_, err = f.ClearChecks(f.ctx, i.ID, []domain.Check{second})
+						require(t, err)
+					}
+					if kind == "before reopening" {
+						_, err = f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved, ClearChecks: []string{web.ID, second.ID}})
+						require(t, err)
+						f.observe(t, &web, domain.CheckFiring)
+						_, err = f.Reopen(f.ctx, domain.System, i.ID, "")
+						require(t, err)
+						_, err = f.AttachChecks(f.ctx, i.ID, []domain.Check{web}, "")
+						require(t, err)
+					}
+				}
+				clk.Advance(time.Minute)
+				web.ComponentID = &b.ID
+				require(t, db.ConfigureCheck(f.ctx, &web))
+				require(t, f.RefreshComponents(f.ctx, nil))
+				got, err := db.Incident(f.ctx, i.ID)
+				require(t, err)
+				if len(got.Components) != 2 || got.Components[0].ComponentID != a.ID || (got.Components[0].RecoveredAt != nil) != (kind == "cleared" || kind == "before reopening") {
+					t.Fatal(got.Components)
+				}
+				rows, err := f.d.Projector.(*status.Service).Uptime(f.ctx, 1, a.ID, b.ID)
+				require(t, err)
+				if rows[0].Days[0].OutageSeconds != 60 || rows[1].Days[0].OutageSeconds != 0 {
+					t.Fatal(rows)
+				}
+			})
+		})
+	}
+}
+
+func TestCorrectedHistoryKeepsIndependentDowntime(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		a, b, c := f.component(t, "Photos", true), f.component(t, "Mail", true), f.component(t, "Files", true)
+		web := f.firing(t, "Web", &a.ID, domain.ImpactOutage)
+		i := f.automatic(t, web)
+		clk.Advance(time.Minute)
+		other, err := f.Open(f.ctx, user, core.OpenIncident{Title: "Disk", Components: []domain.IncidentComponent{{ComponentID: a.ID, Impact: domain.ImpactDegraded}}})
+		require(t, err)
+		clk.Advance(time.Minute)
+		_, err = f.SetStatus(f.ctx, user, other.ID, core.StatusChange{To: domain.IncidentResolved})
+		require(t, err)
+		for _, id := range []string{b.ID, c.ID} {
+			clk.Advance(time.Minute)
+			web.ComponentID = &id
+			require(t, db.ConfigureCheck(f.ctx, &web))
+			require(t, New(f.d).RefreshComponents(f.ctx, nil))
+			moved, err := db.Component(f.ctx, id)
+			require(t, err)
+			if !moved.StatusSince.Equal(i.OpenedAt) {
+				t.Fatal(moved)
+			}
+		}
+		rows, err := f.d.Projector.(*status.Service).Uptime(f.ctx, 1, a.ID, b.ID, c.ID)
+		require(t, err)
+		photos, mail, files := rows[0].Days[0], rows[1].Days[0], rows[2].Days[0]
+		if photos.OutageSeconds != 0 || photos.DegradedSecs != 60 || !slices.Equal(photos.IncidentNumber, []int64{other.Number}) || mail.OutageSeconds != 0 || files.OutageSeconds != 240 {
+			t.Fatal(rows)
+		}
+	})
+}
+
+// running is a clock that moves while work is done, as a real one does. A signal, the
+// incident it opens and an edit never share a millisecond.
+type running struct{ *clock.Fake }
+
+func (r running) Now() time.Time { return r.Advance(7 * time.Millisecond) }
+
+func TestCorrectedHistoryLeavesNothingBehind(t *testing.T) {
+	for name, overlap := range map[string]bool{"alone": false, "beside another incident": true} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				f := setup(t, db, clk)
+				f.d.Clock = running{clk}
+				projector := status.New(status.Deps{Store: db, Clock: running{clk}, Settings: f.d.Settings, Publisher: f.d.Publisher})
+				f.d.Projector = projector
+				f.Service = New(f.d)
+				a, b := f.component(t, "Photos", true), f.component(t, "Mail", true)
+				web := f.firing(t, "Web", &a.ID, domain.ImpactOutage)
+				// The signal shows on the component before the next tick opens an incident.
+				clk.Advance(time.Minute)
+				require(t, projector.Recompute(f.ctx))
+				before, err := db.Component(f.ctx, a.ID)
+				require(t, err)
+				f.automatic(t, web)
+				worst := domain.StatusOperational
+				if overlap {
+					worst = domain.StatusDegraded
+					other, err := f.Open(f.ctx, user, core.OpenIncident{Title: "Disk", Components: []domain.IncidentComponent{{ComponentID: a.ID, Impact: domain.ImpactDegraded}}})
+					require(t, err)
+					clk.Advance(time.Minute)
+					_, err = f.SetStatus(f.ctx, user, other.ID, core.StatusChange{To: domain.IncidentResolved})
+					require(t, err)
+				}
+				clk.Advance(time.Hour)
+				web.ComponentID = &b.ID
+				require(t, db.ConfigureCheck(f.ctx, &web))
+				require(t, f.RefreshComponents(f.ctx, nil))
+				rows, err := projector.Uptime(f.ctx, 1, a.ID, b.ID)
+				require(t, err)
+				if photos := rows[0]; photos.Days[0].Worst != worst || *photos.Percent != 100 {
+					t.Errorf("Photos was never down, but shows %+v at %v%%", photos.Days[0], *photos.Percent)
+				}
+				moved, err := db.Component(f.ctx, b.ID)
+				require(t, err)
+				down := int64(clk.Now().Sub(before.StatusSince) / time.Second)
+				if got := rows[1].Days[0].OutageSeconds; got != down || !moved.StatusSince.Equal(before.StatusSince) {
+					t.Errorf("Mail was down for %d seconds since %v, want %d since %v", got, moved.StatusSince, down, before.StatusSince)
+				}
+			})
+		})
+	}
+}
+
+func TestReopeningIsTheFirstThePublicHears(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		p := f.component(t, "Photos", false)
+		web := f.firing(t, "Web", &p.ID, domain.ImpactDegraded)
+		i := f.automatic(t, web)
+		_, err := f.SetComponentImpact(f.ctx, user, i.ID, p.ID, domain.ImpactOutage)
+		require(t, err)
+		f.observe(t, &web, domain.CheckOK)
+		_, err = f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved})
+		require(t, err)
+		p.Public = true
+		require(t, db.PutComponent(f.ctx, &p))
+		_, err = f.Reopen(f.ctx, user, i.ID, "Resolved by mistake")
+		require(t, err)
+		if got := f.updates(t, i.ID, 1)[0].Body; got != "We're investigating a problem with Photos." {
+			t.Errorf("the public first reads %q", got)
+		}
+	})
+}
+
+// Someone who sees that Photos is fine says so first, and corrects the check after that.
+func TestCorrectedHistoryUnderAnOverride(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		a, b := f.component(t, "Photos", true), f.component(t, "Mail", true)
+		web := f.firing(t, "Web", &a.ID, domain.ImpactOutage)
+		f.automatic(t, web)
+		clk.Advance(10 * time.Minute)
+		a, err := db.Component(f.ctx, a.ID)
+		require(t, err)
+		a.OverrideStatus = new(domain.StatusOperational)
+		require(t, db.PutComponent(f.ctx, &a))
+		require(t, f.d.Projector.Recompute(f.ctx))
+		f.status(t, a.ID, domain.StatusOperational)
+		web.ComponentID = &b.ID
+		require(t, db.ConfigureCheck(f.ctx, &web))
+		require(t, f.RefreshComponents(f.ctx, nil))
+		rows, err := f.d.Projector.(*status.Service).Uptime(f.ctx, 1, a.ID, b.ID)
+		require(t, err)
+		if photos, mail := rows[0].Days[0].OutageSeconds, rows[1].Days[0].OutageSeconds; photos != 0 || mail != 600 {
+			t.Errorf("Photos was down for %d seconds and Mail for %d, want 0 and 600", photos, mail)
+		}
+	})
+}
+
+// Nobody marked a cause here, so it's the first component, in the title and for paging alike.
+func TestCorrectionPassesOnAnUnmarkedCause(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		photos, mail, files := f.component(t, "Photos", true), f.component(t, "Mail", true), f.component(t, "Files", true)
+		team := domain.EscalationPolicy{Slug: "storage", Name: "Storage", Repeat: 1}
+		require(t, db.PutEscalationPolicy(f.ctx, &team))
+		files.EscalationPolicyID = &team.ID
+		require(t, db.PutComponent(f.ctx, &files))
+		web := f.firing(t, "Web", &photos.ID, domain.ImpactOutage)
+		i := f.automatic(t, web, f.firing(t, "SMTP", &mail.ID, domain.ImpactOutage))
+		if i.Title != "Photos is down, affecting Mail" {
+			t.Fatal(i.Title)
+		}
+		web.ComponentID = &files.ID
+		require(t, db.ConfigureCheck(f.ctx, &web))
+		require(t, f.RefreshComponents(f.ctx, nil))
+		got, err := db.Incident(f.ctx, i.ID)
+		require(t, err)
+		policy, err := db.IncidentPolicyID(f.ctx, i.ID)
+		require(t, err)
+		if got.Title != "Files is down, affecting Mail" || policy == nil || *policy != team.ID {
+			t.Errorf("%q pages %v, want Files and its policy %s", got.Title, policy, team.ID)
+		}
 	})
 }

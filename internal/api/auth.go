@@ -203,16 +203,30 @@ func (a *API) registerAuth() {
 		set(&u.Email, b.Email)
 		set(&u.Role, b.Role)
 		set(&u.Disabled, b.Disabled)
-		if b.Password != nil {
-			return a.Accounts.UpdateUserWithPassword(ctx, actor(ctx), u, *b.Password)
+		save := func(ctx context.Context) (*domain.User, error) {
+			if b.Password != nil {
+				return a.Accounts.UpdateUserWithPassword(ctx, actor(ctx), u, *b.Password)
+			}
+			return a.Accounts.UpdateUser(ctx, actor(ctx), u)
 		}
-		return a.Accounts.UpdateUser(ctx, actor(ctx), u)
+		if !u.Disabled {
+			return save(ctx)
+		}
+		var updated *domain.User
+		err = a.changeOwnerAccount(ctx, u.ID, func(ctx context.Context) error {
+			var err error
+			updated, err = save(ctx)
+			return err
+		})
+		return updated, err
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/users/{id}", "deleteUser", "Remove a person", func(ctx context.Context, in *ByID) (None, error) {
 		if err := adminPerson(ctx); err != nil {
 			return None{}, err
 		}
-		return None{}, a.Accounts.DeleteUser(ctx, actor(ctx), in.ID)
+		return None{}, a.changeOwnerAccount(ctx, in.ID, func(ctx context.Context) error {
+			return a.Accounts.DeleteUser(ctx, actor(ctx), in.ID)
+		})
 	})
 
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodDelete, "/users/{id}/sso", "unlinkSso", "Remove someone's single sign-on link", func(ctx context.Context, in *ByID) (*domain.User, error) {

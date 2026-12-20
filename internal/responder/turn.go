@@ -389,7 +389,7 @@ func (s *Service) keepHeard(ctx context.Context, runID string, consumed []string
 func (s *Service) finish(ctx context.Context, run domain.Run, res TurnResult) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
 		// The token stops working here, so a call that has shown it gets to be recorded first.
-		if err := s.d.Store.LockToolCalls(ctx, run.IncidentID); err != nil {
+		if err := s.hold(ctx, run.IncidentID); err != nil {
 			return err
 		}
 		if err := s.d.Store.FinishTurn(ctx, run, res.SessionID, s.d.Host); err != nil {
@@ -398,7 +398,11 @@ func (s *Service) finish(ctx context.Context, run domain.Run, res TurnResult) er
 		if err := s.d.Store.MarkDelivered(ctx, res.Consumed); err != nil {
 			return err
 		}
-		return s.runChanged(ctx, run)
+		run.Status, run.Turns = domain.RunWaiting, run.Turns+1
+		if err := s.runChanged(ctx, run); err != nil {
+			return err
+		}
+		return s.followUp(ctx, run)
 	})
 }
 

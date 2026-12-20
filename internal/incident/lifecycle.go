@@ -11,10 +11,25 @@ import (
 func (c *change) move(to domain.IncidentStatus, reason string) {
 	kind := domain.TimelineStatus
 	title := fmt.Sprintf("Status changed from %s to %s", c.Status, to)
+	data := transition(c.Status, to)
 	if to == domain.IncidentResolved {
 		kind, title = domain.TimelineResolved, "Incident resolved"
+		cleared := map[string]domain.Impact{}
+		for j := range c.Components {
+			ic := &c.Components[j]
+			if ic.ManualImpact != nil {
+				cleared[ic.ComponentID] = *ic.ManualImpact
+			}
+			ic.Impact, ic.ManualImpact = domain.ImpactNone, nil
+			if ic.RecoveredAt == nil {
+				ic.RecoveredAt = &c.now
+			}
+		}
+		if len(cleared) > 0 {
+			data["clearedImpacts"] = cleared
+		}
 	}
-	c.record(kind, title, reason, transition(c.Status, to))
+	c.record(kind, title, reason, data)
 	c.Status = to
 }
 
@@ -75,7 +90,15 @@ func (s *Service) reopen(ctx context.Context, by domain.Actor, id, reason string
 		c.record(domain.TimelineReopened, "Incident reopened", reason, transition(c.Status, domain.IncidentInvestigating))
 		c.Status, c.ActiveSince, c.ResolvedAt, c.StableSince = domain.IncidentInvestigating, c.now, nil, nil
 		c.event = core.EventIncidentReopened
-		if !c.Public {
+		if err := s.releaseMissingOwner(ctx, c); err != nil {
+			return err
+		}
+		if by.Kind != domain.ActorSystem {
+			if err := s.restoreImpacts(ctx, c); err != nil {
+				return err
+			}
+		}
+		if !c.Public || c.update != nil { // it may have just become public, with its first update
 			return nil
 		}
 		if !c.Automatic {
@@ -87,4 +110,23 @@ func (s *Service) reopen(ctx context.Context, by domain.Actor, id, reason string
 		c.message(domain.System, "This has come back and we're looking into it again.")
 		return nil
 	})
+}
+
+func (s *Service) restoreImpacts(ctx context.Context, c *change) error {
+	saved, err := s.d.Store.ClearedImpacts(ctx, c.ID)
+	if err != nil || len(saved) == 0 {
+		return err
+	}
+	byID, err := s.components(ctx)
+	if err != nil {
+		return err
+	}
+	for j, before := range c.Components {
+		if impact, ok := saved[before.ComponentID]; ok {
+			ic := &c.Components[j]
+			ic.ManualImpact = &impact
+			c.impactEntry(before, ic, byID[ic.ComponentID].Name)
+		}
+	}
+	return s.refresh(ctx, c, byID)
 }

@@ -41,7 +41,9 @@ func (s *Service) forModel(ctx context.Context, m domain.Message) (domain.Messag
 	case domain.MessageAck:
 		body = lines("A person acknowledged the page and is now aware of the incident.", name)
 	case domain.MessageFollowup:
-		body = "The follow-up you scheduled is due.\n" + redact.Untrusted("your note to yourself", m.Body)
+		if !strings.HasPrefix(m.RefID, idleMark) {
+			body = "The follow-up you scheduled is due.\n" + redact.Untrusted("your note to yourself", m.Body)
+		}
 	}
 	m.Body = fmt.Sprintf("[message %s, %s]\n%s", m.ID, stamp(m.CreatedAt), body)
 	return m, nil

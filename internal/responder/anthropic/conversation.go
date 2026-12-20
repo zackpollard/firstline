@@ -17,6 +17,7 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/responder/internal/models"
 )
 
 const (
@@ -229,7 +230,7 @@ func (c *conversation) ask(ctx context.Context) (*sdk.BetaMessage, error) {
 		Fallbacks: sdk.BetaFallbacksParamOfDefault(),
 		Betas:     []sdk.AnthropicBeta{trimToolUses, betaFallbacks},
 	}
-	if familyOf(c.model).askForUpdates {
+	if models.AskForUpdates(c.model) {
 		params.Thinking = sdk.BetaThinkingConfigParamUnion{OfAdaptive: &sdk.BetaThinkingConfigAdaptiveParam{Display: sdk.BetaThinkingConfigAdaptiveDisplayUpdates}}
 		params.Betas = append(params.Betas, sdk.AnthropicBetaThinkingDisplayUpdates2026_08_18)
 	}
@@ -259,7 +260,7 @@ func (c *conversation) count(reply *sdk.BetaMessage) {
 	u := reply.Usage
 	c.res.InputTokens += u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
 	c.res.OutputTokens += u.OutputTokens
-	c.res.CostUSD += cost(reply.Model, u)
+	c.res.CostUSD += models.Cost(reply.Model, u)
 }
 
 // call runs one tool. An error means the turn can't go on; anything the model can

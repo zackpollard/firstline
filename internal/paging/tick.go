@@ -33,7 +33,14 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			if err != nil {
 				return err
 			}
-			due, err := s.reconcile(ctx, i, r, cfg.Paging, ready, s.moment(i))
+			covered := false
+			if cfg.Paging.OnOpenSeverity == "auto" && i.Status.Open() && i.Severity == domain.SeverityMajor {
+				covered, err = s.d.Store.ResponderCovers(ctx, i, cfg.Responder, ready)
+				if err != nil {
+					return err
+				}
+			}
+			due, err := s.reconcile(ctx, i, r, cfg.Paging, covered, s.moment(i))
 			next = earlier(next, due)
 			return err
 		})
@@ -45,7 +52,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	return earlier(next, due), errors.Join(append(problems, err)...)
 }
 
-func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cfg domain.PagingSettings, ready bool, now time.Time) (time.Time, error) {
+func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cfg domain.PagingSettings, covered bool, now time.Time) (time.Time, error) {
 	pages, err := s.d.Store.PagingHistory(ctx, i.ID, i.ActiveSince)
 	if err != nil {
 		return time.Time{}, err
@@ -73,7 +80,7 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 			return time.Time{}, err
 		}
 	}
-	reasons, next := automatic(i, pages, cfg, ready, now)
+	reasons, next := automatic(i, pages, cfg, covered, now)
 	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
 	if err != nil {
 		return next, err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -473,3 +474,28 @@ func TestNotInstalled(t *testing.T) {
 }
 
 var _ responder.Sink = (*fixture)(nil)
+
+func TestInterruptedTurnPaysForUnreportedMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name, result, final string
+		want                float64
+		input, output       int64
+	}{
+		{"no result", "", "", 0.00426, 1600, 100},
+		{"previous result", `{"type":"result","total_cost_usd":1,"modelUsage":{"other":{"inputTokens":4}}}`, "", 1.00426, 1604, 100},
+		{"reported", "", `{"type":"result","total_cost_usd":1,"modelUsage":{"other":{"inputTokens":4}}}`, 1, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "interrupted.jsonl")
+			line := `{"type":"assistant","message":{"id":"one","model":"claude-sonnet-5-5","usage":{"input_tokens":500,"cache_read_input_tokens":100,"cache_creation_input_tokens":500,"output_tokens":100}}}`
+			raw := strings.Join([]string{tc.result, line, line, `{"type":"assistant","message":{"id":"two","usage":{"input_tokens":500}}}`, tc.final, ""}, "\n")
+			must(t, os.WriteFile(path, []byte(raw), 0600))
+			f := newFixture(t, script{First: path, Exit: 1})
+			f.send("msg_1", "Check again.")
+			res, err := f.turn()
+			if err == nil || res.InputTokens != tc.input || res.OutputTokens != tc.output || math.Abs(res.CostUSD-tc.want) > 1e-9 {
+				t.Fatal(res, err)
+			}
+		})
+	}
+}

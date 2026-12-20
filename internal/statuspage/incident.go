@@ -128,7 +128,7 @@ func (s *Service) incidentsWithUpdates(ctx context.Context, b base, list []domai
 	for _, u := range updates {
 		byIncident[*u.IncidentID] = append(byIncident[*u.IncidentID], u)
 	}
-	paused, err := s.pauses(ctx, list)
+	paused, err := s.Store.IncidentPauses(ctx, list)
 	if err != nil {
 		return nil, err
 	}
@@ -137,33 +137,6 @@ func (s *Service) incidentsWithUpdates(ctx context.Context, b base, list []domai
 		out[i] = b.incident(v, byIncident[v.ID], paused[v.ID])
 	}
 	return out, nil
-}
-
-// pauses adds up how long each incident was resolved before someone or something reopened it.
-func (s *Service) pauses(ctx context.Context, list []domain.Incident) (map[string]time.Duration, error) {
-	var reopened []string
-	for _, v := range list {
-		if v.ActiveSince.After(v.OpenedAt) {
-			reopened = append(reopened, v.ID)
-		}
-	}
-	if len(reopened) == 0 {
-		return nil, nil
-	}
-	entries, err := s.Store.ImpactHistory(ctx, reopened)
-	if err != nil {
-		return nil, err
-	}
-	resolved, paused := map[string]time.Time{}, map[string]time.Duration{}
-	for _, e := range entries {
-		switch e.Kind {
-		case domain.TimelineResolved:
-			resolved[e.IncidentID] = e.CreatedAt
-		case domain.TimelineReopened:
-			paused[e.IncidentID] += e.CreatedAt.Sub(resolved[e.IncidentID])
-		}
-	}
-	return paused, nil
 }
 
 // incidentContent is /incidents/{number}.

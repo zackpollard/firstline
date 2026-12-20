@@ -413,3 +413,54 @@ func TestKubeLimitCountsOneKindInOneNamespace(t *testing.T) {
 		e.want(req, domain.EffectAllow, "")
 	})
 }
+
+func TestPodLimitUsesWorkloadOnlyForCounting(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow, MaxPerIncident: ptr(1), Args: map[string]string{"pod": ".+-.+"}})
+		for _, tc := range []struct{ workload, old, next string }{
+			{"web", "web-6bb5dd6b7d-pql2x", "web-7858d656c9-x25wf"}, {"db", "db-0", "db-1"}, {"agent", "agent-x25wf", "agent-qq22w"}, {"backup", "backup-2745q", "backup-ffg67"},
+		} {
+			req := e.restart(tc.old)
+			req.Tool.Name, req.Tool.TargetArg = "kube_delete_pod", "pod"
+			req.Args = map[string]any{"namespace": "main", "pod": tc.old}
+			e.record(req, domain.CallSucceeded)
+			req.Target = tc.next
+			req.Args["pod"] = tc.next
+			e.want(req, domain.EffectAsk, "kube_delete_pod of "+tc.workload+" on "+req.RunnerName+" has already run once") // not of this pod
+			req.Args["namespace"] = "other"
+			e.want(req, domain.EffectAllow, "")
+			req.Args["namespace"] = "main"
+			req.Target = "other-" + tc.next
+			req.Args["pod"] = req.Target
+			e.want(req, domain.EffectAllow, "")
+		}
+	})
+}
+
+func TestPodWorkloadKeepsNamedSuffixes(t *testing.T) {
+	for name, want := range map[string]string{
+		"web-green": "web-green", "app-scheduler-2": "app-scheduler",
+		"app-scheduler-pql2x": "app-scheduler", "web": "web",
+	} {
+		if got := podWorkload(name); got != want {
+			t.Errorf("%s gave %s, want %s", name, got, want)
+		}
+	}
+}
+
+// Kubernetes cuts a long name to 58 characters before it adds five random ones, so the
+// dash between them may be gone.
+func TestPodWorkloadOfLongNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, workload := range []string{"notifications-gateway-for-the-customer-portal-eu", "notifications-gateway-for-the-customer-portal-us-west", "notifications-gateway-for-the-customer-portal-us-west-canary-b"} {
+		generated := (workload + "-7d9f8b6c5d-")[:58]
+		first := podWorkload(generated + "pql2x")
+		if again := podWorkload(generated + "x25wf"); again != first {
+			t.Errorf("a replacement pod of %s counts as %s, not %s", workload, again, first)
+		}
+		if seen[first] {
+			t.Errorf("%s shares its limit", workload)
+		}
+		seen[first] = true
+	}
+}

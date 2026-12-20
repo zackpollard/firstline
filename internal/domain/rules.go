@@ -53,17 +53,29 @@ func (i Incident) HasPublicComponent(byID map[string]Component) bool {
 	return false
 }
 
+// byCause returns components in the order they're stored in, so that the cause and the title
+// only change when they do, and which of them is the likely cause: the first, unless one is
+// marked.
+func byCause(components []IncidentComponent) ([]IncidentComponent, int) {
+	components = slices.SortedFunc(slices.Values(components), func(a, b IncidentComponent) int {
+		return cmp.Or(a.AddedAt.Compare(b.AddedAt), cmp.Compare(a.ComponentID, b.ComponentID))
+	})
+	return components, max(0, slices.IndexFunc(components, func(ic IncidentComponent) bool { return ic.Root }))
+}
+
+// LikelyCause is the component an incident is named after. There must be at least one.
+func LikelyCause(components []IncidentComponent) string {
+	components, root := byCause(components)
+	return components[root].ComponentID
+}
+
 // AutomaticTitle names an incident nobody has named: the likely cause first, then what
 // it takes down. It's empty without components.
 func AutomaticTitle(components []IncidentComponent, byID map[string]Component) string {
 	if len(components) == 0 {
 		return ""
 	}
-	// The order they're stored in, so that the title only changes when they do.
-	components = slices.SortedFunc(slices.Values(components), func(a, b IncidentComponent) int {
-		return cmp.Or(a.AddedAt.Compare(b.AddedAt), cmp.Compare(a.ComponentID, b.ComponentID))
-	})
-	root := max(0, slices.IndexFunc(components, func(ic IncidentComponent) bool { return ic.Root }))
+	components, root := byCause(components)
 	title := byID[components[root].ComponentID].Name + " is degraded"
 	if components[root].worst() == ImpactOutage {
 		title = byID[components[root].ComponentID].Name + " is down"

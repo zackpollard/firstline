@@ -2,6 +2,7 @@ package incident
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -9,6 +10,21 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
 )
+
+// dropForbiddenTitle is for an incident that becomes public by itself. Its title may be from
+// before a word was forbidden, and refusing would stop the change that made it public.
+func (s *Service) dropForbiddenTitle(ctx context.Context, c *change) error {
+	if !c.Public {
+		return nil
+	}
+	err := s.d.publicText(ctx, domain.System, "publicTitle", c.PublicTitle)
+	if _, forbidden := errors.AsType[*domain.InvalidError](err); !forbidden {
+		return err
+	}
+	c.record(domain.TimelineSettings, "Public title removed, because it contains a word that must never go public", "", transition(c.PublicTitle, ""))
+	c.PublicTitle = ""
+	return nil
+}
 
 func (d Deps) publicText(ctx context.Context, by domain.Actor, field, text string) error {
 	if text == "" {

@@ -916,3 +916,143 @@ func TestTheEngineKnowsWhatItMaySpend(t *testing.T) {
 		}
 	})
 }
+
+func TestIdleFollowupSurvivesRestart(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		h.settings.set(func(s *domain.Settings) { s.Paging.UnresolvedMinutes = 0 })
+		i := h.incident()
+		h.settled()
+		follow := h.messages(i.ID, domain.MessageFollowup)
+		if len(follow) != 1 || !follow[0].DeliverAfter.Equal(h.clock.Now().Add(15*time.Minute)) {
+			t.Fatal(follow)
+		}
+		h.restart()
+		h.clock.Advance(14 * time.Minute)
+		h.settled()
+		if h.run(i.ID).Turns != 1 {
+			t.Fatal("early follow-up")
+		}
+		h.clock.Advance(time.Minute)
+		h.settled()
+		h.wantStatus(i.ID, domain.RunHandedOver)
+		h.restart()
+		h.settled()
+		if len(h.pager.sent(domain.ReasonHandover)) != 1 || len(h.messages(i.ID, domain.MessageFollowup)) != 1 {
+			t.Fatal("repeated handover or follow-up")
+		}
+	})
+}
+
+func TestNoAutomaticFollowupWhileWaitingOrRecovered(t *testing.T) {
+	for _, kind := range []string{"question", "approval", "scheduled", "recovered"} {
+		t.Run(kind, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				i := h.incident()
+				run, err := h.service.Start(h.ctx, domain.UserActor(h.user.ID), i.ID)
+				must(t, err)
+				switch kind {
+				case "question":
+					must(t, h.store.InsertQuestion(h.ctx, &domain.Question{IncidentID: i.ID, RunID: &run.ID, Body: "Is this expected?"}))
+				case "approval":
+					h.pager.insertToolCall(*run, "restart", domain.ClassOperate, domain.CallPendingApproval)
+				case "scheduled":
+					must(t, h.service.Send(h.ctx, domain.Message{IncidentID: i.ID, Kind: domain.MessageFollowup, Body: "Later", DeliverAfter: h.clock.Now().Add(time.Hour)}))
+				case "recovered":
+					links, err := h.store.IncidentChecks(h.ctx, i.ID)
+					must(t, err)
+					c, err := h.store.Check(h.ctx, links[0].CheckID)
+					must(t, err)
+					h.clear(i, c)
+				}
+				h.settled()
+				h.restart()
+				h.clock.Advance(16 * time.Minute)
+				h.settled()
+				if h.run(i.ID).Turns != 1 || len(h.pager.sent(domain.ReasonHandover)) != 0 {
+					t.Fatal(h.run(i.ID))
+				}
+			})
+		})
+	}
+}
+
+func TestNewWorkResetsIdleHandover(t *testing.T) {
+	for _, kind := range []string{"person", "update", "action"} {
+		t.Run(kind, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				i := h.incident()
+				h.settled()
+				switch kind {
+				case "action":
+					h.pager.insertToolCall(h.run(i.ID), "restart", domain.ClassOperate, domain.CallSucceeded)
+				case "update":
+					must(t, h.store.InsertUpdate(h.ctx, &domain.Update{IncidentID: &i.ID, Status: "investigating", Body: "The database is still restarting.", Actor: domain.AgentActor(h.run(i.ID).ID)}))
+				default:
+					h.say(i.ID, "Is it the database?")
+				}
+				h.clock.Advance(15 * time.Minute)
+				h.settled()
+				h.wantStatus(i.ID, domain.RunWaiting)
+				h.clock.Advance(15 * time.Minute)
+				h.settled()
+				h.wantStatus(i.ID, domain.RunHandedOver)
+			})
+		})
+	}
+}
+
+// Every model ends its turn with a few words about where things stand.
+func TestNarrationIsNoProgress(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		i := h.incident()
+		turn := 0
+		h.engine.set(func(ctx context.Context, s Session, in <-chan domain.Message, sink Sink) (TurnResult, error) {
+			turn++
+			return h.engine.take(s, in), sink.Text(ctx, fmt.Sprintf("Look %d: nothing has changed.", turn))
+		})
+		h.settled()
+		h.clock.Advance(15 * time.Minute)
+		h.settled()
+		h.wantStatus(i.ID, domain.RunHandedOver)
+		if len(h.pager.sent(domain.ReasonHandover)) != 1 {
+			t.Fatal("nobody was told")
+		}
+	})
+}
+
+func TestNewsDoesNotPutOffIdleHandover(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		i := h.incident()
+		h.settled()
+		h.clock.Advance(10 * time.Minute)
+		h.join(i, h.check("flapping"))
+		h.clock.Advance(settle)
+		h.tick()
+		h.settled()
+		if run := h.wantStatus(i.ID, domain.RunWaiting); run.Turns != 2 {
+			t.Fatalf("%d turns, want one for the news", run.Turns)
+		}
+		h.clock.Advance(5 * time.Minute)
+		h.settled()
+		h.wantStatus(i.ID, domain.RunHandedOver)
+	})
+}
+
+func TestNoAutomaticFollowupWhileAPersonLeads(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		i := h.incident()
+		h.own(i.ID, domain.OwnerUser, h.user.ID)
+		for range 3 {
+			h.settled()
+			h.clock.Advance(16 * time.Minute)
+		}
+		if h.run(i.ID).Turns != 1 || len(h.messages(i.ID, domain.MessageFollowup)) != 0 || len(h.pager.sent(domain.ReasonHandover)) != 0 {
+			t.Fatal(h.run(i.ID), h.pager.sent(domain.ReasonHandover))
+		}
+		h.own(i.ID, domain.OwnerNone, "")
+		h.settled()
+		if h.run(i.ID).Turns != 2 || len(h.messages(i.ID, domain.MessageFollowup)) != 1 {
+			t.Fatal("nobody has it once they let go")
+		}
+	})
+}

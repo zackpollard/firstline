@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -405,6 +406,35 @@ func TestAskingWhileTheRunEndsNeverDeadlocks(t *testing.T) {
 		}))
 		if out := <-asked; out.IsError {
 			t.Errorf("got %+v", out)
+		}
+	})
+}
+
+func TestGetChecksPagesFiringFirst(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.refused(e.agent(), "get_checks", `{"offset":-1}`, "offset")
+		e.refused(e.agent(), "get_checks", `{"state":"resolved"}`, "state")
+		must(t, e.s.EnsureBuiltinSource(bg))
+		for n := range 52 {
+			name := fmt.Sprintf("check-%02d", n)
+			c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: name, Name: name, State: domain.CheckOK}
+			if n == 0 || n == 1 {
+				c.State = domain.CheckFiring
+			}
+			must(t, e.s.CreateCheck(bg, &c))
+			must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+		}
+		for _, tc := range []struct {
+			args  string
+			want  int
+			first string
+		}{
+			{"", 50, "check-01"}, {`{"offset":50}`, 2, "check-03"}, {`{"state":"ok","offset":49}`, 1, "check-02"}, {`{"state":"firing"}`, 2, "check-01"}, {`{"state":"unknown"}`, 0, ""},
+		} {
+			rows := read[[]object](e, e.agent(), "get_checks", tc.args)
+			if len(rows) != tc.want || len(rows) > 0 && rows[0]["name"] != tc.first {
+				t.Fatalf("%s: %v", tc.args, rows)
+			}
 		}
 	})
 }

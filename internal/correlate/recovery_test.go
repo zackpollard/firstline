@@ -318,7 +318,11 @@ func TestComponentRecoversWhenItsCheckGoesElsewhere(t *testing.T) {
 				}
 				f.tick(time.Second)
 				inc := f.only(domain.IncidentTriggered)
-				if at := f.part(inc, photos).RecoveredAt; at == nil || !at.Equal(f.clk.Now()) {
+				if how == "moved" {
+					if len(inc.Components) != 1 {
+						f.t.Fatal(inc.Components)
+					}
+				} else if at := f.part(inc, photos).RecoveredAt; at == nil || !at.Equal(f.clk.Now()) {
 					f.t.Error("Photos is still affected, but none of its checks is firing")
 				}
 				if f.part(inc, *mail.ComponentID).RecoveredAt != nil {

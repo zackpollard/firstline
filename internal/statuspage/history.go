@@ -100,7 +100,7 @@ func (b base) monthLink(month string) *monthLink {
 }
 
 func (s *Service) incidentEntries(ctx context.Context, b base, list []domain.Incident) ([]entryView, error) {
-	paused, err := s.pauses(ctx, list)
+	paused, err := s.Store.IncidentPauses(ctx, list)
 	if err != nil {
 		return nil, err
 	}

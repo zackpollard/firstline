@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/bus"
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/incident"
@@ -194,5 +196,82 @@ func TestConsoleResolveOnlyReviewedChecks(t *testing.T) {
 			}
 		}
 		c.request(t, domain.RoleResponder, "POST", path, `{"status":"resolved","clearChecks":["`+web.ID+`","`+mail.ID+`"]}`, 200, nil)
+	})
+}
+
+func TestResetChecksReturnsRuleValuesInRequestOrder(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		c := newConsole(db, clk)
+		must(t, db.EnsureBuiltinSource(ctx))
+		must(t, db.ReplaceCheckRules(ctx, []domain.CheckRule{{MatchName: "web", Muted: true}, {MatchName: "mail", Impact: new(domain.ImpactDegraded)}}))
+		web := domain.Check{Name: "Web", SourceID: domain.BuiltinSourceID, ExternalKey: "web", Configured: true}
+		mail := domain.Check{Name: "Mail", SourceID: domain.BuiltinSourceID, ExternalKey: "mail", Configured: true}
+		must(t, db.CreateCheck(ctx, &web))
+		must(t, db.CreateCheck(ctx, &mail))
+		var got []domain.Check
+		c.request(t, domain.RoleAdmin, "PATCH", "/checks", `{"ids":["`+mail.ID+`","`+web.ID+`"],"edit":{"configured":false}}`, 200, &got)
+		if len(got) != 2 || got[0].ID != mail.ID || got[0].EffectiveImpact() != domain.ImpactDegraded || got[1].ID != web.ID || !got[1].Muted || got[0].Configured || got[1].Configured {
+			t.Fatal(got)
+		}
+	})
+}
+
+type interruptedRelease struct{ core.Incidents }
+
+func (i interruptedRelease) RefreshComponents(ctx context.Context, ids []string) error {
+	if err := i.Incidents.RefreshComponents(ctx, ids); err != nil {
+		return err
+	}
+	return domain.ErrConflict
+}
+
+func TestOwnerLosesAccount(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		c := newConsole(db, clk)
+		c.Accounts = auth.New(auth.Deps{Store: db, Clock: clk, Config: &config.Config{}})
+		ctx := t.Context()
+		admin := domain.User{ID: "ada", Name: "Ada", Email: "ada@example.org", Role: domain.RoleAdmin, CreatedAt: clk.Now()}
+		must(t, db.PutUser(ctx, &admin))
+		for _, tc := range []struct{ method, body, reason string }{{"PATCH", `{"disabled":true}`, "disabled"}, {"DELETE", "", "deleted"}} {
+			u := domain.User{Name: "Grace", Role: domain.RoleResponder, Email: tc.reason + "@example.org"}
+			must(t, db.PutUser(ctx, &u))
+			open := domain.Incident{Title: "Network issue", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor, OwnerKind: domain.OwnerUser, OwnerID: u.ID}
+			must(t, db.CreateIncident(ctx, &open))
+			closed := open
+			closed.Status = domain.IncidentResolved
+			must(t, db.CreateIncident(ctx, &closed))
+			want := 200
+			if tc.method == "DELETE" {
+				want = 204
+			}
+			incidents := c.Incidents
+			c.Incidents = interruptedRelease{incidents}
+			c.request(t, domain.RoleAdmin, tc.method, "/users/"+u.ID, tc.body, 409, nil)
+			before, err := db.User(ctx, u.ID)
+			must(t, err)
+			owned, err := db.Incident(ctx, open.ID)
+			must(t, err)
+			if before.Disabled || owned.OwnerID != u.ID {
+				t.Fatal("the account and its incidents must roll back together")
+			}
+			c.Incidents = incidents
+			c.request(t, domain.RoleAdmin, tc.method, "/users/"+u.ID, tc.body, want, nil)
+			if _, err := c.takeOwnership(ctx, open.ID, u.ID); err == nil {
+				t.Fatal("a request already in flight took ownership with an unavailable account")
+			}
+			saved, err := db.Incident(ctx, open.ID)
+			must(t, err)
+			entries, err := db.Timeline(ctx, open.ID, 0, 10)
+			must(t, err)
+			if saved.OwnerKind != domain.OwnerNone || saved.OwnerID != "" || len(entries) != 1 || entries[0].Kind != domain.TimelineOwner || !strings.Contains(entries[0].Title, tc.reason) {
+				t.Fatal(saved, entries)
+			}
+			saved, err = db.Incident(ctx, closed.ID)
+			must(t, err)
+			if saved.OwnerID != u.ID {
+				t.Fatal(saved)
+			}
+		}
 	})
 }

@@ -394,3 +394,40 @@ func TestNeverSayAppliesToEveryAuthor(t *testing.T) {
 		require(t, err)
 	})
 }
+
+// A title written while the incident was internal has never been public, so a word that was
+// forbidden since then can't come out when the incident turns public by itself.
+func TestOldTitleKeepsWordsPrivate(t *testing.T) {
+	for _, how := range []string{"reopened", "a public component joins"} {
+		t.Run(how, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				f := setup(t, db, clk)
+				photos, mail := f.component(t, "Photos", false), f.component(t, "Mail", true)
+				i, err := f.Open(f.ctx, user, core.OpenIncident{Title: "Disk", Components: []domain.IncidentComponent{{ComponentID: photos.ID, Impact: domain.ImpactOutage}}})
+				require(t, err)
+				_, err = f.Edit(f.ctx, user, i.ID, core.IncidentEdit{PublicTitle: new("Atlas is offline")})
+				require(t, err)
+				require(t, db.PutSetting(f.ctx, "statusPage", map[string]any{"neverSay": []string{"Atlas"}}, false))
+				want := "Photos and Mail are unavailable"
+				if how == "reopened" {
+					want = "Photos is unavailable"
+					_, err = f.SetStatus(f.ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved})
+					require(t, err)
+				}
+				photos.Public = true
+				require(t, db.PutComponent(f.ctx, &photos))
+				if how == "reopened" {
+					i, err = f.Reopen(f.ctx, user, i.ID, "")
+				} else {
+					i, err = f.SetComponentImpact(f.ctx, user, i.ID, mail.ID, domain.ImpactOutage)
+				}
+				require(t, err)
+				byID, err := f.components(f.ctx)
+				require(t, err)
+				if got := domain.PublicTitle(*i, byID); !i.Public || got != want {
+					t.Errorf("public %v: %q, want %q", i.Public, got, want)
+				}
+			})
+		})
+	}
+}

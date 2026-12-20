@@ -39,8 +39,8 @@ func (s *Service) lookupTools() []platformTool {
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
-			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. Use it to see exactly what was reported and when.",
-			noArgs, s.getChecks),
+			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
+			`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"state":{"type":"string","enum":["firing","ok","unknown"]}},"additionalProperties":false}`, s.getChecks),
 		define("list_runners",
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
 			noArgs, s.listRunners),
@@ -301,8 +301,13 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 	return data(v)
 }
 
-func (s *Service) getChecks(ctx context.Context, c platformCall, _ none) (answer, error) {
-	joined, err := s.Store.IncidentChecks(ctx, c.incident.ID)
+type checksArgs struct {
+	Offset int               `json:"offset"`
+	State  domain.CheckState `json:"state"`
+}
+
+func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs) (answer, error) {
+	joined, err := s.Store.IncidentCheckPage(ctx, c.incident.ID, args.State, args.Offset, checksShown)
 	if err != nil {
 		return answer{}, err
 	}
@@ -325,7 +330,7 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, _ none) (answer
 		Alerts  []alertView       `json:"alerts"`
 	}
 	views := []view{}
-	for _, j := range joined[max(0, len(joined)-checksShown):] {
+	for _, j := range joined {
 		k, err := s.Store.Check(ctx, j.CheckID)
 		if err != nil {
 			return answer{}, err

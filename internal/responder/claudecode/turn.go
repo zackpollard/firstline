@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/responder/internal/models"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -71,6 +73,11 @@ func (e *Engine) Turn(ctx context.Context, s responder.Session, inbox <-chan dom
 		t.written = nil
 		err = t.run(ctx)
 	}
+	for _, estimate := range t.estimates {
+		t.res.InputTokens += estimate.InputTokens
+		t.res.OutputTokens += estimate.OutputTokens
+		t.res.CostUSD += estimate.CostUSD
+	}
 	t.res.SessionID = t.s.SessionID
 	if ctx.Err() == nil {
 		e.status.refusal.Learn(err, e.clock.Now(), t.troubles.resetsAt)
@@ -93,11 +100,12 @@ type turn struct {
 	sink   responder.Sink
 	resume bool
 
-	unsent   []domain.Message // taken from the inbox
-	written  []batch          // and those the agent hasn't read yet
-	inTools  int              // tool calls without a result
-	troubles troubles
-	res      responder.TurnResult
+	unsent    []domain.Message // taken from the inbox
+	written   []batch          // and those the agent hasn't read yet
+	inTools   int              // tool calls without a result
+	troubles  troubles
+	res       responder.TurnResult
+	estimates map[string]responder.TurnResult
 }
 
 // batch is messages written together. The tool echoes the UUID when the agent reads them.
@@ -403,6 +411,7 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 		}
 		t.inTools = max(0, t.inTools-ev.Message.Content.count("tool_result"))
 	case "assistant":
+		t.estimate(ev)
 		if ev.Error != "" {
 			t.troubles.apiError = ev.Error
 			return false, nil
@@ -420,6 +429,7 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 			t.troubles.resetsAt = time.Unix(ev.RateLimit.ResetsAt, 0).UTC()
 		}
 	case "result":
+		clear(t.estimates)
 		t.count(ev)
 		if meter, ok := t.sink.(responder.Meter); ok {
 			if err := meter.Used(ctx, t.res); err != nil {
@@ -463,5 +473,26 @@ func (t *turn) count(ev event) {
 		}
 		t.res.InputTokens += u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
 		t.res.OutputTokens += u.OutputTokens
+	}
+}
+
+// Claude Code emits several blocks for one message. Each reports usage for
+// that message so far. A result supersedes all estimates up to that point.
+func (t *turn) estimate(ev event) {
+	u := ev.Message.Usage
+	if u == nil || ev.IsReplay {
+		return
+	}
+	if t.estimates == nil {
+		t.estimates = make(map[string]responder.TurnResult)
+	}
+	id := cmp.Or(ev.Message.ID, ev.UUID)
+	if id == "" {
+		id = fmt.Sprintf("anonymous-%d", len(t.estimates))
+	}
+	t.estimates[id] = responder.TurnResult{
+		InputTokens:  u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+		OutputTokens: u.OutputTokens,
+		CostUSD:      models.Cost(cmp.Or(ev.Message.Model, t.s.Model), *u),
 	}
 }

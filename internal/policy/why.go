@@ -48,6 +48,7 @@ func whyLimit(req core.PolicyRequest, ran int) string {
 	if ran != 1 {
 		times = fmt.Sprintf("%d times", ran)
 	}
+	req.Target = limitTarget(req, req.Target)
 	return fmt.Sprintf("%s has already run %s in this incident, so it needs approval now.", what(req), times)
 }
 

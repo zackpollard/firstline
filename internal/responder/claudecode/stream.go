@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/anthropics/anthropic-sdk-go/v2"
+
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/responder"
 )
@@ -22,7 +24,10 @@ type event struct {
 
 	// types user and assistant
 	Message struct {
-		Content content `json:"content"`
+		Content content        `json:"content"`
+		ID      string         `json:"id"`
+		Model   string         `json:"model"`
+		Usage   *sdk.BetaUsage `json:"usage"`
 	} `json:"message"`
 	IsReplay        bool    `json:"isReplay"`
 	ParentToolUseID *string `json:"parent_tool_use_id"`

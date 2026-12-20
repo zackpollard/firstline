@@ -375,3 +375,35 @@ func TestPublishedNewsAndLiveSubscriptions(t *testing.T) {
 		}
 	})
 }
+
+func TestSubscriberHearsTheEndAfterACheckMoves(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		photos, mail := domain.Component{Slug: "photos", Name: "Photos", Public: true}, domain.Component{Slug: "mail", Name: "Mail", Public: true}
+		must(t, db.PutComponent(ctx, &photos))
+		must(t, db.PutComponent(ctx, &mail))
+		now := clk.Now()
+		_, err := db.CreateSubscription(ctx, domain.Subscription{ID: "photos", Kind: domain.SubscribeEmail, Target: "photos@example.org", TokenHash: "photos", Components: []string{photos.ID}, ConfirmedAt: &now, CreatedAt: now})
+		must(t, err)
+		must(t, db.EnsureBuiltinSource(ctx))
+		check := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "web", Name: "Web", ComponentID: &photos.ID, State: domain.CheckFiring}
+		must(t, db.CreateCheck(ctx, &check))
+		tick(t, d)
+		incidents := incident.New(incidentDeps(t, d))
+		i, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: "web", Automatic: true, CheckIDs: []string{check.ID}})
+		must(t, err)
+		clk.Advance(time.Second)
+		tick(t, d)
+		check.ComponentID = &mail.ID
+		must(t, db.ConfigureCheck(ctx, &check))
+		must(t, incidents.RefreshComponents(ctx, nil))
+		_, err = incidents.SetStatus(ctx, domain.UserActor("me"), i.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: "Fixed.", ClearChecks: []string{check.ID}})
+		must(t, err)
+		clk.Advance(time.Second)
+		tick(t, d)
+		if got := texts(m); len(got) != 2 || !strings.Contains(got[0], "a problem with Photos") || !strings.Contains(got[1], "Fixed.") {
+			t.Fatalf("%q", got)
+		}
+	})
+}

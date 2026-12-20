@@ -37,7 +37,7 @@ The rules here are half of it. [Each host's own file](runners.md) says what's po
 
 An approval shows exactly what will run and where. The agent's reason is shown apart from it, because that part is its own words.
 
-You can approve once, or approve the same kind of call for the rest of the incident. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
+You can approve once, or approve the same kind of call for the rest of the incident. That ends early if the tool server's settings or the script's class change. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
 
 ## Runbooks
 
@@ -59,7 +59,7 @@ Use an API token with the `changes` scope. It can't do anything else.
 
 ## Limits
 
-Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. An incident never waits silently for an agent that isn't coming.
+Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. If it stops while checks still fire and nobody else has the incident, it looks again after 15 minutes, and pages you if it gets no further. An incident never waits silently for an agent that isn't coming.
 
 ## More tools
 

@@ -299,11 +299,14 @@ CREATE TABLE check_rules (
 );
 CREATE INDEX check_rules_position ON check_rules(position);
 
+-- counted_component is the one the check last counted on, so a move is noticed
+-- after an edit has rewritten the check itself.
 CREATE TABLE incident_checks (
-    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-    check_id    TEXT NOT NULL REFERENCES checks(id) ON DELETE CASCADE,
-    joined_at   BIGINT NOT NULL,
-    cleared_at  BIGINT,
+    incident_id       TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    check_id          TEXT NOT NULL REFERENCES checks(id) ON DELETE CASCADE,
+    joined_at         BIGINT NOT NULL,
+    cleared_at        BIGINT,
+    counted_component TEXT REFERENCES components(id) ON DELETE SET NULL,
     PRIMARY KEY (incident_id, check_id)
 );
 CREATE INDEX incident_checks_check ON incident_checks(check_id);
@@ -569,7 +572,8 @@ CREATE TABLE tool_calls (
     decided_by   TEXT NOT NULL DEFAULT '',
     started_at   BIGINT,
     deadline_at  BIGINT,
-    finished_at  BIGINT
+    finished_at  BIGINT,
+    server_version TEXT NOT NULL DEFAULT '' -- the tool server's settings when approval was asked for
 );
 CREATE INDEX tool_calls_incident ON tool_calls(incident_id, requested_at);
 CREATE INDEX tool_calls_status ON tool_calls(status, expires_at);
@@ -581,7 +585,8 @@ CREATE TABLE grants (
     runner_id   TEXT,
     args        TEXT NOT NULL DEFAULT '{}',
     created_by  TEXT NOT NULL,
-    created_at  BIGINT NOT NULL
+    created_at  BIGINT NOT NULL,
+    tool_version TEXT NOT NULL DEFAULT '' -- the server's settings or the script's class that was approved
 );
 CREATE INDEX grants_incident ON grants(incident_id);
 

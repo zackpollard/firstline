@@ -38,3 +38,34 @@ func (s *Store) ImpactHistory(ctx context.Context, ids []string) ([]domain.Timel
 	}, `SELECT incident_id, kind, data, created_at FROM timeline
   WHERE kind IN ('component', 'resolved', 'reopened') AND incident_id IN `+marks+` ORDER BY seq`, args...)
 }
+
+// IncidentPauses adds up how long each incident was resolved before someone or something
+// reopened it.
+func (s *Store) IncidentPauses(ctx context.Context, list []domain.Incident) (map[string]time.Duration, error) {
+	var ids []string
+	for _, inc := range list {
+		if inc.ActiveSince.After(inc.OpenedAt) {
+			ids = append(ids, inc.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	events, err := s.ImpactHistory(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	resolved, paused := map[string]time.Time{}, map[string]time.Duration{}
+	for _, e := range events {
+		switch e.Kind {
+		case domain.TimelineResolved:
+			resolved[e.IncidentID] = e.CreatedAt
+		case domain.TimelineReopened:
+			if at, ok := resolved[e.IncidentID]; ok {
+				paused[e.IncidentID] += e.CreatedAt.Sub(at)
+				delete(resolved, e.IncidentID)
+			}
+		}
+	}
+	return paused, nil
+}

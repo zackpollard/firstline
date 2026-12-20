@@ -226,8 +226,11 @@ func TestMonitoringAndRepeatedUrgentReminder(t *testing.T) {
 func TestSeverityAndReopen(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.i.Severity = domain.SeverityMajor
-		must(t, f.db.UpdateIncident(f.ctx, &f.i))
+		f.i.Severity, f.i.Automatic = domain.SeverityMajor, true
+		must(t, f.db.CreateIncident(f.ctx, &f.i))
+		cfg := domain.DefaultSettings().Responder
+		cfg.Enabled = true
+		must(t, f.db.PutSetting(f.ctx, "responder", cfg, false))
 		f.email(f.u)
 		f.tick()
 		if f.out.count() != 0 {
@@ -266,6 +269,60 @@ func TestSeverityAndReopen(t *testing.T) {
 		v := f.latest()
 		if v.ID == q.ID || v.LeadUserID != nil || v.Reasons[0].Kind != domain.ReasonSeverity {
 			t.Fatal(v)
+		}
+	})
+}
+
+func TestAutoPagesOnlyUncoveredMajorIncidents(t *testing.T) {
+	each(t, func(f *fixture) {
+		cfg := domain.DefaultSettings().Responder
+		cfg.Enabled = true
+		cfg.MinSeverity = domain.SeverityCritical
+		must(f.t, f.db.PutSetting(f.ctx, "responder", cfg, false))
+		for _, tc := range []struct {
+			name                        string
+			automatic, started, stopped bool
+		}{
+			{"manual", false, false, false}, {"below minimum", true, false, false}, {"live manual run", false, true, false}, {"stopped", true, true, true},
+		} {
+			i := domain.Incident{Title: tc.name, Status: domain.IncidentTriggered, Severity: domain.SeverityMajor, Automatic: tc.automatic}
+			must(f.t, f.db.CreateIncident(f.ctx, &i))
+			if tc.started {
+				run := domain.Run{IncidentID: i.ID, Status: domain.RunWaiting}
+				must(f.t, f.db.CreateRun(f.ctx, &run))
+				if tc.stopped {
+					must(f.t, f.db.EndRun(f.ctx, run, domain.RunStopped, ""))
+					cfg.MinSeverity = domain.SeverityMinor
+					must(f.t, f.db.PutSetting(f.ctx, "responder", cfg, false))
+				}
+			}
+			f.tick()
+			pages, err := f.db.IncidentPages(f.ctx, i.ID)
+			must(f.t, err)
+			if (len(pages) == 0) != (tc.started && !tc.stopped) {
+				f.t.Errorf("%s: %v", tc.name, pages)
+			}
+		}
+	})
+}
+
+func TestAutoCoverageAfterReopen(t *testing.T) {
+	each(t, func(f *fixture) {
+		cfg := domain.DefaultSettings().Responder
+		cfg.Enabled, cfg.MinSeverity = true, domain.SeverityMajor
+		must(f.t, f.db.PutSetting(f.ctx, "responder", cfg, false))
+		for _, automatic := range []bool{true, false} {
+			i := domain.Incident{Title: "Mail", Status: domain.IncidentInvestigating, Severity: domain.SeverityMajor, Automatic: automatic}
+			must(f.t, f.db.CreateIncident(f.ctx, &i))
+			must(f.t, f.db.CreateRun(f.ctx, &domain.Run{IncidentID: i.ID, Status: domain.RunWaiting}))
+			i.ActiveSince = f.clk.Advance(time.Minute)
+			must(f.t, f.db.UpdateIncident(f.ctx, &i))
+			f.tick()
+			pages, err := f.db.IncidentPages(f.ctx, i.ID)
+			must(f.t, err)
+			if (len(pages) == 0) != automatic {
+				f.t.Fatalf("automatic %v, pages %v", automatic, pages)
+			}
 		}
 	})
 }

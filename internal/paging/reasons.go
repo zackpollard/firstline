@@ -8,11 +8,11 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings, ready bool, now time.Time) ([]domain.PageReason, time.Time) {
+func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings, covered bool, now time.Time) ([]domain.PageReason, time.Time) {
 	threshold := domain.Severity(cfg.OnOpenSeverity)
 	if threshold == "auto" {
 		threshold = domain.SeverityCritical
-		if !ready {
+		if !covered {
 			threshold = domain.SeverityMajor
 		}
 	}

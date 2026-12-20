@@ -58,6 +58,13 @@ func (e *Engine) Evaluate(ctx context.Context, req core.PolicyRequest) (core.Pol
 	}
 	for _, g := range grants {
 		if covers(g, req) {
+			valid, err := e.store.GrantCurrent(ctx, g)
+			if err != nil {
+				return core.PolicyDecision{}, err
+			}
+			if !valid {
+				continue
+			}
 			d.Effect, d.GrantID, d.Why = domain.EffectAllow, g.ID, whyGrant
 			break
 		}

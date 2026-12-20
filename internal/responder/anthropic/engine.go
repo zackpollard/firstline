@@ -14,6 +14,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/responder"
+	"github.com/zackpollard/firstline/internal/responder/internal/models"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -87,7 +88,7 @@ func (e *Engine) Turn(ctx context.Context, s responder.Session, inbox <-chan dom
 	if key == "" {
 		return responder.TurnResult{SessionID: s.SessionID}, responder.Failed(responder.FailureSignedOut, "There's no Anthropic API key.")
 	}
-	c := &conversation{e: e, client: e.client(key), model: modelID(s.Model), system: s.SystemPrompt, sink: sink, res: responder.TurnResult{SessionID: s.SessionID}}
+	c := &conversation{e: e, client: e.client(key), model: models.ID(s.Model), system: s.SystemPrompt, sink: sink, res: responder.TurnResult{SessionID: s.SessionID}}
 	if s.MCPURL != "" {
 		if err := c.load(ctx, s); err != nil {
 			return c.res, err

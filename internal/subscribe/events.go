@@ -242,6 +242,16 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 				add(ic.ComponentID)
 			}
 		}
+		// Whoever was told about one of these has to hear how it ends.
+		corrected, err := s.Store.CorrectedComponents(ctx, i.ID)
+		if err != nil {
+			return missing(err)
+		}
+		for _, key := range corrected {
+			if c, ok := components[key]; ok && (c.Public || internal) {
+				ids = append(ids, key)
+			}
+		}
 	}
 	if n.URL != "" {
 		n.HistoryURL = s.PublishedURL.JoinPath("history").String()

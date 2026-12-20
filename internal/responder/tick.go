@@ -214,11 +214,8 @@ func (s *Service) openAutomatic(ctx context.Context, set domain.Settings, incide
 		if err := s.d.Store.LockIncident(ctx, incidentID); err != nil {
 			return err
 		}
-		inc, err := s.d.Store.IncidentWithoutRun(ctx, incidentID)
-		if errors.Is(err, domain.ErrNotFound) {
-			return nil
-		}
-		if err != nil || !inc.Severity.AtLeast(set.Responder.MinSeverity) {
+		inc, eligible, err := s.d.Store.AutomaticRunCandidate(ctx, incidentID, set.Responder)
+		if err != nil || !eligible {
 			return err
 		}
 		_, err = s.open(ctx, domain.System, set, inc)

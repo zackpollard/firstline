@@ -329,11 +329,15 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 	if err != nil || len(past) == 0 {
 		return "", err
 	}
+	paused, err := s.d.Store.IncidentPauses(ctx, past)
+	if err != nil {
+		return "", err
+	}
 	var lines []string
 	for _, inc := range past {
 		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), short(inc.Title, 300))
 		if inc.ResolvedAt != nil {
-			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)))
+			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)-paused[inc.ID]))
 		}
 		if summary := inc.Summary; summary != "" {
 			line += "\n  " + short(summary, 600)

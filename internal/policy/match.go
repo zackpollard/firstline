@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -103,5 +104,27 @@ func sameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
 	if !given {
 		return req.Target == "", nil
 	}
-	return text(value) == req.Target, nil
+	return limitTarget(req, text(value)) == limitTarget(req, req.Target), nil
+}
+
+// limitTarget is what a limit counts by. A deleted pod comes back under another name, so
+// pods count by the workload that replaces them.
+func limitTarget(req core.PolicyRequest, target string) string {
+	if req.Tool.Name == "kube_delete_pod" && req.RunnerID != "" {
+		return podWorkload(target)
+	}
+	return target
+}
+
+// A StatefulSet adds an ordinal. Other controllers add a five-character
+// random suffix, sometimes after a Deployment's ReplicaSet hash.
+var podSuffix = regexp.MustCompile(`-(?:[0-9]+|(?:[bcdfghjklmnpqrstvwxz0-9]{8,10}-)?[bcdfghjklmnpqrstvwxz2456789]{5})$`)
+
+func podWorkload(name string) string {
+	workload := podSuffix.ReplaceAllString(name, "")
+	// A name at the limit was cut to make room for the suffix, often with its dash.
+	if workload == name && len(name) == 63 {
+		return name[:58]
+	}
+	return workload
 }
