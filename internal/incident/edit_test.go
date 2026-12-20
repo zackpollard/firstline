@@ -1,0 +1,277 @@
+package incident
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
+)
+
+func TestSeverityAndVisibility(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		ctx := f.ctx
+		p := f.component(t, "Photos", true)
+		critical := f.component(t, "Database", false)
+		critical.Critical = true
+		require(t, db.PutComponent(ctx, &critical))
+		a := f.firing(t, "Web", &p.ID, domain.ImpactDegraded)
+		i := f.automatic(t, a)
+		if !i.Public || i.Severity != domain.SeverityMinor || i.SeverityLocked {
+			t.Fatal(i)
+		}
+		if f.updates(t, i.ID, 1)[0].Body != "We're investigating a problem with Photos." {
+			t.Fatal(i)
+		}
+		a.ReportedImpact = domain.ImpactOutage
+		f.observe(t, &a, domain.CheckFiring)
+		i, err := f.AttachChecks(ctx, i.ID, []domain.Check{a}, "")
+		require(t, err)
+		if i.Severity != domain.SeverityMajor || i.Components[0].Impact != domain.ImpactOutage {
+			t.Fatal(i)
+		}
+		minor := domain.SeverityMinor
+		for _, by := range []domain.Actor{agent, token, domain.System} {
+			_, err := f.Edit(ctx, by, i.ID, core.IncidentEdit{Severity: &minor})
+			invalid(t, err)
+			got, err := f.Edit(ctx, by, i.ID, core.IncidentEdit{Severity: new(domain.SeverityCritical)})
+			require(t, err)
+			if got.SeverityLocked {
+				t.Fatal(got)
+			}
+		}
+		i, err = f.Edit(ctx, user, i.ID, core.IncidentEdit{Severity: &minor, Public: new(false), HoldResolve: new(true), Title: new("New title"), Summary: new("Details"), Reason: "Planned"})
+		require(t, err)
+		if !i.SeverityLocked || i.Severity != minor || i.Public || !i.PublicLocked || !i.HoldResolve || i.Title != "New title" || i.Summary != "Details" {
+			t.Fatal(i)
+		}
+		b := f.firing(t, "Backend", &critical.ID, domain.ImpactOutage)
+		i, err = f.AttachChecks(ctx, i.ID, []domain.Check{b}, "")
+		require(t, err)
+		if i.Public || i.Severity != minor {
+			t.Fatal(i)
+		}
+		f.updates(t, i.ID, 1)
+		if _, err := f.PostUpdate(ctx, user, i.ID, "Now internal"); !errors.Is(err, domain.ErrConflict) {
+			t.Fatal(err)
+		}
+		j, err := f.Open(ctx, agent, core.OpenIncident{Title: "Backend problems", Components: []domain.IncidentComponent{{ComponentID: critical.ID, Impact: domain.ImpactOutage, Manual: true}}})
+		require(t, err)
+		if j.Severity != domain.SeverityCritical || j.Public {
+			t.Fatal(j)
+		}
+	})
+}
+
+func TestManualImpactAndPostmortem(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		ctx := f.ctx
+		p := f.component(t, "Photos", true)
+		i, err := f.Open(ctx, user, core.OpenIncident{Title: "Manual", Severity: domain.SeverityMinor})
+		require(t, err)
+		i, err = f.SetComponentImpact(ctx, agent, i.ID, p.ID, domain.ImpactOutage)
+		require(t, err)
+		if !i.Public || !i.SeverityLocked || i.Severity != domain.SeverityMinor || !i.Components[0].Manual {
+			t.Fatal(i)
+		}
+		f.updates(t, i.ID, 0)
+		f.status(t, p.ID, domain.StatusOutage)
+		i, err = f.ClearChecks(ctx, i.ID, nil)
+		require(t, err)
+		if i.StableSince != nil || i.Components[0].RecoveredAt != nil || i.Status != domain.IncidentTriggered {
+			t.Fatal(i)
+		}
+		clk.Advance(time.Minute)
+		i, err = f.SetComponentImpact(ctx, user, i.ID, p.ID, domain.ImpactNone)
+		require(t, err)
+		if len(i.Components) != 1 || i.Components[0].RecoveredAt == nil || !i.Components[0].RecoveredAt.Equal(clk.Now()) || !i.Components[0].Manual {
+			t.Fatal(i)
+		}
+		f.status(t, p.ID, domain.StatusOperational)
+		version := i.Version
+		clk.Advance(time.Minute)
+		i, err = f.SetComponentImpact(ctx, user, i.ID, p.ID, domain.ImpactNone)
+		require(t, err)
+		if i.Version != version {
+			t.Fatal(i)
+		}
+		i, err = f.SetComponentImpact(ctx, agent, i.ID, p.ID, domain.ImpactDegraded)
+		require(t, err)
+		if i.Components[0].RecoveredAt != nil {
+			t.Fatal(i)
+		}
+		f.status(t, p.ID, domain.StatusDegraded)
+		i, err = f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentResolved})
+		require(t, err)
+		f.status(t, p.ID, domain.StatusOperational)
+		i, err = f.Reopen(ctx, user, i.ID, "Again")
+		require(t, err)
+		f.updates(t, i.ID, 0)
+		if _, err = f.SetPostmortem(ctx, agent, i.ID, "Draft", false); err != nil {
+			t.Fatal(err)
+		}
+		for _, by := range []domain.Actor{agent, token, domain.System} {
+			if _, err := f.SetPostmortem(ctx, by, i.ID, "Published", true); !errors.Is(err, domain.ErrForbidden) {
+				t.Fatal(err)
+			}
+		}
+		i, err = f.SetPostmortem(ctx, user, i.ID, "Published", true)
+		require(t, err)
+		for _, by := range []domain.Actor{agent, token, domain.System} {
+			if _, err := f.SetPostmortem(ctx, by, i.ID, "Replace", false); !errors.Is(err, domain.ErrForbidden) {
+				t.Fatal(err)
+			}
+		}
+		got, err := db.Incident(ctx, i.ID)
+		require(t, err)
+		if !got.PostmortemPublic || got.Postmortem != "Published" {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestInternalNotesAndPublicText(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		ctx := f.ctx
+		f.component(t, "Atlas", false)
+		require(t, db.CreateRunner(ctx, &domain.Runner{Name: "Hermes"}))
+		require(t, db.PutSetting(ctx, "statusPage", map[string]any{"privateMatches": []string{"Blackbird"}}, false))
+		i := f.automatic(t)
+		i, err := f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentIdentified, PublicBody: "Internal details"})
+		require(t, err)
+		if e := f.entry(t, i.ID, "Internal note"); e.Body != "Internal details" {
+			t.Fatal(e)
+		}
+		if _, err := f.PostUpdate(ctx, agent, i.ID, "Internal"); !errors.Is(err, domain.ErrConflict) {
+			t.Fatal(err)
+		}
+		note, err := f.Note(ctx, agent, i.ID, core.TimelineNote{Kind: domain.TimelineTool, Title: "Checked disk space", Data: map[string]any{"toolCallId": "call"}})
+		require(t, err)
+		if note.Seq == 0 || note.Actor != agent || note.IncidentID != i.ID || !strings.Contains(string(note.Data), "call") {
+			t.Fatal(note)
+		}
+		i, err = f.Edit(ctx, user, i.ID, core.IncidentEdit{Public: new(true)})
+		require(t, err)
+		u := f.updates(t, i.ID, 1)[0]
+		if u.Body != "We're investigating a problem." {
+			t.Fatal(u)
+		}
+		for _, by := range []domain.Actor{agent, token} {
+			for _, text := range []string{"Atlas", "Hermes", "Blackbird", "192.168.1.2", "box.private", "/var/log/test", "PASSWORD=hidden"} {
+				_, err := f.Open(ctx, by, core.OpenIncident{Title: "Internal", PublicTitle: text})
+				invalid(t, err)
+				_, err = f.Edit(ctx, by, i.ID, core.IncidentEdit{PublicTitle: &text})
+				invalid(t, err)
+				_, err = f.PostUpdate(ctx, by, i.ID, text)
+				invalid(t, err)
+				_, err = f.EditUpdate(ctx, by, u.ID, text)
+				invalid(t, err)
+				_, err = f.SetStatus(ctx, by, i.ID, core.StatusChange{To: domain.IncidentMonitoring, PublicBody: text})
+				invalid(t, err)
+			}
+		}
+		current, err := db.Incident(ctx, i.ID)
+		require(t, err)
+		if current.Version != i.Version || current.Status != domain.IncidentIdentified || current.PublicTitle != "" {
+			t.Fatal(current)
+		}
+		f.updates(t, i.ID, 1)
+		for _, by := range []domain.Actor{user, domain.System} {
+			_, err := f.PostUpdate(ctx, by, i.ID, "Atlas")
+			require(t, err)
+		}
+		u2, err := f.PostUpdate(ctx, token, i.ID, "See https://status.example.com/")
+		require(t, err)
+		edited, err := f.EditUpdate(ctx, agent, u2.ID, "Service is improving.")
+		require(t, err)
+		if edited.Actor != token || edited.EditedAt == nil || edited.Body != "Service is improving." {
+			t.Fatal(edited)
+		}
+		i, err = f.SetStatus(ctx, agent, i.ID, core.StatusChange{To: domain.IncidentMonitoring, PublicBody: "Watching closely."})
+		require(t, err)
+		i, err = f.SetStatus(ctx, user, i.ID, core.StatusChange{To: domain.IncidentInvestigating})
+		require(t, err)
+		i, err = f.ClearChecks(ctx, i.ID, nil)
+		require(t, err)
+		if i.Status != domain.IncidentMonitoring {
+			t.Fatal(i)
+		}
+		f.updates(t, i.ID, 5)
+	})
+}
+
+func TestJoinedTransactionRollsBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		p := f.component(t, "Photos", true)
+		a := f.firing(t, "Web", &p.ID, domain.ImpactOutage)
+		stop := errors.New("stop before commit")
+		err := db.Tx(f.ctx, func(ctx context.Context) error {
+			i, err := f.Open(ctx, domain.System, core.OpenIncident{Title: "Failure", Automatic: true, CheckIDs: []string{a.ID}})
+			if err != nil {
+				return err
+			}
+			if _, err = f.Note(ctx, user, i.ID, core.TimelineNote{Kind: domain.TimelineNote, Title: "Note"}); err != nil {
+				return err
+			}
+			c, err := db.Component(ctx, p.ID)
+			if err != nil {
+				return err
+			}
+			if c.Status != domain.StatusOutage {
+				t.Fatal(c)
+			}
+			return stop
+		})
+		if !errors.Is(err, stop) {
+			t.Fatal(err)
+		}
+		list, err := db.Incidents(f.ctx, store.IncidentFilter{})
+		require(t, err)
+		seq, err := db.LastEventSeq(f.ctx)
+		require(t, err)
+		check, err := db.Check(f.ctx, a.ID)
+		require(t, err)
+		if len(list) != 0 || seq != 0 || check.IncidentID != nil {
+			t.Fatal(list, seq, check)
+		}
+		f.status(t, p.ID, domain.StatusOperational)
+	})
+}
+
+func TestVersionRetryBeforeEffects(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := setup(t, db, clk)
+		i := f.automatic(t)
+		attempts := 0
+		got, err := f.change(f.ctx, user, i.ID, 0, func(ctx context.Context, c *change) error {
+			attempts++
+			if attempts == 1 {
+				i.Title = "Concurrent edit"
+				if err := db.UpdateIncident(ctx, i); err != nil {
+					return err
+				}
+			}
+			c.record(domain.TimelineNote, "One note", "", nil)
+			return nil
+		})
+		require(t, err)
+		if got.Title != "Concurrent edit" || attempts != 2 {
+			t.Fatal(got, attempts)
+		}
+		entries, err := db.Timeline(f.ctx, i.ID, 0, 10)
+		require(t, err)
+		if len(entries) != 2 || entries[1].Title != "One note" {
+			t.Fatal(entries)
+		}
+	})
+}

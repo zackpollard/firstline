@@ -1,0 +1,198 @@
+package incident
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+func (s *Service) Edit(ctx context.Context, by domain.Actor, id string, e core.IncidentEdit) (*domain.Incident, error) {
+	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
+		if e.Title != nil && strings.TrimSpace(*e.Title) == "" {
+			return domain.Invalid("title", "is required")
+		}
+		if e.PublicTitle != nil {
+			if err := s.d.publicText(ctx, by, "publicTitle", *e.PublicTitle); err != nil {
+				return err
+			}
+		}
+		for _, field := range []struct {
+			label       string
+			value, dest *string
+		}{
+			{"Title", e.Title, &c.Title}, {"Public title", e.PublicTitle, &c.PublicTitle}, {"Summary", e.Summary, &c.Summary},
+		} {
+			if field.value != nil && *field.value != *field.dest {
+				c.record(domain.TimelineSettings, field.label+" changed", e.Reason, transition(*field.dest, *field.value))
+				*field.dest = *field.value
+			}
+		}
+		if e.HoldResolve != nil && *e.HoldResolve != c.HoldResolve {
+			title := "Automatic resolution resumed"
+			if *e.HoldResolve {
+				title = "Automatic resolution paused"
+			}
+			c.record(domain.TimelineSettings, title, e.Reason, transition(c.HoldResolve, *e.HoldResolve))
+			c.HoldResolve = *e.HoldResolve
+		}
+		if e.Severity == nil && e.Public == nil {
+			return nil
+		}
+		byID, err := s.components(ctx)
+		if err != nil {
+			return err
+		}
+		if e.Severity != nil {
+			if !e.Severity.Valid() {
+				return domain.Invalid("severity", "must be minor, major or critical")
+			}
+			if floor := domain.SeverityFor(c.Components, byID); by.Kind != domain.ActorUser && !e.Severity.AtLeast(floor) {
+				return domain.Invalid("severity", "must be at least %s for the affected components", floor)
+			}
+			c.severity(*e.Severity, e.Reason, by.Kind == domain.ActorUser)
+		}
+		if e.Public != nil && (!c.PublicLocked || *e.Public != c.Public) {
+			old := c.Public
+			c.Public, c.PublicLocked = *e.Public, true
+			c.visibilityEntry(old, e.Reason)
+			return s.announce(ctx, c, byID)
+		}
+		return nil
+	})
+}
+
+func (c *change) severity(to domain.Severity, reason string, lock bool) {
+	if c.Severity == to && (!lock || c.SeverityLocked) {
+		return
+	}
+	title := "Severity locked at " + string(to)
+	if c.Severity != to {
+		verb := "raised"
+		if c.Severity.AtLeast(to) {
+			verb = "lowered"
+		}
+		title = fmt.Sprintf("Severity %s from %s to %s", verb, c.Severity, to)
+	}
+	data := transition(c.Severity, to)
+	c.Severity, c.SeverityLocked = to, c.SeverityLocked || lock
+	data["locked"] = c.SeverityLocked
+	c.record(domain.TimelineSeverity, title, reason, data)
+}
+
+func (c *change) visibilityEntry(old bool, reason string) {
+	label := "internal"
+	if c.Public {
+		label = "public"
+	}
+	title := "Incident made " + label
+	if old == c.Public {
+		title = "Visibility locked as " + label
+	}
+	data := transition(old, c.Public)
+	data["locked"] = c.PublicLocked
+	c.record(domain.TimelineSettings, title, reason, data)
+}
+
+func (s *Service) SetComponentImpact(ctx context.Context, by domain.Actor, id, componentID string, impact domain.Impact) (*domain.Incident, error) {
+	if !impact.Valid() {
+		return nil, domain.Invalid("impact", "must be none, degraded or outage")
+	}
+	return s.change(ctx, by, id, 0, func(ctx context.Context, c *change) error {
+		if !c.Status.Open() {
+			return domain.ErrConflict
+		}
+		byID, err := s.components(ctx)
+		if err != nil {
+			return err
+		}
+		component, ok := byID[componentID]
+		if !ok {
+			return domain.ErrNotFound
+		}
+		ic := c.component(componentID)
+		if ic == nil {
+			if impact == domain.ImpactNone {
+				return nil
+			}
+			added := domain.IncidentComponent{ComponentID: componentID, Impact: impact, Manual: true, AddedAt: c.now}
+			c.Components = append(c.Components, added)
+			c.affected([]domain.IncidentComponent{added}, byID)
+		} else {
+			if ic.Manual && ic.Impact == impact && (ic.RecoveredAt != nil) == (impact == domain.ImpactNone) {
+				return nil
+			}
+			before := *ic
+			ic.Manual, ic.Impact, ic.RecoveredAt = true, impact, nil
+			if impact == domain.ImpactNone {
+				ic.RecoveredAt = &c.now
+			}
+			c.impactEntry(before, *ic, component.Name)
+		}
+		return s.refresh(ctx, c, byID)
+	})
+}
+
+func (c *change) impactEntry(before, after domain.IncidentComponent, name string) {
+	title := fmt.Sprintf("%s impact changed from %s to %s", name, before.Impact, after.Impact)
+	switch {
+	case after.RecoveredAt != nil:
+		title = name + " recovered"
+	case before.RecoveredAt != nil:
+		title = name + " is affected again"
+	case before.Impact == after.Impact:
+		title = name + " impact set by hand"
+	}
+	c.record(domain.TimelineComponent, title, "", map[string]any{"componentId": after.ComponentID, "from": before.Impact, "to": after.Impact, "manual": after.Manual, "recoveredAt": after.RecoveredAt})
+}
+
+func (s *Service) SetOwner(ctx context.Context, by domain.Actor, id string, kind domain.OwnerKind, ownerID string) (*domain.Incident, error) {
+	var title string
+	switch kind {
+	case domain.OwnerNone:
+		title, ownerID = "Ownership released", ""
+	case domain.OwnerAgent:
+		title, ownerID = "Ownership given to the responder", ""
+	case domain.OwnerUser:
+		if ownerID == "" {
+			return nil, domain.Invalid("ownerId", "is required for a user")
+		}
+		title = "A person took ownership"
+	default:
+		return nil, domain.Invalid("owner", "must be none, agent or user")
+	}
+	return s.change(ctx, by, id, 0, func(_ context.Context, c *change) error {
+		if c.OwnerKind == kind && c.OwnerID == ownerID {
+			return nil
+		}
+		if kind == domain.OwnerUser && c.AcknowledgedAt == nil {
+			c.AcknowledgedAt = &c.now
+		}
+		c.record(domain.TimelineOwner, title, "", map[string]any{"from": c.OwnerKind, "fromId": c.OwnerID, "to": kind, "ownerId": ownerID})
+		c.OwnerKind, c.OwnerID = kind, ownerID
+		return nil
+	})
+}
+
+func (s *Service) SetPostmortem(ctx context.Context, by domain.Actor, id, body string, public bool) (*domain.Incident, error) {
+	return s.change(ctx, by, id, 0, func(_ context.Context, c *change) error {
+		if by.Kind != domain.ActorUser && (public || c.PostmortemPublic) {
+			return domain.ErrForbidden
+		}
+		if c.Postmortem == body && c.PostmortemPublic == public {
+			return nil
+		}
+		title := "Postmortem edited"
+		if public && !c.PostmortemPublic {
+			title = "Postmortem published"
+		}
+		if !public && c.PostmortemPublic {
+			title = "Postmortem made internal"
+		}
+		c.record(domain.TimelinePostmortem, title, "", transition(c.PostmortemPublic, public))
+		c.Postmortem, c.PostmortemPublic = body, public
+		return nil
+	})
+}
