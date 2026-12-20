@@ -13,6 +13,8 @@ linters:
         - (*database/sql.Conn).ExecContext
         - (*database/sql.DB).Close
         - (io.Closer).Close
+        - (*os.File).Close
+        - (*github.com/zackpollard/firstline/internal/store.Store).Close
         - (net.Conn).Close
         - (*net/smtp.Client).Close
         - (net/http.Response).Body.Close
@@ -33,5 +35,5 @@ linters:
       checks: [all, -ST1000, -ST1003, -ST1020, -ST1021, -ST1022, -QF1008]
   exclusions:
     rules:
-      - path: (_test\.go|storetest/)
+      - path: (_test\.go|storetest/|internal/e2e/)
         linters: [errcheck, gosec, noctx, bodyclose, unparam]

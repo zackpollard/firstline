@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -130,7 +131,11 @@ func consoleHeaders(next http.Handler) http.Handler {
 func (s *Surface) recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
-			if v := recover(); v != nil && v != http.ErrAbortHandler {
+			v := recover()
+			if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(v) // net/http cuts the connection, so a half-sent answer isn't taken for a whole one
+			}
+			if v != nil {
 				// The path may hold a token, so only its first part is logged.
 				s.Log.Error("request panicked", "area", area(r.URL.Path), "panic", v, "stack", string(debug.Stack()))
 				problem(w, http.StatusInternalServerError, "something went wrong; the server log has the details")
