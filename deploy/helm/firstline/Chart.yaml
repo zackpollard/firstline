@@ -2,8 +2,8 @@ apiVersion: v2
 name: firstline
 description: AI-first incident response you can host yourself
 type: application
-version: 0.2.0
-appVersion: 0.2.0
+version: 0.3.0
+appVersion: 0.3.0
 home: https://github.com/zackpollard/firstline
 sources: [https://github.com/zackpollard/firstline]
 kubeVersion: ">=1.28.0-0"
