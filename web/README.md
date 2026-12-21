@@ -47,6 +47,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 | `/maintenance`, `/maintenance/{id}`                                                                                       | `maintenance/`, `maintenance/[id]/`               |
 | `/on-call`, then `rotas`, `escalation`, `channels`                                                                        | `on-call/…`                                       |
 | `/responder`, then `policy`, `runners`, `tools`, `activity`                                                               | `responder/…`                                     |
+| `/memory`, `/memory/new`, `/memory/{id}`                                                                                  | `memory/`, `memory/new/`, `memory/[id]/`          |
 | `/runbooks`, `/runbooks/new`, `/runbooks/{id}`                                                                            | `runbooks/`, `runbooks/new/`, `runbooks/[id]/`    |
 | `/settings`, then `detection`, `paging`, `people`, `tokens`, `secrets`, `subscribers`, `publishing`, `retention`, `audit` | `settings/…`                                      |
 | `/me`                                                                                                                     | `me/`                                             |

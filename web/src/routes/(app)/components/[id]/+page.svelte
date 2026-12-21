@@ -296,6 +296,18 @@
 						Write a runbook for it
 					</Button>
 				</Section>
+				{const memories = $derived(shared.memories.data?.filter((m) => m.components.includes(component.slug)) ?? [])}
+				<Section title="Memories" count={memories.length || undefined}>
+					{#if memories.length}<ul class="space-y-2 wrap-anywhere">
+							{#each memories as m (m.id)}<li>
+									<a class="link" href={resolve(`memory/${m.id}`)}>{visible(m.title)}</a>{#if m.status === 'unconfirmed'}
+										<span class="text-sm text-ink-2">Not confirmed yet</span>{/if}
+								</li>{/each}
+						</ul>{/if}
+					<Button size="small" class="mt-3" needs="responder" href="{resolve('memory/new')}?component={component.slug}">
+						Write a memory for it
+					</Button>
+				</Section>
 				<Section title="Details">
 					<Facts
 						facts={[

@@ -18,6 +18,7 @@ export const eventTypes = [
 	'runner.changed',
 	'runner.call',
 	'runner.result',
+	'memory.changed',
 	'settings.changed'
 ] as const;
 

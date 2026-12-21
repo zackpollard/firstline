@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Waiting } from './db.ts';
+import type { Waiting, MemoryDetail } from './db.ts';
 import { PASSWORD, SETUP_TOKEN } from './operations.ts';
 import { createDemo, routes } from './server.ts';
 import openapi from '../../openapi.json' with { type: 'json' };
@@ -29,6 +29,7 @@ describe('the demo API', () => {
 	it('answers every read with what openapi.json promises', async () => {
 		const ids: Record<string, string> = {
 			incidents: '142',
+			memories: 'mem_1',
 			components: 'cmp_photos',
 			checks: 'chk_photos-website',
 			maintenance: 'mnt_vega',
@@ -55,11 +56,43 @@ describe('the demo API', () => {
 		const everything = JSON.stringify(db);
 		const known = new Set([...everything.matchAll(/"(?:id|targetId)":"([a-z]{3}_[^"]+)"/g)].map((match) => match[1]!));
 		const mentioned = new Set(
-			[...everything.matchAll(/"((?:usr|cmp|grp|src|chk|inc|rsp|run|tcl|qst|pag|rot|esc|chn|pol|mnt|upd|mon)_[^"]+)"/g)].map(
-				(match) => match[1]!
-			)
+			[
+				...everything.matchAll(/"((?:mem|rbk|usr|cmp|grp|src|chk|inc|rsp|run|tcl|qst|pag|rot|esc|chn|pol|mnt|upd|mon)_[^"\\]+)"/g)
+			].map((match) => match[1]!)
 		);
 		expect([...mentioned].filter((id) => !known.has(id))).toEqual([]);
+	});
+
+	it('keeps both ends of links, rejects stale edits and retires replacements', async () => {
+		const created = await send('POST', '/memories', {
+			title: 'A smaller quota',
+			body: 'Only 50 GB was available.',
+			kind: 'fact',
+			links: [{ relation: 'contradicts', targetId: 'mem_1' }]
+		});
+		expect(created.status).toBe(200);
+		const { id, version, status } = await created.json();
+		expect(status).toBe('confirmed');
+		expect((await get<MemoryDetail>('/memories/mem_1')).links).toContainEqual({
+			fromId: id,
+			relation: 'contradicts',
+			targetId: 'mem_1'
+		});
+		expect((await send('POST', '/memories/mem_1/confirm', { version: 1 })).status).toBe(200);
+		expect((await send('PUT', '/memories/mem_1', { version: 1, title: 'Stale' })).status).toBe(409);
+		expect(
+			(
+				await send('PUT', '/memories/' + id, {
+					version,
+					removeLinks: [{ relation: 'contradicts', targetId: 'mem_1' }],
+					addLinks: [{ relation: 'supersedes', targetId: 'mem_1' }]
+				})
+			).status
+		).toBe(200);
+		expect(demo.world.db.memories.find((m) => m.id === 'mem_1')?.status).toBe('retired');
+		expect((await send('POST', '/memories/' + id + '/retire', { version: 2 })).status).toBe(200);
+		expect((await send('DELETE', '/memories/' + id + '?version=3')).ok).toBe(true);
+		expect(demo.world.db.memoryLinks.some((l) => l.fromId === id)).toBe(false);
 	});
 
 	it('shows statuses that follow from its checks and incidents', () => {

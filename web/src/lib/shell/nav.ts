@@ -1,3 +1,4 @@
+import Brain from '@lucide/svelte/icons/brain';
 import type { Component } from 'svelte';
 import BookOpen from '@lucide/svelte/icons/book-open';
 import Bot from '@lucide/svelte/icons/bot';
@@ -11,7 +12,17 @@ import Siren from '@lucide/svelte/icons/siren';
 import { resolve } from '$app/paths';
 
 export interface NavItem {
-	id: 'overview' | 'incidents' | 'components' | 'signals' | 'maintenance' | 'on-call' | 'responder' | 'runbooks' | 'settings';
+	id:
+		| 'overview'
+		| 'incidents'
+		| 'components'
+		| 'signals'
+		| 'maintenance'
+		| 'on-call'
+		| 'responder'
+		| 'runbooks'
+		| 'memory'
+		| 'settings';
 	label: string;
 	href: string;
 	icon: Component<{ class?: string }>;
@@ -26,6 +37,7 @@ export const nav: readonly NavItem[] = [
 	{ id: 'on-call', label: 'On call', href: resolve('on-call'), icon: PhoneCall },
 	{ id: 'responder', label: 'Responder', href: resolve('responder'), icon: Bot },
 	{ id: 'runbooks', label: 'Runbooks', href: resolve('runbooks'), icon: BookOpen },
+	{ id: 'memory', label: 'Memory', href: resolve('memory'), icon: Brain },
 	{ id: 'settings', label: 'Settings', href: resolve('settings'), icon: Settings }
 ];
 

@@ -1,5 +1,6 @@
 <!-- Everything about the incident that isn't urgent, each part with the means to change it. -->
 <script lang="ts">
+	import Memories from './Memories.svelte';
 	import Affected from './Affected.svelte';
 	import Ending from './Ending.svelte';
 	import Outside from './Outside.svelte';
@@ -15,6 +16,7 @@
 	<Affected />
 	<Outside />
 	{#if room.detail.runbooks.length}<Runbooks />{/if}
+	<Memories />
 	<ResponderDetails />
 	{#if !room.resolved}<Ending />{/if}
 </div>

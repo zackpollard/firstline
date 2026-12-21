@@ -99,8 +99,8 @@
 	{:else if Icon}
 		<Icon class="size-[1.15em]" />
 	{/if}
-	{@render children?.()}
-	{#if reason}<span class="sr-only">({reason})</span>{/if}
+	<!-- No space after what's in it. When that ends in hidden text, the space counts as one more item and takes a gap. -->
+	{@render children?.()}{#if reason}<span class="sr-only">{' '}({reason})</span>{/if}
 {/snippet}
 
 {#if href && !off}

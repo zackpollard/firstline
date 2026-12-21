@@ -1,3 +1,4 @@
+import { loadMemories } from './memories.ts';
 import { api, call } from '#lib/api/index.ts';
 import { SharedResource } from './resource.svelte.ts';
 
@@ -6,6 +7,12 @@ import { SharedResource } from './resource.svelte.ts';
  * `shared.components.data`, and it's only loaded once.
  */
 export const shared = {
+	runbooks: new SharedResource((signal) => call(api.GET('/api/v1/runbooks', { signal })), { on: ['settings.changed'] }),
+	// The navigation only needs outstanding memories, even on a large installation.
+	memoryCount: new SharedResource(async (signal) => (await loadMemories(signal, 'unconfirmed')).length, {
+		on: ['memory.changed']
+	}),
+	memories: new SharedResource(loadMemories, { on: ['memory.changed'] }),
 	overview: new SharedResource((signal) => call(api.GET('/api/v1/overview', { signal })), {
 		on: [
 			'incident.*',
@@ -47,4 +54,8 @@ export const names = {
 function nameIn(list: readonly { id: string; name: string }[] | undefined, id: string, gone: string): string {
 	if (!list) return '…';
 	return list.find((item) => item.id === id)?.name ?? gone;
+}
+
+export async function refreshMemories() {
+	await Promise.all([shared.memories.refresh(), shared.memoryCount.refresh()]);
 }

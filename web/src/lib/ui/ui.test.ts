@@ -44,6 +44,13 @@ describe('Button', () => {
 		expect(toast.list.map((t) => t.text)).toEqual(['This needs the admin role.']);
 	});
 
+	it('has nothing after hidden text, which would push the label off its centre', () => {
+		render(Button, { children: createRawSnippet(() => ({ render: () => '<span class="sr-only">Hidden</span>' })) });
+		const nodes = [...screen.getByRole('button').childNodes];
+		const after = nodes.slice(nodes.findIndex((n) => n.nodeName === 'SPAN') + 1);
+		expect(after.filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent)).toEqual([]);
+	});
+
 	it('is no link while it is off', () => {
 		render(Button, { href: '/app/', blocked: 'Not yet', children: text('Go') });
 		expect(screen.queryByRole('link')).toBeNull();

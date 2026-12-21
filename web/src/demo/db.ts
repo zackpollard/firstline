@@ -36,6 +36,8 @@ export interface Db {
 	runners: Api.Runner[];
 	runnerTokens: Api.RunnerToken[];
 	mcpServers: Api.McpServer[];
+	memories: Api.Memory[];
+	memoryLinks: Api.MemoryLink[];
 	runbooks: Api.Runbook[];
 	changes: Api.Change[];
 	settings: Api.Settings;

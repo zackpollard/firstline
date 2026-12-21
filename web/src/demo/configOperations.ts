@@ -654,6 +654,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		deleteRunbook: ({ path, user }) => {
 			world.editable(world.db.runbooks, path.id);
 			world.remove(world.db.runbooks, path.id);
+			world.db.memoryLinks = world.db.memoryLinks.filter((l) => l.targetId !== path.id);
 			changed(user, 'runbook.delete', 'runbook', path.id);
 		}
 	};

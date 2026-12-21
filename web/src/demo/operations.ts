@@ -1,3 +1,4 @@
+import { memoryOperations } from './memories.ts';
 import { configOperations } from './configOperations.ts';
 import type { operations, User } from './db.ts';
 import { pause, refuse, secret } from './helpers.ts';
@@ -60,6 +61,7 @@ export function handlers(world: World, story: Story): Handlers {
 	return {
 		// Components, signals, maintenance and runbooks
 		...configOperations(world),
+		...memoryOperations(world),
 
 		...paging,
 

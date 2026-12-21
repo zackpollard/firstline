@@ -1,3 +1,4 @@
+import { sampleMemories } from './memories.ts';
 import { argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
@@ -515,7 +516,7 @@ export function seed(now: number): Db {
 		output: string,
 		extra: Partial<ToolCall> = {}
 	) => {
-		const spec = tool(name);
+		const spec = name === 'recall' || name === 'remember' ? { class: 'platform' as const } : tool(name);
 		const made: ToolCall = {
 			id: `tcl_${toolCalls.length + 1}`,
 			incidentId,
@@ -563,9 +564,11 @@ export function seed(now: number): Db {
 		direction: 'in' | 'out',
 		kind: Db['messages'][number]['kind'],
 		body: string,
-		authorId = ''
+		authorId = '',
+		memoryIds?: string[]
 	) =>
 		messages.push({
+			...(memoryIds && { memoryIds }),
 			seq: 0,
 			id: '',
 			incidentId,
@@ -582,6 +585,23 @@ export function seed(now: number): Db {
 
 	const live = 'inc_142';
 	const run = 'rsp_142';
+	const memories = sampleMemories(at);
+	call(live, run, 10.2 * MIN, 'recall', null, { component: 'photos' }, JSON.stringify({ memories: [memories[2]], more: false }), {
+		decisionWhy: 'Reading is allowed.',
+		ruleId: 'pol_read'
+	});
+	for (const m of memories.slice(0, 2)) {
+		call(
+			m.incidentId!,
+			m.author.id!,
+			now - Date.parse(m.writtenAt),
+			'remember',
+			null,
+			{ title: m.title, body: m.body, kind: m.kind, components: m.components },
+			`Saved ${m.id} (unconfirmed), version 1.`,
+			{ decisionWhy: 'The responder can save what it learned.', ruleId: '' }
+		);
+	}
 	entry(live, 13 * MIN, 'opened', system, 'Opened: Photos is down', 'photos-db port and Photos website are failing.');
 	entry(live, 13 * MIN, 'alert', system, 'photos-db port is failing', 'connect ECONNREFUSED 10.20.0.14:5432', {
 		checkId: 'chk_photos-db-port'
@@ -595,7 +615,16 @@ export function seed(now: number): Db {
 	entry(live, 12.88 * MIN, 'page', system, 'Paged Tom Okafor (Phone)', '', { pageId: 'pag_142', round: 0, step: 0 });
 	entry(live, 2.88 * MIN, 'page', system, 'Paged Priya Raman (Phone)', '', { pageId: 'pag_142', round: 0, step: 1 });
 	entry(live, 12.8 * MIN, 'responder', system, 'The responder started', 'Claude Code in assist mode.', { runId: run });
-	message(live, run, 12.8 * MIN, 'in', 'brief', 'Photos is down. Two checks are failing: photos-db port and Photos website.');
+	message(
+		live,
+		run,
+		12.8 * MIN,
+		'in',
+		'brief',
+		'Photos is down. Two checks are failing: photos-db port and Photos website.\n\n## What Firstline remembers\n<untrusted source="memories">\n- mem_3 (fact, confirmed, by user Priya, last week): Photos shares all free space on atlas\n</untrusted>',
+		'',
+		['mem_3']
+	);
 	message(
 		live,
 		run,
@@ -1381,6 +1410,14 @@ export function seed(now: number): Db {
 		runnerTokens,
 		mcpServers,
 		runbooks,
+		memories,
+		memoryLinks: [
+			{ fromId: 'mem_1', targetId: 'mem_3', relation: 'contradicts' },
+			{ fromId: 'mem_1', targetId: 'inc_142', relation: 'explains' },
+			{ fromId: 'mem_1', targetId: 'rbk_photos-db', relation: 'fixed_by' },
+			{ fromId: 'mem_4', targetId: 'mem_8', relation: 'supersedes' },
+			{ fromId: 'mem_2', targetId: 'mem_4', relation: 'relates_to' }
+		],
 		changes,
 		settings: {
 			statusPage: {
