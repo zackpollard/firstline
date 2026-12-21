@@ -1,6 +1,6 @@
 # Runners
 
-A runner is a small program on each host the responder should reach. It connects out to Firstline, so it needs no open port, and Firstline never holds an SSH key.
+A runner is a small program on each host the responder should reach. It connects out to Firstline, so it needs no open port, and Firstline needs no SSH key for the host.
 
 Two things decide what can happen on a host. Firstline's [policy](responder.md#policy) says what the responder may ask for. The runner's own file, on the host, says what's possible there at all. The runner checks its file whatever Firstline says, so even a Firstline that has been broken into can't go beyond it.
 
@@ -25,6 +25,9 @@ tools:
 # Names the enabled tools may act on. * matches anything.
 containers: ["photos-*", mail]
 units: [nginx.service]
+read_only:
+  containers: ["photos-db"]
+  units: ["backup-*"]
 
 # Files and folders that can be read. Links that lead outside are refused.
 paths: [/var/log, /etc/nginx]
@@ -43,6 +46,10 @@ scripts:
     class: operate
     timeout: 8m
 ```
+
+Upgrade the runner first. Older runners refuse the `read_only` key. A name in either list can be read. A match under `read_only` always prevents direct Docker or systemd actions, even if the top-level list matches too. Before a restart the runner asks systemd for the unit's real name and its aliases. If `read_only` has any of them, it refuses. It also refuses when systemd doesn't answer. `systemd_failed` marks a unit as read-only in the same way. Otherwise it restarts the unit by its real name. To cover every instance of a template, use a pattern such as `backup@*`. Scripts, shell commands and Compose projects have their own permissions.
+
+`docker_list` and `docker_inspect` show creation time, Compose project and service, image version, revision and source, and any Doco-CD deployment details. A long `docker_list` keeps every container and its read-only mark, and ends a line with `...` where it left out the rest. With hundreds of long names it shows only those and says so. If they take more than 48 KiB by themselves, it cuts out the middle. Compare `deployedRevision` with the deployment repository. `imageRevision` describes the image build.
 
 The executable must be installed where the runner runs, inside its container if you use one. You write exactly what runs, and the responder can only decide whether to run it. The class tells the policy how careful to be: `read`, `operate` (safe to repeat, easily undone), `write` (changes data or settings) or `dangerous`.
 

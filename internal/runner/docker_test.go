@@ -242,3 +242,98 @@ func TestDockerStopsAnswering(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOnlyDeployment(t *testing.T) {
+	const labels = `{"cd.doco.deployment.target.sha":"abc123","org.opencontainers.image.revision":"def456","cd.doco.deployment.target.SHA":"never","proxy.auth":"never","org.opencontainers.image.version":"`
+	h := engineHost(t, "containers: ['*']\nread_only: {containers: ['we*']}\ntools: {enable: ['docker_*']}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Error("sent action")
+		}
+		fields := labels + strings.Repeat("x", 500) + `"}`
+		if r.URL.Path == "/containers/json" {
+			fmt.Fprintf(w, `[{"Names":["/web"],"Created":1000,"Labels":%s}]`, fields)
+			return
+		}
+		fmt.Fprintf(w, `{"Id":"cafe123","Name":"/web","Created":"1970-01-01T00:16:40Z","Config":{"Labels":%s}}`, fields)
+	})
+	for tool, args := range map[string]string{"docker_list": "{}", "docker_inspect": `{"container":"web"}`} {
+		out := execute(t, h, tool, args, false)
+		for _, want := range []string{"1970", "abc123", "def456", "deployedRevision", "imageRevision", map[string]string{"docker_list": "read-only", "docker_inspect": "ReadOnly"}[tool]} {
+			if !strings.Contains(out, want) {
+				t.Error(out)
+			}
+		}
+		if strings.Contains(out, "never") || strings.Contains(out, "proxy") || strings.Contains(out, strings.Repeat("x", 129)) {
+			t.Fatal(out)
+		}
+	}
+	for _, name := range []string{"web", "cafe", "old"} {
+		for _, tool := range []string{"docker_start", "docker_stop", "docker_restart"} {
+			if got := execute(t, h, tool, fmt.Sprintf(`{"container":%q}`, name), true); !strings.Contains(got, "read_only.containers") {
+				t.Error(got)
+			}
+		}
+	}
+}
+
+func TestDockerListFits(t *testing.T) {
+	var labels []string
+	for _, field := range deploymentLabels {
+		labels = append(labels, fmt.Sprintf("%q:%q", field.key, strings.Repeat("a", 200)))
+	}
+	for name, tc := range map[string]struct {
+		image  string
+		count  int
+		detail string // what still fits on every line
+	}{
+		"payments-production-worker": {"registry.example.com/payments/production/worker:2026.12.21-0123456789ab", 80, "deployedRevision="},
+		"payments-worker":            {"registry.example.com/payments/production/worker@sha256:" + strings.Repeat("0123456789abcdef", 4), 400, "\t..."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var list []string
+			for i := range tc.count {
+				list = append(list, fmt.Sprintf(`{"Names":["/%s-%d"],"Image":%q,"Status":"Up 3 hours (healthy)","Created":1000,"Labels":{%s}}`, name, i, tc.image, strings.Join(labels, ",")))
+			}
+			h := engineHost(t, "read_only: {containers: ['payments-*']}\ntools: {enable: [docker_restart]}", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "["+strings.Join(list, ",")+"]") })
+			out := execute(t, h, "docker_list", "{}", false)
+			lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+			if len(lines) != tc.count || len(out) > runnerproto.MaxOutput {
+				t.Fatalf("%d lines in %d bytes", len(lines), len(out))
+			}
+			for i, line := range lines {
+				if !strings.HasPrefix(line, fmt.Sprintf("%s-%d\t", name, i)) || !strings.Contains(line, "\tread-only\t") || !strings.Contains(line, tc.detail) {
+					t.Fatal(line)
+				}
+			}
+			if out := execute(t, h, "docker_restart", fmt.Sprintf(`{"container":"%s-1"}`, name), true); !strings.Contains(out, "read_only.containers") {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+// A long list first loses the dots at the end of each line, then nothing else until the names
+// themselves are too much.
+func TestDockerListKeepsEveryNameThatFits(t *testing.T) {
+	const other = len("\tread-only\n")
+	for _, tc := range []struct {
+		line, count int
+		want        string
+	}{
+		{121, 390, "..."}, {121, 400, "Only the names fit"}, {121, 406, "Only the names fit"}, {121, 407, "output truncated"},
+		{128, 384, ""}, // to the last byte
+	} {
+		t.Run(fmt.Sprint(tc.count, " of ", tc.line), func(t *testing.T) {
+			var list []string
+			for i := range tc.count {
+				list = append(list, fmt.Sprintf(`{"Names":["/%0*d"],"Image":"registry.example.com/app:1","Status":"Up 3 hours","Created":1000}`, tc.line-other, i))
+			}
+			h := engineHost(t, "read_only: {containers: ['*']}", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "["+strings.Join(list, ",")+"]") })
+			out := execute(t, h, "docker_list", "{}", false)
+			fits := tc.count*tc.line <= runnerproto.MaxOutput
+			if named := strings.Count(out, "\tread-only"); (named == tc.count) != fits || !strings.Contains(out, tc.want) {
+				t.Errorf("%d names in %d bytes, ending in %q", named, len(out), out[len(out)-60:])
+			}
+		})
+	}
+}

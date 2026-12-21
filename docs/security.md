@@ -14,7 +14,7 @@ The agent has no shell, no files and no network of its own. Claude Code runs wit
 If the agent is tricked, the most it can do is what the policy already allows without asking. Choose those rules with that in mind. Out of the box it starts in **observe** mode: it can read what runners offer, and every action waits for a person.
 
 - An approval runs exactly what you were shown. The text comes from the stored call, not from the model, whose own reason is shown apart and labelled.
-- A standing approval covers one tool on one runner for one incident, and never overrides a deny.
+- A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when the tool server, script or repository that it covers changes.
 - Only a person signed in to the console can approve. API tokens and other agents can't.
 - The agent can't close an incident while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
 
@@ -25,6 +25,16 @@ Everything from outside is marked as data before the model sees it, and the mode
 Credentials are masked on the host before output leaves it, and again before it's stored. The masking knows common shapes (keys, tokens, `password=`, private keys). It can't recognise a secret that looks like ordinary text, so don't let runners read files that hold them.
 
 What the agent reads is sent to Anthropic under your own account and terms.
+
+### Repositories
+
+Only admins can connect or test a repository. Give Firstline a separate read-only token or deploy key. Verify the SSH host keys before adding them. Firstline refuses unknown keys and HTTPS redirects. The API never returns credentials and requires them again when the URL changes, unless the edit says that the repository is public. A public HTTPS repository gets no credential.
+
+A connected branch and its history are available to the responder and agents using `/mcp`. Commits, filenames and file contents, including instructions in AGENTS.md, are untrusted data. Only the admin’s description is guidance. The same masking limits apply as for logs.
+
+Firstline hides `.env`, `.env.*`, `*.pem`, `*.key` and `id_*` in every directory. Add `hidden` patterns for anything else that might contain secrets. Patterns match a name or repository-relative path, ignoring case. A star can cross directories. Hiding a directory hides everything below it. Diffs report how many hidden files changed without listing them. Check older names too. A visible file or commit message can repeat private information.
+
+Hiding a file does not keep it out of Git history on disk. Protect each replica’s `repositories/` folder under its data directory like the repository itself. You can remove a cache, including after disconnecting a repository. Firstline fetches it again on demand while connected.
 
 ### Memories
 

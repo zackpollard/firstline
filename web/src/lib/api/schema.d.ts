@@ -1393,6 +1393,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connected Git repositories
+         * @description Needs the admin role.
+         */
+        get: operations["listRepositories"];
+        put?: never;
+        /**
+         * Connect a repository
+         * @description Needs the admin role.
+         */
+        post: operations["createRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repositories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read repository settings
+         * @description Needs the admin role.
+         */
+        get: operations["getRepository"];
+        /**
+         * Change repository settings
+         * @description Needs the admin role.
+         */
+        put: operations["updateRepository"];
+        post?: never;
+        /**
+         * Disconnect a repository
+         * @description Needs the admin role.
+         */
+        delete: operations["deleteRepository"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repositories/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the configured branch
+         * @description Needs the admin role.
+         */
+        post: operations["testRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/responder": {
         parameters: {
             query?: never;
@@ -2583,8 +2655,6 @@ export interface components {
             location?: string;
             /** @description Error message text */
             message?: string;
-            /** @description The value at the given location */
-            value?: unknown;
         };
         ErrorModel: {
             /**
@@ -3327,6 +3397,33 @@ export interface components {
             /** @enum {string} */
             status: "open" | "answered" | "withdrawn";
         };
+        Repository: {
+            branch: string;
+            description: string;
+            hidden: string[];
+            id: string;
+            managed: boolean;
+            name: string;
+            public: boolean;
+            url: string;
+        };
+        RepositoryCredential: {
+            knownHosts?: string;
+            privateKey?: string;
+            token?: string;
+            username?: string;
+        };
+        RepositoryInput: {
+            branch: string;
+            /** @description Required on creation and URL changes unless public is true. Otherwise omit to keep the stored credential. */
+            credential?: components["schemas"]["RepositoryCredential"];
+            description?: string;
+            hidden?: string[];
+            name: string;
+            /** @description An HTTPS repository that anyone can read. No credential is sent, and a stored one is deleted. */
+            public?: boolean;
+            url: string;
+        };
         ResponderSettings: {
             enabled: boolean;
             /** @enum {string} */
@@ -3980,6 +4077,9 @@ export type PublishSettings = components['schemas']['PublishSettings'];
 export type PublishTarget = components['schemas']['PublishTarget'];
 export type PublishTargetStatus = components['schemas']['PublishTargetStatus'];
 export type Question = components['schemas']['Question'];
+export type Repository = components['schemas']['Repository'];
+export type RepositoryCredential = components['schemas']['RepositoryCredential'];
+export type RepositoryInput = components['schemas']['RepositoryInput'];
 export type ResponderSettings = components['schemas']['ResponderSettings'];
 export type ResponderStatus = components['schemas']['ResponderStatus'];
 export type RetentionSettings = components['schemas']['RetentionSettings'];
@@ -6937,6 +7037,201 @@ export interface operations {
                 "application/json": components["schemas"]["AnswerBody"];
             };
         };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listRepositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepositoryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of these settings. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of these settings. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateRepository: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Send the ETag returned with the repository. A stale version returns 409. */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepositoryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of these settings. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Repository"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    testRepository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description No Content */
             204: {

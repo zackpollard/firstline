@@ -262,13 +262,16 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 	}
 	t, err := s.find(ctx, call.Tool)
 	var invalid *domain.InvalidError
-	if errors.As(err, &invalid) || err == nil && t.platform != nil && call.RunnerID != nil {
+	if errors.As(err, &invalid) || err == nil && (t.platform != nil || t.repository) && call.RunnerID != nil {
 		return refused(call.Tool + " isn't available any more")
 	}
 	if err != nil {
 		return err
 	}
 	p.tool, p.spec = t, t.spec
+	if t.repository {
+		return s.sameRepository(ctx, call)
+	}
 	if t.platform != nil {
 		return nil
 	}
@@ -301,6 +304,23 @@ func (s *Service) sameServer(ctx context.Context, call domain.ToolCall) error {
 		return refused("the settings of the tool server " + slug + " changed since this was asked for")
 	}
 	return nil
+}
+
+// sameRepository refuses a call to a repository that was edited or replaced since, because it
+// might now read something else.
+func (s *Service) sameRepository(ctx context.Context, call domain.ToolCall) error {
+	name, now, err := s.Store.CallRepository(ctx, call)
+	if err != nil {
+		return err
+	}
+	if now == "" {
+		return refused("the repository " + name + " isn't connected any more")
+	}
+	version, err := s.Store.CallServerVersion(ctx, call.ID)
+	if err == nil && version != now {
+		return refused("the settings of the repository " + name + " changed since this was asked for")
+	}
+	return err
 }
 
 // over returns a refused error when nobody needs a call any more.
@@ -358,7 +378,7 @@ func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolC
 	if err := s.Store.InsertGrant(ctx, &g); err != nil {
 		return g, err
 	}
-	if isExternal(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
+	if isExternal(call.Tool) || isRepository(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
 		return g, s.Store.BindGrant(ctx, g, call)
 	}
 	return g, nil

@@ -19,6 +19,7 @@ type Deps struct {
 	Policy       core.Policy
 	Runners      core.Runners
 	External     core.ToolSource
+	Repositories core.Repositories
 	Incidents    core.Incidents
 	Pager        core.Pager
 	Conversation core.Conversation

@@ -2,7 +2,7 @@
 
 Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. Run `firstline apply --dry-run --dir ./config` to preview changes in `./config` and roll them back. A dry run never migrates the database. If the schema is behind or ahead, use the same version as the running server. The server looks at the files every second and applies a change once they've stayed the same for a second. Every 30 seconds it also checks for changes made directly in the database. If it can't use the files, it logs the problem once, shows it to admins in the overview and changes nothing.
 
-Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens and channel config expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
+Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
 ## firstline.yaml
 
@@ -73,6 +73,16 @@ monitors:
     component: photos
     config: {hostname: photos.example.org, recordType: A}
 
+repositories:
+  - name: deploy
+    url: https://git.example.invalid/team/deploy.git
+    branch: main
+    description: Service settings are under apps/, one folder per service.
+    credential:
+      username: git
+      token: "${DEPLOY_READ_TOKEN}"
+    hidden: ["private", "apps/*/secrets.yaml"]
+
 users:
   - email: oncall@example.org
     name: On call
@@ -139,6 +149,24 @@ settings:
         path: /srv/status
         enabled: true
 ```
+
+## Repository credentials
+
+Give each repository a unique lowercase name with single dashes between words. Use a token or deploy key that can only read that repository. For HTTPS, set `DEPLOY_READ_TOKEN` in the example above. The username defaults to `git`. For SSH use these fields instead, with a private key without a passphrase and the server’s known_hosts lines from a trusted source.
+
+```yaml
+repositories:
+  - name: deploy
+    url: ssh://git@git.example.invalid/team/deploy.git
+    branch: main
+    credential:
+      privateKey: "${DEPLOY_READ_KEY}"
+      knownHosts: "${DEPLOY_HOST_KEYS}"
+```
+
+For an HTTPS repository that anyone can read, write `public: true` in place of `credential`. Firstline then sends no credential. SSH always needs its key.
+
+Only `credential` expands environment variables here. Firstline encrypts the whole credential. The description goes directly into the responder’s brief as guidance from you. Keep secrets out of it and out of the URL. See [security](security.md#repositories) for what to hide.
 
 ## runbooks/photos.md
 

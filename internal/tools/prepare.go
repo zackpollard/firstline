@@ -79,6 +79,9 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	if p.runner != nil {
 		normalizeTarget(p.spec.Name, args)
 	}
+	if t.repository {
+		nameRepository(own, args)
+	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
 	}
@@ -118,6 +121,16 @@ func normalizeTarget(tool string, args map[string]any) {
 		if name, ok := args["path"].(string); ok && name != "" {
 			args["path"] = path.Clean(name)
 		}
+	}
+}
+
+// nameRepository fills in the only connected repository for a caller that left it out, so that
+// policy, approvals and grants know which one is read.
+func nameRepository(own, args map[string]any) {
+	field, _ := own["repository"].(map[string]any)
+	names, _ := field["enum"].([]any)
+	if _, given := args["repository"]; !given && len(names) == 1 {
+		args["repository"] = names[0]
 	}
 }
 

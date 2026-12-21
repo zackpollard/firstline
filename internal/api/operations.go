@@ -262,7 +262,7 @@ func (a *API) registerPolicy() {
 		if err != nil {
 			return nil, err
 		}
-		if err := checkVersion(in.Version, have); err != nil {
+		if err := checkVersion(in.Version, have, rulesChanged); err != nil {
 			return nil, err
 		}
 		created := map[string]time.Time{}

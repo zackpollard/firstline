@@ -30,6 +30,10 @@ type script struct {
 }
 
 type config struct {
+	ReadOnly struct {
+		Containers []string `yaml:"containers"`
+		Units      []string `yaml:"units"`
+	} `yaml:"read_only"`
 	Tools struct {
 		Enable  []string `yaml:"enable"`
 		Disable []string `yaml:"disable"`
@@ -73,7 +77,11 @@ func loadConfig(file string) (config, error) {
 }
 
 func (c *config) check() error {
-	for setting, list := range map[string][]string{"tools.enable": c.Tools.Enable, "tools.disable": c.Tools.Disable, "containers": c.Containers, "units": c.Units} {
+	for setting, list := range map[string][]string{
+		"tools.enable": c.Tools.Enable, "tools.disable": c.Tools.Disable,
+		"containers": c.Containers, "units": c.Units,
+		"read_only.units": c.ReadOnly.Units, "read_only.containers": c.ReadOnly.Containers,
+	} {
 		for _, p := range list {
 			if !validPattern(p) {
 				return fmt.Errorf("%s: %q isn't a valid pattern", setting, p)
@@ -198,8 +206,9 @@ func (h host) available(c config, name string) bool {
 	if strings.HasPrefix(name, "kube_") {
 		return h.cluster != nil && len(c.Namespaces) > 0
 	}
+	read := !runnerproto.Builtins[name].Class.Acts()
 	if strings.HasPrefix(name, "docker_") {
-		return len(c.Containers) > 0 && isSocket(h.socket)
+		return (len(c.Containers) > 0 || read && len(c.ReadOnly.Containers) > 0) && isSocket(h.socket)
 	}
 	switch name {
 	case "http_check", "tcp_check":
@@ -209,9 +218,9 @@ func (h host) available(c config, name string) bool {
 	case "compose_up":
 		return installed("docker") && len(c.Projects) > 0
 	case "journal":
-		return installed("journalctl") && len(c.Units) > 0
+		return installed("journalctl") && len(c.Units)+len(c.ReadOnly.Units) > 0
 	case "systemd_restart", "systemd_failed", "systemd_status":
-		return installed("systemctl") && len(c.Units) > 0
+		return installed("systemctl") && (len(c.Units) > 0 || read && len(c.ReadOnly.Units) > 0)
 	case "zfs_status":
 		return installed("zpool")
 	case "smart_status":

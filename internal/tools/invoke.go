@@ -103,6 +103,11 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
+		if p.tool.repository && (call.Status == domain.CallPendingApproval || call.GrantID != "") {
+			if err := s.Store.BindRepository(ctx, call); err != nil {
+				return err
+			}
+		}
 		if err := s.changed(ctx, call); err != nil {
 			return err
 		}

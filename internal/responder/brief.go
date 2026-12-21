@@ -75,7 +75,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	}
 	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, remembered, s.briefSimilar, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, remembered, s.briefSimilar, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
@@ -428,4 +428,16 @@ func ago(d time.Duration) string {
 	default:
 		return count(int(d.Hours()/24), "day")
 	}
+}
+
+func (s *Service) briefRepositories(ctx context.Context, _ briefing) (string, error) {
+	rows, err := s.d.Store.Repositories(ctx)
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	parts := []string{"## Repositories"}
+	for _, r := range rows {
+		parts = append(parts, fmt.Sprintf("### %s (branch %s)\n%s", r.Name, oneLine(r.Branch), redact.Secrets(r.Description)))
+	}
+	return strings.Join(parts, "\n\n"), nil
 }

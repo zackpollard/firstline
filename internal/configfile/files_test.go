@@ -678,3 +678,51 @@ func TestPublicNamesKeepWordsPrivate(t *testing.T) {
 		f.apply("groups: [{slug: x, name: Media}]\ncomponents: [{slug: mail, name: Mail, group: x, public: true}]\n")
 	})
 }
+
+func TestRepositoryFiles(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		d := fixture(db, clk)
+		d.Lookup = func(key string) (string, bool) { return "private-value", key == "TOKEN" }
+		f := newFolder(t, d)
+		const body = `repositories:
+  - name: deploy
+    branch: main
+    url: https://git.example.invalid/app
+    description: '${TOKEN}'
+    credential: {token: '${TOKEN}'}
+    hidden: ["private/*"]
+`
+		f.apply(body)
+		if p := f.apply(body); len(p) != 0 {
+			t.Fatal(p)
+		}
+		rows, err := db.Repositories(t.Context())
+		must(t, err)
+		if len(rows) != 1 || !rows[0].Managed || rows[0].Description != "${TOKEN}" || strings.Contains(rows[0].CredentialEnc, "private-value") {
+			t.Fatal(rows)
+		}
+		var c struct{ Token string }
+		must(t, d.Box.OpenJSON(rows[0].ID, rows[0].CredentialEnc, &c))
+		if c.Token != "private-value" {
+			t.Fatal("token wasn't expanded")
+		}
+		const public = "repositories: [{name: deploy, branch: main, url: https://git.example.invalid/app"
+		f.refuse(public+"}]", "firstline.yaml:1:", "deploy", "public: true")
+		f.refuse(public+", public: true, credential: {token: '${TOKEN}'}}]", "public")
+		f.apply(public + ", public: true}]")
+		if p := f.apply(public + ", public: true}]"); len(p) != 0 {
+			t.Fatal(p)
+		}
+		rows, err = db.Repositories(t.Context())
+		must(t, err)
+		if len(rows) != 1 || !rows[0].Public || rows[0].CredentialEnc != "" {
+			t.Fatal(rows)
+		}
+		f.apply(nothing)
+		rows, err = db.Repositories(t.Context())
+		must(t, err)
+		if len(rows) != 0 {
+			t.Fatal(rows)
+		}
+	})
+}

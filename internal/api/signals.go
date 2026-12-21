@@ -181,7 +181,7 @@ func (a *API) registerSignals() {
 		if err != nil {
 			return nil, err
 		}
-		if err := checkVersion(in.Version, current); err != nil {
+		if err := checkVersion(in.Version, current, rulesChanged); err != nil {
 			return nil, err
 		}
 		rules := make([]domain.CheckRule, len(in.Body))

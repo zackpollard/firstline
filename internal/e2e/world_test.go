@@ -417,6 +417,7 @@ type docker struct {
 
 // box is one made-up container.
 type box struct {
+	labels          map[string]string
 	id, state, logs string
 	exitCode        int
 	restarts        int
@@ -464,7 +465,7 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 	case "/containers/json":
 		list := []any{}
 		for name, b := range d.boxes {
-			list = append(list, map[string]any{"Id": b.id, "Names": []string{"/" + name}, "Image": "example/" + name + ":1", "State": b.state, "Status": b.status(), "Labels": map[string]string{}, "Created": 1})
+			list = append(list, map[string]any{"Id": b.id, "Names": []string{"/" + name}, "Image": "example/" + name + ":1", "State": b.state, "Status": b.status(), "Labels": b.labels, "Created": 1})
 		}
 		json.NewEncoder(w).Encode(list)
 		return
@@ -486,7 +487,7 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"Id": b.id, "Name": "/" + full, "RestartCount": b.restarts,
 			"State":      map[string]any{"Status": b.state, "Running": b.state == "running", "Restarting": b.state == "restarting", "ExitCode": b.exitCode},
-			"Config":     map[string]any{"Image": "example/" + full + ":1", "Env": []string{"DB_PASSWORD=hunter2hunter2", "PORT=80"}, "Labels": map[string]string{}, "Tty": false},
+			"Config":     map[string]any{"Image": "example/" + full + ":1", "Env": []string{"DB_PASSWORD=hunter2hunter2", "PORT=80"}, "Labels": b.labels, "Tty": false},
 			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": map[string]any{}},
 		})
 	case "logs":

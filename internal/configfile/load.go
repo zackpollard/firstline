@@ -16,6 +16,7 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/repository/settings"
 )
 
 type position struct {
@@ -47,6 +48,7 @@ type files struct {
 	escalations []item[escalation]
 	policies    []item[policyRule]
 	books       []item[runbook]
+	repos       []item[settings.RepositoryInput]
 	settings    map[string]any
 	// defined is whether the files say anything at all, if only that a list is empty.
 	defined bool
@@ -169,6 +171,8 @@ func (f *files) load(name, text string) {
 				loadList(f, name, seq, &f.rotas)
 			case "escalationPolicies":
 				loadList(f, name, seq, &f.escalations)
+			case "repositories":
+				loadList(f, name, seq, &f.repos)
 			case "policyRules":
 				loadList(f, name, seq, &f.policies)
 			default:

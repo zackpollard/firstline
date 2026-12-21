@@ -121,3 +121,46 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 	}
 	return nil
 }
+
+func (a *apply) repositories(ctx context.Context) error {
+	rows, err := a.Store.Repositories(ctx)
+	if err != nil {
+		return err
+	}
+	existing := index(rows, func(r domain.Repository) string { return r.Name })
+	for _, x := range a.repos {
+		old := existing[x.v.Name]
+		v, err := x.v.Apply(a.Box, old)
+		if err != nil {
+			return err
+		}
+		v.Managed = true
+		if a.change("repository "+v.Name, old.ID, old.Managed, !reflect.DeepEqual(old, v)) {
+			if err := a.Store.PutRepository(ctx, v); err != nil {
+				return err
+			}
+			if err := a.Store.AppendAudit(ctx, domain.System, "repository.apply", "repository", v.ID, v.Name, nil); err != nil {
+				return err
+			}
+		}
+		delete(existing, v.Name)
+	}
+	for _, v := range existing {
+		if !v.Managed {
+			continue
+		}
+		if a.remove("repository "+v.Name, v.ID, false) {
+			err = a.Store.DeleteRepository(ctx, v.ID)
+		} else {
+			v.Managed = false
+			err = a.Store.PutRepository(ctx, v)
+		}
+		if err != nil {
+			return err
+		}
+		if err := a.Store.AppendAudit(ctx, domain.System, "repository.remove", "repository", v.ID, v.Name, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}

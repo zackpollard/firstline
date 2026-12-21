@@ -1,12 +1,27 @@
 package api
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
-func init() { huma.DefaultArrayNullable = false }
+func init() {
+	huma.DefaultArrayNullable = false
+	huma.ErrorFormatter = func(format string, args ...any) string {
+		for _, arg := range args {
+			// What's wrong with a URL comes with the URL, which can have a password in it.
+			if _, ok := arg.(error); ok {
+				return strings.TrimSuffix(format, ": %v")
+			}
+		}
+		return fmt.Sprintf(format, args...)
+	}
+}
 
 // noNulls is a response transformer that turns nil slices and maps into empty
 // ones, so clients never have to check lists for null.
@@ -26,6 +41,18 @@ func noNulls(_ huma.Context, _ string, v any) (any, error) {
 	c.Set(rv)
 	fill(c)
 	return c.Interface(), nil
+}
+
+// noEcho is a response transformer that leaves what was sent out of validation errors. It can
+// be a whole form with a token or a private key in it. The name of an unknown field stays,
+// because it says what to fix, unless it looks like a credential itself.
+func noEcho(_ huma.Context, _ string, v any) (any, error) {
+	if problem, ok := v.(*huma.ErrorModel); ok {
+		for _, detail := range problem.Errors {
+			detail.Value, detail.Location = nil, redact.Secrets(detail.Location)
+		}
+	}
+	return v, nil
 }
 
 func fill(v reflect.Value) {

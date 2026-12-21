@@ -35,6 +35,7 @@ import (
 	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/policy"
 	"github.com/zackpollard/firstline/internal/publish"
+	"github.com/zackpollard/firstline/internal/repository"
 	"github.com/zackpollard/firstline/internal/responder"
 	"github.com/zackpollard/firstline/internal/responder/anthropic"
 	"github.com/zackpollard/firstline/internal/responder/claudecode"
@@ -179,8 +180,9 @@ func (a *App) build(c *Core) {
 
 	a.policy = policy.New(policy.Deps{Store: s, Clock: clk, Log: log})
 	external := mcp.NewClient(mcp.ClientDeps{Store: s, Publisher: c.Bus, Box: c.Box, Clock: clk, Log: log})
+	repos := repository.New(s, c.Box, clk, cfg.DataDir)
 	toolbox := tools.New(tools.Deps{
-		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Incidents: incidents, Pager: a.paging,
+		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Incidents: incidents, Pager: a.paging,
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
 	a.hub = runnerhub.New(runnerhub.Deps{Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
@@ -216,8 +218,8 @@ func (a *App) build(c *Core) {
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
-		ConfigProblem: a.files.Problem,
-		Config:        cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
+		ConfigProblem: a.files.Problem, Box: c.Box, TestRepository: repos.Test,
+		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
 		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,
 		RunnerAdmin: a.hub, Responder: agent, MCP: external.Admin(), Vault: c.Vault, Publish: publisher, Subscribers: subscribers, Uptime: projector,

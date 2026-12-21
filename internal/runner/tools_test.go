@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -202,19 +203,15 @@ func TestCommands(t *testing.T) {
 	put(t, h.configFile, "tools: {enable: [compose_up, systemd_restart]}\nunits: ['web*', php8.3-fpm, backup.timer]\npaths: [/dev]\nprojects: ["+work+"]")
 	t.Setenv("PATH", h.root)
 	for _, name := range []string{"docker", "journalctl", "systemctl", "smartctl", "zpool"} {
-		file := filepath.Join(h.root, name)
-		put(t, file, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
-		if err := os.Chmod(file, 0700); err != nil {
-			t.Fatal(err)
-		}
+		executable(t, filepath.Join(h.root, name), knownUnits+"printf '%s\\n' \"$@\"\n")
 	}
 	for _, tc := range []struct{ name, args, want string }{
 		{"compose_up", fmt.Sprintf(`{"project":%q}`, work), "compose\nup\n-d\n"},
 		{"systemd_status", `{"unit":"web.service"}`, "status\n--\nweb.service"},
 		{"systemd_restart", `{"unit":"web.service"}`, "restart\n--\nweb.service"},
 		{"systemd_restart", `{"unit":"php8.3-fpm.service"}`, "restart\n--\nphp8.3-fpm.service"},
-		{"journal", `{"unit":"web","tail":5,"since":"1m"}`, "--unit\nweb\n--lines\n5\n--root\n" + h.root + "\n--since\n@940"},
-		{"journal", `{"unit":"web","grep":"web"}`, "web\n"},
+		{"journal", `{"unit":"web","tail":5,"since":"1m"}`, "--unit\nweb.service\n--lines\n5\n--root\n" + h.root + "\n--since\n@940"},
+		{"journal", `{"unit":"web","grep":"web"}`, "web.service\n"},
 		{"smart_status", `{"device":"/dev/sda"}`, "-a\n/dev/sda"},
 		{"zfs_status", "{}", "status"},
 	} {
@@ -337,5 +334,107 @@ func TestLocalScriptTimeoutAndEarlierDeadline(t *testing.T) {
 		if got := e.state.pending(); len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Output, "too long") {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestReadOnlyUnits(t *testing.T) {
+	h := testHost(t, "units: ['*']\nread_only: {units: [web, 'worker.*', db.service]}\ntools: {enable: [systemd_restart]}")
+	t.Setenv("PATH", h.root)
+	executable(t, filepath.Join(h.root, "systemctl"), knownUnits+"echo web.service failed\n")
+	for _, unit := range []string{"web.service", "web", "worker.service", "worker", "db.service", "db"} {
+		if out := execute(t, h, "systemd_restart", fmt.Sprintf(`{"unit":%q}`, unit), true); !strings.Contains(out, "read_only.units") {
+			t.Errorf("%s: %s", unit, out)
+		}
+	}
+	put(t, h.configFile, "read_only: {units: [web]}")
+	execute(t, h, "systemd_status", `{"unit":"web"}`, false)
+	if out := execute(t, h, "systemd_failed", "{}", false); !strings.Contains(out, "read-only") {
+		t.Fatal(out)
+	}
+}
+
+// knownUnits is the start of a systemctl that answers as the real one does when it's asked for
+// names: ssh has the alias sshd, also as a template, and a template by itself is no unit.
+const knownUnits = `for unit; do :; done
+if [ "$2" = show ]; then
+	case $unit in
+	ssh.service | sshd.service) echo Id=ssh.service && echo Names=ssh.service sshd.service ;;
+	ssh@1.service | sshd@1.service) echo Id=ssh@1.service && echo Names=ssh@1.service sshd@1.service ;;
+	*@.service) echo "Failed to get properties: Unit name $unit is neither a valid invocation ID nor unit name." >&2 && exit 1 ;;
+	*) echo "Id=$unit" && echo "Names=$unit" ;;
+	esac
+	exit
+fi
+`
+
+func TestUnitAliases(t *testing.T) {
+	h := testHost(t, "")
+	t.Setenv("PATH", h.root)
+	executable(t, filepath.Join(h.root, "systemctl"), knownUnits+"echo \"$2 $unit\"\n")
+	for _, tc := range []struct{ units, readOnly, unit, want string }{
+		{"'*'", "ssh", "sshd", "read_only.units"},
+		{"'*'", "sshd.service", "ssh", "read_only.units"},
+		{"sshd", "ssh", "sshd", "read_only.units"},
+		{"'*'", "'ssh@*'", "sshd@1", "read_only.units"},
+		{"web", "backup", "sshd", "not allowed"},
+		{"sshd", "backup", "sshd", ""},
+		{"sshd", "ssh", "ssh", "read_only.units"},
+		{"ssh", "backup", "sshd", "not allowed"}, // the core's policy knows only the name in the call
+		{"'*'", "backup", "sshd@", "action didn't run"},
+	} {
+		put(t, h.configFile, fmt.Sprintf("units: [%s]\nread_only: {units: [%s]}\ntools: {enable: [systemd_restart]}", tc.units, tc.readOnly))
+		out := execute(t, h, "systemd_restart", fmt.Sprintf(`{"unit":%q}`, tc.unit), tc.want != "")
+		if tc.want == "" && out != "restart ssh.service\n" || !strings.Contains(out, tc.want) || tc.want != "" && strings.Contains(out, "restart ssh") {
+			t.Errorf("%+v: %s", tc, out)
+		}
+	}
+	// Looking goes by the name in the call, whatever else the unit is called.
+	put(t, h.configFile, "read_only: {units: [sshd]}")
+	if out := execute(t, h, "systemd_status", `{"unit":"sshd"}`, false); out != "status sshd.service\n" {
+		t.Error(out)
+	}
+	execute(t, h, "systemd_status", `{"unit":"ssh"}`, true)
+}
+
+func TestFailedUnitsAreMarkedByTheirAliases(t *testing.T) {
+	h := testHost(t, "units: ['*']\nread_only: {units: [sshd, 'sshd@*']}")
+	t.Setenv("PATH", h.root)
+	executable(t, filepath.Join(h.root, "systemctl"), knownUnits+"echo ssh.service failed\necho ssh@1.service failed\necho web.service failed\necho odd@.service failed\n")
+	if out := execute(t, h, "systemd_failed", "{}", false); out != "ssh.service failed (read-only)\nssh@1.service failed (read-only)\nweb.service failed\nodd@.service failed" {
+		t.Error(out)
+	}
+	// It's marked by any name, but only listed by the one it has here.
+	put(t, h.configFile, "units: [web]\nread_only: {units: [sshd]}")
+	if out := execute(t, h, "systemd_failed", "{}", false); out != "web.service failed" {
+		t.Error(out)
+	}
+}
+
+func TestUnitWithoutARealName(t *testing.T) {
+	h := testHost(t, "units: ['*']\ntools: {enable: [systemd_restart]}")
+	t.Setenv("PATH", h.root)
+	restarted := filepath.Join(h.root, "restarted")
+	for name, tc := range map[string]struct {
+		show, want string
+		limit      time.Duration
+	}{
+		"without systemd":   {"echo \"System has not been booted with systemd as init system (PID 1). Can't operate.\" >&2; exit 1", "not been booted with systemd", time.Minute},
+		"an empty answer":   {"exit 0", "didn't say", time.Minute},
+		"half an answer":    {"echo Id=web.service; exit 0", "didn't say", time.Minute},
+		"no answer in time": {"while :; do :; done", "took too long", 200 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			executable(t, filepath.Join(h.root, "systemctl"), "if [ \"$2\" = show ]; then "+tc.show+"; fi\n: >"+restarted+"\n")
+			ctx, cancel := context.WithTimeout(t.Context(), tc.limit)
+			defer cancel()
+			call := runnerproto.Call{ID: "one", Tool: "systemd_restart", Class: domain.ClassOperate, Args: []byte(`{"unit":"web"}`)}
+			result := h.execute(ctx, call, time.Unix(1000, 0))
+			if !result.IsError || !strings.Contains(result.Output, "the action didn't run") || !strings.Contains(result.Output, tc.want) || strings.Contains(result.Output, "may still") {
+				t.Error(result)
+			}
+			if _, err := os.Stat(restarted); !os.IsNotExist(err) {
+				t.Error("restarted it all the same")
+			}
+		})
 	}
 }

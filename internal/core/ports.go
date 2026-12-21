@@ -233,6 +233,14 @@ type ToolSource interface {
 	Call(ctx context.Context, tool string, args json.RawMessage) (RunnerResult, error)
 }
 
+// Repositories offers tools that read the connected Git repositories.
+type Repositories interface {
+	Tools(ctx context.Context) ([]domain.ToolSpec, error)
+	// Call reads a repository. If version isn't empty, that's store.RepositoryVersion of the only
+	// settings it may use. Once they're others it reads nothing and sets NotSent.
+	Call(ctx context.Context, tool string, args json.RawMessage, version string) (RunnerResult, error)
+}
+
 // Conversation is the responder's side of an incident room.
 type Conversation interface {
 	// Send queues a message for the responder of an incident. It's kept even when no run is live.

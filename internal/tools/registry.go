@@ -22,13 +22,13 @@ func isExternal(name string) bool {
 	return !strings.HasPrefix(name, scriptPrefix) && externalName.MatchString(name)
 }
 
-// tool is one entry of the registry. Exactly one of platform, runners and external says
-// where it runs.
+// tool is one entry of the registry. Its source determines where it runs.
 type tool struct {
-	spec     domain.ToolSpec // its own definition, without what the registry adds
-	platform *platformTool
-	runners  []domain.Runner // the connected ones that offer it
-	external bool
+	spec       domain.ToolSpec // its own definition, without what the registry adds
+	platform   *platformTool
+	runners    []domain.Runner // the connected ones that offer it
+	external   bool
+	repository bool
 }
 
 // all merges the platform's tools, those of connected runners and those of connected
@@ -48,6 +48,11 @@ func (s *Service) all(ctx context.Context) ([]tool, error) {
 	}
 	var rest []tool
 	rest = append(rest, onRunners...)
+	repos, err := s.repositoryTools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rest = append(rest, repos...)
 	for _, spec := range external {
 		if isExternal(spec.Name) && spec.Class.Valid() && spec.Class != domain.ClassPlatform {
 			rest = append(rest, tool{spec: spec, external: true})
@@ -66,7 +71,13 @@ func (s *Service) find(ctx context.Context, name string) (tool, error) {
 		}
 	}
 	var candidates []tool
-	if isExternal(name) {
+	if isRepository(name) {
+		var err error
+		candidates, err = s.repositoryTools(ctx)
+		if err != nil {
+			return tool{}, err
+		}
+	} else if isExternal(name) {
 		specs, err := s.External.Tools(ctx)
 		if err != nil {
 			return tool{}, err
@@ -105,7 +116,7 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	at := map[string]int{}
 	for _, r := range runners {
 		for _, spec := range r.Tools {
-			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isExternal(spec.Name) {
+			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
 				continue
 			}
 			i, known := at[spec.Name]
@@ -233,4 +244,21 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	}
 	spec.Schema, err = withExtras(object, t.extras(own, caller))
 	return spec, err
+}
+
+func isRepository(name string) bool { return strings.HasPrefix(name, "repo_") && !isExternal(name) }
+
+func (s *Service) repositoryTools(ctx context.Context) ([]tool, error) {
+	if s.Repositories == nil {
+		return nil, nil
+	}
+	specs, err := s.Repositories.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var found []tool
+	for _, spec := range specs {
+		found = append(found, tool{spec: spec, repository: true})
+	}
+	return found, nil
 }

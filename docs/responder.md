@@ -67,6 +67,19 @@ curl -X POST https://firstline.example.com/api/v1/changes \
 
 Use an API token with the `changes` scope. It can't do anything else.
 
+## Check what was deployed
+
+A successful build can sit on a branch while a host still runs an older deployment. Check `deployedRevision` in `docker_inspect` against the deployment repository. The image may come from a different commit.
+
+Admins connect repositories in [config files](config-files.md#repository-credentials) or through `/api/v1/repositories`. POST to `/api/v1/repositories/{id}/test` to fetch the branch. To change one, read it at `/api/v1/repositories/{id}` and send its `ETag` as `If-Match` with the PUT. The answer is 409 if someone else changed it meanwhile. Send `"public": true` in place of `credential` for an HTTPS repository that anyone can read. Both engines and other agents on `/mcp` can use these read tools. Supply `repository` by name when more than one is connected.
+
+- `repo_log` lists up to 30 recent commits with up to 24 changed paths each. Filter by `path` and RFC 3339 times `since` and `until`. It says so when no commit matches.
+- `repo_show` compares `revision` with its first parent or with `base`. Set `path` to narrow the diff. It leaves out files over 50,000 lines or with too many changes to compare in a second, and says how many.
+- `repo_read` lists a directory or reads a file. Line numbers `start` and `end` start at one and include both ends.
+- `repo_search` looks for the literal `query`, optionally under `path`.
+
+Use full or unique short commit hashes from the configured branch. Leave out `revision` for its latest commit. Each replica checks for changes on the next read after 30 seconds, or once for a missing hash. If the fetch fails, the answer says how old the cached copy is. Text files over 1 MiB and binary files are skipped. Searches stop after 32 MiB.
+
 ## Limits
 
 Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. If it stops while checks still fire and nobody else has the incident, it looks again after 15 minutes, and pages you if it gets no further. An incident never waits silently for an agent that isn't coming.

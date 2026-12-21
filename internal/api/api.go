@@ -20,20 +20,23 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 // Deps is what the API needs. Reads go straight to the store. Writes go through
 // the service that owns the data.
 type Deps struct {
-	ConfigProblem func() string
-	Config        *config.Config
-	Clock         clock.Clock
-	Log           *slog.Logger
-	Store         *store.Store
-	Publisher     core.Publisher
-	Signals       core.SignalSink
-	Settings      core.SettingsReader
+	Box            *secretbox.Box
+	TestRepository func(context.Context, domain.Repository) error
+	ConfigProblem  func() string
+	Config         *config.Config
+	Clock          clock.Clock
+	Log            *slog.Logger
+	Store          *store.Store
+	Publisher      core.Publisher
+	Signals        core.SignalSink
+	Settings       core.SettingsReader
 
 	Incidents    core.Incidents
 	Projector    core.Projector
@@ -81,7 +84,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	cfg := huma.DefaultConfig("Firstline", "1")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "", "/api/schemas"
 	cfg.CreateHooks = nil // no $schema fields in responses
-	cfg.Transformers = append(cfg.Transformers, noNulls, ruleHeaders)
+	cfg.Transformers = append(cfg.Transformers, noNulls, noEcho, versionHeaders)
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"session": {Type: "apiKey", In: "cookie", Name: "firstline_session"},
 		"token":   {Type: "http", Scheme: "bearer"},
@@ -96,13 +99,15 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerRunners()
 	a.registerPolicy()
 	a.registerResponder()
+	a.registerRepositories()
 	a.registerKnowledge()
 	a.registerAdmin()
-	a.documentRuleVersions()
+	a.documentVersions()
 	// MarshalJSON also exposes the effective impact.
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]
 	component.Required = append(component.Required, "impact")
+	delete(a.OpenAPI().Components.Schemas.Map()["ErrorDetail"].Properties, "value") // see noEcho
 	for _, schema := range a.OpenAPI().Components.Schemas.Map() {
 		for _, p := range schema.Properties {
 			// Huma marks these nullable but leaves null out of the values it allows.

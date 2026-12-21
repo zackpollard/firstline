@@ -18,6 +18,9 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 		return s.sameServer(ctx, call)
 	}
 	if call.RunnerID == nil {
+		if isRepository(call.Tool) {
+			return s.sameRepository(ctx, call)
+		}
 		if s.isPlatform(call.Tool) {
 			return nil
 		}

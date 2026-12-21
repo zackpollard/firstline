@@ -54,6 +54,12 @@ func newConsole(db *store.Store, clk *clock.Fake) console {
 
 func (c console) request(t *testing.T, role domain.Role, method, path, body string, want int, out any) {
 	t.Helper()
+	c.requestVersion(t, role, method, path, "", body, want, out)
+}
+
+// requestVersion is request with an If-Match header. It returns the ETag of the answer.
+func (c console) requestVersion(t *testing.T, role domain.Role, method, path, version, body string, want int, out any) string {
+	t.Helper()
 	ctx := t.Context()
 	if role != "" {
 		ctx = auth.WithPrincipal(ctx, &auth.Principal{User: &domain.User{ID: "ada", Role: role}})
@@ -61,6 +67,9 @@ func (c console) request(t *testing.T, role domain.Role, method, path, body stri
 	req := httptest.NewRequestWithContext(ctx, method, "/api/v1"+path, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if version != "" {
+		req.Header.Set("If-Match", version)
 	}
 	w := httptest.NewRecorder()
 	c.mux.ServeHTTP(w, req)
@@ -70,6 +79,7 @@ func (c console) request(t *testing.T, role domain.Role, method, path, body stri
 	if out != nil {
 		must(t, json.Unmarshal(w.Body.Bytes(), out))
 	}
+	return w.Header().Get("ETag")
 }
 
 func TestConsoleCheckRules(t *testing.T) {

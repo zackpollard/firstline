@@ -160,6 +160,20 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		}
 	}
 	f.people(d)
+	names := map[string]bool{}
+	for _, x := range f.repos {
+		f.unique(x.field("name"), names, "repository", x.v.Name)
+		c := x.v.Credential
+		if c == nil {
+			if !x.v.Public {
+				f.bad(x.pos, "Repository %q needs a credential, or public: true if anyone can read it", x.v.Name)
+			}
+			continue
+		}
+		for _, field := range []*string{&c.Token, &c.Username, &c.PrivateKey, &c.KnownHosts} {
+			*field = f.expand(x.field("credential"), *field, d.Lookup)
+		}
+	}
 	books, policies := map[string]bool{}, map[string]bool{}
 	for _, x := range f.books {
 		f.named(x.field("slug"), books, x.v.Slug, x.v.Title)

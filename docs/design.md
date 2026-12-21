@@ -113,6 +113,7 @@ The core manages the incident and routes every tool call through one policy and 
 - **Context assembled per incident:**
   - The incident, its alerts and the affected components and hosts.
   - Runbooks from the config directory or the app, matched by component or check.
+  - Connected repository descriptions and branches. Read tools compare deployed revisions with the code and settings that changed.
   - Recent changes reported through `POST /api/v1/changes`.
   - Similar past incidents and their postmortems.
 - **Platform tools, built in:**
@@ -175,7 +176,7 @@ The amd64 and arm64 images use Debian slim and run `firstline healthcheck`.
 - **Console sign-in:** OIDC (Authentik and others) plus local accounts. Roles: viewer, responder, admin.
 - **Runner identity:**
   - Each runner gets a token on enrolment, then a per-runner key pair.
-  - Runners connect outbound, so they need no inbound port and no SSH keys are held centrally.
+  - Runners connect outbound, so they need no inbound port and the core needs no SSH access to runner hosts.
   - Every call is signed and checked against both the core's policy and the runner's local allowlist.
 - **Public page redaction:** the page never shows internal component names, hosts or raw alert text. Public updates are written as public text, and the agent is told to and checked to avoid hostnames and IPs.
 - **Audit:** append-only log of tool calls, approvals, pages and config changes.

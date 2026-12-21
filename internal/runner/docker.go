@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -31,9 +32,9 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		return c.containers(data)
 	}
 	wanted := a.String("container")
-	allowed := matches(c.Containers, wanted)
+	allowed := c.visible(wanted)
 	if !allowed && !dockerID.MatchString(wanted) {
-		return "", denied("containers", c.Containers)
+		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
 	}
 	data, err := h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json")
 	if err != nil {
@@ -53,8 +54,11 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	// When no container has the name, the Engine tries it as the start of an ID, and
 	// could answer with one that isn't listed here.
 	actual := strings.TrimPrefix(found.Name, "/")
-	if found.ID == "" || actual == "" || !matches(c.Containers, actual) {
-		return "", denied("containers", c.Containers)
+	if found.ID == "" || actual == "" || !c.visible(actual) {
+		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
+	}
+	if runnerproto.Builtins[name].Class.Acts() && (matches(c.ReadOnly.Containers, actual) || matches(c.ReadOnly.Containers, wanted)) {
+		return "", fmt.Errorf("%w: check read_only.containers", errDenied)
 	}
 	if actual != wanted {
 		return "", fmt.Errorf("use the container name %q instead of its ID", actual)
@@ -62,7 +66,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
 	switch name {
 	case "docker_inspect":
-		return inspect(data)
+		return inspect(data, matches(c.ReadOnly.Containers, actual))
 	case "docker_stats":
 		data, err := h.engineJSON(ctx, endpoint+"stats?stream=false")
 		return string(data), err
@@ -143,30 +147,94 @@ func (h host) engineJSON(ctx context.Context, endpoint string) ([]byte, error) {
 	return data, nil
 }
 
+// containers lists the visible ones. Each keeps its name and its read-only mark. Everything else
+// shares the rest of the output, so a long list says less about each container and drops none
+// unless the names alone are too long.
 func (c config) containers(data []byte) (string, error) {
 	var list []struct {
 		Names         []string
 		Image, Status string
+		Created       int64
+		Labels        map[string]json.RawMessage
 	}
 	if err := json.Unmarshal(data, &list); err != nil {
 		return "", err
 	}
-	var b strings.Builder
+	type line struct {
+		name, mark     string
+		state, details []string
+	}
+	var lines []line
+	spare := runnerproto.MaxOutput
 	for _, v := range list {
-		for _, alias := range v.Names {
-			n := strings.TrimPrefix(alias, "/")
-			if matches(c.Containers, n) {
-				fmt.Fprintf(&b, "%s\t%s\t%s\n", n, v.Image, v.Status)
+		var details []string
+		if v.Created != 0 {
+			details = append(details, "created="+time.Unix(v.Created, 0).UTC().Format(time.RFC3339))
+		}
+		for _, field := range deploymentLabels {
+			limit := 32
+			if field.name == "deployedRevision" || field.name == "imageRevision" {
+				limit = 40
+			}
+			if value := field.value(v.Labels, limit); value != "" {
+				details = append(details, field.name+"="+value)
 			}
 		}
+		for _, alias := range v.Names {
+			n := strings.TrimPrefix(alias, "/")
+			if !c.visible(n) {
+				continue
+			}
+			l := line{name: n, state: []string{v.Image, v.Status}, details: details}
+			if matches(c.ReadOnly.Containers, n) {
+				l.mark = "\tread-only"
+			}
+			lines = append(lines, l)
+			spare -= len(l.name) + len(l.mark) + len("\n")
+		}
 	}
-	return b.String(), nil
+	const namesOnly = "... Only the names fit.\n"
+	more, note := "\t...", ""
+	if dots := len(more) * len(lines); dots <= spare {
+		spare -= dots
+	} else {
+		if more = ""; len(namesOnly) <= spare {
+			note = namesOnly
+		}
+		spare = 0
+	}
+	var b strings.Builder
+	for i, l := range lines {
+		share := max(spare, 0) / (len(lines) - i)
+		spare -= share
+		end := "\n"
+		add := func(parts []string) {
+			for _, s := range parts {
+				if len(s) >= share {
+					end = more + "\n"
+					continue
+				}
+				b.WriteString("\t" + s)
+				share -= len(s) + 1
+			}
+		}
+		b.WriteString(l.name)
+		add(l.state)
+		b.WriteString(l.mark)
+		add(l.details)
+		b.WriteString(end)
+		spare += share
+	}
+	return b.String() + note, nil
 }
 
-func inspect(data []byte) (string, error) {
+func inspect(data []byte, readOnly bool) (string, error) {
 	var v struct {
-		Name  string
-		State struct {
+		Name       string
+		Created    string
+		ReadOnly   bool              `json:",omitempty"`
+		Deployment map[string]string `json:",omitempty"`
+		State      struct {
 			Status                string
 			Running, OOMKilled    bool
 			ExitCode              int
@@ -174,13 +242,23 @@ func inspect(data []byte) (string, error) {
 		}
 		RestartCount int
 		Config       struct {
-			Image string
-			Env   []string
+			Labels map[string]json.RawMessage `json:",omitempty"`
+			Image  string
+			Env    []string
 		}
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
 		return "", err
 	}
+	v.Created = boundedValue(v.Created, 64)
+	v.ReadOnly = readOnly
+	v.Deployment = map[string]string{}
+	for _, field := range deploymentLabels {
+		if value := field.value(v.Config.Labels, 128); value != "" {
+			v.Deployment[field.name] = value
+		}
+	}
+	v.Config.Labels = nil
 	for i, value := range v.Config.Env {
 		v.Config.Env[i], _, _ = strings.Cut(value, "=")
 	}
@@ -212,4 +290,40 @@ func dockerLogs(r io.Reader, tty bool, grep string) (string, error) {
 			return out.String(), fmt.Errorf("the Docker log broke off: %w", err)
 		}
 	}
+}
+
+func (c config) visible(name string) bool {
+	return matches(c.Containers, name) || matches(c.ReadOnly.Containers, name)
+}
+
+type deploymentLabel struct{ key, name string }
+
+var deploymentLabels = []deploymentLabel{
+	{"com.docker.compose.project", "project"},
+	{"com.docker.compose.service", "service"},
+	{"cd.doco.deployment.name", "deployment"},
+	{"cd.doco.deployment.target.ref", "ref"},
+	{"cd.doco.deployment.target.sha", "deployedRevision"},
+	{"cd.doco.deployment.timestamp", "deployedAt"},
+	{"cd.doco.deployment.trigger", "trigger"},
+	{"cd.doco.source.name", "source"},
+	{"org.opencontainers.image.version", "imageVersion"},
+	{"org.opencontainers.image.revision", "imageRevision"},
+	{"org.opencontainers.image.source", "imageSource"},
+}
+
+func (field deploymentLabel) value(labels map[string]json.RawMessage, limit int) string {
+	var value string
+	if raw := labels[field.key]; raw == nil || json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return boundedValue(value, limit)
+}
+
+func boundedValue(value string, limit int) string {
+	value = strings.Join(strings.Fields(redact.Secrets(value)), " ")
+	if len(value) > limit {
+		return strings.ToValidUTF8(value[:limit-3], "") + "..."
+	}
+	return value
 }

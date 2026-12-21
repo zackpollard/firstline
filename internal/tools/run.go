@@ -111,10 +111,14 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 	}()
 	var out core.RunnerResult
 	var err error
-	if t.external {
+	if t.external || t.repository {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		out, err = s.External.Call(ctx, call.Tool, call.Args)
+		if t.repository {
+			out, err = s.readRepository(ctx, call)
+		} else {
+			out, err = s.External.Call(ctx, call.Tool, call.Args)
+		}
 	} else {
 		// The runner stops the tool at its limit, and what it says then still has to get here.
 		ctx, cancel := context.WithTimeout(ctx, limit+resultMargin)
@@ -135,6 +139,15 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		return res
 	}
 	return answered(out.Output, out.IsError)
+}
+
+// readRepository reads with the settings that a person approved, if one did.
+func (s *Service) readRepository(ctx context.Context, call domain.ToolCall) (core.RunnerResult, error) {
+	version, err := s.Store.CallServerVersion(ctx, call.ID)
+	if err != nil {
+		return core.RunnerResult{NotSent: true}, err
+	}
+	return s.Repositories.Call(ctx, call.Tool, call.Args, version)
 }
 
 // runPlatform runs one of Firstline's own tools. What it changes and its result are

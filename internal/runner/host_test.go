@@ -181,7 +181,7 @@ func TestRefusalSaysWhatIsListed(t *testing.T) {
 	h := testHost(t, "units: [nginx.service]")
 	t.Setenv("PATH", h.root)
 	executable(t, filepath.Join(h.root, "systemctl"), "")
-	if out := execute(t, h, "systemd_status", `{"unit":"nginx"}`, true); !strings.Contains(out, "nginx.service") {
+	if out := execute(t, h, "systemd_status", `{"unit":"postgresql"}`, true); !strings.Contains(out, "nginx.service") {
 		t.Fatal(out)
 	}
 }

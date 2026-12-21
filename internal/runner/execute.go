@@ -37,6 +37,14 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return "", errors.New("this host's runner configuration is invalid, and the runner's log says why")
 	}
 	if !h.available(c, call.Tool) {
+		if c.enabled(call.Tool) && runnerproto.Builtins[call.Tool].Class.Acts() {
+			if strings.HasPrefix(call.Tool, "docker_") && len(c.Containers) == 0 && len(c.ReadOnly.Containers) > 0 {
+				return "", fmt.Errorf("%w: only read_only.containers is configured", errDenied)
+			}
+			if call.Tool == "systemd_restart" && len(c.Units) == 0 && len(c.ReadOnly.Units) > 0 {
+				return "", fmt.Errorf("%w: only read_only.units is configured", errDenied)
+			}
+		}
 		return "", errors.New("tool is unavailable or disabled on this host")
 	}
 	t := runnerproto.Builtins[call.Tool]
@@ -65,8 +73,21 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return h.docker(ctx, c, call.Tool, a, now)
 	}
 	unit := a.String("unit")
-	if unit != "" && !c.allowsUnit(unit) {
-		return "", denied("units", c.Units)
+	if unit != "" {
+		unit = runnerproto.UnitName(unit) // systemd would add the ending too, so both lists see what runs
+		if !c.allowsUnit(unit) {
+			return "", deniedTarget("units", c.Units, c.ReadOnly.Units)
+		}
+		if t.Class.Acts() {
+			actual, names, err := unitNames(ctx, unit)
+			if err != nil {
+				return "", fmt.Errorf("the action didn't run, because the runner couldn't get the unit's real name: %w", err)
+			}
+			if slices.ContainsFunc(names, c.readOnlyUnit) {
+				return "", fmt.Errorf("%w: check read_only.units", errDenied)
+			}
+			unit = actual
+		}
 	}
 	switch call.Tool {
 	case "http_check":
@@ -110,6 +131,15 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		var filtered []string
 		for line := range strings.SplitSeq(out, "\n") {
 			if fields := strings.Fields(line); len(fields) > 0 && c.allowsUnit(fields[0]) {
+				names := []string{fields[0]}
+				if len(c.ReadOnly.Units) > 0 {
+					// Without an answer only this name counts, and a restart would be refused anyway.
+					_, aliases, _ := unitNames(ctx, fields[0])
+					names = append(names, aliases...)
+				}
+				if slices.ContainsFunc(names, c.readOnlyUnit) {
+					line += " (read-only)"
+				}
 				filtered = append(filtered, line)
 			}
 		}
@@ -144,9 +174,41 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 	return "", errDenied
 }
 
+// unitNames asks systemd for a unit's real name and all of its names, because read_only may
+// have it under another one than the call. The one in the call is always among them.
+func unitNames(ctx context.Context, unit string) (string, []string, error) {
+	out, err := command(ctx, "", "systemctl", "--no-pager", "show", "--property=Id,Names", "--", unit)
+	if ctx.Err() != nil {
+		return "", nil, cutShort(ctx)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
+	}
+	var actual string
+	var names []string
+	for line := range strings.Lines(out) {
+		switch key, value, _ := strings.Cut(strings.TrimSpace(line), "="); key {
+		case "Id":
+			actual = value
+		case "Names":
+			names = strings.Fields(value)
+		}
+	}
+	if !slices.Contains(names, actual) {
+		return "", nil, errors.New("systemd didn't say")
+	}
+	return actual, append(names, unit), nil
+}
+
 func (c config) allowsUnit(unit string) bool {
+	return unitMatches(c.Units, unit) || c.readOnlyUnit(unit)
+}
+
+func (c config) readOnlyUnit(unit string) bool { return unitMatches(c.ReadOnly.Units, unit) }
+
+func unitMatches(list []string, unit string) bool {
 	short, service := strings.CutSuffix(unit, ".service")
-	return matches(c.Units, unit) || service && runnerproto.UnitName(short) == unit && matches(c.Units, short)
+	return matches(list, unit) || service && runnerproto.UnitName(short) == unit && matches(list, short)
 }
 
 var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
@@ -172,6 +234,13 @@ func (h host) composeUp(ctx context.Context, dir string) (string, error) {
 }
 
 // denied says what is listed, so that the next attempt can name something that is.
+func deniedTarget(setting string, listed, readOnly []string) error {
+	if len(readOnly) == 0 {
+		return denied(setting, listed)
+	}
+	return fmt.Errorf("%w: check %s and read_only.%s in the runner configuration", errDenied, setting, setting)
+}
+
 func denied(setting string, listed []string) error {
 	if len(listed) == 0 {
 		return fmt.Errorf("%w: its runner configuration has nothing under %s", errDenied, setting)

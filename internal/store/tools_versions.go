@@ -1,8 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -15,6 +19,85 @@ func ServerVersion(m domain.MCPServer) string {
 	return id.Hash(asJSON([]any{m.ID, m.Slug, m.URL, m.HeadersEnc, m.Class, m.ReadTools}))
 }
 
+func readsRepository(tool string) bool {
+	return strings.HasPrefix(tool, "repo_") && !strings.Contains(tool, "__")
+}
+
+// RepositoryVersion identifies what can be read from repositories, or is empty without any.
+// Their descriptions have no part in that.
+func RepositoryVersion(rows ...domain.Repository) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	var settings []any
+	for _, v := range rows {
+		settings = append(settings, []any{v.ID, v.Name, v.URL, v.Branch, v.CredentialEnc, v.Hidden})
+	}
+	return id.Hash(asJSON(settings))
+}
+
+// repositoriesVersion is RepositoryVersion for the ones a pattern names.
+func repositoriesVersion(rows []domain.Repository, pattern string) (string, error) {
+	names, err := domain.WholeMatch(pattern)
+	if err != nil {
+		return "", err
+	}
+	return RepositoryVersion(slices.DeleteFunc(slices.Clone(rows), func(v domain.Repository) bool { return !names.MatchString(v.Name) })...), nil
+}
+
+// CallRepository returns the name of the repository a call reads and its version now, which
+// is empty when it isn't connected.
+func (s *Store) CallRepository(ctx context.Context, call domain.ToolCall) (name, version string, err error) {
+	rows, err := s.Repositories(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	return callRepository(rows, call)
+}
+
+func callRepository(rows []domain.Repository, call domain.ToolCall) (name, version string, err error) {
+	var args struct{ Repository string }
+	if err := json.Unmarshal(call.Args, &args); err != nil {
+		return "", "", err
+	}
+	version, err = repositoriesVersion(rows, regexp.QuoteMeta(args.Repository))
+	return args.Repository, version, err
+}
+
+// BindRepository records which settings of a repository a call is for. With a standing approval
+// they have to be among those it covers, whatever was saved since policy looked at it.
+func (s *Store) BindRepository(ctx context.Context, call domain.ToolCall) error {
+	rows, err := s.Repositories(ctx)
+	if err != nil {
+		return err
+	}
+	_, version, err := callRepository(rows, call)
+	if err == nil && version == "" {
+		err = domain.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if call.GrantID != "" {
+		grant, err := one(ctx, s, func(r scanner) (v ToolGrant, err error) {
+			err = r.Scan(&v.Version, jsonCol{&v.Args})
+			return
+		}, `SELECT tool_version, args FROM grants WHERE id=?`, call.GrantID)
+		if err != nil {
+			return err
+		}
+		covered, err := repositoriesVersion(rows, grant.Args["repository"])
+		if err != nil {
+			return err
+		}
+		if covered != grant.Version {
+			return domain.Invalid("repository", "was changed just now, so ask again")
+		}
+	}
+	return s.execOne(ctx, `UPDATE tool_calls SET server_version=? WHERE id=?`, version, call.ID)
+}
+
+// BindToolServer records which settings of a tool server a call was made with.
 func (s *Store) BindToolServer(ctx context.Context, call domain.ToolCall) error {
 	slug, _, _ := strings.Cut(call.Tool, "__")
 	server, err := one(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers WHERE slug=? AND enabled`, slug)
@@ -32,21 +115,46 @@ func (s *Store) BindGrant(ctx context.Context, g domain.Grant, c domain.ToolCall
 	if strings.HasPrefix(g.Tool, "script_") {
 		return s.execOne(ctx, `UPDATE grants SET tool_version=? WHERE id=?`, string(c.Class), g.ID)
 	}
+	if readsRepository(g.Tool) {
+		return s.bindRepositoryGrant(ctx, g, c)
+	}
 	return s.execOne(ctx, `UPDATE grants SET tool_version=(SELECT server_version FROM tool_calls WHERE id=?) WHERE id=?`, c.ID, g.ID)
+}
+
+// bindRepositoryGrant covers every repository the approver let through, as long as the one
+// they looked at is still the same.
+func (s *Store) bindRepositoryGrant(ctx context.Context, g domain.Grant, c domain.ToolCall) error {
+	approved, err := s.CallServerVersion(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	rows, err := s.Repositories(ctx)
+	if err != nil {
+		return err
+	}
+	if _, now, err := callRepository(rows, c); err != nil || now != approved {
+		return cmp.Or(err, domain.ErrConflict)
+	}
+	version, err := repositoriesVersion(rows, g.Args["repository"])
+	if err != nil {
+		return err
+	}
+	return s.execOne(ctx, `UPDATE grants SET tool_version=? WHERE id=?`, version, g.ID)
 }
 
 type ToolGrant struct {
 	ID, IncidentID, Tool, RunnerID, Version string
+	Args                                    map[string]string
 }
 
 // ToolGrants returns the standing approvals on open incidents that depend on how a tool is
 // set up. One on a resolved incident can't be used, and is looked at again if it reopens.
 func (s *Store) ToolGrants(ctx context.Context) ([]ToolGrant, error) {
 	return all(ctx, s, func(r scanner) (v ToolGrant, err error) {
-		err = r.Scan(&v.ID, &v.IncidentID, &v.Tool, &v.RunnerID, &v.Version)
+		err = r.Scan(&v.ID, &v.IncidentID, &v.Tool, &v.RunnerID, &v.Version, jsonCol{&v.Args})
 		return
-	}, `SELECT id,incident_id,tool,COALESCE(runner_id,''),tool_version FROM grants
- WHERE (substr(tool,1,7)='script_' OR tool LIKE '%!_!_%' ESCAPE '!')
+	}, `SELECT id,incident_id,tool,COALESCE(runner_id,''),tool_version,args FROM grants
+ WHERE (substr(tool,1,7)='script_' OR substr(tool,1,5)='repo_' OR tool LIKE '%!_!_%' ESCAPE '!')
  AND incident_id IN (SELECT id FROM incidents WHERE status <> 'resolved') ORDER BY incident_id,id`)
 }
 
@@ -73,6 +181,17 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 		}
 		return "the runner no longer offers the script", nil
 	}
+	if readsRepository(g.Tool) {
+		rows, err := s.Repositories(ctx)
+		if err != nil {
+			return "", err
+		}
+		version, err := repositoriesVersion(rows, g.Args["repository"])
+		if err == nil && version != g.Version {
+			return "the repositories it covers changed", nil
+		}
+		return "", err
+	}
 	slug, _, ok := strings.Cut(g.Tool, "__")
 	if !ok {
 		return "", nil
@@ -91,7 +210,7 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 }
 
 func (s *Store) GrantCurrent(ctx context.Context, g domain.Grant) (bool, error) {
-	if !strings.HasPrefix(g.Tool, "script_") && !strings.Contains(g.Tool, "__") {
+	if !strings.HasPrefix(g.Tool, "script_") && !strings.Contains(g.Tool, "__") && !readsRepository(g.Tool) {
 		return true, nil
 	}
 	version, err := one(ctx, s, scanString, `SELECT tool_version FROM grants WHERE id=?`, g.ID)
@@ -101,7 +220,7 @@ func (s *Store) GrantCurrent(ctx context.Context, g domain.Grant) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	v := ToolGrant{ID: g.ID, IncidentID: g.IncidentID, Tool: g.Tool, Version: version}
+	v := ToolGrant{ID: g.ID, IncidentID: g.IncidentID, Tool: g.Tool, Version: version, Args: g.Args}
 	if g.RunnerID != nil {
 		v.RunnerID = *g.RunnerID
 	}

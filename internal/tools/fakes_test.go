@@ -16,7 +16,9 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/policy"
+	"github.com/zackpollard/firstline/internal/repository"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -35,6 +37,7 @@ type env struct {
 	talk      *fakeConversation
 	runners   *fakeRunners
 	external  *fakeExternal
+	repos     *fakeRepositories
 	settings  *fakeSettings
 
 	incident   *domain.Incident
@@ -65,7 +68,7 @@ func each(t *testing.T, fn func(t *testing.T, e *env)) {
 	storetest.EachExec(t, func(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.Exec) {
 		e := &env{t: t, s: s, clk: clk, exec: exec,
 			incidents: &fakeIncidents{s: s}, pager: &fakePager{}, talk: &fakeConversation{s: s},
-			runners: &fakeRunners{}, external: &fakeExternal{}, settings: &fakeSettings{mode: domain.ModeAssist}}
+			runners: &fakeRunners{}, external: &fakeExternal{}, repos: &fakeRepositories{Repositories: repository.New(s, nil, clk, t.TempDir())}, settings: &fakeSettings{mode: domain.ModeAssist}}
 		e.Service = e.fresh()
 		must(t, policy.New(policy.Deps{Store: s, Clock: clk, Log: slog.New(slog.DiscardHandler)}).EnsureDefaults(bg))
 		must(t, s.TouchReplica(bg, "rep_1", "test"))
@@ -83,7 +86,7 @@ func (e *env) fresh() *Service {
 	log := slog.New(slog.DiscardHandler)
 	return New(Deps{
 		Store: e.s, Publisher: bus.New(e.s, log), Policy: policy.New(policy.Deps{Store: e.s, Clock: e.clk, Log: log}), Runners: e.runners, External: e.external,
-		Incidents: e.incidents, Pager: e.pager, Conversation: e.talk, Settings: e.settings, Clock: e.clk, Log: log,
+		Repositories: e.repos, Incidents: e.incidents, Pager: e.pager, Conversation: e.talk, Settings: e.settings, Clock: e.clk, Log: log,
 	})
 }
 
@@ -101,6 +104,16 @@ func (e *env) connect(slug string) *domain.MCPServer {
 	m := &domain.MCPServer{Slug: slug, Name: slug, URL: "https://example.com", Class: domain.ClassWrite, Enabled: true}
 	must(e.t, e.s.PutMCPServer(bg, m))
 	return m
+}
+
+// repository connects one, or saves its new settings.
+func (e *env) repository(v domain.Repository) domain.Repository {
+	e.t.Helper()
+	if v.ID == "" {
+		v = domain.Repository{ID: id.New("repo"), Name: v.Name, URL: "https://git.example.invalid/" + v.Name, Branch: "main", CredentialEnc: "sealed", Hidden: []string{}}
+	}
+	must(e.t, e.s.PutRepository(bg, v))
+	return v
 }
 
 func (e *env) addIncident(title string) *domain.Incident {
@@ -453,6 +466,33 @@ func (f *fakeExternal) Tools(context.Context) ([]domain.ToolSpec, error) { retur
 func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage) (core.RunnerResult, error) {
 	f.calls = append(f.calls, tool+" "+string(args))
 	return f.out, f.callErr
+}
+
+// fakeRepositories offers the real tools for what's connected, and only notes the calls.
+type fakeRepositories struct {
+	core.Repositories
+	mu    sync.Mutex
+	calls []string
+	// edit is something that happens once a call has passed every check. The real tools take
+	// it from there.
+	edit func()
+}
+
+func (f *fakeRepositories) Call(ctx context.Context, tool string, args json.RawMessage, version string) (core.RunnerResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, tool+" "+string(args))
+	if f.edit != nil {
+		f.edit()
+		return f.Repositories.Call(ctx, tool, args, version)
+	}
+	return core.RunnerResult{Output: "read"}, nil
+}
+
+func (f *fakeRepositories) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
 }
 
 type fakeSettings struct {

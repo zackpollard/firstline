@@ -112,6 +112,23 @@ func TestSecretsStopsAtTheNextLine(t *testing.T) {
 	}
 }
 
+func TestNumberedTextKeepsEveryLine(t *testing.T) {
+	for _, text := range []string{
+		"-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----\n",
+		"api_tokens: [\n  \"hunter2\",\n  \"hunter3\"\n]\n",
+		"api_tokens: [\r\n  'hunter2',\r\n  'hunter3',\r\n",
+		"{\"passwords\": [\n  \"hunter2\",\n\n  \"hunter3\"\n]\n}\n",
+		"- name: DB_PASSWORD\n  value: [\n    \"hunter2\"\n  ]\n",
+		"\"set-cookie\": [\n  \"hunter2\",\n  \"hunter3\"\n]\n",
+		"run --password [\n  \"hunter2\"\n]\n",
+	} {
+		got := NumberedText("first: 1\n" + text + "last: 2\n")
+		if strings.Contains(got, "hunter") || !strings.Contains(got, mask) || strings.Count(got, "\n") != strings.Count(text, "\n")+2 || !strings.HasSuffix(got, "\nlast: 2\n") {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+}
+
 func TestSecretsAfterAnEscapedLineBreak(t *testing.T) {
 	in := `{"text":"GET /\nAuthorization: Bearer abc.def-ghi\nCookie: sid=hunter2; user=\"ada\"\nghp_abcdefghijklmnopqrstuvwxyz0123456789\n--password hunter2 --port 80\nanswered 500"}`
 	want := `{"text":"GET /\nAuthorization: Bearer [redacted]\nCookie: [redacted]\n[redacted]\n--password [redacted] --port 80\nanswered 500"}`

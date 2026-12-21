@@ -104,10 +104,19 @@ var fieldEnd = regexp.MustCompile(`"\s*:\s*$`)
 // Tokens go last. One can be the start of a longer value, such as a key ID and its secret,
 // and what's behind a mask no longer looks like part of it.
 func Secrets(text string) string {
-	text = privateKey.ReplaceAllString(text, mask)
+	return maskAll(text, func(string) string { return mask })
+}
+
+// NumberedText is Secrets for text with line numbers. What spans several lines leaves as many.
+func NumberedText(text string) string {
+	return maskAll(text, func(secret string) string { return mask + strings.Repeat("\n", strings.Count(secret, "\n")) })
+}
+
+func maskAll(text string, hide func(secret string) string) string {
+	text = privateKey.ReplaceAllStringFunc(text, hide)
 	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
 	for _, re := range slices.Concat([]*regexp.Regexp{cookie, cookieField, named, namedInJSON, authHeader, flag, shortFlag, assignment}, tokens) {
-		text = maskValues(re, text)
+		text = maskEach(re, text, hide)
 	}
 	return text
 }
@@ -116,12 +125,16 @@ func Secrets(text string) string {
 // is, with its quotes, so that JSON is still JSON when it's masked again. Elsewhere those quotes
 // could end a longer credential early.
 func maskValues(re *regexp.Regexp, text string) string {
+	return maskEach(re, text, func(string) string { return mask })
+}
+
+func maskEach(re *regexp.Regexp, text string, hide func(secret string) string) string {
 	var b strings.Builder
 	done := 0
 	for _, at := range re.FindAllStringSubmatchIndex(text, -1) {
 		value := text[at[3]:at[1]]
 		if !fieldEnd.MatchString(text[at[2]:at[3]]) || strings.Trim(value, `\"'`) != mask {
-			value = mask
+			value = hide(value)
 		}
 		b.WriteString(text[done:at[3]] + value)
 		done = at[1]
