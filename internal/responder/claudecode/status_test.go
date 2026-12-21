@@ -34,7 +34,7 @@ func TestStatusAsksSeldom(t *testing.T) {
 		t.Error("never noticed that the sign-in ended")
 	}
 	f.script(script{SignedIn: true})
-	clk.Advance(signedOutFor)
+	clk.Advance(2 * time.Second) // about as long as going back to the page takes
 	if st := f.engine.Status(context.Background()); !st.SignedIn {
 		t.Error("signing in should show up soon")
 	}

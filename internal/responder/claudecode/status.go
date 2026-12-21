@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	signedInFor  = 5 * time.Minute  // how long to believe a good answer
-	signedOutFor = 10 * time.Second // and a bad one, so signing in shows up quickly
+	signedInFor  = 5 * time.Minute // how long to believe a good answer
+	signedOutFor = 2 * time.Second // and a bad one, so someone who just signed in isn't told they didn't
 	askTimeout   = 20 * time.Second
 )
 

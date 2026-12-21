@@ -23,6 +23,7 @@
 		Section,
 		toast
 	} from '#lib/ui/index.ts';
+	import { signInResult } from './sign-in.ts';
 
 	interface Props {
 		responder: Resource<ResponderStatus>;
@@ -57,6 +58,14 @@
 		await responder.refresh();
 		toast.ok('API key stored. Test it to be sure it works.');
 	});
+
+	async function checkSignIn() {
+		await responder.refresh();
+		if (responder.error) throw responder.error;
+		const { ok, text } = signInResult(responder.data?.engines.find((e) => e.name === 'claude-code'));
+		if (ok) toast.ok(text);
+		else toast.error(text);
+	}
 
 	let reply = $state<string>();
 	let failed = $state<string>();
@@ -153,7 +162,7 @@
 					tokens.
 					{#if engine.signInMethod === 'api_key'}While an API key is stored, the key is used and not the account.{/if}
 				</p>
-				<Button size="small" onclick={() => responder.refresh()}>Check if it worked</Button>
+				<Button size="small" onclick={checkSignIn}>Check if it worked</Button>
 			</div>
 		{/if}
 	{/if}

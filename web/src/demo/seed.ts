@@ -1470,6 +1470,7 @@ export function seed(now: number): Db {
 					version: '2.1.353',
 					signedIn: true,
 					signInMethod: 'api_key',
+					loginCommandHint: 'docker exec -it <container> firstline claude login',
 					models: ['haiku', 'sonnet', 'opus']
 				},
 				{
