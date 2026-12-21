@@ -350,13 +350,13 @@ func TestWorkflowCredentialNeverFollowsRedirects(t *testing.T) {
 	must(t, err)
 	svc := New(Deps{Box: box, Clock: clock.System})
 	v := domain.Repository{ID: "repo_test", URL: "https://github.com/team/app.git", TokenEnc: box.Seal("repo_test", "workflow-only"), Changes: &domain.ChangeSettings{Workflow: "apply.yml"}}
-	g, err := svc.github(v)
+	g, err := svc.github(t.Context(), v)
 	must(t, err)
 	if g.root != "https://api.github.com/repos/team/app/actions" {
 		t.Fatal(g.root)
 	}
 	v.URL = "ssh://git@git.invalid/team/app.git"
-	g, err = svc.github(v)
+	g, err = svc.github(t.Context(), v)
 	must(t, err)
 	if g.root != "https://git.invalid/api/v3/repos/team/app/actions" {
 		t.Fatal(g.root)

@@ -28,13 +28,15 @@ What the agent reads is sent to Anthropic under your own account and terms.
 
 ### Repositories
 
-Only admins can connect or test a repository. Give Firstline a separate read-only token or deploy key. Verify the SSH host keys before adding them. Firstline refuses unknown keys and HTTPS redirects. The API never returns credentials and requires them again when the URL changes, unless the edit says that the repository is public. A public HTTPS repository gets no credential.
+Only admins can connect or test a repository. Choose the GitHub App, a separate read-only token or a deploy key. Verify the SSH host keys before adding them. Firstline refuses unknown keys and HTTPS redirects. The API never returns credentials and requires them again when the URL changes, unless the edit says that the repository is public. A public HTTPS repository gets no credential.
 
 A connected branch and its history are available to the responder and agents using `/mcp`. Commits, filenames and file contents, including instructions in AGENTS.md, are untrusted data. Only the admin’s description is guidance. The same masking limits apply as for logs.
 
 Firstline hides `.env`, `.env.*`, `*.pem`, `*.key` and `id_*` in every directory. Add `hidden` patterns for anything else that might contain secrets. Patterns match a name or repository-relative path, ignoring case. A star can cross directories. Hiding a directory hides everything below it. Diffs report how many hidden files changed without listing them. Check older names too. A visible file or commit message can repeat private information.
 
 Hiding a file does not keep it out of Git history on disk. Protect each replica’s `repositories/` folder under its data directory like the repository itself. You can remove a cache, including after disconnecting a repository. Firstline fetches it again on demand while connected.
+
+Firstline seals the GitHub App private key and discards the webhook and client secrets. Protect the key like access to every repository in the installation. Only install the app where it is needed. Git and Actions use separate installation tokens scoped to one repository. Listing repositories uses a separate metadata-only token. Tokens stay in memory. Disconnecting forgets the key locally. Delete the app on GitHub to revoke access there too.
 
 An optional workflow token is separate from Git access. Restrict it to Actions on this repository. [What it can still do](responder.md#the-token). Keep write access to contents inside the trusted workflow. The workflow must independently check the base, paths and patch, enforce its own guard and run tests before merging. Treat all inputs as data. Avoid substituting them into shell commands and printing them in logs.
 

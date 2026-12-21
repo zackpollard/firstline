@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -189,4 +190,17 @@ func Start(t testing.TB, title string, files map[string]string) *Server {
 		}
 	}()
 	return s
+}
+
+// ServeHTTP serves the same history as the SSH endpoint over smart HTTP.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b := s.branch.Load()
+	if r.Method == "GET" {
+		refs := packp.NewAdvRefs()
+		refs.References["refs/heads/main"] = b.head
+		_ = refs.Encode(w)
+		return
+	}
+	_, _ = io.WriteString(w, "0008NAK\n")
+	_, _ = w.Write(b.pack)
 }

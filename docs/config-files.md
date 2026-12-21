@@ -2,7 +2,7 @@
 
 Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. Run `firstline apply --dry-run --dir ./config` to preview changes in `./config` and roll them back. A dry run never migrates the database. If the schema is behind or ahead, use the same version as the running server. The server looks at the files every second and applies a change once they've stayed the same for a second. Every 30 seconds it also checks for changes made directly in the database. If it can't use the files, it logs the problem once, shows it to admins in the overview and changes nothing.
 
-Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
+Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config, the GitHub App private key and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
 ## firstline.yaml
 
@@ -152,7 +152,7 @@ settings:
 
 ## Repository credentials
 
-Give each repository a unique lowercase name with single dashes between words. Use a token or deploy key that can only read that repository. For HTTPS, set `DEPLOY_READ_TOKEN` in the example above. The username defaults to `git`. For SSH use these fields instead, with a private key without a passphrase and the server’s known_hosts lines from a trusted source.
+Give each repository a unique lowercase name with single dashes between words. Use the [GitHub App](#github-app) or a token or deploy key that can only read that repository. For HTTPS, set `DEPLOY_READ_TOKEN` in the example above. The username defaults to `git`. For SSH use these fields instead, with a private key without a passphrase and the server’s known_hosts lines from a trusted source.
 
 ```yaml
 repositories:
@@ -168,6 +168,32 @@ For an HTTPS repository that anyone can read, write `public: true` in place of `
 
 Both `credential` and `changes.token` expand environment variables. Firstline encrypts them separately. The description goes directly into the responder’s brief as guidance from you. Keep secrets out of it and out of the URL. See [security](security.md#repositories) for what to hide.
 
+### GitHub App
+
+If an admin [connected GitHub in the console](responder.md#connect-github), omit the top-level `githubApp` block. The repository can still use the app. If the app is missing, admins see a configuration problem and the rest of the file still applies.
+
+To set up the app yourself, go to **Developer settings → GitHub Apps → New GitHub App** in the owning account or organisation. Use the console as the homepage, turn off the webhook, subscribe to no events and keep the app private. Grant Contents read access for Git and Actions write access for workflows as needed. Install the app on the selected repositories. Generate a private key and put the complete PEM, including line breaks, in `GITHUB_APP_KEY`. Use the numeric app ID, not the client ID.
+
+```yaml
+githubApp:
+  id: 12345
+  privateKey: "${GITHUB_APP_KEY}"
+  installation: 67890
+  server: https://git.example.invalid
+repositories:
+  - name: deploy
+    url: https://git.example.invalid/team/deploy.git
+    branch: main
+    credential: {githubApp: true}
+    changes:
+      githubApp: true
+      branch: main
+      workflow: apply.yml
+      paths: ["apps/*/compose.yaml"]
+```
+
+Omit `server` for GitHub.com. Set `installation` to the number shown in the installation settings URL to restrict access to that installation. It changes when you install the app again. Otherwise Firstline looks up the installation for each repository. Choose the app independently for Git and workflow access. Leave out `changes` to allow reads alone. Rotating the key or replacing the app invalidates approvals that used it.
+
 ### Allowing proposals
 
 To let an admin approve edits on GitHub, add this block inside the repository entry, alongside `branch` and `credential`.
@@ -182,7 +208,7 @@ changes:
 
 The repository URL must include the owner and repository name. The read branch and the change branch may differ. Give the workflow file name alone and at least one relative pattern. Patterns match the whole path, respect case and use a star for characters within one directory. Hidden files always stay hidden.
 
-Use a separate fine-grained token for this repository alone, with **Actions: write** and nothing else. [What it can still do](responder.md#the-token). Include it in the file even for a public repository. On API updates, omit the token to keep it at the same URL. Supply it again if the URL changes. Omitting the entire block turns proposals off.
+Replace `token` with `githubApp: true` to use the app. If you supply a token, use a separate fine-grained token for this repository alone, with **Actions: write** and nothing else. [What it can still do](responder.md#the-token). Include it in the file even for a public repository. On API updates, omit the token to keep it at the same URL. Supply it again if the URL changes. Omitting the entire block turns proposals off.
 
 The repository needs a [workflow that checks and applies changes](responder.md#what-the-repositorys-workflow-must-do). Review its guard before enabling proposals.
 

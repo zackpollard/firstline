@@ -300,6 +300,9 @@
           "branch": {
             "type": "string"
           },
+          "githubApp": {
+            "type": "boolean"
+          },
           "paths": {
             "items": {
               "type": "string"
@@ -327,6 +330,9 @@
         "properties": {
           "branch": {
             "type": "string"
+          },
+          "githubApp": {
+            "type": "boolean"
           },
           "paths": {
             "items": {
@@ -1645,6 +1651,152 @@
         "required": [
           "targets",
           "waitMinutes"
+        ],
+        "type": "object"
+      },
+      "GitHubApp": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "installation": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "organisation": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "server",
+          "installation",
+          "name",
+          "owner",
+          "slug",
+          "account",
+          "managed",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "GithubAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "permissions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "repositories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "selection": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "permissions",
+          "repositories",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "GithubEditBody": {
+        "additionalProperties": false,
+        "properties": {
+          "installation": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "GithubForm": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "manifest"
+        ],
+        "type": "object"
+      },
+      "GithubReturn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "code"
+        ],
+        "type": "object"
+      },
+      "GithubStart": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "organisation": {
+            "type": "string"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "read",
+          "changes"
         ],
         "type": "object"
       },
@@ -3284,6 +3436,10 @@
             "description": "The current configuration file problem, empty when healthy or for non-admins",
             "type": "string"
           },
+          "githubProblem": {
+            "description": "A repository needs a GitHub connection. Only admins see this.",
+            "type": "string"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/ComponentGroup"
@@ -4120,6 +4276,9 @@
           "description": {
             "type": "string"
           },
+          "githubApp": {
+            "type": "boolean"
+          },
           "hidden": {
             "items": {
               "type": "string"
@@ -4230,6 +4389,9 @@
       "RepositoryCredential": {
         "additionalProperties": false,
         "properties": {
+          "githubApp": {
+            "type": "boolean"
+          },
           "knownHosts": {
             "type": "string"
           },
@@ -7658,6 +7820,318 @@
         "summary": "Change an escalation policy",
         "tags": [
           "Paging"
+        ]
+      }
+    },
+    "/api/v1/github-app": {
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getGitHubApp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubApp"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of the GitHub connection. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Read the GitHub connection",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/github-app/check": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "checkGitHubApp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubAccess"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Check GitHub access",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/github-app/convert": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "convertGitHubApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubReturn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubApp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Connect the new GitHub App",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/github-app/disconnect": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "disconnectGitHubApp",
+        "parameters": [
+          {
+            "description": "Send the ETag returned with the connection. A stale version returns 409.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "Send the ETag returned with the connection. A stale version returns 409.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubEditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubApp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Forget the GitHub App key",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/github-app/install": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "installGitHubApp",
+        "parameters": [
+          {
+            "description": "Send the ETag returned with the connection. A stale version returns 409.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "Send the ETag returned with the connection. A stale version returns 409.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubEditBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubApp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Verify the GitHub installation",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/github-app/manifest": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "startGitHubApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubForm"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create a GitHub App manifest",
+        "tags": [
+          "Responder"
         ]
       }
     },

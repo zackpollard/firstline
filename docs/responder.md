@@ -80,9 +80,21 @@ Admins connect repositories in [config files](config-files.md#repository-credent
 
 Use full or unique short commit hashes from the configured branch. Leave out `revision` for its latest commit. Each replica checks for changes on the next read after 30 seconds, or once for a missing hash. If the fetch fails, the answer says how old the cached copy is. Text files over 1 MiB and binary files are skipped. Searches stop after 32 MiB.
 
+### Connect GitHub
+
+As an admin, open **Responder → Connected tools → GitHub**. One private GitHub App serves this Firstline. Choose **Read repositories** for Contents read access, **Start change workflows** for Actions write access, or both. GitHub includes Metadata read access. Enter the organisation that will own the app or leave it blank for your account. For GitHub Enterprise Server, expand **App name and GitHub Enterprise Server** and enter its HTTPS address.
+
+Choose **Connect GitHub**, then **Create** on GitHub. If GitHub refuses the name, go back, change the app name and connect again. Complete the [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) within an hour. If asked to sign in again, use the same admin account. Choose **Install it on your repositories** and select only the repositories the responder needs. GitHub then sends you back. If it didn't, choose **I've installed it** in Connected tools.
+
+Back in Connected tools, **Check access** refreshes the account, what the app can do and the repository list. If a repository is missing, edit **Repository access** on the installation in GitHub. If a permission is missing, edit **Repository permissions** on the app and approve the change on the installation. If the app was uninstalled, choose **Install it on your repositories** again. Firstline keeps the app and its key, and pending approvals that used it end.
+
+Connect a repository using its HTTPS clone address and choose **The GitHub App**. An existing repository has a **Change credential** button. Test the connection before revoking an old token. You can also [register the app manually](config-files.md#github-app).
+
+**Disconnect GitHub** forgets the private key. Use the link to delete the app on GitHub too. Until you reconnect or change credentials, Firstline can't fetch new commits or start workflows with that app. Existing Git caches stay on disk.
+
 ## Propose a repository edit
 
-In **Responder → Tools**, edit the repository and turn on **Let the responder propose changes**. Enter the branch for edits, the workflow file name and one allowed path pattern per line. The separate workflow token lets Firstline start the [workflow](#what-the-repositorys-workflow-must-do) and read the result. Leave it blank to keep a saved token at the same address. Changing the address requires a new token.
+In **Responder → Connected tools**, edit the repository and turn on **Let the responder propose changes**. Enter the branch for edits, the workflow file name and one allowed path pattern per line. Choose **The GitHub App** to start the [workflow](#what-the-repositorys-workflow-must-do) and read its result. This choice is independent of how Firstline reads files. If you use a workflow token, leave it blank to keep a saved token at the same address. Changing the address requires a new token.
 
 Open the proposal in the incident room. The title, reason and follow-up checks are the responder’s words. Admins can review the exact lines marked with − and +. **Approve and apply** covers only that edit. **Don't apply** declines it. Firstline warns you when a line sets an image or a version, because an older version may not work with data that a newer one has already changed. The proposal shows who approved it, progress and links to the pull request and workflow run as they become available. An undo needs its own proposal and approval.
 
@@ -150,7 +162,7 @@ The approval happens in Firstline. Whoever breaks into the Firstline server can 
 
 ### The token
 
-Firstline needs a fine-grained token for this one repository with **Actions: write** and nothing else. GitHub adds read access to metadata. It can't change a file. Whoever has it can still:
+The app requests a token for this one repository with **Actions: write**. If you supply a fine-grained token yourself, give it the same access. GitHub adds read access to metadata. It can't change a file. Whoever has it can still:
 
 - start every workflow in the repository that has `workflow_dispatch`, with any inputs, on any branch or tag that has the file. An old branch may hold an older guard, so delete it
 - run earlier runs again, and approve runs of pull requests from forks

@@ -3,6 +3,10 @@ package configfile
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -729,6 +733,57 @@ func TestRepositoryFiles(t *testing.T) {
 		must(t, err)
 		if len(rows) != 0 {
 			t.Fatal(rows)
+		}
+	})
+}
+
+func TestGitHubFiles(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	must(t, err)
+	raw := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		d := fixture(db, clk)
+		d.Lookup = func(name string) (string, bool) { return raw, name == "KEY" }
+		f := newFolder(t, d)
+		const repos = `repositories:
+  - name: deploy
+    url: https://github.com/team/deploy.git
+    branch: main
+    credential: {githubApp: true}
+    changes: {githubApp: true, branch: main, paths: ["*.yaml"], workflow: apply.yml}
+`
+		const app = "githubApp: {id: 42, privateKey: '${KEY}', installation: 7}\n"
+		f.apply(repos)
+		version := func() string {
+			rows, err := db.Repositories(t.Context())
+			must(t, err)
+			if len(rows) != 1 || !rows[0].GitHubApp || !rows[0].Changes.GitHubApp {
+				t.Fatal("lost GitHub reference")
+			}
+			return store.RepositoryVersion(rows...)
+		}
+		before := version()
+		f.apply(app + repos)
+		after := version()
+		if before == after || len(f.apply(app+repos)) != 0 || version() != after {
+			t.Fatal("incorrect approval version")
+		}
+		saved, err := db.GitHubApp(t.Context())
+		must(t, err)
+		opened, err := d.Box.Open("github-app", saved.KeyEnc)
+		must(t, err)
+		if opened != raw || !saved.Managed || saved.Installation != 7 {
+			t.Fatal("incorrect app")
+		}
+		f.apply(strings.Replace(app, "42", "43", 1) + repos)
+		if version() == after {
+			t.Fatal("app replacement kept approvals")
+		}
+		f.apply(repos)
+		saved, err = db.GitHubApp(t.Context())
+		must(t, err)
+		if saved.KeyEnc != "" || saved.ID != 0 {
+			t.Fatal("app not removed")
 		}
 	})
 }

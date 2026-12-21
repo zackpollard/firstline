@@ -12,6 +12,7 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -35,7 +36,8 @@ type Deps struct {
 }
 
 type Service struct {
-	actions *http.Client
+	appTokens githubapp.Cache
+	actions   *http.Client
 	Deps
 	platform []platformTool
 }

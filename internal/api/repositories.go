@@ -5,10 +5,12 @@ import (
 	"net/http"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 )
 
 func (a *API) registerRepositories() {
+	a.registerGitHub()
 	const root = "/repositories"
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodGet, root, "listRepositories", "Connected Git repositories", func(ctx context.Context, _ *None) ([]domain.Repository, error) { return a.Store.Repositories(ctx) })
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodGet, root+"/{id}", "getRepository", "Read repository settings", func(ctx context.Context, in *ByID) (domain.Repository, error) { return a.Store.Repository(ctx, in.ID) })
@@ -19,6 +21,18 @@ func (a *API) registerRepositories() {
 		v, err := b.Apply(a.Box, old)
 		if err != nil {
 			return old, err
+		}
+		if v.UsesGitHubApp() {
+			app, err := a.Store.GitHubApp(ctx)
+			if err != nil {
+				return old, err
+			}
+			if app.ID == 0 {
+				return old, domain.Invalid("credential", "connect GitHub under Connected tools first")
+			}
+			if !githubapp.Matches(app.Server, v.URL) {
+				return old, domain.Invalid("url", "use a repository on the connected GitHub server")
+			}
 		}
 		return v, a.save(ctx, "repository.save", "repository", func() string { return v.ID }, v.Name, false, func(ctx context.Context) error { return a.Store.PutRepository(ctx, v) })
 	}

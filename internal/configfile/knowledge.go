@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 func (a *apply) policyRules(ctx context.Context) error {
@@ -123,6 +125,9 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 }
 
 func (a *apply) repositories(ctx context.Context) error {
+	if err := a.github(ctx); err != nil {
+		return err
+	}
 	rows, err := a.Store.Repositories(ctx)
 	if err != nil {
 		return err
@@ -163,4 +168,48 @@ func (a *apply) repositories(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (a *apply) github(ctx context.Context) error {
+	old, err := a.Store.GitHubApp(ctx)
+	if err != nil {
+		return err
+	}
+	next := store.GitHubApp{Revision: old.Revision}
+	if a.app == nil {
+		if !old.Managed {
+			return nil
+		}
+		if !a.remove("GitHub App", "github", false) {
+			next = old
+			next.Managed = false
+		}
+	} else {
+		v := a.app.v
+		if v.ID <= 0 || v.Installation < 0 {
+			return domain.Invalid("githubApp", "check the app and installation IDs")
+		}
+		server, err := githubapp.Server(v.Server)
+		if err != nil {
+			return err
+		}
+		raw, _ := a.Box.Open("github-app", old.KeyEnc)
+		if old.Managed && old.ID == v.ID && old.Installation == v.Installation && old.Server == server && raw == v.PrivateKey {
+			return nil
+		}
+		sealed, err := githubapp.Seal(a.Box, v.PrivateKey)
+		if err != nil {
+			return err
+		}
+		next = store.GitHubApp{Revision: old.Revision, ID: v.ID, Installation: v.Installation, Server: server, KeyEnc: sealed, Managed: true}
+		key := ""
+		if old.ID != 0 {
+			key = "github"
+		}
+		a.change("GitHub App", key, old.Managed, true)
+	}
+	if err := a.Store.PutGitHubApp(ctx, a.Box, next); err != nil {
+		return err
+	}
+	return a.Store.AppendAudit(ctx, domain.System, "github.apply", "github", "github", "GitHub App", nil)
 }

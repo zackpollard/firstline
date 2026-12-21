@@ -48,6 +48,7 @@ type files struct {
 	escalations []item[escalation]
 	policies    []item[policyRule]
 	books       []item[runbook]
+	app         *item[appConfig]
 	repos       []item[settings.RepositoryInput]
 	settings    map[string]any
 	// defined is whether the files say anything at all, if only that a list is empty.
@@ -143,6 +144,15 @@ func (f *files) load(name, text string) {
 		}
 		for _, kv := range root.Values {
 			key := kv.Key.GetToken().Value
+			if key == "githubApp" {
+				if f.app != nil {
+					f.bad(at(name, kv.Key), "Only one GitHub App can be connected")
+				}
+				x := decode[appConfig](f, name, kv.Value)
+				f.app = &x
+				f.defined = true
+				continue
+			}
 			if key == "settings" {
 				f.sections(name, kv.Value)
 				f.defined = f.defined || len(f.settings) > 0

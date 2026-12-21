@@ -16,6 +16,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -31,11 +32,12 @@ const (
 )
 
 type Service struct {
-	db    *store.Store
-	box   *secretbox.Box
-	clock clock.Clock
-	dir   string
-	locks sync.Map
+	appTokens githubapp.Cache
+	db        *store.Store
+	box       *secretbox.Box
+	clock     clock.Clock
+	dir       string
+	locks     sync.Map
 	// large has the last download that was too large, by folder.
 	large sync.Map
 }
@@ -55,7 +57,10 @@ func (s *Service) Test(ctx context.Context, v domain.Repository) error {
 	return err
 }
 
-var errMissing = errors.New("commit not found on this branch")
+var (
+	errMissing = errors.New("commit not found on this branch")
+	errChanged = errors.New("the settings of the repository changed. Try again")
+)
 
 type readFunc func(context.Context, *git.Repository, plumbing.Hash) (string, error)
 
@@ -87,7 +92,7 @@ func (s *Service) readBranch(ctx context.Context, v domain.Repository, name stri
 	}
 	head, err := s.refresh(ctx, v, dir, marker, old)
 	if err != nil {
-		if fresh || r == nil || read == nil {
+		if fresh || r == nil || read == nil || errors.Is(err, errChanged) {
 			return "", err
 		}
 		out, readErr := read(ctx, r, old)

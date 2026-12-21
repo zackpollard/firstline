@@ -1,6 +1,7 @@
 package domain
 
 type Repository struct {
+	GitHubApp     bool            `json:"githubApp,omitempty"`
 	ID            string          `json:"id"`
 	Name          string          `json:"name"`
 	URL           string          `json:"url"`
@@ -14,10 +15,15 @@ type Repository struct {
 	CredentialEnc string          `json:"-"`
 }
 
+func (v Repository) UsesGitHubApp() bool {
+	return v.GitHubApp || v.Changes != nil && v.Changes.GitHubApp
+}
+
 type ChangeSettings struct {
-	Branch   string   `json:"branch"`
-	Workflow string   `json:"workflow"`
-	Paths    []string `json:"paths"`
+	GitHubApp bool     `json:"githubApp,omitempty"`
+	Branch    string   `json:"branch"`
+	Workflow  string   `json:"workflow"`
+	Paths     []string `json:"paths"`
 }
 
 // RepositoryChange is safe for the incident room. Only the API fills Diff.

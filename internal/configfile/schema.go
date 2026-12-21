@@ -169,3 +169,10 @@ type runbook struct {
 	Checks     []string `json:"checks"`
 	Body       string   `json:"-"`
 }
+
+type appConfig struct {
+	ID           int64  `json:"id"`
+	PrivateKey   string `json:"privateKey"`
+	Installation int64  `json:"installation"`
+	Server       string `json:"server"`
+}

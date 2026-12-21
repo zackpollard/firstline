@@ -27,6 +27,7 @@ type RepositoryInput struct {
 }
 
 type RepositoryCredential struct {
+	GitHubApp  bool   `json:"githubApp,omitempty"`
 	Username   string `json:"username,omitempty"`
 	Token      string `json:"token,omitempty"`
 	PrivateKey string `json:"privateKey,omitempty"`
@@ -68,12 +69,12 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 	if b.Credential == nil && !b.Public && (old.URL != b.URL || old.CredentialEnc == "") {
 		return old, domain.Invalid("credential", "supply the credential for this URL, or set public if it needs none")
 	}
-	v := domain.Repository{ID: old.ID, Name: b.Name, URL: b.URL, Branch: b.Branch, Description: b.Description, Hidden: append([]string{}, b.Hidden...), Public: b.Public, CredentialEnc: old.CredentialEnc}
+	v := domain.Repository{ID: old.ID, Name: b.Name, URL: b.URL, Branch: b.Branch, Description: b.Description, Hidden: append([]string{}, b.Hidden...), Public: b.Public, GitHubApp: old.GitHubApp, CredentialEnc: old.CredentialEnc}
 	if v.ID == "" {
 		v.ID = id.New("repo")
 	}
 	if ch := b.Changes; ch != nil {
-		if !githubPath.MatchString(u.Path) || u.RawPath != "" {
+		if !onGitHub(u) {
 			return old, domain.Invalid("url", "use a GitHub owner and repository name")
 		}
 		if ch.Branch == "" || len(ch.Branch) > 255 || strings.HasPrefix(ch.Branch, "-") || plumbing.NewBranchReferenceName(ch.Branch).Validate() != nil {
@@ -92,7 +93,18 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 		}
 		v.Changes = &domain.ChangeSettings{Branch: ch.Branch, Workflow: ch.Workflow, Paths: ch.Paths}
 		v.TokenEnc = old.TokenEnc
-		if ch.Token == "" {
+		if ch.GitHubApp {
+			if ch.Token != "" {
+				return old, domain.Invalid("changes.token", "choose the GitHub App or a token")
+			}
+			v.Changes.GitHubApp = true
+			if old.Changes == nil || !old.Changes.GitHubApp || old.URL != b.URL {
+				v.TokenEnc = box.Seal(v.ID, "")
+			}
+		} else if ch.Token == "" {
+			if old.Changes != nil && old.Changes.GitHubApp {
+				return old, domain.Invalid("changes.token", "supply a workflow token")
+			}
 			if old.URL != b.URL || v.TokenEnc == "" {
 				return old, domain.Invalid("changes.token", "supply the workflow token for this URL")
 			}
@@ -106,13 +118,19 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 		}
 	}
 	if b.Public {
+		v.GitHubApp = false
 		v.CredentialEnc = ""
 	}
 	if b.Credential == nil {
 		return v, nil
 	}
 	c := *b.Credential
-	if u.Scheme == "https" {
+	v.GitHubApp = c.GitHubApp
+	if c.GitHubApp {
+		if c != (RepositoryCredential{GitHubApp: true}) || u.Scheme != "https" || !onGitHub(u) {
+			return old, domain.Invalid("credential", "use the GitHub App alone with an HTTPS repository URL")
+		}
+	} else if u.Scheme == "https" {
 		if c.Token == "" || c.KnownHosts != "" || c.PrivateKey != "" || strings.Contains(c.Username, ":") {
 			return old, domain.Invalid("credential", "HTTPS needs a token and optionally a username")
 		}
@@ -133,11 +151,18 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 }
 
 type ChangeInput struct {
-	Branch   string   `json:"branch"`
-	Workflow string   `json:"workflow"`
-	Paths    []string `json:"paths" minItems:"1"`
-	Token    string   `json:"token,omitempty" doc:"Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise."`
+	GitHubApp bool     `json:"githubApp,omitempty"`
+	Branch    string   `json:"branch"`
+	Workflow  string   `json:"workflow"`
+	Paths     []string `json:"paths" minItems:"1"`
+	Token     string   `json:"token,omitempty" doc:"Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise."`
 }
 
-var githubPath = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/?$`)
+var githubPath = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/\.?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/?$`)
+
+// onGitHub reports whether an address has an owner and a repository. GitHub takes a name like .github, but not .git.
+func onGitHub(u *url.URL) bool {
+	return githubPath.MatchString(u.Path) && u.RawPath == "" && !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/.git")
+}
+
 var workflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+\.ya?ml$`)

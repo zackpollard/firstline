@@ -28,6 +28,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 )
@@ -53,6 +54,26 @@ func (s *Service) fetch(ctx context.Context, v domain.Repository, dir string, ol
 	}
 	switch u.Scheme {
 	case "https":
+		var status int
+		sign := func() error {
+			c.Username = "x-access-token"
+			c.Token, err = s.appTokens.Token(ctx, s.db, s.box, v.URL, "contents", c.Token)
+			if err != nil {
+				return err
+			}
+			// The token is from the app as it is now. A change to the app seals this credential again, so that
+			// shows whether it's still the app that these settings were approved with.
+			now, err := s.db.Repository(ctx, v.ID)
+			if err == nil && now.CredentialEnc != v.CredentialEnc || errors.Is(err, domain.ErrNotFound) {
+				return errChanged
+			}
+			return err
+		}
+		if c.GitHubApp {
+			if err := sign(); err != nil {
+				return err
+			}
+		}
 		client := outbound.Client(outbound.Options{NoRedirects: true, Timeout: fetchLimit})
 		defer client.CloseIdleConnections()
 		request := func(body io.Reader) (io.ReadCloser, error) {
@@ -75,12 +96,19 @@ func (s *Service) fetch(ctx context.Context, v domain.Repository, dir string, ol
 				return nil, errors.New("could not connect to Git over HTTPS, check the address and certificate")
 			}
 			if res.StatusCode != 200 {
+				status, _ = githubapp.Status(res, nil, s.clock.Now())
 				res.Body.Close()
 				return nil, fmt.Errorf("the Git server returned HTTP %d, check the URL and read access", res.StatusCode)
 			}
 			return res.Body, nil
 		}
 		refs, err := request(nil)
+		if err != nil && c.GitHubApp && githubapp.Denied(status) {
+			if err := sign(); err != nil {
+				return err
+			}
+			refs, err = request(nil)
+		}
 		if err != nil {
 			return err
 		}

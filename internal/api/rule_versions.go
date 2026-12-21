@@ -8,6 +8,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/repository/settings"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 // Keep the list bodies compatible with clients that predate conditional edits.
@@ -62,7 +63,7 @@ func checkVersion(version string, current any, changed string) error {
 
 func versionHeaders(ctx huma.Context, _ string, v any) (any, error) {
 	switch v.(type) {
-	case []domain.PolicyRule, []domain.CheckRule, domain.Repository:
+	case []domain.PolicyRule, []domain.CheckRule, domain.Repository, store.GitHubApp:
 		tag, err := versionOf(v)
 		if err != nil {
 			return nil, err
@@ -85,6 +86,7 @@ func (a *API) documentVersions() {
 		item := a.OpenAPI().Paths["/api/v1"+path]
 		document("this ordered list", item.Get, item.Put)
 	}
+	document("the GitHub connection", a.OpenAPI().Paths["/api/v1/github-app"].Get)
 	list, item := a.OpenAPI().Paths["/api/v1/repositories"], a.OpenAPI().Paths["/api/v1/repositories/{id}"]
 	document("these settings", list.Post, item.Get, item.Put)
 }

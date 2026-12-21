@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
@@ -31,6 +32,9 @@ type github struct {
 	client                     *http.Client
 	retry                      time.Time
 	now                        func() time.Time
+	// renew gets another token from the GitHub App once this one is denied, and why says that it can't.
+	renew func(ctx context.Context, denied string) (string, error)
+	why   string
 }
 
 // webAddress is where GitHub shows a repository, however Firstline connects to it.
@@ -46,7 +50,7 @@ func webAddress(v domain.Repository) (string, error) {
 	return "https://" + host + strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), ".git"), nil
 }
 
-func (s *Service) github(v domain.Repository) (*github, error) {
+func (s *Service) github(ctx context.Context, v domain.Repository) (*github, error) {
 	web, err := webAddress(v)
 	if err != nil {
 		return nil, err
@@ -57,11 +61,18 @@ func (s *Service) github(v domain.Repository) (*github, error) {
 	}
 	g := &github{web: web, workflow: "/workflows/" + v.Changes.Workflow, client: s.actions, now: s.Clock.Now}
 	api := "https://" + u.Host + "/api/v3"
-	if strings.EqualFold(u.Hostname(), "github.com") {
+	if strings.EqualFold(u.Host, "github.com") {
 		// The first version that says which run a dispatch started. Other servers may not have it.
 		api, g.version = "https://api.github.com", "2026-03-10"
 	}
 	g.root = api + "/repos" + u.Path + "/actions"
+	if v.Changes.GitHubApp {
+		g.renew = func(ctx context.Context, denied string) (string, error) {
+			return s.appTokens.Token(ctx, s.Store, s.Box, web, "actions", denied)
+		}
+		g.token, err = g.renew(ctx, "")
+		return g, err
+	}
 	g.token, err = s.Box.Open(v.ID, v.TokenEnc)
 	return g, err
 }
@@ -74,9 +85,34 @@ const (
 )
 
 // request returns no data unless it worked. Status 0 stands for a lost or unusable answer, and 429
-// for every rate limit, with retry set to when it ends. The workflow token never goes to the
-// signed address of an artifact.
+// for every rate limit, with retry set to when it ends.
 func (g *github) request(ctx context.Context, path string, body []byte) ([]byte, int) {
+	data, status := g.send(ctx, path, body)
+	if g.renew == nil || !githubapp.Denied(status) {
+		return data, status
+	}
+	token, err := g.renew(ctx, g.token)
+	g.renew = nil
+	var final githubapp.Refused
+	var limited githubapp.Limited
+	switch {
+	case errors.As(err, &final):
+		g.why = err.Error()
+		return nil, status
+	case body != nil: // Whatever happened to the token, a workflow is only started once.
+		return nil, status
+	case errors.As(err, &limited):
+		g.retry = limited.Until
+		return nil, http.StatusTooManyRequests
+	case err != nil:
+		return nil, 0
+	}
+	g.token = token
+	return g.send(ctx, path, nil)
+}
+
+// send never passes the workflow token on to the signed address of an artifact.
+func (g *github) send(ctx context.Context, path string, body []byte) ([]byte, int) {
 	method := http.MethodGet
 	if body != nil {
 		method = http.MethodPost
@@ -119,20 +155,9 @@ func (g *github) request(ctx context.Context, path string, body []byte) ([]byte,
 	if err != nil || len(data) > maxArchive {
 		return nil, 0
 	}
-	status := resp.StatusCode
-	after, used := resp.Header.Get("Retry-After"), resp.Header.Get("X-RateLimit-Remaining") == "0"
-	if status == http.StatusForbidden && (after != "" || used || bytes.Contains(data, []byte("rate limit"))) {
-		status = http.StatusTooManyRequests
-	}
-	if n, err := strconv.ParseUint(after, 10, 32); err == nil {
-		g.retry = g.now().Add(time.Duration(n) * time.Second)
-	} else if at, err := http.ParseTime(after); err == nil {
-		g.retry = at
-	} else if status == http.StatusTooManyRequests {
-		g.retry = g.now().Add(time.Minute) // what GitHub asks for when it doesn't say
-		if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && used {
-			g.retry = time.Unix(n, 0)
-		}
+	status, retry := githubapp.Status(resp, data, g.now())
+	if !retry.IsZero() {
+		g.retry = retry
 	}
 	if status < 200 || status >= 300 {
 		return nil, status
@@ -141,7 +166,10 @@ func (g *github) request(ctx context.Context, path string, body []byte) ([]byte,
 }
 
 // final says why asking GitHub again won't help, or nothing when it may.
-func final(status int) string {
+func (g *github) final(status int) string {
+	if g.why != "" {
+		return cannotFollow(g.why)
+	}
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "GitHub refused the workflow token, so the outcome isn't known. Check its permissions, and the workflow before trying again."
@@ -149,6 +177,10 @@ func final(status int) string {
 		return "GitHub can't find the workflow's run or result, or doesn't show it to this token. Check the workflow before trying again."
 	}
 	return ""
+}
+
+func cannotFollow(why string) string {
+	return "Firstline can't follow the workflow any more: " + why + ". Check the workflow before trying again."
 }
 
 func dispatchBody(c store.Change, base, link string, patch domain.ChangePatch) ([]byte, error) {
@@ -186,7 +218,18 @@ func (s *Service) advance(ctx context.Context, call domain.ToolCall, c store.Cha
 		}
 		return s.transition(ctx, call, c, "unknown", "The repository settings changed. Check the workflow before trying again.")
 	}
-	g, err := s.github(v)
+	g, err := s.github(ctx, v)
+	if err != nil && v.Changes.GitHubApp && c.State == "waiting" && ctx.Err() == nil {
+		return s.transition(ctx, call, c, "withdrawn", "The workflow did not start. "+err.Error())
+	}
+	var final githubapp.Refused
+	var limited githubapp.Limited
+	if errors.As(err, &final) {
+		return s.transition(ctx, call, c, "unknown", cannotFollow(err.Error()))
+	}
+	if errors.As(err, &limited) {
+		return s.retryPoll(ctx, c, &github{retry: limited.Until})
+	}
 	if err != nil {
 		return err
 	}
@@ -195,7 +238,7 @@ func (s *Service) advance(ctx context.Context, call domain.ToolCall, c store.Cha
 		return s.dispatch(ctx, call, c, v, g)
 	case "starting":
 		runs, status := g.find(ctx, v.Changes.Branch, c.ID, *call.StartedAt)
-		if why := final(status); why != "" {
+		if why := g.final(status); why != "" {
 			return s.transition(ctx, call, c, "unknown", why)
 		}
 		if len(runs) > 1 {
@@ -304,6 +347,8 @@ func (s *Service) dispatch(ctx context.Context, call domain.ToolCall, c store.Ch
 	c.Sentence = "Firstline is starting the workflow."
 	data, status := g.request(ctx, g.workflow+"/dispatches", body)
 	switch {
+	case g.why != "":
+		return s.transition(ctx, call, c, "refused", "GitHub refused to start the workflow: "+g.why+".")
 	case status == http.StatusTooManyRequests:
 		return s.transition(ctx, call, c, "refused", "GitHub's rate limit kept the workflow from starting, so nothing ran. Propose the change again after "+g.retry.UTC().Format("15:04")+" UTC if it's still needed.")
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
@@ -323,7 +368,7 @@ func (s *Service) dispatch(ctx context.Context, call domain.ToolCall, c store.Ch
 func (s *Service) follow(ctx context.Context, call domain.ToolCall, c store.Change, g *github) error {
 	path := "/runs/" + c.RunURL[strings.LastIndex(c.RunURL, "/")+1:]
 	data, status := g.request(ctx, path, nil)
-	if why := final(status); why != "" {
+	if why := g.final(status); why != "" {
 		return s.transition(ctx, call, c, "unknown", why)
 	}
 	var run struct {
@@ -344,7 +389,7 @@ func (s *Service) follow(ctx context.Context, call domain.ToolCall, c store.Chan
 		}
 	}
 	data, status = g.request(ctx, path+"/artifacts?name=result", nil)
-	if why := final(status); why != "" {
+	if why := g.final(status); why != "" {
 		return s.transition(ctx, call, c, "unknown", why)
 	}
 	if json.Unmarshal(data, &list) != nil {
@@ -355,7 +400,7 @@ func (s *Service) follow(ctx context.Context, call domain.ToolCall, c store.Chan
 			continue
 		}
 		data, status := g.request(ctx, fmt.Sprintf("/artifacts/%d/zip", a.ID), nil)
-		if why := final(status); why != "" {
+		if why := g.final(status); why != "" {
 			return s.transition(ctx, call, c, "unknown", why)
 		}
 		if status != http.StatusOK {

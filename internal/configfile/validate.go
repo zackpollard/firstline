@@ -161,11 +161,14 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	}
 	f.people(d)
 	names := map[string]bool{}
+	if x := f.app; x != nil {
+		x.v.PrivateKey = f.expand(x.field("privateKey"), x.v.PrivateKey, d.Lookup)
+	}
 	for _, x := range f.repos {
 		f.unique(x.field("name"), names, "repository", x.v.Name)
 		if ch := x.v.Changes; ch != nil {
 			ch.Token = f.expand(x.field("changes"), ch.Token, d.Lookup)
-			if ch.Token == "" {
+			if ch.Token == "" && !ch.GitHubApp {
 				f.bad(x.field("changes"), "Supply a workflow token")
 			}
 		}

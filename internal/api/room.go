@@ -77,6 +77,7 @@ type Waiting struct {
 }
 
 type Overview struct {
+	GitHubProblem string                  `json:"githubProblem,omitempty" doc:"A repository needs a GitHub connection. Only admins see this."`
 	ConfigProblem string                  `json:"configProblem" doc:"The current configuration file problem, empty when healthy or for non-admins"`
 	Status        domain.ComponentStatus  `json:"status"`
 	Components    []domain.Component      `json:"components"`
@@ -208,8 +209,14 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 }
 
 func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
-	if p := auth.From(ctx); p != nil && p.Can(domain.RoleAdmin) && a.ConfigProblem != nil {
-		o.ConfigProblem = a.ConfigProblem()
+	if p := auth.From(ctx); p != nil && p.Can(domain.RoleAdmin) {
+		if a.ConfigProblem != nil {
+			o.ConfigProblem = a.ConfigProblem()
+		}
+		o.GitHubProblem, err = a.githubProblem(ctx)
+		if err != nil {
+			return o, err
+		}
 	}
 	if o.Components, err = a.Store.Components(ctx); err != nil {
 		return o, err

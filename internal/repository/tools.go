@@ -110,8 +110,9 @@ func (s *Service) Call(ctx context.Context, tool string, raw json.RawMessage, ve
 		if q.Repository != v.Name && (q.Repository != "" || len(rows) != 1) {
 			continue
 		}
+		changed := "the settings of the repository " + v.Name + " changed since it was allowed"
 		if version != "" && version != store.RepositoryVersion(v) {
-			return notWhatWasAllowed("the settings of the repository " + v.Name + " changed since it was allowed")
+			return notWhatWasAllowed(changed)
 		}
 		q.Path = strings.TrimSuffix(q.Path, "/")
 		if q.Path == "." {
@@ -140,6 +141,9 @@ func (s *Service) Call(ctx context.Context, tool string, raw json.RawMessage, ve
 			}
 			return q.files(ctx, v, commit, tool == "repo_search")
 		})
+		if version != "" && errors.Is(err, errChanged) {
+			return notWhatWasAllowed(changed)
+		}
 		if err != nil {
 			return fail(out + err.Error())
 		}

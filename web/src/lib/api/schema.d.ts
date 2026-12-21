@@ -401,6 +401,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the GitHub connection
+         * @description Needs the admin role.
+         */
+        get: operations["getGitHubApp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github-app/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check GitHub access
+         * @description Needs the admin role.
+         */
+        post: operations["checkGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github-app/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect the new GitHub App
+         * @description Needs the admin role.
+         */
+        post: operations["convertGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github-app/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forget the GitHub App key
+         * @description Needs the admin role.
+         */
+        post: operations["disconnectGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github-app/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the GitHub installation
+         * @description Needs the admin role.
+         */
+        post: operations["installGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github-app/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a GitHub App manifest
+         * @description Needs the admin role.
+         */
+        post: operations["startGitHubApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/grants/{id}": {
         parameters: {
             query?: never;
@@ -2353,6 +2473,7 @@ export interface components {
         };
         ChangeInput: {
             branch: string;
+            githubApp?: boolean;
             paths: string[];
             /** @description Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise. */
             token?: string;
@@ -2360,6 +2481,7 @@ export interface components {
         };
         ChangeSettings: {
             branch: string;
+            githubApp?: boolean;
             paths: string[];
             workflow: string;
         };
@@ -2753,6 +2875,47 @@ export interface components {
              * @description How long to wait for an acknowledgement before the next step
              */
             waitMinutes: number;
+        };
+        GitHubApp: {
+            account: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            installation: number;
+            managed: boolean;
+            name: string;
+            organisation?: boolean;
+            owner: string;
+            revision: string;
+            server: string;
+            slug: string;
+        };
+        GithubAccess: {
+            account: string;
+            permissions: {
+                [key: string]: string;
+            };
+            repositories: string[];
+            selection: string;
+        };
+        GithubEditBody: {
+            /** Format: int64 */
+            installation?: number;
+        };
+        GithubForm: {
+            address: string;
+            manifest: string;
+        };
+        GithubReturn: {
+            code: string;
+            state: string;
+        };
+        GithubStart: {
+            changes: boolean;
+            name?: string;
+            organisation?: string;
+            read: boolean;
+            server?: string;
         };
         Grant: {
             args: {
@@ -3212,6 +3375,8 @@ export interface components {
             components: components["schemas"]["Component"][];
             /** @description The current configuration file problem, empty when healthy or for non-admins */
             configProblem: string;
+            /** @description A repository needs a GitHub connection. Only admins see this. */
+            githubProblem?: string;
             groups: components["schemas"]["ComponentGroup"][];
             /** @description Open ones */
             incidents: components["schemas"]["Incident"][];
@@ -3433,6 +3598,7 @@ export interface components {
             branch: string;
             changes?: components["schemas"]["ChangeSettings"];
             description: string;
+            githubApp?: boolean;
             hidden: string[];
             id: string;
             managed: boolean;
@@ -3460,6 +3626,7 @@ export interface components {
             warning?: string;
         };
         RepositoryCredential: {
+            githubApp?: boolean;
             knownHosts?: string;
             privateKey?: string;
             token?: string;
@@ -4078,6 +4245,12 @@ export type ErrorModel = components['schemas']['ErrorModel'];
 export type EscalationBody = components['schemas']['EscalationBody'];
 export type EscalationPolicy = components['schemas']['EscalationPolicy'];
 export type EscalationStep = components['schemas']['EscalationStep'];
+export type GitHubApp = components['schemas']['GitHubApp'];
+export type GithubAccess = components['schemas']['GithubAccess'];
+export type GithubEditBody = components['schemas']['GithubEditBody'];
+export type GithubForm = components['schemas']['GithubForm'];
+export type GithubReturn = components['schemas']['GithubReturn'];
+export type GithubStart = components['schemas']['GithubStart'];
 export type Grant = components['schemas']['Grant'];
 export type GroupBody = components['schemas']['GroupBody'];
 export type HoursWindow = components['schemas']['HoursWindow'];
@@ -5027,6 +5200,204 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of the GitHub connection. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubApp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    checkGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAccess"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    convertGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GithubReturn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubApp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    disconnectGitHubApp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Send the ETag returned with the connection. A stale version returns 409. */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GithubEditBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubApp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    installGitHubApp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Send the ETag returned with the connection. A stale version returns 409. */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GithubEditBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubApp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    startGitHubApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GithubStart"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubForm"];
+                };
             };
             /** @description Error */
             default: {
