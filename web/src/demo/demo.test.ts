@@ -177,7 +177,11 @@ describe('the demo API', () => {
 		expect(demo.world.find(demo.world.db.components, 'cmp_photos').status).toBe('operational');
 
 		expect((await send('POST', '/incidents/inc_142/status', { status: 'resolved' })).status).toBe(200);
-		expect(await get<Waiting>('/waiting')).toEqual({ approvals: [], questions: [], pages: [] });
+		expect(await get<Waiting>('/waiting')).toEqual({
+			approvals: [expect.objectContaining({ tool: 'propose_change', incidentId: 'inc_143' })],
+			questions: [],
+			pages: []
+		});
 	});
 
 	it('keeps an impact that was set by hand until someone clears it', async () => {

@@ -9,7 +9,14 @@ class Needs {
 	/** Whether the sheet with the details is open. */
 	open = $state(false);
 
-	readonly groups = $derived(shared.waiting.data ? collectNeeds(shared.waiting.data) : []);
+	readonly groups = $derived(
+		shared.waiting.data
+			? collectNeeds({
+					...shared.waiting.data,
+					approvals: shared.waiting.data.approvals.filter((c) => c.tool !== 'propose_change' || session.can('admin'))
+				})
+			: []
+	);
 	/** False until the list was loaded, and when the last try failed. Then "nothing" means nothing. */
 	readonly sure = $derived(shared.waiting.data !== undefined && shared.waiting.error === undefined);
 	/** Everything that's waiting for someone. */
@@ -52,6 +59,7 @@ export function headline(group: NeedGroup): string {
 			case 'page':
 				return need.page.status === 'exhausted' ? 'acknowledge the page that nobody answered' : 'acknowledge the page';
 			case 'approval':
+				if (need.call.tool === 'propose_change') return 'review a proposed change';
 				return `approve ${need.call.tool}${need.call.runnerId ? ` on ${names.runner(need.call.runnerId)}` : ''}`;
 			case 'question':
 				return 'answer a question';

@@ -12,6 +12,7 @@ import type {
 	PageReason,
 	PolicyRule,
 	Question,
+	RepositoryChange,
 	Run,
 	Source,
 	TimelineEntry,
@@ -94,6 +95,16 @@ export const words = {
 		stopped: { label: 'Stopped', tone: 'idle', shape: 'cross', means: 'A person took the responder off it.' }
 	} satisfies Record<Run['status'], Word>,
 
+	changeState: {
+		waiting: { label: 'Waiting', tone: 'idle', shape: 'hold', means: 'Waiting for approval or a final file check.' },
+		starting: { label: 'Starting', tone: 'work', shape: 'step1', means: 'Firstline is starting the workflow.' },
+		running: { label: 'Checks running', tone: 'work', shape: 'live', means: 'The workflow is checking the change.' },
+		merged: { label: 'Merged', tone: 'ok', shape: 'ok', means: 'The repository merged the change.' },
+		refused: { label: 'Refused', tone: 'bad', shape: 'stop', means: 'The repository refused the change.' },
+		failed: { label: 'Failed', tone: 'bad', shape: 'cross', means: 'The workflow failed.' },
+		unknown: { label: 'Unknown', tone: 'warn', shape: 'unknown', means: 'Check the workflow before trying again.' },
+		withdrawn: { label: 'Withdrawn', tone: 'idle', shape: 'dash', means: 'This proposal can no longer run.' }
+	} satisfies Record<RepositoryChange['state'], Word>,
 	callStatus: {
 		pending_approval: { label: 'Needs approval', tone: 'call', shape: 'flag', means: 'It runs only if a person approves it.' },
 		approved: { label: 'Approved', tone: 'work', shape: 'step1', means: 'Waiting to start. It is checked once more first.' },

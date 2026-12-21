@@ -28,6 +28,7 @@ type Operations =
 	| 'setPostmortem'
 	| 'getTimeline'
 	| 'getRoom'
+	| 'listRepositoryChanges'
 	| 'listMessages'
 	| 'sendMessage'
 	| 'startRun'
@@ -46,6 +47,11 @@ const ranks = { minor: 1, major: 2, critical: 3 };
 export function room(world: World, story: Story, onCall: (user: User) => OnCall | Promise<OnCall>): Pick<Handlers, Operations> {
 	const me = (user: User) => ({ kind: 'user' as const, id: user.id });
 
+	function proposals(id: string, user: User) {
+		return world.db.proposals
+			.filter((p) => world.db.toolCalls.some((c) => c.id === p.id && c.incidentId === id))
+			.map(({ diff, ...change }) => (user.role === 'admin' && diff ? { ...change, diff } : change));
+	}
 	const waiting = () => ({
 		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => withApproval(c, world.db.runners)),
 		questions: world.db.questions.filter((q) => q.status === 'open'),
@@ -345,10 +351,12 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		},
 
 		// The incident room -------------------------------------------------------
-		getRoom: ({ path }) => {
+		listRepositoryChanges: ({ path, user }) => proposals(world.incident(path.id).id, user),
+		getRoom: ({ path, user }) => {
 			const { id } = world.incident(path.id);
 			const of = <T extends { incidentId: string | null }>(list: T[]) => list.filter((item) => item.incidentId === id);
 			return {
+				changes: proposals(id, user),
 				messages: of(world.db.messages),
 				toolCalls: of(world.db.toolCalls).map((c) => roomCall(withApproval(c, world.db.runners))),
 				questions: of(world.db.questions),
@@ -412,6 +420,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		getToolCall: ({ path }) => withApproval(world.find(world.db.toolCalls, path.id), world.db.runners),
 		decideToolCall: ({ path, body, user }) => {
 			const call = world.find(world.db.toolCalls, path.id);
+			if (call.tool === 'propose_change' && (user.role !== 'admin' || body.grant))
+				throw new Refusal(403, 'An admin can decide this change once.');
 			if (call.status === 'expired') throw new Refusal(409, 'This approval request expired before anyone decided.');
 			if (call.status !== 'pending_approval') {
 				const by = world.db.users.find((u) => u.id === call.decidedBy)?.name;
@@ -460,6 +470,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 						createdAt: world.now()
 					});
 			}
+			if (call.tool === 'propose_change' && !body.approve) return decided;
 			if (body.approve) story.approved(call.id);
 			else story.rejected(call.id, body.comment ?? '');
 			return decided;

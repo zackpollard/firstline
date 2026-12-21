@@ -7,6 +7,9 @@ function schema(properties: Properties, required = Object.keys(properties)) {
 }
 const text = (description: string) => ({ type: 'string', description });
 
+// Proposals are made by the responder, never through the manual tool form.
+export const proposalTool = { name: 'propose_change', class: 'write', targetArg: 'repository' } as const;
+
 export const platformTools: ToolSpec[] = [
 	{
 		name: 'post_update',

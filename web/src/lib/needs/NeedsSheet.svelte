@@ -40,7 +40,15 @@
 			{/if}
 			{#each group.needs as need (need.id)}
 				<div class="mt-4 border-t border-line pt-4">
-					{#if need.kind === 'approval'}<Approval call={need.call} />
+					{#if need.kind === 'approval' && need.call.tool === 'propose_change'}
+						<a
+							class="link"
+							href={resolve(`incidents/${incident?.number ?? group.incidentId}`) + '#change-' + need.id}
+							onclick={() => (needs.open = false)}
+						>
+							Review the proposed change
+						</a>
+					{:else if need.kind === 'approval'}<Approval call={need.call} />
 					{:else if need.kind === 'question'}<Question question={need.question} />
 					{:else}<PageCall page={need.page} beside={group.needs.map((n) => n.id)} />{/if}
 				</div>

@@ -239,3 +239,79 @@ it('allows testing a repository from files but leaves changes to the files', asy
 	expect(screen.getByRole('button', { name: 'Test deploy' })).toBeTruthy();
 	expect(screen.queryByRole('button', { name: 'More for deploy' })).toBeNull();
 });
+
+it('enables changes explicitly and never returns the workflow token', async () => {
+	demo = await signInToDemo();
+	await edit('deploy');
+	expect(screen.queryByLabelText(/^Workflow token/)).toBeNull();
+	await fireEvent.click(screen.getByRole('switch', { name: 'Let the responder propose changes' }));
+	await fill(/^Workflow file/, 'apply.yml');
+	await fill(/^Allowed paths/, ' apps/*/compose.yaml \n\nprobes/*.yaml');
+	await press('Save repository');
+	expect(await screen.findByText('Enter a workflow token for this address.')).toBeTruthy();
+	await fill(/^Workflow token/, 'example');
+	await press('Save repository');
+	await waitFor(() =>
+		expect(demo.world.db.repositories[0]?.changes).toEqual({
+			branch: 'main',
+			workflow: 'apply.yml',
+			paths: ['apps/*/compose.yaml', 'probes/*.yaml']
+		})
+	);
+	cleanup();
+	await edit('deploy');
+	expect(value(/^Workflow token/)).toBe('');
+	await fill(/^Workflow token/, 'replacement');
+	await fill(/^Address/, 'https://git.example.com/team/other.git');
+	expect(value(/^Workflow token/)).toBe('');
+	await choose(/^No sign-in/);
+	await press('Save repository');
+	expect(await screen.findByText('Enter a workflow token for this address.')).toBeTruthy();
+});
+
+it('keeps a replacement workflow token with its address through a conflict', async () => {
+	demo = await signInToDemo();
+	const changes = { branch: 'main', workflow: 'apply.yml', paths: ['apps/*'] };
+	meanwhile({ changes });
+	const url = demo.world.db.repositories[0]!.url;
+	await edit('deploy');
+	await fill(/^Workflow token/, 'replacement');
+	meanwhile({ url: 'https://elsewhere.example.com/team/repo.git', changes: { ...changes, branch: 'stable' } });
+	await press('Save repository');
+	await press('Load it again');
+	await waitFor(() => expect(value(/^Branch for changes/)).toBe('stable'));
+	expect([value(/^Address/), value(/^Workflow token/)]).toEqual([url, 'replacement']);
+});
+
+it('keeps the workflow settings when only the description changes', async () => {
+	demo = await signInToDemo();
+	const changes = { branch: 'stable', workflow: 'apply.yml', paths: ['apps/*/compose.yaml', 'probes/*.yaml'] };
+	meanwhile({ changes });
+	const answer = globalThis.fetch;
+	const sent: Request[] = [];
+	vi.stubGlobal('fetch', (request: Request) => {
+		if (request.method === 'PUT') sent.push(request.clone());
+		return answer(request);
+	});
+	await edit('deploy');
+	await fill(/^What's in it/, 'Photos and its database');
+	await press('Save repository');
+	await waitFor(() => expect(demo.world.db.repositories[0]!.description).toBe('Photos and its database'));
+	expect(demo.world.db.repositories[0]!.changes).toEqual(changes);
+	// Without a token, the server keeps the saved one.
+	expect((await sent[0]!.json()).changes).toEqual(changes);
+});
+
+it('keeps the saved token at the same address and omits changes when disabled', async () => {
+	demo = await signInToDemo();
+	meanwhile({ changes: { branch: 'main', workflow: 'apply.yml', paths: ['apps/*'] } });
+	await edit('deploy');
+	await fill(/^Branch for changes/, 'stable');
+	await press('Save repository');
+	await waitFor(() => expect(demo.world.db.repositories[0]?.changes?.branch).toBe('stable'));
+	cleanup();
+	await edit('deploy');
+	await fireEvent.click(screen.getByRole('switch', { name: 'Let the responder propose changes' }));
+	await press('Save repository');
+	await waitFor(() => expect(demo.world.db.repositories[0]?.changes).toBeUndefined());
+});

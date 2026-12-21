@@ -74,7 +74,11 @@
 </script>
 
 {#snippet add()}<Button look="primary" icon={Plus} onclick={() => edit()}>Connect a repository</Button>{/snippet}
-<Section class="mt-10" title="Repositories" help="The responder can read files and Git history here, but can't change them.">
+<Section
+	class="mt-10"
+	title="Repositories"
+	help="The responder can read files and Git history. You can also let it propose changes for an admin to approve."
+>
 	{#snippet actions()}{#if repositories.data?.length}{@render add()}{/if}{/snippet}
 	<Loadable from={repositories} rows={2}>
 		{#snippet children(list)}
@@ -89,6 +93,9 @@
 								</p>
 								<p class="font-mono text-sm text-ink-2">{visible(repo.url)}</p>
 								<p class="mt-1 text-sm text-ink-2">Branch <span class="font-mono">{visible(repo.branch)}</span></p>
+								{#if repo.changes}<p class="text-sm text-ink-2">
+										Can propose changes on <code>{visible(repo.changes.branch)}</code>
+									</p>{/if}
 								<p
 									role="status"
 									class={[

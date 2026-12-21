@@ -44,7 +44,11 @@ export function doing(
 		};
 	}
 	const asks = [
-		...(approvals.length ? [`a yes or no to ${listed([...new Set(approvals.map((c) => c.tool))])}`] : []),
+		...(approvals.length
+			? [
+					`a yes or no to ${listed([...new Set(approvals.map((c) => (c.tool === 'propose_change' ? 'the proposed change' : c.tool)))])}`
+				]
+			: []),
 		...(questions ? [questions === 1 ? 'an answer' : `${questions} answers`] : [])
 	].join(' and ');
 

@@ -14,6 +14,7 @@
 		invalid,
 		Notice,
 		PasswordInput,
+		Switch,
 		Textarea
 	} from '#lib/ui/index.ts';
 
@@ -43,11 +44,16 @@
 		description: repo?.description ?? '',
 		hidden: repo?.hidden.join('\n') ?? '',
 		access: (repo?.public ? 'public' : 'token') as 'public' | 'token',
+		enabled: !!repo?.changes,
+		changeBranch: repo?.changes?.branch ?? repo?.branch ?? 'main',
+		workflow: repo?.changes?.workflow ?? '',
+		paths: repo?.changes?.paths.join('\n') ?? '',
+		workflowToken: '',
 		credential: empty()
 	});
 	const draft = form(
 		untrack(() => valuesOf(original)),
-		async ({ credential, hidden, access, ...fields }) => {
+		async ({ credential, hidden, access, enabled, changeBranch, workflow, paths, workflowToken, ...fields }) => {
 			const body: RepositoryInput = {
 				...fields,
 				hidden: hidden
@@ -67,6 +73,19 @@
 					if (!token.trim()) throw invalid('credential.token', 'Enter a token.');
 					body.credential = { token, username };
 				}
+			}
+			if (enabled) {
+				if (!workflowToken.trim() && (!original?.changes || changed))
+					throw invalid('changes.token', 'Enter a workflow token for this address.');
+				body.changes = {
+					branch: changeBranch,
+					workflow,
+					paths: paths
+						.split('\n')
+						.map((line) => line.trim())
+						.filter(Boolean),
+					...(workflowToken.trim() && { token: workflowToken })
+				};
 			}
 			if (original) onsaved(await change(original, body), false);
 			else onsaved(await call(api.POST('/api/v1/repositories', { body })), true);
@@ -96,7 +115,11 @@
 		url: 'Address',
 		access: 'Credential',
 		description: "What's in it",
-		hidden: 'Hidden files'
+		hidden: 'Hidden files',
+		enabled: 'Proposed changes',
+		changeBranch: 'Change branch',
+		workflow: 'Workflow file',
+		paths: 'Allowed paths'
 	};
 	/** What someone else has changed, once that's loaded. `replaced` is where the person typed something else. */
 	let theirs = $state.raw<{ label: string; now: string; replaced: boolean }[]>();
@@ -108,13 +131,15 @@
 		const mine = $state.snapshot(draft.values);
 		// A credential stays with the address it was typed for, so it can't end up at another one.
 		const signIn = replacing || mine.url !== was.url || mine.access !== was.access;
-		const next = { ...now, ...(signIn && { credential: mine.credential }) };
+		const keepAddress = signIn || !!mine.workflowToken;
+		const next = { ...now, workflowToken: mine.workflowToken, ...(signIn && { credential: mine.credential }) };
 		theirs = (Object.keys(labels) as (keyof typeof labels)[]).flatMap((field) => {
-			const typed = field === 'url' || field === 'access' ? signIn : mine[field] !== was[field];
+			const typed = field === 'url' ? keepAddress : field === 'access' ? signIn : mine[field] !== was[field];
 			if (typed) Object.assign(next, { [field]: mine[field] });
-			if (now[field] === was[field]) return [];
+			if (now[field] === was[field] || (field === 'changeBranch' && !now.enabled && !was.enabled)) return [];
 			const text = {
 				...now,
+				enabled: now.enabled ? 'On' : 'Off',
 				access: now.access === 'public' ? "No sign-in, it's public" : 'Saved',
 				hidden: now.hidden.replaceAll('\n', ', ')
 			}[field];
@@ -122,9 +147,15 @@
 			const replaced = next[field] !== now[field] || (field === 'access' && signIn && now.access === 'token');
 			return [{ label: labels[field], now: text || 'Empty', replaced }];
 		});
+		const tokenMayHaveChanged = was.enabled && now.enabled && (mine.workflowToken || !theirs.length);
 		// Only the version tells that a credential was replaced, and not when something else changed too.
 		if (was.access === 'token' && now.access === 'token' && !repository!.data!.managed && (signIn || !theirs.length))
-			theirs.push({ label: labels.access, now: theirs.length ? 'Perhaps a new one' : 'A new one', replaced: signIn });
+			theirs.push({
+				label: labels.access,
+				now: theirs.length || tokenMayHaveChanged ? 'Perhaps a new one' : 'A new one',
+				replaced: signIn
+			});
+		if (tokenMayHaveChanged) theirs.push({ label: 'Workflow token', now: 'Perhaps a new one', replaced: !!mine.workflowToken });
 		original = repository!.data;
 		replacing = signIn;
 		draft.reset(next);
@@ -172,6 +203,7 @@
 				(value) => {
 					draft.values.url = String(value ?? '');
 					draft.values.credential = empty();
+					draft.values.workflowToken = '';
 					// Back at the saved address, a choice made for another one is over.
 					if (draft.values.url === original?.url) draft.values.access = valuesOf(original).access;
 				}
@@ -231,6 +263,42 @@
 	>
 		<Textarea rows={2} mono placeholder="secrets/*" bind:value={draft.values.hidden} />
 	</Field>
+
+	<Switch label="Let the responder propose changes" bind:checked={draft.values.enabled} />
+	{#if draft.values.enabled}
+		<p>
+			The repository needs a <a
+				class="link"
+				href="https://github.com/zackpollard/firstline/blob/main/docs/responder.md#what-the-repositorys-workflow-must-do"
+			>
+				workflow to check and apply approved changes
+			</a>.
+		</p>
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+			<Field name="changes.branch" label="Branch for changes"><Input mono bind:value={draft.values.changeBranch} /></Field>
+			<Field name="changes.workflow" label="Workflow file name">
+				<Input mono placeholder="apply.yml" bind:value={draft.values.workflow} />
+			</Field>
+		</div>
+		<Field
+			name="changes.paths"
+			label="Allowed paths"
+			help="One pattern per line. A star matches within one directory. Hidden files stay hidden."
+		>
+			<Textarea mono rows={2} placeholder="apps/*/compose.yaml" bind:value={draft.values.paths} />
+		</Field>
+		<Field
+			name="changes.token"
+			label="Workflow token"
+			optional={!!original?.changes && !changed}
+			help="Firstline only needs permission to start workflows and read their results. The workflow writes the files."
+		>
+			<Input type="password" autocomplete="new-password" bind:value={draft.values.workflowToken} />
+		</Field>
+		{#if original?.changes}<p class="text-ink-2" role="status">
+				{changed ? 'The address changed. Enter a new workflow token.' : 'Leave this blank to keep the saved workflow token.'}
+			</p>{/if}
+	{/if}
 	{#if theirs}
 		<div bind:this={news} tabindex="-1" class="outline-none">
 			<Notice live tone="warn" title="This is the repository as it is now, with what you typed">

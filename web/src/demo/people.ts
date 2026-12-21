@@ -6,7 +6,7 @@ import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
 import { channelKinds } from './people-channels.ts';
 import { free, pause, refuse, secret, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
-import { platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
+import { proposalTool, platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
 import { Refusal, type World } from './world.ts';
 
 export interface Call {
@@ -19,7 +19,7 @@ export interface Call {
 
 /** The policy engine: first match wins, then the limit, then observe mode. The sentences are the server's. */
 export function judge(world: World, { tool: name, mode, runner, args = {}, incidentId }: Call) {
-	const spec = allTools().find((t) => t.name === name);
+	const spec = name === proposalTool.name ? proposalTool : allTools().find((t) => t.name === name);
 	if (!spec) throw refuse('tool', "isn't a tool the responder has now");
 	const slugs = incidentId
 		? world.incident(incidentId).components.map((c) => world.find(world.db.components, c.componentId).slug)

@@ -23,6 +23,7 @@ export interface Db {
 	timeline: Api.TimelineEntry[];
 	messages: Api.Message[];
 	toolCalls: Api.ToolCall[];
+	proposals: Api.RepositoryChange[];
 	questions: Api.Question[];
 	runs: Api.Run[];
 	pages: Api.Page[];

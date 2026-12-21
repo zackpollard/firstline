@@ -18,12 +18,14 @@ describe('what needs you', () => {
 	it('counts in the tab title, and shows the exact action to approve', async () => {
 		await signInToDemo();
 		render(NeedsTestPage);
-		await waitFor(() => expect(document.title).toBe('(3) Overview · Firstline'));
+		await waitFor(() => expect(document.title).toBe('(4) Overview · Firstline'));
 		(
 			await screen.findByRole('button', { name: /Acknowledge the page, approve storage__set_quota and answer a question/ })
 		).click();
 
 		const approval = await screen.findByRole('article', { name: 'Approve storage__set_quota' });
+		expect(screen.getByRole('link', { name: 'Review the proposed change' }).getAttribute('href')).toContain('#change-');
+		expect(screen.queryByRole('article', { name: 'Approve propose_change' })).toBeNull();
 		expect(approval.textContent).toContain('storage__set_quota (write)');
 		expect(approval.textContent).toContain('dataset: "tank/apps/photos-db"\nquota: "60G"');
 		expect(approval.textContent).toContain("The responder's claim, not checked: The database needs room");
@@ -32,7 +34,7 @@ describe('what needs you', () => {
 	it('says less where there is less room', async () => {
 		await signInToDemo();
 		render(NeedsTestPage);
-		await waitFor(() => expect(needs.groups).toHaveLength(1));
+		await waitFor(() => expect(needs.groups).toHaveLength(2));
 		const [group] = needs.groups;
 		expect(shortHeadline(group!)).toBe('Acknowledge, approve and answer');
 		expect(shortHeadline({ ...group!, needs: group!.needs.slice(1, 2) })).toBe('Approve storage__set_quota');
@@ -198,7 +200,7 @@ describe('what needs you', () => {
 		const page = demo.world.db.pages[0]!;
 		demo.world.patch(demo.world.db.pages, page.id, { reasons: page.reasons.filter((reason) => reason.refId) });
 		render(NeedsTestPage);
-		await waitFor(() => expect(needs.count).toBe(2));
+		await waitFor(() => expect(needs.count).toBe(3));
 		needs.open = true;
 		(await screen.findByRole('button', { name: "I've got it" })).click();
 		await waitFor(() => expect(demo.world.db.pages[0]!.status).toBe('acked'));

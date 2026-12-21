@@ -36,6 +36,95 @@ describe('the incident room', () => {
 	const button = (name: string | RegExp) => screen.findByRole('button', { name });
 	const type = (label: string | RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
 
+	it.each(['usr_tom', 'usr_mette'])('shows the proposal without a diff or controls to %s', async (user) => {
+		await enter(user, '143');
+		expect(await screen.findByText('An admin can review and approve this change.')).toBeTruthy();
+		expect(screen.queryByText(/path: \/ready/)).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Approve and apply' })).toBeNull();
+		expect(screen.queryByRole('button', { name: "Don't apply" })).toBeNull();
+	});
+
+	it('shows an admin the exact lines and takes a single decision', async () => {
+		await enter(undefined, '143');
+		expect(await screen.findByRole('heading', { name: 'backup/health.yaml' })).toBeTruthy();
+		expect(screen.getByText(/path: \/ready/).textContent).toContain('Added');
+		expect(screen.getByText(/path: \/health/).textContent).toContain('Removed');
+		// The workflow decides, and what it does is the repository's own.
+		expect(screen.getByText(/^Starts the repository’s workflow, which checks exactly this change/)).toBeTruthy();
+		expect(screen.queryByText(/deploys|nothing is merged/)).toBeNull();
+		expect(screen.queryByText('Approve similar')).toBeNull();
+		const send = vi.spyOn(demo.world, 'setCall');
+		const approve = await button('Approve and apply');
+		approve.click();
+		approve.click();
+		expect(await screen.findByText(/Sending approval|Approved\. Waiting|Firstline will check/)).toBeTruthy();
+		expect(await screen.findByText(/Approved by Priya Raman/)).toBeTruthy();
+		expect(send.mock.calls.filter(([, data]) => data.status === 'approved')).toHaveLength(1);
+		expect(screen.queryByRole('button', { name: 'Approve and apply' })).toBeNull();
+	});
+
+	it("shows the server's warning before the buttons, until someone decides", async () => {
+		demo = await signInToDemo();
+		const proposal = demo.world.db.proposals.find((p) => p.state === 'waiting')!;
+		proposal.warning = 'This changes which version runs.';
+		render(RoomTest, { number: '143' });
+		const warning = await screen.findByText(proposal.warning);
+		const approve = await button('Approve and apply');
+		expect(warning.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		(await button("Don't apply")).click();
+		await waitFor(() => expect(screen.queryByText(proposal.warning!)).toBeNull());
+	});
+
+	it('declines without granting permission or starting the workflow', async () => {
+		await enter(undefined, '143');
+		(await button("Don't apply")).click();
+		const card = within(screen.getByRole('article', { name: 'Fix the backup health check' }));
+		expect(await card.findByText('Withdrawn')).toBeTruthy();
+		expect(card.queryByRole('button')).toBeNull();
+		expect(demo.world.db.grants).toHaveLength(0);
+	});
+
+	it('explains a stale decision and refreshes the proposal', async () => {
+		await enter(undefined, '143');
+		const approve = await button('Approve and apply');
+		const { db } = demo.world;
+		const call = db.toolCalls.find((c) => c.tool === 'propose_change' && c.status === 'pending_approval')!;
+		call.status = 'expired';
+		Object.assign(
+			db.proposals.find((c) => c.id === call.id)!,
+			{ state: 'withdrawn', sentence: 'This change expired.' }
+		);
+		approve.click();
+		expect(await screen.findByText(/This approval request expired before anyone decided/)).toBeTruthy();
+		expect(await screen.findByText('This change expired.')).toBeTruthy();
+	});
+	it('links an undo to the original change', async () => {
+		await enter(undefined, '140');
+		const link = await screen.findByRole('link', { name: 'Use the new Music health check' });
+		expect(document.querySelector(link.getAttribute('href')!)?.textContent).toContain('Music moved');
+		expect(within(screen.getByRole('article', { name: 'Use the new Music health check' })).queryByRole('button')).toBeNull();
+	});
+	it.each([
+		['waiting', 'Waiting'],
+		['starting', 'Starting'],
+		['running', 'Checks running'],
+		['merged', 'Merged'],
+		['failed', 'Failed'],
+		['refused', 'Refused'],
+		['unknown', 'Unknown'],
+		['withdrawn', 'Withdrawn']
+	] as const)('shows the %s outcome with its explanation and links', async (state, label) => {
+		demo = await signInToDemo();
+		const proposal = demo.world.db.proposals.find((p) => p.state === 'refused')!;
+		proposal.state = state;
+		render(RoomTest, { number: '138' });
+		const card = within(await screen.findByRole('article', { name: proposal.title }));
+		expect(card.getByText(label)).toBeTruthy();
+		expect(card.getByText(proposal.sentence)).toBeTruthy();
+		expect(card.getByRole('link', { name: 'Pull request' }).getAttribute('href')).toBe(proposal.pullUrl);
+		expect(card.getByRole('link', { name: 'Workflow run' }).getAttribute('href')).toBe(proposal.runUrl);
+		expect(card.queryByRole('button')).toBeNull();
+	});
 	it('shows what is wrong, who has it, and what it needs', async () => {
 		await enter();
 		expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Photos is down');

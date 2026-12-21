@@ -413,6 +413,14 @@ export class World {
 	setCall(id: string, changes: Partial<ToolCall>): ToolCall {
 		const ran = changes.status && ranOf(changes.status);
 		const call = this.patch(this.db.toolCalls, id, { ...(ran && { ran }), ...changes });
+		const proposal = this.db.proposals.find((p) => p.id === id);
+		if (proposal && changes.status === 'approved') {
+			proposal.approvedBy = call.decidedBy;
+			proposal.sentence = 'Firstline will check the files again.';
+		} else if (proposal && ['cancelled', 'expired', 'rejected'].includes(call.status)) {
+			proposal.state = 'withdrawn';
+			proposal.sentence = 'The request was ' + call.status + '. Nothing was applied.';
+		}
 		this.publish('toolcall.changed', call.incidentId, id);
 		return call;
 	}

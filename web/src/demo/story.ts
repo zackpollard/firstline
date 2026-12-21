@@ -97,6 +97,27 @@ export function tellStory(world: World, lively: boolean): Story & { stop(): void
 
 	const story: Story & { stop(): void } = {
 		approved(callId) {
+			const proposal = world.db.proposals.find((p) => p.id === callId);
+			if (proposal) {
+				after(1, () => {
+					proposal.state = 'starting';
+					proposal.sentence = 'Starting the repository workflow.';
+					world.setCall(callId, { status: 'running', startedAt: world.now() });
+				});
+				after(3, () => {
+					proposal.state = 'running';
+					proposal.sentence = 'The repository is testing the change.';
+					proposal.runUrl = 'https://github.com/harbourlane/deploy/actions/runs/184';
+					proposal.pullUrl = 'https://github.com/harbourlane/deploy/pull/72';
+					world.setCall(callId, { status: 'running' });
+				});
+				after(23, () => {
+					proposal.state = 'merged';
+					proposal.sentence = 'The change was merged. Hosts will pick it up automatically.';
+					world.setCall(callId, { status: 'succeeded', output: proposal.sentence, finishedAt: world.now() });
+				});
+				return;
+			}
 			const call = world.find(world.db.toolCalls, callId);
 			const incidentId = call.incidentId;
 			after(0.8, () =>

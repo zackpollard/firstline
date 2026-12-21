@@ -8,13 +8,22 @@
 	import Question from '#lib/needs/Question.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { focusIfLost } from '#lib/ui/index.ts';
+	import Change from './Change.svelte';
 	import ApproveSimilar from './ApproveSimilar.svelte';
 	import { useRoom } from './room.svelte.ts';
 
 	const room = useRoom();
+	const changes = $derived.by(() => {
+		const list = room.room.changes ?? [];
+		const active = (change: (typeof list)[number]) => ['waiting', 'starting', 'running'].includes(change.state);
+		return list.toSorted((a, b) => Number(active(b)) - Number(active(a)));
+	});
 	// Resolving ends all of it at once, a moment before the list of what's waiting says so.
 	const group = $derived(room.resolved ? undefined : needs.groups.find((g) => g.incidentId === room.id));
-	const rest = $derived(group?.needs.filter((need) => need.kind !== 'page') ?? []);
+	const rest = $derived(
+		group?.needs.filter((need) => need.kind !== 'page' && !(need.kind === 'approval' && need.call.tool === 'propose_change')) ??
+			[]
+	);
 	// The room's copy knows how its messages went.
 	const page = $derived(room.page ?? group?.page);
 	// A page about an approval or a question that's right here is the same thing to do, not another one.
@@ -38,6 +47,7 @@
 	}
 </script>
 
+{#each changes as change (change.id)}<Change {change} />{/each}
 {#if count}
 	<section
 		id="needs"

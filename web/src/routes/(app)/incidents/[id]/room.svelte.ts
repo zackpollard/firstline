@@ -94,7 +94,7 @@ export class RoomState {
 			approvals: this.pending,
 			questions: this.asking.length,
 			running: busy && named(busy.tool, busy.runnerId),
-			mine: session.can('responder')
+			mine: session.can('responder') && (session.can('admin') || !this.pending.some((c) => c.tool === 'propose_change'))
 		});
 	});
 
@@ -189,6 +189,8 @@ export class RoomState {
 /** "docker_logs on atlas", or only the tool when it has no host. */
 export function toolName(tool: string) {
 	switch (tool) {
+		case 'propose_change':
+			return 'Propose a repository change';
 		case 'repo_log':
 			return 'View commit history';
 		case 'repo_show':

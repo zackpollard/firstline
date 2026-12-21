@@ -3,7 +3,7 @@ import { argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
-import { runbackup, runnerTools, tool } from './tools.ts';
+import { proposalTool, runbackup, runnerTools, tool } from './tools.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -386,7 +386,7 @@ export function seed(now: number): Db {
 			{
 				public: false,
 				status: 'monitoring',
-				summary: 'The nightly backup of atlas stopped when the Photos database filled its quota. The backup of juno finished.',
+				summary: 'The backup worker on atlas keeps restarting after the latest release. The backup of juno finished.',
 				updatedAt: at(4 * HOUR)
 			},
 			'degraded'
@@ -405,7 +405,7 @@ export function seed(now: number): Db {
 		}),
 		incident(140, 'Music is down', 3 * DAY, 9 * MIN, [['music', 'outage']], {
 			severity: 'major',
-			summary: 'The container ran out of memory during a library scan. A restart fixed it.'
+			summary: 'A new release moved the health check. We restored the previous path when Music rolled back.'
 		}),
 		incident(
 			139,
@@ -434,7 +434,7 @@ export function seed(now: number): Db {
 			}
 		),
 		incident(138, 'Recipes is slow', 12 * DAY, 35 * MIN, [['recipes', 'degraded']], {
-			summary: 'An import of 4,000 recipes kept the database busy.'
+			summary: 'An import slowed down the health check. It recovered when the import finished.'
 		}),
 		incident(137, 'Door entry is down', 17 * DAY, 22 * MIN, [['door-entry', 'outage']], {
 			severity: 'major',
@@ -517,11 +517,13 @@ export function seed(now: number): Db {
 		extra: Partial<ToolCall> = {}
 	) => {
 		const spec =
-			name === 'repo_show'
-				? { class: 'read' as const }
-				: name === 'recall' || name === 'remember'
-					? { class: 'platform' as const }
-					: tool(name);
+			name === proposalTool.name
+				? proposalTool
+				: name === 'repo_show'
+					? { class: 'read' as const }
+					: name === 'recall' || name === 'remember'
+						? { class: 'platform' as const }
+						: tool(name);
 		const made: ToolCall = {
 			id: `tcl_${toolCalls.length + 1}`,
 			incidentId,
@@ -771,7 +773,7 @@ export function seed(now: number): Db {
 		'journal',
 		'run_atlas',
 		{ unit: 'backup.service', since: '8 hours ago' },
-		'backup.service: copying tank/apps/photos-db\nbackup.service: cannot create snapshot: out of space\nbackup.service: Main process exited, code=exited, status=2\n'
+		'backup.service: GET /health 404\nbackup.service: GET /ready 200\nbackup.service: restarting unhealthy worker\n'
 	);
 	message(
 		backup,
@@ -779,7 +781,7 @@ export function seed(now: number): Db {
 		4.9 * HOUR,
 		'out',
 		'text',
-		'The backup stopped at the Photos database, which had no room for a snapshot. Every other dataset was copied. The next run is tonight, and I will look again after it.'
+		'The worker starts, but the health check fails every 30 seconds. I’ll check which path the new version serves.'
 	);
 	entry(backup, 4 * HOUR, 'status', agent(backupRun), 'Status: monitoring', '', { from: 'investigating', to: 'monitoring' });
 
@@ -816,6 +818,105 @@ export function seed(now: number): Db {
 		});
 		entry(it.id, opened - minutes * MIN, 'resolved', system, 'Resolved', it.summary);
 	}
+
+	const proposals: Db['proposals'] = [];
+	function propose(
+		number: number,
+		ago: number,
+		state: 'waiting' | 'refused' | 'merged',
+		title: string,
+		reason: string,
+		undo?: string
+	) {
+		const app = number === 143 ? 'backup' : number === 140 ? 'music' : 'recipes';
+		const file = app + '/health.yaml';
+		const files = [file];
+		const checks = 'I’ll check that the probe returns 200 and the container stays healthy for five minutes.';
+		const pending = state === 'waiting';
+		const sentence = pending
+			? 'Waiting for an admin to approve this change.'
+			: state === 'merged'
+				? 'The change was merged. Hosts will pick it up automatically.'
+				: 'The repository refused this change because the new path returned 404 in the test container.';
+		const id = call(
+			'inc_' + number,
+			'rsp_' + number,
+			ago,
+			'propose_change',
+			null,
+			{ repository: 'deploy', title, checks, files, ...(undo && { undo }) },
+			pending ? '' : sentence,
+			{
+				reason,
+				decision: 'ask',
+				ruleId: 'pol_write',
+				decisionWhy: 'Only an admin can approve a repository change.',
+				...(pending
+					? { status: 'pending_approval', startedAt: null, deadlineAt: null, finishedAt: null, expiresAt: soon(53 * MIN) }
+					: {
+							status: state === 'merged' ? 'succeeded' : 'failed',
+							decidedBy: 'usr_priya',
+							decidedAt: at(ago),
+							isError: state === 'refused'
+						})
+			}
+		);
+		proposals.unshift({
+			id,
+			title,
+			reason,
+			checks,
+			files,
+			repository: 'deploy',
+			state,
+			sentence,
+			...(!pending && {
+				approvedBy: 'usr_priya',
+				pullUrl: 'https://github.com/harbourlane/deploy/pull/' + toolCalls.length,
+				runUrl: 'https://github.com/harbourlane/deploy/actions/runs/' + toolCalls.length
+			}),
+			diff: `diff --git a/${file} b/${file}
+--- a/${file}
++++ b/${file}
+@@ -8,4 +8,4 @@
+ healthcheck:
+-  path: ${undo ? '/ready' : '/health'}
++  path: ${undo ? '/health' : '/ready'}
+   port: 8080
+   interval: 30s
+`
+		});
+		return id;
+	}
+	propose(
+		143,
+		7 * MIN,
+		'waiting',
+		'Fix the backup health check',
+		'The backup worker keeps restarting. Its health check still calls /health, which returns 404. The new version answers on /ready.'
+	);
+	const merged = propose(
+		140,
+		3 * DAY - 2 * MIN,
+		'merged',
+		'Use the new Music health check',
+		'Music moved its health check to /ready.'
+	);
+	propose(
+		140,
+		3 * DAY - 4 * MIN,
+		'merged',
+		'Restore the previous Music health check',
+		'Music rolled back. The old version serves /health again.',
+		merged
+	);
+	propose(
+		138,
+		12 * DAY - 5 * MIN,
+		'refused',
+		'Update the Recipes health check',
+		'The probe fails on /health. The release notes list /ready instead.'
+	);
 
 	const runOf = (number: number, startedAgo: number, extra: Partial<Run> = {}): Run => ({
 		id: `rsp_${number}`,
@@ -1417,6 +1518,7 @@ export function seed(now: number): Db {
 		timeline,
 		messages,
 		toolCalls,
+		proposals,
 		questions,
 		runs,
 		pages,
