@@ -194,7 +194,11 @@ func (s *Service) recentCalls(ctx context.Context, incidentID string, who people
 		if c.Class == domain.ClassPlatform && c.Decision == domain.EffectAllow {
 			continue
 		}
-		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Ran: c.Ran, Output: short(c.Output, 1000)})
+		output := short(c.Output, 1000)
+		if c.Tool == "recall" {
+			output = "" // a memory that's cut short can lose its author and confirmation label
+		}
+		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Ran: c.Ran, Output: output})
 	}
 	return views[max(0, len(views)-callsShown):], nil
 }
@@ -414,7 +418,7 @@ func (s *Service) searchIncidents(ctx context.Context, _ platformCall, a searchA
 	if a.Limit == 0 {
 		a.Limit = 10
 	}
-	found, err := s.Store.Incidents(ctx, store.IncidentFilter{Search: storable(a.Query), Limit: a.Limit})
+	found, err := s.Store.Incidents(ctx, store.IncidentFilter{Search: redact.Storable(a.Query), Limit: a.Limit})
 	if err != nil {
 		return answer{}, err
 	}

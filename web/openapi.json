@@ -1147,6 +1147,26 @@
         ],
         "type": "object"
       },
+      "Contradiction": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "incoming": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "incoming"
+        ],
+        "type": "object"
+      },
       "CorrelationSettings": {
         "additionalProperties": false,
         "properties": {
@@ -2394,6 +2414,305 @@
         ],
         "type": "object"
       },
+      "Memory": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "confirmedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmedBy": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "contradictions": {
+            "description": "Active memories this one contradicts, or that contradict it when incoming is true.",
+            "items": {
+              "$ref": "#/components/schemas/Contradiction"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "incidentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "cause",
+              "fix",
+              "caution"
+            ],
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "unconfirmed",
+              "confirmed",
+              "retired"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "useCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "writtenAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body",
+          "kind",
+          "components",
+          "status",
+          "author",
+          "authorName",
+          "incidentId",
+          "confirmedBy",
+          "confirmedAt",
+          "writtenAt",
+          "createdAt",
+          "updatedAt",
+          "lastUsedAt",
+          "useCount",
+          "version"
+        ],
+        "type": "object"
+      },
+      "MemoryBody": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "incidentId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "cause",
+              "fix",
+              "caution"
+            ],
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/NewMemoryLink"
+            },
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "MemoryDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryLink"
+            },
+            "type": "array"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/Memory"
+          }
+        },
+        "required": [
+          "memory",
+          "links"
+        ],
+        "type": "object"
+      },
+      "MemoryEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "addLinks": {
+            "items": {
+              "$ref": "#/components/schemas/NewMemoryLink"
+            },
+            "type": "array"
+          },
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "cause",
+              "fix",
+              "caution"
+            ],
+            "type": "string"
+          },
+          "removeLinks": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryTarget"
+            },
+            "type": "array"
+          },
+          "retire": {
+            "type": "boolean"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "MemoryLink": {
+        "additionalProperties": false,
+        "properties": {
+          "fromId": {
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "relates_to",
+              "explains",
+              "fixed_by",
+              "contradicts",
+              "supersedes"
+            ],
+            "type": "string"
+          },
+          "targetId": {
+            "description": "ID of a memory, incident or runbook",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromId",
+          "targetId",
+          "relation"
+        ],
+        "type": "object"
+      },
+      "MemoryTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "relation": {
+            "enum": [
+              "relates_to",
+              "explains",
+              "fixed_by",
+              "contradicts",
+              "supersedes"
+            ],
+            "type": "string"
+          },
+          "targetId": {
+            "description": "ID of a memory, incident or runbook",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetId",
+          "relation"
+        ],
+        "type": "object"
+      },
+      "MemoryVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "Message": {
         "additionalProperties": false,
         "properties": {
@@ -2446,6 +2765,13 @@
               "text"
             ],
             "type": "string"
+          },
+          "memoryIds": {
+            "description": "Memories listed in this brief.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "refId": {
             "type": "string"
@@ -2717,6 +3043,36 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "NewMemoryLink": {
+        "additionalProperties": false,
+        "properties": {
+          "relation": {
+            "enum": [
+              "relates_to",
+              "explains",
+              "fixed_by",
+              "contradicts",
+              "supersedes"
+            ],
+            "type": "string"
+          },
+          "targetId": {
+            "description": "ID of a memory, incident or runbook",
+            "type": "string"
+          },
+          "version": {
+            "description": "With supersedes: the version you read of the memory this retires. Tokens have to give it",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "targetId",
+          "relation"
+        ],
         "type": "object"
       },
       "OnCall": {
@@ -9371,6 +9727,450 @@
         "summary": "Sign out somewhere else",
         "tags": [
           "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/memories": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listMemories",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "confirmed",
+                "unconfirmed",
+                "retired",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "component",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "fact",
+                "cause",
+                "fix",
+                "caution"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "words",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last ID on the previous page. If that memory can't be placed any more, this answers 409: start again from the first page. One that moved up meanwhile can repeat others",
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "Last ID on the previous page. If that memory can't be placed any more, this answers 409: start again from the first page. One that moved up meanwhile can repeat others",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Memory"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Search memories",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "createMemory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Save a memory",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/memories/{id}": {
+      "delete": {
+        "description": "Needs the responder role.",
+        "operationId": "deleteMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a memory and its links",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "getMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Read a memory and its links",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "put": {
+        "description": "Needs the responder role.",
+        "operationId": "updateMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Edit a memory and its links",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/memories/{id}/confirm": {
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "confirmMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Confirm a memory",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/memories/{id}/retire": {
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "retireMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Retire a memory",
+        "tags": [
+          "Knowledge"
         ]
       }
     },

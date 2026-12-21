@@ -93,6 +93,7 @@ type Message struct {
 	CreatedAt    time.Time        `json:"createdAt"`
 	DeliverAfter time.Time        `json:"deliverAfter"`
 	DeliveredAt  *time.Time       `json:"deliveredAt"`
+	MemoryIDs    []string         `json:"memoryIds,omitempty" doc:"Memories listed in this brief."`
 }
 
 // ToolClass is how risky a tool is.

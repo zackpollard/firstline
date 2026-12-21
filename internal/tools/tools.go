@@ -52,6 +52,9 @@ func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.To
 	}
 	specs := make([]domain.ToolSpec, 0, len(found))
 	for _, t := range found {
+		if t.spec.Name == "record_change" && !canRecordChange(caller) {
+			continue
+		}
 		spec, err := t.shown(caller)
 		if err != nil {
 			s.Log.Warn("a tool is left out because its schema doesn't work", "tool", t.spec.Name, "error", err)

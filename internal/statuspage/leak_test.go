@@ -3,13 +3,16 @@ package statuspage
 import (
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/bus"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 // internals are words that only people who are signed in may see. They're spread over
@@ -47,6 +50,12 @@ func leaky(f *fixture) (open, hidden domain.Incident, hiddenWindow domain.Mainte
 	})
 
 	hiddenWindow = f.window(domain.Maintenance{Title: "nightly-scrub", Description: "tank0", Status: domain.MaintenanceActive}, photos)
+	links := []domain.NewMemoryLink{{MemoryTarget: domain.MemoryTarget{TargetID: open.ID, Relation: "explains"}}}
+	_, err := f.store.WriteMemory(ctx, bus.New(f.store, slog.New(slog.DiscardHandler)), domain.UserActor("Zed the operator"), store.MemoryWrite{
+		Action: "create", IncidentID: &open.ID,
+		Edit: domain.MemoryEdit{Title: new("tank0 fills up"), Body: new("swap the failing disk"), Kind: new("cause"), Components: &[]string{photos.Slug}, AddLinks: links},
+	})
+	must(f.t, err)
 	f.window(domain.Maintenance{Title: "Storage work", Status: domain.MaintenanceActive, Public: true, CreatedBy: "Zed the operator"}, photos, database, host)
 	f.window(domain.Maintenance{Title: "nightly-scrub", Status: domain.MaintenanceCompleted, CompletedAt: &now}, photos)
 	return open, hidden, hiddenWindow

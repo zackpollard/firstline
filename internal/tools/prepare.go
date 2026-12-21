@@ -45,6 +45,9 @@ func (p prepared) runnerName() string {
 
 // prepare finds the tool, takes out the arguments the registry added, and validates the rest.
 func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (prepared, error) {
+	if name == "record_change" && !canRecordChange(caller) {
+		return prepared{}, noSuchTool(name) // “Forbidden” would tell a run that it's over
+	}
 	args, err := parseArgs(raw)
 	if err != nil {
 		return prepared{}, err
@@ -78,6 +81,10 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
+	}
+	switch name {
+	case "recall", "remember", "update_memory", "record_change":
+		maskTexts(args)
 	}
 	if p.args, err = canonical(args); err != nil {
 		return prepared{}, err

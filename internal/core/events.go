@@ -21,5 +21,6 @@ const (
 	EventRunnerChanged     = "runner.changed"
 	EventRunnerCall        = "runner.call"
 	EventRunnerResult      = "runner.result"
+	EventMemoryChanged     = "memory.changed"
 	EventSettingsChanged   = "settings.changed"
 )

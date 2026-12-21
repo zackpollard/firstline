@@ -1065,6 +1065,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search memories
+         * @description Needs the viewer role.
+         */
+        get: operations["listMemories"];
+        put?: never;
+        /**
+         * Save a memory
+         * @description Needs the responder role.
+         */
+        post: operations["createMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a memory and its links
+         * @description Needs the viewer role.
+         */
+        get: operations["getMemory"];
+        /**
+         * Edit a memory and its links
+         * @description Needs the responder role.
+         */
+        put: operations["updateMemory"];
+        post?: never;
+        /**
+         * Delete a memory and its links
+         * @description Needs the responder role.
+         */
+        delete: operations["deleteMemory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a memory
+         * @description Needs the responder role.
+         */
+        post: operations["confirmMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a memory
+         * @description Needs the responder role.
+         */
+        post: operations["retireMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/monitors": {
         parameters: {
             query?: never;
@@ -2409,6 +2501,11 @@ export interface components {
             /** @enum {string} */
             impact: "none" | "degraded" | "outage";
         };
+        Contradiction: {
+            id: string;
+            incoming: boolean;
+            title: string;
+        };
         CorrelationSettings: {
             /** Format: int64 */
             graceSeconds: number;
@@ -2777,6 +2874,78 @@ export interface components {
             user: components["schemas"]["User"];
             version: string;
         };
+        Memory: {
+            author: components["schemas"]["Actor"];
+            authorName: string;
+            body: string;
+            components: string[];
+            /** Format: date-time */
+            confirmedAt: string | null;
+            confirmedBy: components["schemas"]["Actor"];
+            /** @description Active memories this one contradicts, or that contradict it when incoming is true. */
+            contradictions?: components["schemas"]["Contradiction"][];
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            incidentId: string | null;
+            /** @enum {string} */
+            kind: "fact" | "cause" | "fix" | "caution";
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** @enum {string} */
+            status: "unconfirmed" | "confirmed" | "retired";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: int64 */
+            useCount: number;
+            /** Format: int64 */
+            version: number;
+            /** Format: date-time */
+            writtenAt: string;
+        };
+        MemoryBody: {
+            body: string;
+            components?: string[];
+            incidentId?: string;
+            /** @enum {string} */
+            kind: "fact" | "cause" | "fix" | "caution";
+            links?: components["schemas"]["NewMemoryLink"][];
+            title: string;
+        };
+        MemoryDetail: {
+            links: components["schemas"]["MemoryLink"][];
+            memory: components["schemas"]["Memory"];
+        };
+        MemoryEdit: {
+            addLinks?: components["schemas"]["NewMemoryLink"][];
+            body?: string;
+            components?: string[];
+            /** @enum {string} */
+            kind?: "fact" | "cause" | "fix" | "caution";
+            removeLinks?: components["schemas"]["MemoryTarget"][];
+            retire?: boolean;
+            title?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        MemoryLink: {
+            fromId: string;
+            /** @enum {string} */
+            relation: "relates_to" | "explains" | "fixed_by" | "contradicts" | "supersedes";
+            /** @description ID of a memory, incident or runbook */
+            targetId: string;
+        };
+        MemoryTarget: {
+            /** @enum {string} */
+            relation: "relates_to" | "explains" | "fixed_by" | "contradicts" | "supersedes";
+            /** @description ID of a memory, incident or runbook */
+            targetId: string;
+        };
+        MemoryVersion: {
+            /** Format: int64 */
+            version: number;
+        };
         Message: {
             authorId: string;
             body: string;
@@ -2792,6 +2961,8 @@ export interface components {
             incidentId: string;
             /** @enum {string} */
             kind: "brief" | "alert" | "recovery" | "human" | "answer" | "approval" | "ack" | "followup" | "note" | "owner" | "text";
+            /** @description Memories listed in this brief. */
+            memoryIds?: string[];
             refId: string;
             runId: string | null;
             /** Format: int64 */
@@ -2883,6 +3054,17 @@ export interface components {
             resolver?: string;
             skipTlsVerify?: boolean;
             url?: string;
+        };
+        NewMemoryLink: {
+            /** @enum {string} */
+            relation: "relates_to" | "explains" | "fixed_by" | "contradicts" | "supersedes";
+            /** @description ID of a memory, incident or runbook */
+            targetId: string;
+            /**
+             * Format: int64
+             * @description With supersedes: the version you read of the memory this retires. Tokens have to give it
+             */
+            version?: number;
         };
         OnCall: {
             now: components["schemas"]["OnCallNow"][];
@@ -3727,6 +3909,7 @@ export type ComponentBody = components['schemas']['ComponentBody'];
 export type ComponentDetail = components['schemas']['ComponentDetail'];
 export type ComponentGroup = components['schemas']['ComponentGroup'];
 export type ComponentImpactInputBody = components['schemas']['ComponentImpactInputBody'];
+export type Contradiction = components['schemas']['Contradiction'];
 export type CorrelationSettings = components['schemas']['CorrelationSettings'];
 export type CreatedMonitor = components['schemas']['CreatedMonitor'];
 export type CreatedRunnerToken = components['schemas']['CreatedRunnerToken'];
@@ -3761,11 +3944,19 @@ export type MaintenanceDetail = components['schemas']['MaintenanceDetail'];
 export type ManagedFields = components['schemas']['ManagedFields'];
 export type McpBody = components['schemas']['McpBody'];
 export type Me = components['schemas']['Me'];
+export type Memory = components['schemas']['Memory'];
+export type MemoryBody = components['schemas']['MemoryBody'];
+export type MemoryDetail = components['schemas']['MemoryDetail'];
+export type MemoryEdit = components['schemas']['MemoryEdit'];
+export type MemoryLink = components['schemas']['MemoryLink'];
+export type MemoryTarget = components['schemas']['MemoryTarget'];
+export type MemoryVersion = components['schemas']['MemoryVersion'];
 export type Message = components['schemas']['Message'];
 export type MessageBody = components['schemas']['MessageBody'];
 export type Monitor = components['schemas']['Monitor'];
 export type MonitorBody = components['schemas']['MonitorBody'];
 export type MonitorConfig = components['schemas']['MonitorConfig'];
+export type NewMemoryLink = components['schemas']['NewMemoryLink'];
 export type OnCall = components['schemas']['OnCall'];
 export type OnCallNow = components['schemas']['OnCallNow'];
 export type OnCallPerson = components['schemas']['OnCallPerson'];
@@ -6048,6 +6239,243 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listMemories: {
+        parameters: {
+            query?: {
+                status?: "confirmed" | "unconfirmed" | "retired" | "all";
+                component?: string;
+                kind?: "fact" | "cause" | "fix" | "caution";
+                words?: string;
+                /** @description Last ID on the previous page. If that memory can't be placed any more, this answers 409: start again from the first page. One that moved up meanwhile can repeat others */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    deleteMemory: {
+        parameters: {
+            query: {
+                version: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    confirmMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryVersion"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    retireMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryVersion"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
             };
             /** @description Error */
             default: {

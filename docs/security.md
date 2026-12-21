@@ -26,6 +26,12 @@ Credentials are masked on the host before output leaves it, and again before it'
 
 What the agent reads is sent to Anthropic under your own account and terms.
 
+### Memories
+
+A log line can try to plant an instruction for a later incident. Firstline always wraps memories as untrusted data, including ones a person wrote or confirmed. Each shows its writer, time and confirmation state. Check the evidence before acting. Keep standing procedures in runbooks.
+
+The responder can correct or retire unconfirmed responder notes. It can challenge a confirmed memory only by linking a separate note with `contradicts`. API tokens with the `agent` or `admin` scope can edit and retire any memory, and `admin` ones can delete it, but none can confirm. A tool that changes confirmed content clears confirmation. The audit log keeps the previous text. Firstline masks credentials in what `recall`, `remember`, `update_memory` and `record_change` are given before storing the call or what it writes. All change writers, including `POST /api/v1/changes`, mask credentials in the title, body, URL and author before saving. As with logs, keep secrets out in the first place.
+
 ## What the public sees
 
 The status page is built from its own small set of fields. Internal names, hosts and alert text never reach it. Updates written by the agent are refused if they contain addresses, host names, file paths, internal component names or anything on your own list (**Settings > Status page**).

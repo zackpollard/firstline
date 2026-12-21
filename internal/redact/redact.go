@@ -33,13 +33,13 @@ const (
 	quoted = `(?:\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')`
 	list   = `\[` + gap + `(?:` + quoted + gap + `,?` + gap + `)+\]?`
 	known  = masked + `|` + quoted + `|` + list
-	value  = `(?:` + known + `|[^\s,;&"'}]+)`
-	// argument is a value on a command line, where more can follow a quoted part directly.
-	argument = `(?:` + quoted + `(?:[^\s,;&"'}\\]|\\[^nrt\s"'])*|` + value + `)`
+	bare   = `[^\s,;&"'}]+`
+	value  = `(?:` + known + `|` + bare + `)`
 
 	// between is what may hide inside a tag: space, and what's invisible or gets dropped
-	// before the text is stored. A model reads past all of it.
-	between = `[\s\p{Z}\p{C}]*`
+	// before the text is stored. A model reads past all of it. The numbers are invisible
+	// characters that count as marks or letters, such as variation selectors.
+	between = `[\s\p{Z}\p{C}\x{34F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{E0100}-\x{E01EF}]*`
 )
 
 var privateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`)
@@ -59,9 +59,8 @@ var (
 	named       = pair(`\s*`, `[^\r\n"'}][^\r\n"}]*`)
 	namedInJSON = pair(gap, `(?:[^\\\r\n"'}]|\\[^nr\r\n"'])+`)
 
-	flag = regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + argument)
-	// Elsewhere -p is a port, or makes parent directories.
-	shortFlag = regexp.MustCompile(`(?i)(` + start + `(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)[^\r\n;|&]*?[ \t](?-i:-p)[ \t=]*)` + argument)
+	flag      = longFlag(bare)
+	shortFlag = passwordAfterP(`[^\r\n;|&]`, bare)
 
 	cookie      = regexp.MustCompile(`(?im)((?:^|[ \t'"]|` + escaped + `)(?:set-)?cookie:[ \t]*)(?:=\\?"[^"\r\n]*\\?"|\\[^nr"\r\n]|[^"\\\r\n])+`)
 	cookieField = regexp.MustCompile(`(?i)(["'](?:set-)?cookie\\?["']` + gap + `:` + gap + `)(?:` + quoted + `|` + list + `)`)
@@ -80,7 +79,25 @@ func pair(space, bare string) *regexp.Regexp {
 		quote + `value` + quote + `[ \t]*:[ \t]*)(?:` + known + `|` + bare + `)`)
 }
 
+// argument is a value on a command line, where more can follow a quoted part directly.
+func argument(bare string) string {
+	return `(?:` + quoted + `(?:[^\s,;&"'}\\]|\\[^nrt\s"'])*|` + known + `|` + bare + `)`
+}
+
+func longFlag(bare string) *regexp.Regexp {
+	return regexp.MustCompile(`(?im)((?:^|[ \t]|` + escaped + `)--(?:[a-z]+[-_])*(?:pass|pwd|key|` + credential + `)(?:[ \t]+|=))` + argument(bare))
+}
+
+// passwordAfterP only looks behind some commands. Elsewhere -p is a port, or makes parent
+// directories. inLine is what can be between the two.
+func passwordAfterP(inLine, bare string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(` + start + `(?:mysql|mariadb|mongo|sshpass|docker[ \t]+login)` + inLine + `*?[ \t](?-i:-p)[ \t=]*)` + argument(bare))
+}
+
 const mask = "[redacted]"
+
+// fieldEnd is how the name of a field ends in JSON.
+var fieldEnd = regexp.MustCompile(`"\s*:\s*$`)
 
 // Secrets masks anything shaped like a credential. What has the most marks of its own goes
 // first: keys, which have several lines, and URLs, whose passwords can hold any character.
@@ -89,13 +106,27 @@ const mask = "[redacted]"
 func Secrets(text string) string {
 	text = privateKey.ReplaceAllString(text, mask)
 	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
-	for _, re := range []*regexp.Regexp{cookie, cookieField, named, namedInJSON, authHeader} {
-		text = re.ReplaceAllString(text, "${1}"+mask)
-	}
-	for _, re := range slices.Concat([]*regexp.Regexp{flag, shortFlag, assignment}, tokens) {
-		text = re.ReplaceAllString(text, "${1}"+mask)
+	for _, re := range slices.Concat([]*regexp.Regexp{cookie, cookieField, named, namedInJSON, authHeader, flag, shortFlag, assignment}, tokens) {
+		text = maskValues(re, text)
 	}
 	return text
+}
+
+// maskValues masks what a pattern finds after its first group. The mask of a field stays as it
+// is, with its quotes, so that JSON is still JSON when it's masked again. Elsewhere those quotes
+// could end a longer credential early.
+func maskValues(re *regexp.Regexp, text string) string {
+	var b strings.Builder
+	done := 0
+	for _, at := range re.FindAllStringSubmatchIndex(text, -1) {
+		value := text[at[3]:at[1]]
+		if !fieldEnd.MatchString(text[at[2]:at[3]]) || strings.Trim(value, `\"'`) != mask {
+			value = mask
+		}
+		b.WriteString(text[done:at[3]] + value)
+		done = at[1]
+	}
+	return b.String() + text[done:]
 }
 
 // Private is what public text must not mention.
@@ -249,3 +280,11 @@ func Untrusted(source, text string) string {
 	}, source)
 	return "<untrusted source=\"" + source + "\">\n" + text + "\n</untrusted>"
 }
+
+// Storable drops what a Postgres text column can't hold.
+func Storable(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+}
+
+// StoredText removes invalid bytes before looking for credentials.
+func StoredText(s string) string { return Secrets(Storable(s)) }

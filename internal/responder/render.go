@@ -108,8 +108,9 @@ func stamp(t time.Time) string { return t.UTC().Format("2 Jan 15:04 UTC") }
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // short makes one line of at most n bytes from text from outside. Credentials go first,
-// because half of one no longer looks like one.
-func short(text string, n int) string { return cut(oneLine(redact.Secrets(text)), n) }
+// because half of one no longer looks like one. They go again once the lines are joined:
+// that can complete the start of a private key, and masking it later would hide all that follows.
+func short(text string, n int) string { return cut(redact.Secrets(oneLine(redact.Secrets(text))), n) }
 
 // cut shortens text to at most n bytes without splitting a character.
 func cut(text string, n int) string {

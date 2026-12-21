@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 // platformTool is one of Firstline's own tools. It changes things only through the core
@@ -34,12 +35,16 @@ func confirm(format string, args ...any) (answer, error) {
 }
 
 // data answers with something read from the database.
-func data(v any) (answer, error) {
+func data(v any) (answer, error) { return maskedData(v, redact.JSON) }
+
+// maskedData masks here so that whoever limits the size sees what the model will.
+func maskedData(v any, mask func(raw []byte) (string, error)) (answer, error) {
 	raw, err := canonical(v)
 	if err != nil {
 		return answer{}, err
 	}
-	return answer{text: string(raw), untrusted: true}, nil
+	text, err := mask(raw)
+	return answer{text: text, untrusted: true}, err
 }
 
 // define makes a tool that takes arguments of type A, already checked against schema.
@@ -72,6 +77,7 @@ func whileOpen[A any](name, description, schema string, run func(ctx context.Con
 
 func (s *Service) platformTools() []platformTool {
 	tools := s.lookupTools()
+	tools = append(tools, s.memoryTools()...)
 	tools = append(tools, s.recordTools()...)
 	return append(tools, s.peopleTools()...)
 }

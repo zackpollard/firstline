@@ -182,6 +182,18 @@ func TestTheModelNeverReadsCredentials(t *testing.T) {
 	})
 }
 
+// Joining the lines of a name can complete the start of a private key. Masking that in the
+// finished list would hide every check below it.
+func TestAPartOfAKeyHidesNothingElse(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.join(inc, h.check("a -----BEGIN\nPRIVATE KEY-----"))
+		h.join(inc, h.check("the database"))
+		h.settled()
+		wantContains(t, h.messages(inc.ID, domain.MessageBrief)[0].Body, "the database: firing")
+	})
+}
+
 // One source can fire thousands of checks at once. The model has to get a brief it can read.
 func TestABurstOfChecksFits(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
@@ -345,7 +357,9 @@ func TestBriefExcludesTimeResolved(t *testing.T) {
 			}
 			must(t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: past.ID, Kind: kind, Actor: domain.System}))
 		}
-		text, err := h.service.briefSimilar(h.ctx, briefing{inc: h.incident()})
+		b := briefing{inc: h.incident()}
+		must(t, h.service.gather(h.ctx, &b))
+		text, err := h.service.briefSimilar(h.ctx, b)
 		must(t, err)
 		wantContains(t, text, "lasted 20 minutes")
 	})

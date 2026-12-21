@@ -60,10 +60,10 @@ func (s *Store) CreateRun(ctx context.Context, v *domain.Run) error {
 
 // Messages --------------------------------------------------------------------
 
-const messageCols = `seq, id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at`
+const messageCols = `seq, id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at, memory_ids`
 
 func scanMessage(r scanner) (m domain.Message, err error) {
-	err = r.Scan(&m.Seq, &m.ID, &m.IncidentID, &m.RunID, &m.Direction, &m.Kind, &m.AuthorID, &m.Body, &m.RefID, timeCol{&m.CreatedAt}, timeCol{&m.DeliverAfter}, timePtrCol{&m.DeliveredAt})
+	err = r.Scan(&m.Seq, &m.ID, &m.IncidentID, &m.RunID, &m.Direction, &m.Kind, &m.AuthorID, &m.Body, &m.RefID, timeCol{&m.CreatedAt}, timeCol{&m.DeliverAfter}, timePtrCol{&m.DeliveredAt}, jsonCol{&m.MemoryIDs})
 	return m, err
 }
 
@@ -77,9 +77,9 @@ func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
 	if m.DeliverAfter.IsZero() {
 		m.DeliverAfter = m.CreatedAt
 	}
-	seq, err := one(ctx, s, scanInt64, `INSERT INTO responder_messages (id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
-		m.ID, m.IncidentID, m.RunID, string(m.Direction), string(m.Kind), m.AuthorID, m.Body, m.RefID, ms(m.CreatedAt), ms(m.DeliverAfter), msPtr(m.DeliveredAt))
+	seq, err := one(ctx, s, scanInt64, `INSERT INTO responder_messages (id, incident_id, run_id, direction, kind, author_id, body, ref_id, created_at, deliver_after, delivered_at, memory_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+		m.ID, m.IncidentID, m.RunID, string(m.Direction), string(m.Kind), m.AuthorID, m.Body, m.RefID, ms(m.CreatedAt), ms(m.DeliverAfter), msPtr(m.DeliveredAt), asJSON(m.MemoryIDs))
 	m.Seq = seq
 	return translate(err)
 }

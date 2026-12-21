@@ -107,6 +107,11 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 		}
 		var lines []string
 		for _, c := range calls {
+			// A clipped memory can lose its author and confirmation label.
+			if c.Tool == "recall" || c.Tool == "remember" || c.Tool == "update_memory" {
+				lines = append(lines, fmt.Sprintf("- %s: %s %s. Use recall to check the current memory.", stamp(c.RequestedAt), c.Tool, c.Status))
+				continue
+			}
 			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, short(string(c.Args), 300))
 			if c.RunnerID != nil {
 				if i := slices.IndexFunc(runners, func(r domain.Runner) bool { return r.ID == *c.RunnerID }); i >= 0 {

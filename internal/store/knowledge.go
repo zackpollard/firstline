@@ -7,6 +7,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 const runbookCols = `id, slug, title, body, components, checks, managed, created_at, updated_at`
@@ -76,6 +77,8 @@ func (s *Store) Changes(ctx context.Context, from, to time.Time, limit int) ([]d
 }
 
 func (s *Store) InsertChange(ctx context.Context, v *domain.Change) error {
+	v.Title, v.Body = redact.StoredText(v.Title), redact.StoredText(v.Body)
+	v.URL, v.Author = redact.StoredText(v.URL), redact.StoredText(v.Author)
 	v.ID, v.CreatedAt = id.New("chg"), s.clock.Now()
 	if v.OccurredAt.IsZero() {
 		v.OccurredAt = v.CreatedAt

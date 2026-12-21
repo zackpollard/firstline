@@ -38,12 +38,7 @@ func quoted(s string) string {
 // nothing a database refuses, and no more than 48 KiB. Secrets go first, so cutting
 // can't split one into halves that no longer look like one.
 func cleanOutput(s string) string {
-	return capOutput(redact.Secrets(storable(s)))
-}
-
-// storable drops what a Postgres text column can't hold.
-func storable(s string) string {
-	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+	return capOutput(redact.StoredText(s))
 }
 
 // capOutput keeps the start and, because that's where errors usually are, more of the end.
@@ -64,7 +59,7 @@ func capOutput(s string) string {
 }
 
 // plainText tidies something the caller wrote before it's stored or sent to people.
-func plainText(s string) string { return strings.TrimSpace(redact.Secrets(storable(s))) }
+func plainText(s string) string { return strings.TrimSpace(redact.StoredText(s)) }
 
 // outcomeOf describes a finished call to whoever made it.
 func outcomeOf(c domain.ToolCall, untrusted bool) core.ToolOutcome {

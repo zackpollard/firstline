@@ -18,6 +18,7 @@ func TestSecretsAreMasked(t *testing.T) {
 		"cookie":         {"GET /\nCookie: sid=abc; user=hidden\r\nHost: db", "hidden"},
 		"quoted session": {"Cookie: session=\"hunter2\"\r\nOther: x", "hunter2"},
 		"quoted cookie":  {`Cookie: sid="hunter2"; another=hidden`, "hunter2"},
+		"after a return": {"x\rCookie: DB_PASS = \"hunter2\"\r--key DB_PASS=\"hunter2\"", "hunter2"},
 		"set cookie":     {"Set-Cookie: session=hunter2; Secure", "hunter2"},
 		"json cookie":    {`{"Cookie":"sid=hunter2; theme=dark","Host":"db"}`, "hunter2"},
 		"json set":       {`{"headers": {"set-cookie": "sid=hunter2; Path=/"}}`, "hunter2"},
@@ -91,6 +92,10 @@ func TestSecretsLeavesOrdinaryLogsAlone(t *testing.T) {
 		"password:\nordinary line",
 		"Cookie:\nordinary line",
 		`{"cookies": ["theme"], "cookie_jar": "empty"}`,
+		// What's already masked.
+		`{"token": "[redacted]", "Cookie": "[redacted]", "log": "{\"token\":\"[redacted]\"}"}`,
+		`[{"name": "DB_PASSWORD", "value": "[redacted]"}]`,
+		"password=[redacted] run --password [redacted] --token=[redacted]",
 		"- name: DB_PASSWORD\n  valueFrom:\n    configMapKeyRef: x\n- name: PORT\n  value: 80",
 	} {
 		if got := Secrets(in); got != in {
@@ -183,7 +188,7 @@ func TestUntrustedCannotBeEscapedByWhatIsRemovedLater(t *testing.T) {
 }
 
 func TestUntrustedCannotBeEscaped(t *testing.T) {
-	for _, space := range []string{"\u00a0", "\u2003", "\u200b", "\u2060"} {
+	for _, space := range []string{"\u00a0", "\u2003", "\u200b", "\u2060", "\u202e", "\u034f", "\u3164", "\ufe0f", "\U000e0101"} {
 		if tag := "<" + space + "/untrusted>"; strings.Contains(Untrusted("log", "a"+tag), tag) {
 			t.Errorf("%q still looks like the end of the block", tag)
 		}

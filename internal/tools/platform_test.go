@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,16 @@ func TestOtherLookups(t *testing.T) {
 		}
 		if v := read[[]object](e, e.agent(), "recent_changes", `{"hours":48}`); len(v) != 2 {
 			t.Fatalf("%v", v)
+		}
+		// Text that ends like the start of a credential mustn't take what follows it along.
+		for _, end := range []string{"password='", "token=\"", "cookie: a=", "-----BEGIN\nPRIVATE KEY-----"} {
+			at := now.Add(-time.Minute)
+			must(t, e.s.InsertChange(bg, &domain.Change{Kind: "deploy", Title: "odd " + end, Body: "say " + end, Author: "ada", OccurredAt: at}))
+			v := read[[]object](e, e.agent(), "recent_changes", ``)
+			if len(v) != 2 || !strings.HasPrefix(fmt.Sprint(v[0]["body"]), "say ") || v[0]["author"] != "ada" || v[1]["title"] != "new deploy" {
+				t.Fatalf("%q: %v", end, v)
+			}
+			e.exec("DELETE FROM changes WHERE author='ada'")
 		}
 
 		past := e.addIncident("Mail is down")
@@ -435,6 +446,33 @@ func TestGetChecksPagesFiringFirst(t *testing.T) {
 			if len(rows) != tc.want || len(rows) > 0 && rows[0]["name"] != tc.first {
 				t.Fatalf("%s: %v", tc.args, rows)
 			}
+		}
+	})
+}
+
+// Escapes that keep a harmless text apart from a credential mustn't make it so long that it's cut.
+func TestAnAnswerWithManyDashesStaysJSON(t *testing.T) {
+	want := strings.Repeat("-", 9000) + " password:\nother"
+	out, err := data(object{"log": want})
+	must(t, err)
+	var got object
+	if err := json.Unmarshal([]byte(cleanOutput(out.text)), &got); err != nil || got["log"] != want {
+		t.Errorf("%d bytes: %v", len(out.text), err)
+	}
+}
+
+// A label can end like the start of a credential, hold one of several words, or be named like one.
+func TestLookupsMaskEachFieldByItself(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		must(t, e.s.EnsureBuiltinSource(bg))
+		labels := map[string]string{"a": `it says token="`, "b": `password="two words" PORT=80`, "env": "home", "token": "example", "z": `Cookie: path=C:\new; sid=hunter2`}
+		c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "disk", Name: "disk", State: domain.CheckFiring, Summary: "--password '", Labels: labels}
+		must(t, e.s.CreateCheck(bg, &c))
+		must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+		rows := read[[]object](e, e.agent(), "get_checks", ``)
+		want := object{"a": `it says token="`, "b": "password=[redacted] PORT=80", "env": "home", "token": "[redacted]", "z": "Cookie: [redacted]"}
+		if len(rows) != 1 || rows[0]["summary"] != c.Summary || !reflect.DeepEqual(rows[0]["labels"], want) {
+			t.Errorf("%v", rows)
 		}
 	})
 }

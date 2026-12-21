@@ -70,6 +70,7 @@ type settingsInput struct {
 }
 
 func (a *API) registerKnowledge() {
+	a.registerMemories()
 	handle(a, domain.RoleViewer, tagKnowledge, http.MethodGet, "/runbooks", "listRunbooks", "Runbooks", func(ctx context.Context, _ *None) ([]domain.Runbook, error) {
 		return a.Store.Runbooks(ctx)
 	})

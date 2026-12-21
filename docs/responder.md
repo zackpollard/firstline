@@ -45,6 +45,16 @@ A runbook is a page of Markdown tied to components or checks. The agent gets the
 
 `Responder > Standing instructions` is for what applies everywhere.
 
+## What Firstline remembers
+
+A memory is one lead worth checking on a later incident. It can describe how something is set up, what caused a symptom, what worked or failed, or what to avoid and why. Put instructions in a runbook.
+
+The brief shows up to 12 memories after the runbooks, within 8 KiB. It looks at affected components, their dependencies and similar incidents. It shows titles first. The incident room lists the memories in a delivered brief when the brief has their IDs. Older briefs have no recorded IDs. Ask the responder to use `recall` for the rest, or to follow a link to related evidence.
+
+Before finishing, the responder checks for earlier notes and saves anything new that would have saved time. Sometimes there's nothing to save. Each run can add ten memories. Retire old ones to stay under 2,000 active memories. A `supersedes` link retires its target. A `contradicts` link leaves both accounts for a person to review. The Memory page and `recall` search show which active memories disagree and who challenged whom.
+
+Responder and token notes start unconfirmed. Only a signed-in person can confirm them. Even confirmed memories can be wrong.
+
 ## Changes
 
 Most outages follow a change. Tell Firstline about deploys, and the agent sees what changed just before things broke:
@@ -68,6 +78,18 @@ Connect any [MCP](https://modelcontextprotocol.io) server under **Responder > Co
 ## Other agents
 
 Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can't approve anything. If your scripts can run for longer than five minutes, raise that agent's own limit on silent tools too. In Claude Code it's the server's `timeout`, in milliseconds.
+
+### From your own computer
+
+Create a named API token with the `agent` scope. In Claude Code, replace the address and the ellipsis with your own values.
+
+```sh
+claude mcp add --transport http firstline https://your-firstline/mcp --header "Authorization: Bearer …"
+```
+
+For another MCP client, use the same HTTP endpoint and bearer header. Keep the token private and revoke it when you stop using the client.
+
+The client can use `recall`, `remember` and `update_memory`, and record deploys with `record_change`. Check existing memories first. Give each new one a short title, a kind, one observation and its component slugs. The token's name stays with its writing. Editing confirmed content removes confirmation. An agent token can use incident and runner tools under policy, but can't confirm memories, approve calls or administer the console. Firstline's own responder can't call `record_change`.
 
 ## Engines
 

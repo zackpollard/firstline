@@ -248,12 +248,17 @@ type opening struct {
 // transaction. ErrConflict means there's nothing left to do here.
 func (s *Service) claim(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, briefed bool) (opening, error) {
 	o := opening{token: id.Token("flr_")}
+	var memories string
+	var shown []string
+	if !briefed {
+		memories, shown = s.briefMemories(ctx, inc)
+	}
 	err := s.d.Store.Tx(ctx, func(ctx context.Context) (err error) {
 		if err := s.d.Store.ClaimRun(ctx, run, id.Hash(o.token)); err != nil {
 			return err
 		}
 		if !briefed {
-			if err := s.sendBrief(ctx, set, run, inc); err != nil {
+			if err := s.sendBrief(ctx, set, run, inc, memories, shown); err != nil {
 				return err
 			}
 		}
@@ -278,6 +283,9 @@ func (s *Service) claim(ctx context.Context, set domain.Settings, run domain.Run
 		}
 		return s.runChanged(ctx, run)
 	})
+	if err == nil {
+		s.countMemories(ctx, shown)
+	}
 	return o, err
 }
 

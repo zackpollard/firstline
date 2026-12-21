@@ -26,12 +26,12 @@ type onCall interface {
 }
 
 // sendBrief queues a run's first message and records what it already covers.
-func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident) error {
+func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, memories string, shown []string) error {
 	checks, err := s.members(ctx, inc.ID)
 	if err != nil {
 		return err
 	}
-	body, err := s.brief(ctx, set, run, inc, checks)
+	body, err := s.brief(ctx, set, run, inc, checks, memories)
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain
 			return err
 		}
 	}
-	return s.tell(ctx, domain.Message{IncidentID: inc.ID, RunID: &run.ID, Kind: domain.MessageBrief, RefID: ownerRef(inc), Body: body})
+	return s.tell(ctx, domain.Message{IncidentID: inc.ID, RunID: &run.ID, Kind: domain.MessageBrief, RefID: ownerRef(inc), Body: body, MemoryIDs: shown})
 }
 
 // briefing is everything the brief's sections draw on.
@@ -54,13 +54,13 @@ type briefing struct {
 	runners    map[string]domain.Runner
 	affected   []string // component slugs
 	checkNames []string
+	past       []domain.Incident
 }
 
 // brief writes the first message, the most useful parts first.
-func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, checks []member) (string, error) {
+func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, checks []member, memories string) (string, error) {
 	b := briefing{
 		set: set, inc: inc, now: s.d.Clock.Now(), checks: checks,
-		components: map[string]domain.Component{}, names: map[string]string{}, runners: map[string]domain.Runner{},
 	}
 	if err := s.gather(ctx, &b); err != nil {
 		return "", err
@@ -73,8 +73,9 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	if words := set.StatusPage.NeverSay; len(words) > 0 {
 		out = append(out, "Never write any of these words or phrases in a public update.\n"+quoteList("private words", words))
 	}
+	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, s.briefSimilar, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRunbooks, remembered, s.briefSimilar, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
@@ -88,6 +89,12 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 }
 
 func (s *Service) gather(ctx context.Context, b *briefing) error {
+	past, err := s.d.Store.SimilarIncidents(ctx, b.inc.ID, briefSimilar)
+	if err != nil {
+		return err
+	}
+	b.past = past
+	b.components, b.names, b.runners = map[string]domain.Component{}, map[string]string{}, map[string]domain.Runner{}
 	components, err := s.d.Store.Components(ctx)
 	if err != nil {
 		return err
@@ -325,9 +332,9 @@ func (s *Service) briefRunbooks(ctx context.Context, b briefing) (string, error)
 }
 
 func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) {
-	past, err := s.d.Store.SimilarIncidents(ctx, b.inc.ID, briefSimilar)
-	if err != nil || len(past) == 0 {
-		return "", err
+	past := b.past
+	if len(past) == 0 {
+		return "", nil
 	}
 	paused, err := s.d.Store.IncidentPauses(ctx, past)
 	if err != nil {

@@ -87,7 +87,11 @@ func (s *Service) find(ctx context.Context, name string) (tool, error) {
 			return t, nil
 		}
 	}
-	return tool{}, domain.Invalid("tool", "%s doesn't exist, or nothing that offers it is connected now", quoted(name))
+	return tool{}, noSuchTool(name)
+}
+
+func noSuchTool(name string) error {
+	return domain.Invalid("tool", "%s doesn't exist, or nothing that offers it is connected now", quoted(name))
 }
 
 // runnerTools lists each tool of the connected runners once, however many offer it. If

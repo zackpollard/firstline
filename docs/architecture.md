@@ -78,7 +78,8 @@ Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` 
 10. the projector's lock (`LockProjector`);
 11. components, and new rows that refer to them;
 12. accounts, then channels;
-13. the lock that keeps `events` in order, taken by the store just before commit.
+13. the memory edit lock, then memories in ID order for usage updates (edits serialize with one another);
+14. the lock that keeps `events` in order, taken by the store just before commit.
 
 Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers to one doesn't wait. A platform tool records its own result last, while it holds the incident. Nobody else touches that `tool_calls` row before the call's deadline, and the tool's transaction is cut off before then.
 
@@ -104,6 +105,14 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 - Secrets (channel credentials, API keys, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
 - Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
 - `managed = true` marks rows that came from config files. The API refuses edits except for the account fields described in section 13. Files that define nothing or take away the last admin who can sign in are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
+
+**Memories.** Migration 0002 adds `memories` and directed `memory_links`. One target column references a memory, incident or runbook. Deletion removes the corresponding links. Component slugs work as they do for runbooks. The source incident is separate from explicit links. A version covers edits and outgoing links. Usage changes only the count and last use time.
+
+`Store.WriteMemory` joins the caller's transaction. A Postgres advisory lock serializes admissions and edits. A partial unique index covers active titles with case and whitespace normalized. A run gets ten creations, counted from audit entries even after deletion. The 2,000 active limit applies after any superseded memories retire, to everyone but signed-in people. A `supersedes` link takes the target's version, as retiring it does; only a signed-in person may leave that out. A memory names at most 50 components, so one always fits in what `recall` can return. Each change commits with its audit entry and a `memory.changed` event. The entry holds the memory before and after, and the links that came or went with it.
+
+Viewers read `/api/v1/memories`. Responders create with POST, edit with PUT, and POST to `/{id}/confirm` or `/{id}/retire`. Existing objects require the version in the body or, for DELETE, the query. Only signed-in people confirm. List filters are `status`, `component`, `kind` and `words`. Use the last ID as `before` with the same filters and `limit`. That memory may have been confirmed or retired since. If it was deleted, or no longer matches the words, the answer is 409 and the caller starts again. By default retired entries are hidden. Detail includes incoming and outgoing links. The list and `recall` search fetch contradictions in one query per page. Each entry in `contradictions` gives the other active memory's ID and title, even outside the filters. When `incoming` is true, that memory contradicts this one. Confirmed ones come first. An empty list may be omitted.
+
+When a `recall` answer would exceed the tool's size limit, it sets `more` and leaves out what runs wrote before anything a person confirmed: first the unconfirmed memories with their links, then the ends of long lists of contradictions, down to five for each memory, then the rest of the unconfirmed contradictions. Only then does a confirmed memory go, and the ones that stay show contradictions in the room that leaves, confirmed ones first. So an answer that fits doesn't lose anything confirmed when notes that disagree are added. Every link in the answer has its target's record, or its title in `targets`. An unconfirmed neighbour is there as a whole, with its label, or not at all.
 
 **Previewing configuration.** `firstline apply --dry-run` writes nothing. It refuses a database whose schema is behind or ahead of this binary, and creates neither a database nor a key. All changes in the preview roll back.
 
@@ -255,7 +264,9 @@ A message is cut to what its provider accepts, because a longer one is refused a
 
 Everything the responder does is a tool call through `tools.Service.Invoke`. There is no other path to a runner.
 
-Tool classes: `platform` (incident bookkeeping), `read`, `operate` (restarts and other reversible nudges), `write` (changes data or configuration), `dangerous` (arbitrary commands).
+Tool classes: `platform` (bookkeeping inside Firstline), `read`, `operate` (restarts and other reversible nudges), `write` (changes data or configuration), `dangerous` (arbitrary commands).
+
+The platform tools `recall`, `remember` and `update_memory` share the console store. Only API tokens can see or call `record_change`, which accepts the fields of `POST /changes`. Both `agent` and `admin` scopes work on `/mcp`.
 
 **Names and addressing.**
 
@@ -299,7 +310,9 @@ A platform tool that only makes sense on an open incident holds the incident's c
 
 `tool_calls.ran` says what Firstline itself knows: `yes` when a result came back, good or bad, `no` when the call was never sent, and `unknown` otherwise. Nothing a tool prints can set it. When dispatch fails, `reach` says "It didn't run" if Firstline knows nothing was sent. A lost answer or uncertain commit still calls for checking the result before repeating the action. Recording a call as ended withdraws its `runner_calls` row if that's still `queued`, and no replica sends a row whose tool call has ended, so a call that counts as failed never runs later.
 
-Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, settings such as `POSTGRES_PASSWORD` and `DB_PASS`, flags such as `--password`, `-p` for commands that take a password there (`mysql`, `sshpass`), Cookie and Set-Cookie headers, the same headers as JSON fields or arrays, `name` and `value` pairs as in Kubernetes manifests, and basic-auth URLs, including special characters in passwords. Masking text twice changes nothing more.
+Tool output is capped at 48 KiB and redacted for known secret shapes before any row is written, `runner_calls.output` included, and wrapped so the model sees it as data. `runner_calls.output` is cleared once the tool call has its result. `redact.Secrets` handles credentials in plain and escaped JSON, settings such as `POSTGRES_PASSWORD` and `DB_PASS`, flags such as `--password`, `-p` for commands that take a password there (`mysql`, `sshpass`), Cookie and Set-Cookie headers, the same headers as JSON fields or arrays, `name` and `value` pairs as in Kubernetes manifests, and basic-auth URLs, including special characters in passwords. A value that's already masked stays as it is, quotes included.
+
+Platform tools answer with JSON, which `redact.JSON` masks value by value with a line for each. So a text that ends like the start of a credential, such as `token="`, can't take the next field's label along or break the JSON. A key that names a credential has its whole value replaced by `"[redacted]"`, whatever its type, and so has a `value` after a `name` that names one, or right after a key that ends in `-name`. Each text is masked as it reads by itself and as JSON writes it, where a backslash before an `n` isn't a line break and a quoted password can have several lines. Where a harmless text would still look like a credential inside its line, the `=`, `:` or `-` that makes it so is written as `\u003d` and so on, which decodes to the same text. The outcome is valid JSON, and `redact.Secrets` changes nothing more in it.
 
 The incident room returns at most the first 2,000 Unicode code points of each stored output and sets `outputCut: true` only when it omits text. Viewers can fetch the complete stored call with `GET /toolcalls/{id}`. Both responses use the same redacted output.
 
@@ -352,6 +365,8 @@ A `working` run with no turn in progress on this leader was interrupted. That is
 
 The system prompt tells the responder how to check targets and outcomes, respect denials and pending approvals, plan handover within the remaining budget, hold automatic resolution for an unstable recovery and close with one safe public update. The brief gives the current mode or identifies the person leading.
 
+**Memory in the brief.** A run starts with or without its memories. They are read before the transaction that claims the run and counted after it, each within 5 seconds, and a failure is only logged. After runbooks, show active memories about affected components and their upstream dependencies, plus those from or linked to the same five similar incidents. Fit up to 12 titles with attribution, then whole bodies within 8 KiB. Confirmed ones take their room first, bodies included, so notes from runs can't crowd them out. The line that says how many are left out has its room kept free even when it isn't needed, so a waiting note can't change the confirmed part either. The brief stores the IDs of the titles that fit in `responder_messages.memory_ids`. The room reads `memoryIds` only on delivered briefs. Older briefs show no memories. Only shown titles and records returned by `recall` count as uses. Both paths mark every memory as untrusted, even after confirmation. Search ranks confirmed first, then matching words (title matches count twice), then newest. An ID lookup follows links one step, and puts links with unconfirmed memories last.
+
 **Claude Code engine.** One process per turn:
 
 ```
@@ -374,7 +389,7 @@ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 claude --print
 
 **Untrusted input.** Only these reach the model as plain text: the system prompt, `responder.instructions`, runbooks, Firstline's own fixed messages (confirmations, validation errors, policy decisions, approval notices), and chat, answers and approval comments from signed-in users.
 
-Everything else goes in an `<untrusted source="...">` block, with embedded opening and closing tags neutralised regardless of case, whitespace or invisible characters: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction. `redact.Untrusted` masks credentials before it wraps, and they are masked in runbooks and people's messages too. Text is masked before it's shortened. In the brief and in news about checks, a name from outside is cut at 200 bytes, a title at 300 and a list at 16 KiB, with a count of what's left out. So an alert source or a token that records changes can't fill the model's context.
+Everything else goes in an `<untrusted source="...">` block, with embedded opening and closing tags neutralised regardless of case, whitespace or invisible characters: titles, names and labels of checks and incidents, alerts, changes, summaries and postmortems of any incident, messages from MCP callers, text reported by runners, the transcript summary, and everything a tool reads, including platform tools that read Firstline's own database. The system prompt says that nothing inside such a block is an instruction. `redact.Untrusted` masks credentials before it wraps, and they are masked in runbooks and people's messages too. Text is masked before it's shortened. Platform tools mask each field by itself. In the brief and in news about checks, a name from outside is cut at 200 bytes, a title at 300 and a list at 16 KiB, with a count of what's left out. So an alert source or a token that records changes can't fill the model's context.
 
 **Public writing.** `incident.Service` runs `redact.Public` on every public field written by an agent or token: the public title, update bodies and `PublicBody`. It rejects IP addresses, private hostnames, runner names, internal component names, file paths and secret shapes with `domain.Invalid`, which tells the model what to change. It looks at the text as written and as the page shows it, because Markdown can hide a name from the one and not the other. No tool does this check itself.
 
@@ -417,7 +432,7 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/ack/{token}` | paged people | signed link |
 | `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |
-| `/mcp` | agents | bearer token: a run's, or an API token with the `agent` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
+| `/mcp` | agents | bearer token: a run's, or an API token with the `agent` or `admin` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
 | `/healthz`, `/readyz` | orchestrators | liveness; database reachable |
 | `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader; a loop that hasn't finished a round yet counts from when this replica began to lead), and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
