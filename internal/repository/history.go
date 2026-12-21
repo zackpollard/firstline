@@ -177,7 +177,7 @@ func (q query) show(ctx context.Context, v domain.Repository, base, c *object.Co
 	return out.String(), nil
 }
 
-// unified compares text that's already masked. It gives up when that would take too long.
+// unified compares two file images. Mask them first for read tools. It gives up when that would take too long.
 func unified(a, b string) (string, bool) {
 	if max(strings.Count(a, "\n"), strings.Count(b, "\n")) > diffLines {
 		return "", false

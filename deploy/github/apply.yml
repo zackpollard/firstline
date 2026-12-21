@@ -1,0 +1,172 @@
+# Applies an edit that an admin approved in Firstline. Copy it to .github/workflows/apply.yml, set BRANCH and
+# ALLOWED, and put your own checks where it says `make check`. What it has to do for Firstline is in
+# https://github.com/zackpollard/firstline/blob/main/docs/responder.md#what-the-repositorys-workflow-must-do
+#
+# If somebody breaks into Firstline, this file is all that stands between them and the branch. It limits which
+# files change, and not what they say. Whoever may write to a Compose file can run any image as root, mount the
+# host's disks, or send secrets away. So:
+# - allow only files where the worst edit is one you can live with, or check the contents too
+# - nothing here looks at the title, which can close an issue or mention somebody from the commit
+# - your checks run what's in the patch. That job can't write and gets no secrets. Keep it that way.
+name: Firstline change
+run-name: Firstline change ${{ inputs.change }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      change: { required: true, type: string, description: "Firstline's ID for the change, used once" }
+      base: { required: true, type: string, description: The commit that the patch fits }
+      title: { required: true, type: string, description: One line }
+      reason: { required: true, type: string, description: The responder's words }
+      patch: { required: true, type: string, description: "A git diff, gzipped, in base64" }
+      link: { required: true, type: string, description: The incident in Firstline }
+      # GitHub refuses an input that isn't here. An undo passes the same checks as any other change.
+      undo: { required: false, type: string, description: The change that this one exactly reverses }
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: main
+  ALLOWED: ^(apps/[^/]+/compose\.yaml|probes/[^/]+\.yaml)$
+
+# Running a job again does nothing, so what was reported as failed can't be merged later.
+jobs:
+  check:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      refused: ${{ steps.request.outputs.refused }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the request and apply the patch
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGE: ${{ inputs.change }}
+          BASE: ${{ inputs.base }}
+          PATCH: ${{ inputs.patch }}
+        run: |
+          refuse() {
+            echo "refused=$1" >> "$GITHUB_OUTPUT"
+            echo "Refused: $1"
+            exit 1
+          }
+          if [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]; then refuse "A change has to start on $BRANCH."; fi
+          if ! [[ $CHANGE =~ ^[a-z0-9_]{8,64}$ ]]; then refuse "The change's ID isn't valid."; fi
+          used=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/firstline/$CHANGE" --jq "map(select(.ref == \"refs/firstline/$CHANGE\")) | length")
+          if [ "$used" != 0 ]; then refuse "This change was already used."; fi
+          if [ "$BASE" != "$GITHUB_SHA" ]; then refuse "The branch has moved on, so the change has to be proposed again."; fi
+          if ! base64 -d <<< "$PATCH" | gzip -d | git apply --index; then refuse "The patch doesn't fit."; fi
+
+          changed=$(git diff --cached --raw --no-renames)
+          if [ -z "$changed" ]; then refuse "The patch changes nothing."; fi
+          while IFS=$'\t' read -r what path; do
+            read -r from to _ _ status <<< "$what"
+            if [ "$status" != M ] || [ "$from" != ":$to" ] || [[ $to != 100* ]]; then
+              refuse "Only the contents of existing files may change, and $path is more than that."
+            fi
+            if ! [[ $path =~ $ALLOWED ]]; then refuse "$path isn't a file that Firstline may change."; fi
+          done <<< "$changed"
+
+      - name: Run the repository's own checks
+        run: make check
+
+  # Has the right to write, so nothing here may run or read what the patch says, except git.
+  merge:
+    needs: check
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      commit: ${{ steps.merge.outputs.commit }}
+      pull: ${{ steps.merge.outputs.pull }}
+      refused: ${{ steps.merge.outputs.refused }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Open the pull request and merge it
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGE: ${{ inputs.change }}
+          TITLE: ${{ inputs.title }}
+          REASON: ${{ inputs.reason }}
+          PATCH: ${{ inputs.patch }}
+          LINK: ${{ inputs.link }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          base64 -d <<< "$PATCH" | gzip -d | git apply --cached
+          printf '%s\n' "$TITLE" "" "Firstline change $CHANGE" "$LINK" | git commit --quiet --file=-
+
+          # Neither may exist yet. The first one stays for good, so that an ID can't be used again.
+          record=refs/firstline/$CHANGE head=refs/heads/firstline/$CHANGE
+          git push --atomic --force-with-lease="$record:" --force-with-lease="$head:" origin "HEAD:$record" "HEAD:$head"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          # Indented, the reason is only text: it can't mention anybody or close an issue.
+          body=$(printf 'Approved in [Firstline](%s).\n\n    %s\n' "$LINK" "${REASON//$'\n'/$'\n    '}")
+          pull=$(gh pr create --base "$BRANCH" --head "firstline/$CHANGE" --title "$TITLE" --body "$body")
+          echo "pull=${pull##*/}" >> "$GITHUB_OUTPUT"
+
+          # Not forced, so this fails if anything else was merged since. GitHub then marks the pull request as merged.
+          if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "refused=GitHub didn't take the change, because $BRANCH has moved on or is protected." >> "$GITHUB_OUTPUT"
+          fi
+          # This push starts no other workflow. If one deploys, start it here with `gh workflow run`, which also
+          # needs `actions: write` above.
+
+  report:
+    needs: [check, merge]
+    if: always() && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Say what happened
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGE: ${{ needs.merge.result }}
+          COMMIT: ${{ needs.merge.outputs.commit }}
+          PULL: ${{ needs.merge.outputs.pull }}
+          REFUSED: ${{ needs.check.outputs.refused || needs.merge.outputs.refused }}
+        run: |
+          # Without a commit from a merge that began, nobody knows how far it got. Then this fails, the run has no
+          # result, and Firstline asks a person to look. It's the same if GitHub doesn't answer.
+          if [ "$MERGE" != skipped ] && [ -z "$COMMIT" ]; then exit 1; fi
+          place=
+          if [ -n "$COMMIT" ]; then place=$(gh api "repos/$GH_REPO/compare/$COMMIT...$BRANCH" --jq .status); fi
+          if [ "$place" = identical ] || [ "$place" = ahead ]; then
+            state=merged reason="It's on $BRANCH."
+          elif [ -n "$REFUSED" ]; then
+            state=refused reason=$REFUSED
+          elif [ "$MERGE" = skipped ]; then
+            state=failed reason="Checking the change failed, so nothing was merged. The run says why."
+          else
+            state=failed reason="Something went wrong while merging, and nothing was merged."
+          fi
+          if [ "$state" != merged ] && [ -n "$PULL" ]; then gh pr close "$PULL" --comment "$reason"; fi
+          if [ "$state" != merged ]; then COMMIT=; fi
+          jq -n --arg state "$state" --arg reason "$reason" --arg commit "$COMMIT" --arg pull "$PULL" \
+            '{$state, $reason, $commit, pull: (if $pull == "" then null else ($pull | tonumber) end)}' | tee result.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: result
+          path: result.json

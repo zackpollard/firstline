@@ -26,6 +26,7 @@ type fixture struct {
 	ctx         context.Context
 	db          *store.Store
 	clk         *clock.Fake
+	exec        storetest.Exec
 	incidents   *incident.Service
 	windows     *incident.Maintenance
 	status      *status.Service
@@ -38,10 +39,10 @@ type fixture struct {
 
 func each(t *testing.T, test func(*fixture)) {
 	t.Helper()
-	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
 		log := slog.New(slog.DiscardHandler)
 		settings, events := vault.New(db, nil, nil), bus.New(db, log)
-		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk}
+		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, exec: exec}
 		f.status = status.New(status.Deps{Store: db, Publisher: events, Settings: settings, Clock: clk, Log: log})
 		deps := incident.Deps{Store: db, Publisher: events, Projector: f.status, Settings: settings, Clock: clk, Log: log}
 		f.incidents, f.windows = incident.New(deps), incident.NewMaintenance(deps)

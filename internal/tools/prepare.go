@@ -15,6 +15,7 @@ import (
 
 // prepared is a call whose arguments have been checked, before anyone decided on it.
 type prepared struct {
+	draft  *draft
 	tool   tool
 	own    map[string]any  // the arguments the tool defines itself
 	spec   domain.ToolSpec // as the chosen runner defines it
@@ -69,7 +70,7 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	// The listing asks for a reason when any runner's version of the tool acts, so one
 	// is accepted here even if the chosen runner's version only reads.
 	if t.spec.Class.Acts() {
-		if p.reason, err = takeReason(args, extraName(own, argReason)); err != nil {
+		if p.reason, err = takeReason(args, extraName(own, argReason), name); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -160,7 +161,7 @@ func (p *prepared) chooseRunner(args map[string]any, name string) error {
 
 // takeReason returns why the caller wants an action. Saying so is checked by Invoke,
 // since Preview is only about policy.
-func takeReason(args map[string]any, name string) (string, error) {
+func takeReason(args map[string]any, name, tool string) (string, error) {
 	value, given := args[name]
 	delete(args, name)
 	if !given {
@@ -170,8 +171,12 @@ func takeReason(args map[string]any, name string) (string, error) {
 	if !ok {
 		return "", domain.Invalid(name, "must be text")
 	}
-	if utf8.RuneCountInString(reason) > maxReason {
-		return "", domain.Invalid(name, "is longer than %d characters", maxReason)
+	limit := reasonLimit(tool)
+	if utf8.RuneCountInString(reason) > limit {
+		return "", domain.Invalid(name, "is longer than %d characters", limit)
+	}
+	if tool == propose {
+		return plainText(reason), nil
 	}
 	return strings.Join(strings.Fields(plainText(reason)), " "), nil
 }

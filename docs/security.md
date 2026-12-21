@@ -36,6 +36,10 @@ Firstline hides `.env`, `.env.*`, `*.pem`, `*.key` and `id_*` in every directory
 
 Hiding a file does not keep it out of Git history on disk. Protect each replica’s `repositories/` folder under its data directory like the repository itself. You can remove a cache, including after disconnecting a repository. Firstline fetches it again on demand while connected.
 
+An optional workflow token is separate from Git access. Restrict it to Actions on this repository. [What it can still do](responder.md#the-token). Keep write access to contents inside the trusted workflow. The workflow must independently check the base, paths and patch, enforce its own guard and run tests before merging. Treat all inputs as data. Avoid substituting them into shell commands and printing them in logs.
+
+An exact patch can include private lines next to an edit. Firstline seals the patch and file contents. Only a signed-in admin can retrieve the diff, even when an API token has admin scope. GitHub receives the exact compressed patch as a workflow input. Restrict access to workflow inputs and logs accordingly. Keep file contents and command output out of the reason that the workflow returns, because everyone who can see the incident reads it. The approval page includes the title, files and incident link. Never put secrets in titles, reasons or checks.
+
 ### Memories
 
 A log line can try to plant an instruction for a later incident. Firstline always wraps memories as untrusted data, including ones a person wrote or confirmed. Each shows its writer, time and confirmation state. Check the evidence before acting. Keep standing procedures in runbooks.

@@ -36,7 +36,7 @@ type Service struct {
 	clock clock.Clock
 	dir   string
 	locks sync.Map
-	// large has the last download that was too large, by repository.
+	// large has the last download that was too large, by folder.
 	large sync.Map
 }
 
@@ -60,7 +60,12 @@ var errMissing = errors.New("commit not found on this branch")
 type readFunc func(context.Context, *git.Repository, plumbing.Hash) (string, error)
 
 func (s *Service) use(ctx context.Context, v domain.Repository, read readFunc) (string, error) {
-	lock, _ := s.locks.LoadOrStore(v.ID, make(chan struct{}, 1))
+	return s.readBranch(ctx, v, v.ID, read, false)
+}
+
+// readBranch keeps its copy under name. Each copy has a single branch.
+func (s *Service) readBranch(ctx context.Context, v domain.Repository, name string, read readFunc, fresh bool) (string, error) {
+	lock, _ := s.locks.LoadOrStore(name, make(chan struct{}, 1))
 	gate := lock.(chan struct{})
 	select {
 	case gate <- struct{}{}:
@@ -68,13 +73,13 @@ func (s *Service) use(ctx context.Context, v domain.Repository, read readFunc) (
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	dir := filepath.Join(s.dir, v.ID)
+	dir := filepath.Join(s.dir, name)
 	// Never answer from a previous location or with a previous credential.
 	marker := fmt.Sprintf("fetched-%x", sha256.Sum256([]byte(v.URL+"\x00"+v.Branch+"\x00"+v.CredentialEnc)))
 	_ = swap(dir, marker) // A crash can have cut the last one short.
 	r, old, fetched := cached(dir, marker)
 	age := s.clock.Now().Sub(fetched)
-	if read != nil && r != nil && age >= 0 && age <= 30*time.Second {
+	if !fresh && read != nil && r != nil && age >= 0 && age <= 30*time.Second {
 		out, err := read(ctx, r, old)
 		if !errors.Is(err, errMissing) {
 			return out, err
@@ -82,7 +87,7 @@ func (s *Service) use(ctx context.Context, v domain.Repository, read readFunc) (
 	}
 	head, err := s.refresh(ctx, v, dir, marker, old)
 	if err != nil {
-		if r == nil || read == nil {
+		if fresh || r == nil || read == nil {
 			return "", err
 		}
 		out, readErr := read(ctx, r, old)
@@ -125,7 +130,7 @@ func (s *Service) refresh(ctx context.Context, v domain.Repository, dir, marker 
 	remembered := false
 	err := s.fetch(fetchCtx, v, target, head, func(tip plumbing.Hash) error {
 		head = tip
-		last, _ := s.large.Load(v.ID)
+		last, _ := s.large.Load(dir)
 		big, ok := last.(oversized)
 		if remembered = ok && big.marker == marker && big.head == tip && s.clock.Now().Sub(big.at) < largeRetry; remembered {
 			return errTooLarge
@@ -137,7 +142,7 @@ func (s *Service) refresh(ctx context.Context, v domain.Repository, dir, marker 
 	}
 	if errors.Is(err, errTooLarge) {
 		if !remembered {
-			s.large.Store(v.ID, oversized{marker, head, s.clock.Now()})
+			s.large.Store(dir, oversized{marker, head, s.clock.Now()})
 		}
 		if head == old { // Only a smaller copy was wanted. The one that's here is up to date.
 			target, err = dir, nil

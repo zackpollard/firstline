@@ -661,6 +661,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents/{id}/repository-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Repository changes for this incident
+         * @description Needs the viewer role.
+         */
+        get: operations["listRepositoryChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/incidents/{id}/room": {
         parameters: {
             query?: never;
@@ -2331,6 +2351,18 @@ export interface components {
             title: string;
             url?: string;
         };
+        ChangeInput: {
+            branch: string;
+            paths: string[];
+            /** @description Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise. */
+            token?: string;
+            workflow: string;
+        };
+        ChangeSettings: {
+            branch: string;
+            paths: string[];
+            workflow: string;
+        };
         Channel: {
             /** Format: date-time */
             createdAt: string;
@@ -3399,6 +3431,7 @@ export interface components {
         };
         Repository: {
             branch: string;
+            changes?: components["schemas"]["ChangeSettings"];
             description: string;
             hidden: string[];
             id: string;
@@ -3406,6 +3439,25 @@ export interface components {
             name: string;
             public: boolean;
             url: string;
+        };
+        RepositoryChange: {
+            approvedBy?: string;
+            checks: string;
+            commit?: string;
+            /** @description Exact Git patch. Only returned to signed-in admins. */
+            diff?: string;
+            files: string[];
+            id: string;
+            pullUrl?: string;
+            reason: string;
+            repository: string;
+            runUrl?: string;
+            sentence: string;
+            /** @enum {string} */
+            state: "waiting" | "starting" | "running" | "merged" | "refused" | "failed" | "unknown" | "withdrawn";
+            title: string;
+            /** @description What to know before approving, such as that this changes which version runs */
+            warning?: string;
         };
         RepositoryCredential: {
             knownHosts?: string;
@@ -3415,6 +3467,7 @@ export interface components {
         };
         RepositoryInput: {
             branch: string;
+            changes?: components["schemas"]["ChangeInput"];
             /** @description Required on creation and URL changes unless public is true. Otherwise omit to keep the stored credential. */
             credential?: components["schemas"]["RepositoryCredential"];
             description?: string;
@@ -3465,6 +3518,7 @@ export interface components {
             outputDays: number;
         };
         Room: {
+            changes?: components["schemas"]["RepositoryChange"][];
             grants: components["schemas"]["Grant"][];
             /** @description The first 1,000. The rest come from listMessages, after the last one's sequence number. */
             messages: components["schemas"]["Message"][];
@@ -3991,6 +4045,8 @@ export type AnswerBody = components['schemas']['AnswerBody'];
 export type AuditEntry = components['schemas']['AuditEntry'];
 export type Change = components['schemas']['Change'];
 export type ChangeBody = components['schemas']['ChangeBody'];
+export type ChangeInput = components['schemas']['ChangeInput'];
+export type ChangeSettings = components['schemas']['ChangeSettings'];
 export type Channel = components['schemas']['Channel'];
 export type ChannelBody = components['schemas']['ChannelBody'];
 export type ChannelField = components['schemas']['ChannelField'];
@@ -4078,6 +4134,7 @@ export type PublishTarget = components['schemas']['PublishTarget'];
 export type PublishTargetStatus = components['schemas']['PublishTargetStatus'];
 export type Question = components['schemas']['Question'];
 export type Repository = components['schemas']['Repository'];
+export type RepositoryChange = components['schemas']['RepositoryChange'];
 export type RepositoryCredential = components['schemas']['RepositoryCredential'];
 export type RepositoryInput = components['schemas']['RepositoryInput'];
 export type ResponderSettings = components['schemas']['ResponderSettings'];
@@ -5538,6 +5595,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Incident"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listRepositoryChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryChange"][];
                 };
             };
             /** @description Error */

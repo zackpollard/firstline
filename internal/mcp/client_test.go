@@ -222,7 +222,7 @@ func TestLastErrorHoldsNoCredentials(t *testing.T) {
 				if got := e.lastError(s.ID); got != tc.want {
 					t.Fatalf("got %q, want %q", got, tc.want)
 				}
-				_, err = e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`))
+				_, err = e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "")
 				if err == nil || strings.Contains(err.Error(), "topsecret") || strings.Contains(err.Error(), "inthequery") {
 					t.Fatalf("%v", err)
 				}
@@ -270,7 +270,7 @@ func TestCallingATool(t *testing.T) {
 	eachClient(t, func(t *testing.T, e *clientEnv) {
 		e.connect()
 		ctx := context.Background()
-		res, err := e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{"q":"<up>"}`))
+		res, err := e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{"q":"<up>"}`), "")
 		if err != nil || res.Output != "42" || res.IsError {
 			t.Fatalf("%+v %v", res, err)
 		}
@@ -282,12 +282,12 @@ func TestCallingATool(t *testing.T) {
 		e.result = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{
 			&mcp.TextContent{Text: "token=abcdefgh12345678"}, &mcp.ImageContent{Data: []byte("x"), MIMEType: "image/png"}, &mcp.TextContent{Text: strings.Repeat("é", 40<<10)},
 		}}
-		res, err = e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{}`))
+		res, err = e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{}`), "")
 		if err != nil || !res.IsError || !res.Truncated || len(res.Output) > maxOutput || !strings.HasPrefix(res.Output, "token=[redacted]\n[a picture, left out]\né") {
 			t.Fatalf("%.80s %v", res.Output, err)
 		}
 		for _, name := range []string{"grafana", "nope__get_dashboard", "grafana__dotted.name"} {
-			if result, err := e.Call(ctx, name, json.RawMessage(`{}`)); err == nil || !result.NotSent {
+			if result, err := e.Call(ctx, name, json.RawMessage(`{}`), ""); err == nil || !result.NotSent {
 				t.Errorf("%s was called", name)
 			}
 		}
@@ -310,7 +310,7 @@ func TestAFailedCallIsNotRepeated(t *testing.T) {
 			r.Body, r.ContentLength = replay.Body, replay.ContentLength
 			return false
 		}
-		if _, err := e.Call(context.Background(), "grafana__delete_dashboard", json.RawMessage(`{}`)); err == nil {
+		if _, err := e.Call(context.Background(), "grafana__delete_dashboard", json.RawMessage(`{}`), ""); err == nil {
 			t.Fatal("no error")
 		}
 		if calls.Load() != 1 {
@@ -330,7 +330,7 @@ func TestDisabledServer(t *testing.T) {
 		if len(e.tools()) != 0 {
 			t.Error("its tools are still listed")
 		}
-		if _, err := e.Call(context.Background(), "grafana__get_dashboard", nil); err == nil {
+		if _, err := e.Call(context.Background(), "grafana__get_dashboard", nil, ""); err == nil {
 			t.Error("it can still be called")
 		}
 	})
@@ -441,7 +441,7 @@ func TestARowThatIsLockedDoesNotHoldUpAnAnswer(t *testing.T) {
 				return err
 			}
 			go func() {
-				res, err := e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`))
+				res, err := e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "")
 				if err == nil && res.Output != "42" {
 					err = fmt.Errorf("got %+v", res)
 				}
@@ -522,6 +522,21 @@ func TestServersThatCannotBeSaved(t *testing.T) {
 			if _, err := e.Admin().Put(context.Background(), admin, e.server(), &headers); err == nil {
 				t.Errorf("%q was saved", headers)
 			}
+		}
+	})
+}
+
+func TestCallUsesApprovedVersion(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		srv := e.connect()
+		version := store.ServerVersion(*srv)
+		_, err := e.Admin().Put(t.Context(), admin, *srv, &map[string]string{"X-Key": "changed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.Call(t.Context(), "grafana__get_dashboard", json.RawMessage(`{}`), version)
+		if err == nil || !got.NotSent {
+			t.Fatal("sent the call with other credentials")
 		}
 	})
 }

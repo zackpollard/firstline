@@ -230,11 +230,13 @@ type Runners interface {
 // ToolSource offers the tools of operator-connected MCP servers. Names are <slug>__<tool>.
 type ToolSource interface {
 	Tools(ctx context.Context) ([]domain.ToolSpec, error)
-	Call(ctx context.Context, tool string, args json.RawMessage) (RunnerResult, error)
+	// A nonempty version must match the exact server settings used for the request.
+	Call(ctx context.Context, tool string, args json.RawMessage, version string) (RunnerResult, error)
 }
 
 // Repositories offers tools that read the connected Git repositories.
 type Repositories interface {
+	ChangeBase(ctx context.Context, v domain.Repository, p *domain.ChangePatch, raw json.RawMessage) (string, error)
 	Tools(ctx context.Context) ([]domain.ToolSpec, error)
 	// Call reads a repository. If version isn't empty, that's store.RepositoryVersion of the only
 	// settings it may use. Once they're others it reads nothing and sets NotSent.

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -233,6 +234,136 @@ func TestServiceThatFailsAsItsHostRecovers(t *testing.T) {
 			f.t.Fatal(got)
 		}
 	})
+}
+
+// It's what a reboot looks like, whichever check says so and in whichever order.
+func TestServiceThatFailsAsItsHostComesBackDegraded(t *testing.T) {
+	disk := func(f *fixture, host string) {
+		c := f.fire("disk", host)
+		c.ReportedImpact = domain.ImpactDegraded
+		f.must(f.db.ObserveCheck(f.ctx, &c))
+	}
+	for name, back := range map[string]func(f *fixture, host string, down domain.Check){
+		"by the same check": func(f *fixture, _ string, down domain.Check) {
+			down.ReportedImpact = domain.ImpactDegraded
+			f.must(f.db.ObserveCheck(f.ctx, &down))
+		},
+		"by another check in the same tick": func(f *fixture, host string, down domain.Check) {
+			disk(f, host)
+			f.clk.Advance(time.Minute)
+			f.observe(&down, domain.CheckOK)
+		},
+		"by another check that fired before": func(f *fixture, host string, down domain.Check) {
+			disk(f, host)
+			f.tick(time.Minute)
+			f.observe(&down, domain.CheckOK)
+		},
+		"by another check that fires after": func(f *fixture, host string, down domain.Check) {
+			f.observe(&down, domain.CheckOK)
+			f.tick(0)
+			disk(f, host)
+			f.clk.Advance(time.Minute)
+		},
+		"by hand": func(f *fixture, host string, down domain.Check) {
+			inc := f.list(1)[0]
+			_, err := f.incidents.SetComponentImpact(f.ctx, operator, inc.ID, host, domain.ImpactOutage)
+			f.must(err)
+			f.observe(&down, domain.CheckOK)
+			f.tick(time.Hour)
+			_, err = f.incidents.SetComponentImpact(f.ctx, operator, inc.ID, host, domain.ImpactDegraded)
+			f.must(err)
+		},
+	} {
+		for order, late := range map[string]time.Duration{
+			"in the same tick": -1, "a minute later": time.Minute, "at the last moment": 15 * time.Minute, "too late": 15*time.Minute + time.Millisecond,
+		} {
+			t.Run(name+", "+order, func(t *testing.T) {
+				each(t, func(f *fixture) {
+					host := f.component("atlas")
+					photos, mail := f.component("Photos", host), f.component("Mail", f.component("hera"))
+					down := f.fire("host", host)
+					f.tick(time.Minute)
+					f.clk.Advance(3 * time.Hour)
+					first := f.only(domain.IncidentTriggered)
+					fail := func() {
+						f.fire("web", photos)
+						f.fire("smtp", mail)
+						f.clk.Advance(time.Minute)
+					}
+					if late < 0 {
+						fail()
+					}
+					back(f, host, down)
+					f.tick(0)
+					if late > 0 {
+						f.clk.Set(f.part(f.list(1)[0], host).OutageEndedAt.Add(late - time.Minute))
+						fail()
+						f.tick(0)
+					}
+					incidents, components := 2, 2 // Mail has nothing to do with it.
+					if order == "too late" {
+						incidents, components = 3, 1
+					}
+					list := f.list(incidents)
+					inc := list[len(list)-1]
+					if inc.ID != first.ID || len(inc.Components) != components || f.part(inc, host).EffectiveImpact() != domain.ImpactDegraded || f.part(inc, host).RecoveredAt != nil {
+						f.t.Fatal(inc)
+					}
+				})
+			})
+		}
+	}
+}
+
+// The outage is over once the host is only degraded. Getting better from there starts no new wait.
+func TestServiceThatFailsLongAfterItsHostWasDown(t *testing.T) {
+	each(t, func(f *fixture) {
+		host := f.component("atlas")
+		c := f.fire("host", host)
+		f.tick(time.Minute)
+		c.ReportedImpact = domain.ImpactDegraded
+		f.must(f.db.ObserveCheck(f.ctx, &c))
+		f.tick(0)
+		f.clk.Advance(time.Hour)
+		f.fire("web", f.component("Photos", host))
+		f.clk.Advance(time.Minute)
+		f.observe(&c, domain.CheckOK)
+		f.tick(0)
+		if got := f.list(2); got[0].Title != "Photos is down" {
+			f.t.Fatal(got)
+		}
+	})
+}
+
+// During an upgrade, a leader of an earlier version can write that the host is only degraded, but not
+// since when. It can't have been before the host joined, and an edit later on isn't when.
+func TestServiceThatFailsAfterAnEarlierVersionSawItsHostComeBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		open      time.Duration
+		incidents int
+	}{"soon after it went down": {8 * time.Minute, 1}, "long after it went down": {3 * time.Hour, 2}} {
+		for _, edited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, edited %v", name, edited), func(t *testing.T) {
+				each(t, func(f *fixture) {
+					host := f.component("atlas")
+					c := f.fire("host", host)
+					f.tick(time.Minute)
+					c.ReportedImpact = domain.ImpactDegraded
+					f.must(f.db.ObserveCheck(f.ctx, &c))
+					f.exec(`UPDATE incident_components SET impact = 'degraded' WHERE component_id = ?`, host)
+					f.clk.Advance(tc.open)
+					if edited {
+						summary := "It's slow since it came back."
+						_, err := f.incidents.Edit(f.ctx, operator, f.list(1)[0].ID, core.IncidentEdit{Summary: &summary})
+						f.must(err)
+					}
+					f.fire("web", f.component("Photos", host))
+					f.tick(time.Minute)
+					f.list(tc.incidents)
+				})
+			})
+		}
+	}
 }
 
 func TestCycleAndTransitiveUpstreamOrdering(t *testing.T) {

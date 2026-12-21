@@ -60,12 +60,13 @@ func roomCall(call domain.ToolCall) RoomToolCall {
 }
 
 type Room struct {
-	Messages  []domain.Message  `json:"messages" doc:"The first 1,000. The rest come from listMessages, after the last one's sequence number."`
-	ToolCalls []RoomToolCall    `json:"toolCalls"`
-	Questions []domain.Question `json:"questions"`
-	Runs      []domain.Run      `json:"runs"`
-	Pages     []domain.Page     `json:"pages"`
-	Grants    []domain.Grant    `json:"grants"`
+	Changes   []domain.RepositoryChange `json:"changes,omitempty"`
+	Messages  []domain.Message          `json:"messages" doc:"The first 1,000. The rest come from listMessages, after the last one's sequence number."`
+	ToolCalls []RoomToolCall            `json:"toolCalls"`
+	Questions []domain.Question         `json:"questions"`
+	Runs      []domain.Run              `json:"runs"`
+	Pages     []domain.Page             `json:"pages"`
+	Grants    []domain.Grant            `json:"grants"`
 }
 
 // Waiting is everything that needs a person, across incidents.
@@ -90,10 +91,14 @@ type Overview struct {
 }
 
 func (a *API) registerRoom() {
+	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/repository-changes", "listRepositoryChanges", "Repository changes for this incident", a.roomChanges)
 	handle(a, domain.RoleViewer, tagIncidents, http.MethodGet, "/overview", "getOverview", "The state of everything", a.overview)
 	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/waiting", "getWaiting", "What needs a person", func(ctx context.Context, _ *None) (Waiting, error) { return a.waiting(ctx) })
 
 	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/room", "getRoom", "Conversation, actions, questions and pages", func(ctx context.Context, in *ByID) (r Room, err error) {
+		if r.Changes, err = a.roomChanges(ctx, in); err != nil {
+			return r, err
+		}
 		if r.Messages, err = a.Store.Messages(ctx, in.ID, 0, 1000); err != nil {
 			return r, err
 		}
@@ -277,4 +282,24 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
 	}
 	return nil
+}
+
+func (a *API) roomChanges(ctx context.Context, in *ByID) ([]domain.RepositoryChange, error) {
+	rows, err := a.Store.IncidentChanges(ctx, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	p := auth.From(ctx)
+	out := make([]domain.RepositoryChange, 0, len(rows))
+	for _, c := range rows {
+		if p != nil && p.Token == nil && p.Can(domain.RoleAdmin) {
+			var patch domain.ChangePatch
+			if err = a.Box.OpenJSON(c.ID, c.PatchEnc, &patch); err != nil {
+				return nil, err
+			}
+			c.Diff = patch.Diff
+		}
+		out = append(out, c.RepositoryChange)
+	}
+	return out, nil
 }

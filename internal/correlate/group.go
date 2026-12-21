@@ -46,7 +46,7 @@ func (p *pass) match(g *group, c domain.Check) rule {
 			if id == other {
 				return sameComponent
 			}
-			if recent || ic.ImpactSoFar() == domain.ImpactOutage {
+			if recent || ic.OutageSince(p.reopenSince) {
 				if p.graph.upstream(id)[other] {
 					best = min(best, upstream)
 				}
@@ -113,9 +113,8 @@ func (g *group) add(c domain.Check) {
 	for i := range components {
 		ic := &components[i]
 		if ic.ComponentID == *c.ComponentID {
-			ic.RecoveredAt = nil
-			if c.EffectiveImpact().Status().Worse(ic.Impact.Status()) {
-				ic.Impact = c.EffectiveImpact()
+			if c.EffectiveImpact().Status().Worse(ic.EffectiveImpact().Status()) {
+				ic.Impact, ic.RecoveredAt = c.EffectiveImpact(), nil
 			}
 			return
 		}

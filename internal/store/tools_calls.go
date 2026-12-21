@@ -80,6 +80,11 @@ func (s *Store) StartToolCall(ctx context.Context, callID string, at, deadline t
 		ms(at), ms(deadline), callID)
 }
 
+// HoldRunningCall keeps a call running until the transaction ends. ErrConflict means it's over.
+func (s *Store) HoldRunningCall(ctx context.Context, callID string) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = status WHERE id = ? AND status = 'running'`, callID)
+}
+
 // FinishToolCall records the result of a running call.
 func (s *Store) FinishToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, ran domain.ToolRan, output string, isError bool) error {
 	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, ran = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,

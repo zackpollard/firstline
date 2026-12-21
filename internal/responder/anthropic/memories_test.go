@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -8,8 +9,13 @@ import (
 
 	"github.com/zackpollard/firstline/internal/bus"
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/mcp"
 	"github.com/zackpollard/firstline/internal/policy"
+	"github.com/zackpollard/firstline/internal/repository"
+	"github.com/zackpollard/firstline/internal/repository/repotest"
+	"github.com/zackpollard/firstline/internal/repository/settings"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/tools"
@@ -63,6 +69,41 @@ func TestMemoriesThroughTheRealRegistry(t *testing.T) {
 		must(t, err)
 		if len(list) != 1 || list[0].UseCount != 1 {
 			t.Error(list)
+		}
+	})
+}
+
+type approvalPager struct{ core.Pager }
+
+func (approvalPager) Page(context.Context, domain.Actor, core.PageRequest) (*domain.Page, error) {
+	return &domain.Page{}, nil
+}
+
+func TestProposalThroughRegistry(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		ctx, log, clk := t.Context(), slog.New(slog.DiscardHandler), clock.NewFake(time.Now())
+		box, err := secretbox.New(strings.Repeat("k", 32))
+		must(t, err)
+		remote := repotest.Start(t, "Change probe", map[string]string{"app.yaml": "probe: /bad\npassword=plantedsensitivevalue\n"})
+		remote.Input.Changes = &settings.ChangeInput{Branch: "main", Workflow: "apply.yml", Paths: []string{"app.yaml"}, Token: "dispatch-only"}
+		repo, err := remote.Input.Apply(box, domain.Repository{})
+		must(t, err)
+		must(t, f.store.PutRepository(ctx, repo))
+		events := bus.New(f.store, log)
+		f.engine.c.Tools = tools.New(tools.Deps{Store: f.store, Box: box, Publisher: events, Policy: policy.New(policy.Deps{Store: f.store, Clock: clk, Log: log}), Settings: vault.New(f.store, box, nil), Clock: clk, Log: log, Pager: approvalPager{}, Repositories: repository.New(f.store, box, clk, t.TempDir()), External: mcp.NewClient(mcp.ClientDeps{Store: f.store, Publisher: events, Box: box, Clock: clk, Log: log})})
+		f.api.replies = []string{message("tool_use", use("t1", "propose_change", `{"title":"Restore probe","reason":"404","checks":"Expect 200","edits":[{"path":"app.yaml","find":"/bad","replace":"/ready"}]}`)), message("end_turn", text("Waiting."))}
+		f.send("msg_1", "The probe fails.")
+		_, err = f.turn()
+		must(t, err)
+		rows, err := f.store.IncidentChanges(ctx, f.run.IncidentID)
+		must(t, err)
+		if len(rows) != 1 || rows[0].State != "waiting" {
+			t.Fatalf("missing proposal: %v", f.api.requests[1].Messages)
+		}
+		raw, err := f.store.Transcript(ctx, f.run.ID)
+		must(t, err)
+		if strings.Contains(raw, "plantedsensitivevalue") {
+			t.Fatal("diff context reached the transcript")
 		}
 	})
 }

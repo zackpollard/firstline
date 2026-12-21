@@ -56,12 +56,22 @@ func (s *Service) Tools(ctx context.Context) ([]domain.ToolSpec, error) {
 		return domain.ToolSpec{Name: name, Class: domain.ClassRead, Description: description, Schema: raw}
 	}
 	const revision = " Use a full or unique short commit hash on the branch, or omit revision for the latest."
-	return []domain.ToolSpec{
+	specs := []domain.ToolSpec{
 		spec("repo_log", "Recent commits and changed files, optionally under path and between RFC 3339 times since and until.", "since", "until"),
 		spec("repo_show", "Show the diff for revision, or from base to revision, optionally under path."+revision, "base", "revision"),
 		spec("repo_read", "List a directory (root by default) or read a file from start to end, inclusive line numbers starting at 1."+revision, "revision", "start", "end"),
 		spec("repo_search", "Find literal query text in files, optionally under path."+revision, "revision", "query"),
-	}, nil
+	}
+	var writable []string
+	for _, v := range rows {
+		if v.Changes != nil {
+			writable = append(writable, v.Name)
+		}
+	}
+	if len(writable) > 0 {
+		specs = append(specs, changeSpec(writable))
+	}
+	return specs, nil
 }
 
 type query struct {

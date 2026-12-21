@@ -80,6 +80,85 @@ Admins connect repositories in [config files](config-files.md#repository-credent
 
 Use full or unique short commit hashes from the configured branch. Leave out `revision` for its latest commit. Each replica checks for changes on the next read after 30 seconds, or once for a missing hash. If the fetch fails, the answer says how old the cached copy is. Text files over 1 MiB and binary files are skipped. Searches stop after 32 MiB.
 
+## Propose a repository edit
+
+In **Responder → Tools**, edit the repository and turn on **Let the responder propose changes**. Enter the branch for edits, the workflow file name and one allowed path pattern per line. The separate workflow token lets Firstline start the [workflow](#what-the-repositorys-workflow-must-do) and read the result. Leave it blank to keep a saved token at the same address. Changing the address requires a new token.
+
+Open the proposal in the incident room. The title, reason and follow-up checks are the responder’s words. Admins can review the exact lines marked with − and +. **Approve and apply** covers only that edit. **Don't apply** declines it. Firstline warns you when a line sets an image or a version, because an older version may not work with data that a newer one has already changed. The proposal shows who approved it, progress and links to the pull request and workflow run as they become available. An undo needs its own proposal and approval.
+
+Both engines and MCP offer `propose_change` when an admin enables [changes](config-files.md#allowing-proposals). Use it only when the evidence identifies a line. Prefer restoring what worked. Never propose a change during a database migration.
+
+```json
+{
+  "repository": "deploy",
+  "title": "Restore the readiness probe",
+  "reason": "The last deployment changed the probe to a path that returns 404.",
+  "edits": [{"path": "probes/app.yaml", "find": "path: /bad", "replace": "path: /ready"}],
+  "checks": "Check that the probe returns 200 and the container stays healthy."
+}
+```
+
+An external caller also names the incident by number. Give a title of up to 100 characters and a reason of up to 4,000. Give one to ten edits in order. Each search must match exactly once at that step. Choose an anchor without masked text. Only existing regular UTF-8 files up to 1 MiB qualify. Keep the patch within 40 KB.
+
+One change can wait or run per repository. Only a signed-in admin can decide it, once. A deny rule still applies. Check the exact diff in the incident room before approving. If another commit changes a touched file, Firstline withdraws the proposal. If the outcome is unknown, check the workflow before trying again.
+
+After a merge, check the deployed version with `docker_list`, perform the proposed checks and report the result. If the fix failed, use `undo` with the merged change ID in place of `edits`. It takes back every file of that change exactly, and needs its own approval. The files must still match the merged edit, and the repository's address and change branch must be the same as then. An undo can't be undone. Propose the original change again, with `edits`.
+
+## What the repository's workflow must do
+
+Firstline never writes to the repository. It starts a GitHub Actions workflow there, and the workflow decides what gets in. To start with a small one, copy [deploy/github/apply.yml](../deploy/github/apply.yml) to `.github/workflows` and change what its comments say. Turn on **Allow GitHub Actions to create and approve pull requests** in the repository's settings, and let Actions push to the branch if it's protected. Any other workflow works too, if it does the following.
+
+**Inputs.** It runs on `workflow_dispatch`, from the branch that changes go to. GitHub only starts it if the default branch has the file as well. All inputs are strings, and together they stay under 60,000 characters.
+
+| Input | What it holds |
+| --- | --- |
+| `change` | Firstline's ID for the change: 8 to 64 lowercase letters, digits and underscores |
+| `base` | The full hash of the commit that the patch fits, which was the branch's newest a moment ago |
+| `title` | One line of up to 100 characters |
+| `reason` | The responder's reason, in Markdown, up to 4,000 characters |
+| `patch` | A unified Git diff, gzipped, then in base64. It only edits text files that exist |
+| `link` | The incident's address in Firstline |
+| `undo` | Only for an undo: the ID of the merged change that this one exactly reverses, with every file of it |
+
+Declare `undo` as optional. GitHub refuses a request with an input that the workflow doesn't declare, so without it changes work and undoing them doesn't.
+
+**Run name.** Set `run-name: Firstline change ${{ inputs.change }}`. If GitHub's answer gets lost, that's how Firstline finds the run.
+
+**Used once.** Refuse a `change` that has opened a pull request before, and a `base` that isn't the newest commit any more. Firstline sends each change once. Merge nothing when somebody runs a job again, because Firstline may have reported the first attempt already.
+
+**Result.** End with one artifact named `result`, holding only a `result.json` of up to 16 KiB with these fields and no others:
+
+```json
+{"state": "merged", "reason": "It's on main.", "commit": "0123456789abcdef0123456789abcdef01234567", "pull": 12}
+```
+
+- `merged`: the commit is on the branch. `commit` is its full hash. The responder then checks that the hosts run it.
+- `refused`: the workflow decided against it, and nothing was merged.
+- `failed`: something went wrong, such as a test, and nothing was merged.
+
+`reason` is a sentence for people and the responder. Leave out links, encoded data, lines of the patch and secrets from the files, or Firstline shows "See the workflow run for details" instead. `pull` is the pull request's number or `null`. If the workflow can't tell whether it merged the change, it ends without a result. Firstline then shows the outcome as unknown and asks people to look, as it does when there's no result within 30 minutes.
+
+### The guard
+
+The approval happens in Firstline. Whoever breaks into the Firstline server can approve anything, and send the workflow anything. Then the workflow's own guard is all that protects the repository and what's deployed from it. So write it for a hostile request:
+
+- Take the rules from the branch, never from the patch.
+- List what may change and refuse everything else. A list of files isn't enough where a line can do harm: one edit to a Compose file can run any image as root or mount the host's disks.
+- Pass inputs to scripts through `env`. A `${{ inputs.title }}` inside a script runs whatever the title says.
+- Checks may run what the patch says. Give that job read access only and no secrets.
+- Merge with a push that isn't forced, so that it fails if the branch has moved on.
+
+### The token
+
+Firstline needs a fine-grained token for this one repository with **Actions: write** and nothing else. GitHub adds read access to metadata. It can't change a file. Whoever has it can still:
+
+- start every workflow in the repository that has `workflow_dispatch`, with any inputs, on any branch or tag that has the file. An old branch may hold an older guard, so delete it
+- run earlier runs again, and approve runs of pull requests from forks
+- cancel runs, turn workflows off, and delete runs, logs, caches and artifacts
+- read every log and artifact, and change the subject of the repository's OpenID Connect tokens
+
+If another workflow with `workflow_dispatch` deploys or publishes something, have it ask for an approval in a GitHub environment.
+
 ## Limits
 
 Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. If it stops while checks still fire and nobody else has the incident, it looks again after 15 minutes, and pages you if it gets no further. An incident never waits silently for an agent that isn't coming.

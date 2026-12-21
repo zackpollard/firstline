@@ -110,7 +110,7 @@ func Start(t testing.TB, title string, files map[string]string) *Server {
 	t.Cleanup(func() { _ = listener.Close() })
 	addr := listener.Addr().String()
 	s := &Server{First: first.String(), Input: settings.RepositoryInput{
-		Name: "deploy", URL: "ssh://git@" + addr + "/deploy", Branch: "main",
+		Name: "deploy", URL: "ssh://git@" + addr + "/team/deploy", Branch: "main",
 		Description: "Deployment settings for Photos in app.yaml.",
 		Credential: &settings.RepositoryCredential{
 			PrivateKey: string(pem.EncodeToMemory(block)),
@@ -156,7 +156,7 @@ func Start(t testing.TB, title string, files map[string]string) *Server {
 				defer func() { _ = ch.Close() }()
 				req, ok := <-reqs
 				var cmd struct{ Command string }
-				if !ok || req.Type != "exec" || ssh.Unmarshal(req.Payload, &cmd) != nil || cmd.Command != "git-upload-pack '/deploy'" {
+				if !ok || req.Type != "exec" || ssh.Unmarshal(req.Payload, &cmd) != nil || cmd.Command != "git-upload-pack '/team/deploy'" {
 					return
 				}
 				if req.Reply(true, nil) != nil {
@@ -174,7 +174,8 @@ func Start(t testing.TB, title string, files map[string]string) *Server {
 					return
 				}
 				body, err := io.ReadAll(io.LimitReader(ch, 4096))
-				if err != nil || !bytes.Contains(body, []byte("want "+head.String())) || bytes.Count(body, []byte("want ")) != 1 {
+				wants := func(h plumbing.Hash) bool { return bytes.Contains(body, []byte("want "+h.String())) }
+				if err != nil || !wants(head) && !wants(first) || bytes.Count(body, []byte("want ")) != 1 {
 					return
 				}
 				if _, err := io.WriteString(ch, "0008NAK\n"); err != nil {

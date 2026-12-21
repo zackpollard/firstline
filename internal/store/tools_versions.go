@@ -31,7 +31,11 @@ func RepositoryVersion(rows ...domain.Repository) string {
 	}
 	var settings []any
 	for _, v := range rows {
-		settings = append(settings, []any{v.ID, v.Name, v.URL, v.Branch, v.CredentialEnc, v.Hidden})
+		row := []any{v.ID, v.Name, v.URL, v.Branch, v.CredentialEnc, v.Hidden}
+		if v.Changes != nil {
+			row = append(row, v.Changes, v.TokenEnc)
+		}
+		settings = append(settings, row)
 	}
 	return id.Hash(asJSON(settings))
 }
@@ -104,7 +108,17 @@ func (s *Store) BindToolServer(ctx context.Context, call domain.ToolCall) error 
 	if err != nil {
 		return err
 	}
-	return s.execOne(ctx, `UPDATE tool_calls SET server_version=? WHERE id=?`, ServerVersion(server), call.ID)
+	version := ServerVersion(server)
+	if call.GrantID != "" {
+		approved, err := one(ctx, s, scanString, "SELECT tool_version FROM grants WHERE id=?", call.GrantID)
+		if err != nil {
+			return err
+		}
+		if approved != version {
+			return domain.Conflict("The tool server changed. Ask again.")
+		}
+	}
+	return s.execOne(ctx, `UPDATE tool_calls SET server_version=? WHERE id=?`, version, call.ID)
 }
 
 func (s *Store) CallServerVersion(ctx context.Context, id string) (string, error) {

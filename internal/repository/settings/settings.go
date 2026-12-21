@@ -22,6 +22,7 @@ type RepositoryInput struct {
 	Description string                `json:"description,omitempty"`
 	Hidden      []string              `json:"hidden,omitempty"`
 	Public      bool                  `json:"public,omitempty" doc:"An HTTPS repository that anyone can read. No credential is sent, and a stored one is deleted."`
+	Changes     *ChangeInput          `json:"changes,omitempty"`
 	Credential  *RepositoryCredential `json:"credential,omitempty" doc:"Required on creation and URL changes unless public is true. Otherwise omit to keep the stored credential."`
 }
 
@@ -71,6 +72,39 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 	if v.ID == "" {
 		v.ID = id.New("repo")
 	}
+	if ch := b.Changes; ch != nil {
+		if !githubPath.MatchString(u.Path) || u.RawPath != "" {
+			return old, domain.Invalid("url", "use a GitHub owner and repository name")
+		}
+		if ch.Branch == "" || len(ch.Branch) > 255 || strings.HasPrefix(ch.Branch, "-") || plumbing.NewBranchReferenceName(ch.Branch).Validate() != nil {
+			return old, domain.Invalid("changes.branch", "give a Git branch name")
+		}
+		if !workflow.MatchString(ch.Workflow) {
+			return old, domain.Invalid("changes.workflow", "give a workflow file name ending in .yml or .yaml")
+		}
+		if len(ch.Paths) == 0 {
+			return old, domain.Invalid("changes.paths", "give at least one file pattern")
+		}
+		for _, p := range ch.Paths {
+			if _, err := path.Match(p, ""); err != nil || p == "" || path.Clean(p) != p || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") || p == ".." || p == "." {
+				return old, domain.Invalid("changes.paths", "use relative file patterns")
+			}
+		}
+		v.Changes = &domain.ChangeSettings{Branch: ch.Branch, Workflow: ch.Workflow, Paths: ch.Paths}
+		v.TokenEnc = old.TokenEnc
+		if ch.Token == "" {
+			if old.URL != b.URL || v.TokenEnc == "" {
+				return old, domain.Invalid("changes.token", "supply the workflow token for this URL")
+			}
+		} else {
+			if strings.ContainsAny(ch.Token, " \t\r\n") {
+				return old, domain.Invalid("changes.token", "use a token without spaces or line breaks")
+			}
+			if prior, err := box.Open(v.ID, old.TokenEnc); err != nil || prior != ch.Token || old.URL != b.URL {
+				v.TokenEnc = box.Seal(v.ID, ch.Token)
+			}
+		}
+	}
 	if b.Public {
 		v.CredentialEnc = ""
 	}
@@ -97,3 +131,13 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 	v.CredentialEnc, err = box.SealJSON(v.ID, c)
 	return v, err
 }
+
+type ChangeInput struct {
+	Branch   string   `json:"branch"`
+	Workflow string   `json:"workflow"`
+	Paths    []string `json:"paths" minItems:"1"`
+	Token    string   `json:"token,omitempty" doc:"Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise."`
+}
+
+var githubPath = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/?$`)
+var workflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+\.ya?ml$`)

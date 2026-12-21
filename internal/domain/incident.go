@@ -115,6 +115,8 @@ type IncidentComponent struct {
 	Root         bool       `json:"root" doc:"Believed to be the cause"`
 	AddedAt      time.Time  `json:"addedAt"`
 	RecoveredAt  *time.Time `json:"recoveredAt"`
+	// OutageEndedAt is when it last stopped being an outage, whether it recovered or stayed degraded.
+	OutageEndedAt *time.Time `json:"-"`
 }
 
 func (c IncidentComponent) EffectiveImpact() Impact {
@@ -132,9 +134,19 @@ func (c IncidentComponent) ImpactSoFar() Impact {
 	return c.EffectiveImpact()
 }
 
-// RememberWorst keeps the worst impact so far. Recovery takes the current one away.
-func (c *IncidentComponent) RememberWorst() {
+// OutageSince reports whether it's an outage now, or was one at that time or later.
+func (c IncidentComponent) OutageSince(at time.Time) bool {
+	return c.EffectiveImpact() == ImpactOutage || c.OutageEndedAt != nil && !c.OutageEndedAt.Before(at)
+}
+
+// Remember keeps the worst impact so far and when an outage ended. The current impact says neither.
+func (c *IncidentComponent) Remember(now time.Time) {
 	c.WorstImpact = c.worst()
+	if c.EffectiveImpact() == ImpactOutage {
+		c.OutageEndedAt = nil
+	} else if c.WorstImpact == ImpactOutage && c.OutageEndedAt == nil {
+		c.OutageEndedAt = &now
+	}
 }
 
 func (c IncidentComponent) worst() Impact {

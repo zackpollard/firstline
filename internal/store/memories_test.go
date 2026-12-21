@@ -21,7 +21,8 @@ import (
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
-func TestMemoryUpgrade(t *testing.T) {
+// upgraded opens a database of the first version, with these rows, in this one.
+func upgraded(t *testing.T, rows string, check func(t *testing.T, s *store.Store)) {
 	for _, driver := range []string{"sqlite", "pgx"} {
 		t.Run(driver, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "old.db")
@@ -37,8 +38,7 @@ func TestMemoryUpgrade(t *testing.T) {
 			defer db.Close()
 			_, err = db.Exec(strings.ReplaceAll(string(schema), "{{serial}}", serial) + `
  CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL);
- INSERT INTO schema_migrations VALUES(1,0);
- INSERT INTO runbooks(id,slug,title,body,created_at,updated_at) VALUES('rbk_1','photos','Photos','Check the queue',1,1);`)
+ INSERT INTO schema_migrations VALUES(1,0);` + rows)
 			must(t, err)
 			s, err := store.Open(ctx, url, clock.NewFake(storetest.Start))
 			must(t, err)
@@ -48,18 +48,83 @@ func TestMemoryUpgrade(t *testing.T) {
 			}
 			must(t, s.Migrate(ctx))
 			must(t, s.CheckSchema(ctx))
-			book, err := s.Runbook(ctx, "rbk_1")
-			must(t, err)
-			if book.Body != "Check the queue" {
-				t.Fatal(book)
-			}
-			list, err := s.Memories(ctx, store.MemoryFilter{})
-			must(t, err)
-			if len(list) != 0 {
-				t.Fatal(list)
-			}
+			check(t, s)
 		})
 	}
+}
+
+func TestMemoryUpgrade(t *testing.T) {
+	upgraded(t, `
+ INSERT INTO runbooks(id,slug,title,body,created_at,updated_at) VALUES('rbk_1','photos','Photos','Check the queue',1,1);`, func(t *testing.T, s *store.Store) {
+		book, err := s.Runbook(ctx, "rbk_1")
+		must(t, err)
+		if book.Body != "Check the queue" {
+			t.Fatal(book)
+		}
+		list, err := s.Memories(ctx, store.MemoryFilter{})
+		must(t, err)
+		if len(list) != 0 {
+			t.Fatal(list)
+		}
+	})
+}
+
+func TestOutagesFromBeforeTheUpgrade(t *testing.T) {
+	upgraded(t, `
+ INSERT INTO components(id,slug,name,status_since,created_at,updated_at) VALUES('back','back','',1,1,1),('slow','slow','',1,1,1),('down','down','',1,1,1),('hand','hand','',1,1,1),('mild','mild','',1,1,1);
+ INSERT INTO incidents(id,number,title,status,severity,opened_at,active_since,updated_at) VALUES('inc',1,'','triggered','major',1,1,1);
+ INSERT INTO incident_components(incident_id,component_id,impact,manual_impact,worst_impact,added_at,recovered_at) VALUES
+  ('inc','back','none',NULL,'outage',1,5),('inc','slow','degraded',NULL,'outage',1,NULL),('inc','down','outage',NULL,'outage',1,NULL),
+  ('inc','hand','none','outage','outage',1,NULL),('inc','mild','none',NULL,'degraded',1,5);`, func(t *testing.T, s *store.Store) {
+		inc, err := s.Incident(ctx, "inc")
+		must(t, err)
+		want := map[string]int64{"back": 5, "slow": 1}
+		for _, ic := range inc.Components {
+			if at, ended := want[ic.ComponentID]; ended != (ic.OutageEndedAt != nil) || ended && ic.OutageEndedAt.UnixMilli() != at {
+				t.Errorf("%s: %v, want %d", ic.ComponentID, ic.OutageEndedAt, at)
+			}
+		}
+	})
+}
+
+// During an upgrade, a leader of an earlier version still writes these rows, without the time.
+func TestOutagesFromAnEarlierVersionDuringTheUpgrade(t *testing.T) {
+	storetest.EachExec(t, func(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.Exec) {
+		added := clk.Now()
+		inc := domain.Incident{Title: "x", Status: domain.IncidentTriggered, Severity: domain.SeverityMajor, OpenedAt: added, ActiveSince: added}
+		for _, slug := range []string{"slow", "back", "again"} {
+			c := domain.Component{Name: slug, Slug: slug}
+			must(t, s.PutComponent(ctx, &c))
+			inc.Components = append(inc.Components, domain.IncidentComponent{ComponentID: c.ID, Impact: domain.ImpactOutage, AddedAt: added})
+		}
+		slow, back, again := inc.Components[0].ComponentID, inc.Components[1].ComponentID, inc.Components[2].ComponentID
+		must(t, s.CreateIncident(ctx, &inc))
+		save := func(impact domain.Impact) {
+			t.Helper()
+			clk.Advance(time.Hour)
+			v, err := s.Incident(ctx, inc.ID)
+			must(t, err)
+			for i := range v.Components {
+				if v.Components[i].ComponentID == again {
+					v.Components[i].Impact = impact
+				}
+			}
+			must(t, s.UpdateIncident(ctx, &v))
+		}
+		save(domain.ImpactDegraded)
+		exec(`UPDATE incident_components SET impact = 'degraded' WHERE component_id = ?`, slow)
+		exec(`UPDATE incident_components SET impact = 'none', recovered_at = ? WHERE component_id = ?`, added.Add(time.Minute).UnixMilli(), back)
+		exec(`UPDATE incident_components SET impact = 'outage' WHERE component_id = ?`, again)
+		save(domain.ImpactDegraded)
+		want := map[string]time.Time{slow: added, back: added.Add(time.Minute), again: clk.Now()}
+		v, err := s.Incident(ctx, inc.ID)
+		must(t, err)
+		for _, ic := range v.Components {
+			if at := ic.OutageEndedAt; at == nil || !at.Equal(want[ic.ComponentID]) {
+				t.Errorf("%s: %v, want %v", ic.ComponentID, at, want[ic.ComponentID])
+			}
+		}
+	})
 }
 
 func TestMemoryLinks(t *testing.T) {

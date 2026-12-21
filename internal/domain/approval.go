@@ -67,6 +67,15 @@ func (c ToolCall) ApprovalClaim() string {
 }
 
 func (c ToolCall) ApprovalText(runner string) string {
+	if c.Tool == "propose_change" {
+		var a struct {
+			Title, Repository string
+			Files             []string
+		}
+		if json.Unmarshal(c.Args, &a) == nil {
+			return fmt.Sprintf("Waiting for an admin to approve %s in %s. Files: %s", Visible(a.Title), Visible(a.Repository), Visible(strings.Join(a.Files, ", ")))
+		}
+	}
 	text := c.ApprovalAction(runner)
 	if claim := c.ApprovalClaim(); claim != "" {
 		text += "\n" + claim

@@ -163,6 +163,12 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	names := map[string]bool{}
 	for _, x := range f.repos {
 		f.unique(x.field("name"), names, "repository", x.v.Name)
+		if ch := x.v.Changes; ch != nil {
+			ch.Token = f.expand(x.field("changes"), ch.Token, d.Lookup)
+			if ch.Token == "" {
+				f.bad(x.field("changes"), "Supply a workflow token")
+			}
+		}
 		c := x.v.Credential
 		if c == nil {
 			if !x.v.Public {

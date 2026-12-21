@@ -29,7 +29,7 @@ type Message struct {
 }
 
 func (m Message) details() string {
-	if m.URL == "" {
+	if m.URL == "" || strings.HasSuffix(m.Body, "\n"+m.URL) {
 		return m.Body
 	}
 	return m.Body + "\n" + m.URL

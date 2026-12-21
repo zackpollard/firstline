@@ -32,6 +32,7 @@ func versionOf(v any) (string, error) {
 	// Nobody reads it, but a stale form mustn't replace or delete one that it never knew of.
 	if r, ok := v.(domain.Repository); ok {
 		raw = append(raw, r.CredentialEnc...)
+		raw = append(raw, r.TokenEnc...)
 	}
 	return `"` + id.Hash(string(raw)) + `"`, nil
 }

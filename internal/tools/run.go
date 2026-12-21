@@ -36,6 +36,8 @@ const (
 func timeLimit(spec domain.ToolSpec) time.Duration {
 	name, class := spec.Name, spec.Class
 	switch {
+	case name == propose:
+		return 30 * time.Minute
 	case class == domain.ClassPlatform:
 		return platformLimit
 	case isExternal(name):
@@ -117,7 +119,13 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		if t.repository {
 			out, err = s.readRepository(ctx, call)
 		} else {
-			out, err = s.External.Call(ctx, call.Tool, call.Args)
+			var version string
+			version, err = s.Store.CallServerVersion(ctx, call.ID)
+			if err == nil {
+				out, err = s.External.Call(ctx, call.Tool, call.Args, version)
+			} else {
+				out.NotSent = true
+			}
 		}
 	} else {
 		// The runner stops the tool at its limit, and what it says then still has to get here.

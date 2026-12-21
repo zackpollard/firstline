@@ -13,6 +13,9 @@ type correction struct {
 	since              time.Time
 }
 
+// endsLater compares when two outages ended. One that hasn't is nil.
+func endsLater(a, b *time.Time) bool { return b != nil && (a == nil || a.After(*b)) }
+
 // A check that has counted supports the history of its component, even if it cleared or
 // hasn't come back since the incident reopened.
 func (s *Service) correctAssignments(ctx context.Context, c *change, byID map[string]domain.Component) error {
@@ -45,6 +48,9 @@ func (s *Service) correctAssignments(ctx context.Context, c *change, byID map[st
 			dest.Root = dest.Root || before.Root
 			if before.AddedAt.Before(dest.AddedAt) {
 				dest.AddedAt = before.AddedAt
+			}
+			if before.WorstImpact == domain.ImpactOutage && (dest.WorstImpact != domain.ImpactOutage || endsLater(before.OutageEndedAt, dest.OutageEndedAt)) {
+				dest.OutageEndedAt = before.OutageEndedAt
 			}
 			if before.WorstImpact.Status().Worse(dest.WorstImpact.Status()) {
 				dest.WorstImpact = before.WorstImpact

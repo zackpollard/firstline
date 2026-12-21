@@ -31,7 +31,8 @@ type night struct {
 	components []string
 	log        []string
 	settled    time.Time
-	racing     bool // others change things at the same time
+	racing     bool                  // others change things at the same time
+	outages    map[string]*time.Time // by incident and component, when the last one was seen to end
 }
 
 func TestRandomNights(t *testing.T) {
@@ -40,7 +41,7 @@ func TestRandomNights(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			each(t, func(f *fixture) {
-				w := &night{fixture: f, rng: rand.New(rand.NewPCG(seed, 7))}
+				w := &night{fixture: f, rng: rand.New(rand.NewPCG(seed, 7)), outages: map[string]*time.Time{}}
 				defer func() {
 					if f.t.Failed() {
 						f.t.Log(w.log)
@@ -50,6 +51,7 @@ func TestRandomNights(t *testing.T) {
 				for range 60 {
 					for range 1 + w.rng.IntN(2) { // the leader can miss a tick
 						w.step()
+						w.watch()
 					}
 					w.settle()
 					w.check()
@@ -306,7 +308,7 @@ func (w *night) person(inc domain.Incident) {
 		w.must(listErr)
 		for _, q := range asked {
 			if q.Status == domain.QuestionOpen {
-				w.must(w.db.AnswerQuestion(w.ctx, q.ID, "Yes.", ""))
+				w.allow(w.db.AnswerQuestion(w.ctx, q.ID, "Yes.", ""))
 			}
 		}
 	}
@@ -323,7 +325,9 @@ func (w *night) settle() {
 		before := w.snapshot()
 		w.settled = w.tick(0)
 		after := w.snapshot()
+		w.watch()
 		w.opened(before, after)
+		w.joined(before, after)
 		w.resolved(before, after)
 		if before.seq == after.seq {
 			if len(w.calls.calls) > 0 {
@@ -356,34 +360,150 @@ func (w *night) opened(before, after snapshot) {
 				}
 				continue
 			}
-			recent := within(old.OpenedAt, cfg.GroupSeconds)
-			// Recovery updates check impact before any new checks are grouped. What
-			// recovers in this tick still counts by the worst it did.
-			var attached []domain.Check
-			for _, c := range before.checks {
-				if c.IncidentID != nil && *c.IncidentID == old.ID {
-					attached = append(attached, c)
+			moved, err := w.db.CorrectedComponents(w.ctx, old.ID)
+			w.must(err)
+			for _, c := range w.claims(before, j, cfg) {
+				// It also takes out the component a check was moved from, unless another check
+				// that has counted there or a hand-set impact supports it.
+				if slices.Contains(moved, c.component) && !c.manual && !supports(before.checks, before.links[j], c.component) {
+					continue
 				}
-			}
-			impacts := domain.CheckImpacts(attached)
-			for _, ic := range old.Components {
-				ic.Impact = impacts[ic.ComponentID]
-				impact := ic.EffectiveImpact()
-				if impact == domain.ImpactNone {
-					impact = ic.WorstImpact
-				}
-				up, down := domain.Upstream(deps, root), domain.Upstream(deps, ic.ComponentID)
-				if ic.RecoveredAt == nil || within(*ic.RecoveredAt, cfg.ReopenSeconds) {
-					if ic.ComponentID == root || (recent || impact == domain.ImpactOutage) && (slices.Contains(up, ic.ComponentID) || slices.Contains(down, root)) {
-						w.t.Errorf("#%d should have joined #%d", inc.Number, old.Number)
-					}
-				}
-				if recent && slices.ContainsFunc(up, func(id string) bool { return slices.Contains(down, id) }) {
-					w.t.Errorf("#%d shares an upstream component with #%d", inc.Number, old.Number)
+				if c.covers(deps, root) {
+					w.t.Errorf("#%d should have joined #%d", inc.Number, old.Number)
 				}
 			}
 		}
 	}
+}
+
+// joined checks that whatever joined an open incident had something to do with it: what the
+// incident had before the tick, or something else that joined for such a reason.
+func (w *night) joined(before, after snapshot) {
+	w.t.Helper()
+	settings, err := w.deps.Settings.Settings(w.ctx)
+	w.must(err)
+	cfg, deps := settings.Correlation, newGraph(before.components).deps
+	for j, old := range before.incidents {
+		if !old.Status.Open() {
+			continue
+		}
+		var fresh, back []domain.Check
+		for _, c := range after.checks {
+			in := func(o domain.Check) bool { return o.ID == c.ID && o.IncidentID != nil && *o.IncidentID == old.ID }
+			switch {
+			case !in(c) || c.ComponentID == nil || slices.ContainsFunc(before.checks, in):
+			case slices.ContainsFunc(before.links[j], func(l domain.IncidentCheck) bool { return l.CheckID == c.ID }):
+				back = append(back, c) // it was there before somebody reopened the incident
+			default:
+				fresh = append(fresh, c)
+			}
+		}
+		recent := w.clk.Now().Sub(old.OpenedAt) <= time.Duration(cfg.GroupSeconds)*time.Second
+		claims, left := w.claims(before, j, cfg), domain.CheckImpacts(fresh)
+		add := func(id string, impact domain.Impact) {
+			claims = append(claims, claim{component: id, active: true, outage: impact == domain.ImpactOutage, recent: recent})
+		}
+		for id, impact := range domain.CheckImpacts(back) {
+			add(id, impact)
+		}
+		for _, c := range before.checks { // a check that was moved takes its history along, even once it's clear
+			known := slices.ContainsFunc(old.Components, func(ic domain.IncidentComponent) bool { return ic.ComponentID == componentID(c) })
+			if c.ComponentID != nil && c.IncidentID != nil && *c.IncidentID == old.ID && !known {
+				add(*c.ComponentID, domain.ImpactOutage)
+			}
+		}
+		for n := -1; n != len(left); {
+			n = len(left)
+			for id, impact := range left {
+				if slices.ContainsFunc(claims, func(c claim) bool { return c.covers(deps, id) }) {
+					add(id, impact)
+					delete(left, id)
+				}
+			}
+		}
+		if len(left) > 0 {
+			w.t.Errorf("%v have nothing to do with #%d: %+v", left, old.Number, claims)
+		}
+	}
+}
+
+// claim is what one component of an open incident counted by when a tick matched new checks.
+type claim struct {
+	component              string
+	active, outage, manual bool
+	recent                 bool // the incident
+}
+
+func (w *night) claims(s snapshot, n int, cfg domain.CorrelationSettings) (list []claim) {
+	inc, now := s.incidents[n], w.clk.Now()
+	within := func(at *time.Time, seconds int64) bool {
+		return at != nil && now.Sub(*at) <= time.Duration(seconds)*time.Second
+	}
+	// The tick first brings impacts up to date with the incident's own checks.
+	var attached []domain.Check
+	for _, c := range s.checks {
+		if c.IncidentID != nil && *c.IncidentID == inc.ID {
+			attached = append(attached, c)
+		}
+	}
+	impacts := domain.CheckImpacts(attached)
+	components := slices.Clone(inc.Components)
+	for id := range impacts { // where somebody moved a check to
+		if !slices.ContainsFunc(components, func(ic domain.IncidentComponent) bool { return ic.ComponentID == id }) {
+			components = append(components, domain.IncidentComponent{ComponentID: id})
+		}
+	}
+	for _, ic := range components {
+		was := ic.EffectiveImpact()
+		ic.Impact = impacts[ic.ComponentID]
+		list = append(list, claim{
+			component: ic.ComponentID, manual: ic.ManualImpact != nil, recent: within(&inc.OpenedAt, cfg.GroupSeconds),
+			active: ic.RecoveredAt == nil || within(ic.RecoveredAt, cfg.ReopenSeconds) || ic.EffectiveImpact() != domain.ImpactNone,
+			outage: was == domain.ImpactOutage || ic.EffectiveImpact() == domain.ImpactOutage || within(ic.OutageEndedAt, cfg.ReopenSeconds),
+		})
+	}
+	return list
+}
+
+func (c claim) covers(deps map[string][]string, id string) bool {
+	up, down := domain.Upstream(deps, id), domain.Upstream(deps, c.component)
+	related := slices.Contains(up, c.component) || slices.Contains(down, id)
+	return c.active && (id == c.component || (c.recent || c.outage) && related) ||
+		c.recent && slices.ContainsFunc(up, func(id string) bool { return slices.Contains(down, id) })
+}
+
+// watch checks that an incident remembers to the moment when each of its outages ended.
+func (w *night) watch() {
+	if w.outages == nil {
+		return
+	}
+	list, err := w.db.Incidents(w.ctx, store.IncidentFilter{Limit: 1000})
+	w.must(err)
+	for _, inc := range list {
+		for _, ic := range inc.Components {
+			key, now := inc.ID+ic.ComponentID, w.clk.Now()
+			ended, was := w.outages[key]
+			if ic.EffectiveImpact() == domain.ImpactOutage {
+				w.outages[key], ended = nil, nil
+			} else if was && ended == nil {
+				w.outages[key], ended = &now, &now
+			}
+			if got := ic.OutageEndedAt; (got == nil) != (ended == nil) || got != nil && !got.Equal(*ended) {
+				moved, err := w.db.CorrectedComponents(w.ctx, inc.ID)
+				w.must(err)
+				if len(moved) == 0 { // what a check takes along to another component is harder to follow
+					w.t.Errorf("#%d: the outage of %s ended at %v, want %v", inc.Number, ic.ComponentID, got, ended)
+				}
+			}
+		}
+	}
+}
+
+// supports reports whether a check that has counted in an incident is on the component.
+func supports(checks []domain.Check, links []domain.IncidentCheck, component string) bool {
+	return slices.ContainsFunc(checks, func(c domain.Check) bool {
+		return componentID(c) == component && slices.ContainsFunc(links, func(l domain.IncidentCheck) bool { return l.CheckID == c.ID })
+	})
 }
 
 // returning reports whether every check that opened an incident was in an older one.

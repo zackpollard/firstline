@@ -23,7 +23,7 @@ func (s *Service) Wakes() []string {
 func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	var next time.Time
 	var errs []error
-	errs = append(errs, s.withdrawGrants(ctx))
+	errs = append(errs, s.withdrawGrants(ctx), s.settleOrphans(ctx))
 	for _, step := range []struct {
 		status domain.ToolCallStatus
 		handle func(context.Context, domain.ToolCall) (time.Time, error)
@@ -53,6 +53,9 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 // settle ends a running call whose time is up. It never runs it again: the runner may
 // have done it and only the answer got lost.
 func (s *Service) settle(ctx context.Context, call domain.ToolCall) (time.Time, error) {
+	if call.Tool == propose {
+		return s.pollChange(ctx, call)
+	}
 	if call.DeadlineAt != nil && call.DeadlineAt.After(s.Clock.Now()) {
 		return *call.DeadlineAt, nil
 	}
@@ -183,6 +186,9 @@ func (s *Service) start(ctx context.Context, call domain.ToolCall) (time.Time, e
 	})
 	if err != nil {
 		return time.Time{}, err
+	}
+	if call.Tool == propose {
+		return s.pollChange(ctx, call)
 	}
 	go s.runApproved(ctx, call)
 	return deadline, nil

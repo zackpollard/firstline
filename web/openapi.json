@@ -294,6 +294,57 @@
         ],
         "type": "object"
       },
+      "ChangeInput": {
+        "additionalProperties": false,
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "token": {
+            "description": "Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise.",
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "branch",
+          "workflow",
+          "paths"
+        ],
+        "type": "object"
+      },
+      "ChangeSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workflow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "branch",
+          "workflow",
+          "paths"
+        ],
+        "type": "object"
+      },
       "Channel": {
         "additionalProperties": false,
         "properties": {
@@ -4063,6 +4114,9 @@
           "branch": {
             "type": "string"
           },
+          "changes": {
+            "$ref": "#/components/schemas/ChangeSettings"
+          },
           "description": {
             "type": "string"
           },
@@ -4100,6 +4154,79 @@
         ],
         "type": "object"
       },
+      "RepositoryChange": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedBy": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "diff": {
+            "description": "Exact Git patch. Only returned to signed-in admins.",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pullUrl": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "runUrl": {
+            "type": "string"
+          },
+          "sentence": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "starting",
+              "running",
+              "merged",
+              "refused",
+              "failed",
+              "unknown",
+              "withdrawn"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "What to know before approving, such as that this changes which version runs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "title",
+          "reason",
+          "checks",
+          "files",
+          "state",
+          "sentence"
+        ],
+        "type": "object"
+      },
       "RepositoryCredential": {
         "additionalProperties": false,
         "properties": {
@@ -4123,6 +4250,9 @@
         "properties": {
           "branch": {
             "type": "string"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/ChangeInput"
           },
           "credential": {
             "$ref": "#/components/schemas/RepositoryCredential",
@@ -4273,6 +4403,12 @@
       "Room": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryChange"
+            },
+            "type": "array"
+          },
           "grants": {
             "items": {
               "$ref": "#/components/schemas/Grant"
@@ -8519,6 +8655,60 @@
         "summary": "Open a resolved incident again",
         "tags": [
           "Incidents"
+        ]
+      }
+    },
+    "/api/v1/incidents/{id}/repository-changes": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listRepositoryChanges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryChange"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Repository changes for this incident",
+        "tags": [
+          "Incident room"
         ]
       }
     },

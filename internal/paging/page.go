@@ -85,6 +85,9 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			}
 			title += ": approval for " + call.ActionName(runner)
 			reason.Text = call.ApprovalText(runner)
+			if call.Tool == "propose_change" {
+				reason.Text += "\n" + s.room(i.Number)
+			}
 			decision = call.DecisionWhy
 		case domain.ReasonSeverity:
 			reason.Severity = i.Severity

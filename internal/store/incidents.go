@@ -47,7 +47,7 @@ func (s *Store) CreateIncident(ctx context.Context, v *domain.Incident) error {
 		if err != nil {
 			return err
 		}
-		return s.putIncidentComponents(ctx, v)
+		return s.putIncidentComponents(ctx, v, now)
 	})
 }
 
@@ -71,22 +71,22 @@ func (s *Store) UpdateIncident(ctx context.Context, v *domain.Incident) error {
 		}
 		v.UpdatedAt = now
 		v.Version++
-		return s.putIncidentComponents(ctx, v)
+		return s.putIncidentComponents(ctx, v, now)
 	})
 }
 
-func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident) error {
+func (s *Store) putIncidentComponents(ctx context.Context, v *domain.Incident, now time.Time) error {
 	for n := range v.Components {
-		v.Components[n].RememberWorst()
+		v.Components[n].Remember(now)
 	}
 	for batch := range slices.Chunk(v.Components, 500) {
 		var args []any
 		for _, c := range batch {
-			args = append(args, v.ID, c.ComponentID, cmp.Or(c.Impact, domain.ImpactNone), c.ManualImpact, c.WorstImpact, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt))
+			args = append(args, v.ID, c.ComponentID, cmp.Or(c.Impact, domain.ImpactNone), c.ManualImpact, c.WorstImpact, c.Root, ms(c.AddedAt), msPtr(c.RecoveredAt), msPtr(c.OutageEndedAt))
 		}
-		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
-		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at) VALUES `+rows+`
-			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual_impact = excluded.manual_impact, worst_impact = excluded.worst_impact, root = excluded.root, recovered_at = excluded.recovered_at`, args...)
+		rows := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, ?, ?, ?, ?, ?), ", len(batch)), ", ")
+		_, err := s.exec(ctx, `INSERT INTO incident_components (incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at, outage_ended_at) VALUES `+rows+`
+			ON CONFLICT (incident_id, component_id) DO UPDATE SET impact = excluded.impact, manual_impact = excluded.manual_impact, worst_impact = excluded.worst_impact, root = excluded.root, recovered_at = excluded.recovered_at, outage_ended_at = excluded.outage_ended_at`, args...)
 		if err != nil {
 			return err
 		}
@@ -191,14 +191,17 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 	}
 	marks, args := in(ids)
 	rows, err := all(ctx, s, func(r scanner) (v row, err error) {
-		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.WorstImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt})
+		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.WorstImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt}, timePtrCol{&v.OutageEndedAt})
 		return v, err
-	}, `SELECT incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at FROM incident_components
+	}, `SELECT incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at, outage_ended_at FROM incident_components
 		WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
+		// A row from before the upgrade, or from a leader of an earlier version during it, doesn't
+		// say when an outage ended. Then it ended when the component recovered or, if it hasn't, joined.
+		r.Remember(*cmp.Or(r.RecoveredAt, &r.AddedAt))
 		i := at[r.incidentID]
 		list[i].Components = append(list[i].Components, r.IncidentComponent)
 	}

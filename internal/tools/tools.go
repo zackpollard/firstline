@@ -6,14 +6,20 @@ package tools
 import (
 	"context"
 	"log/slog"
+	"net/http"
+	"net/url"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 type Deps struct {
+	Box          *secretbox.Box
+	PublicURL    *url.URL
 	Store        *store.Store
 	Publisher    core.Publisher
 	Policy       core.Policy
@@ -29,6 +35,7 @@ type Deps struct {
 }
 
 type Service struct {
+	actions *http.Client
 	Deps
 	platform []platformTool
 }
@@ -39,7 +46,7 @@ var (
 )
 
 func New(d Deps) *Service {
-	s := &Service{Deps: d}
+	s := &Service{Deps: d, actions: outbound.Client(outbound.Options{NoRedirects: true})}
 	s.platform = s.platformTools()
 	return s
 }

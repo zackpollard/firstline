@@ -205,7 +205,7 @@ func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
 	}
 	if t.spec.Class.Acts() {
 		extras = append(extras, extraArg{name: extraName(own, argReason), required: true, schema: map[string]any{
-			"type": "string", "minLength": 1, "maxLength": maxReason,
+			"type": "string", "minLength": 1, "maxLength": reasonLimit(t.spec.Name),
 			"description": "Why this is the right thing to do now, in a sentence or two. It goes on the timeline, and a person reads it if approval is needed.",
 		}})
 	}
@@ -246,7 +246,9 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	return spec, err
 }
 
-func isRepository(name string) bool { return strings.HasPrefix(name, "repo_") && !isExternal(name) }
+func isRepository(name string) bool {
+	return name == propose || strings.HasPrefix(name, "repo_") && !isExternal(name)
+}
 
 func (s *Service) repositoryTools(ctx context.Context) ([]tool, error) {
 	if s.Repositories == nil {

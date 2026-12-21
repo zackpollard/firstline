@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -125,7 +126,7 @@ func (c *Client) remember(ctx context.Context, srv domain.MCPServer, problem err
 }
 
 // Call runs a tool once. It's never retried, because the first try may have worked.
-func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage) (core.RunnerResult, error) {
+func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage, version string) (core.RunnerResult, error) {
 	slug, name, ok := strings.Cut(tool, "__")
 	if !ok || !toolName.MatchString(name) {
 		return core.RunnerResult{NotSent: true}, fmt.Errorf("%s isn't the name of a connected server's tool", tool)
@@ -136,6 +137,9 @@ func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage) (c
 	}
 	for _, srv := range servers {
 		if srv.Slug == slug && srv.Enabled {
+			if version != "" && version != store.ServerVersion(srv) {
+				return core.RunnerResult{NotSent: true}, errors.New("the tool server settings changed since approval")
+			}
 			res, err := c.callOn(ctx, srv, name, args)
 			if ctx.Err() == nil {
 				c.remember(ctx, srv, err)

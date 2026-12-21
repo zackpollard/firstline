@@ -169,3 +169,30 @@ func TestErrorsLeaveOutWhatWasSent(t *testing.T) {
 		}
 	})
 }
+
+func TestRepositoryWorkflowSettings(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		c := newConsole(db, clk)
+		c.Box, _ = secretbox.New(strings.Repeat("x", 32))
+		const settings = `{"name":"deploy","url":"https://git.invalid/team/deploy","public":true,"branch":"read","changes":{"branch":"main","workflow":"apply.yml","paths":["apps/*.yaml"]`
+		const full = settings + `,"token":"dispatch-only"}}`
+		for _, bad := range []string{settings + "}}", strings.Replace(full, "apply.yml", "../apply.yml", 1), strings.Replace(full, `["apps/*.yaml"]`, "[]", 1), strings.Replace(full, "apps/*.yaml", "../apps/*", 1), strings.Replace(full, "main", "-wrong", 1)} {
+			c.request(t, domain.RoleAdmin, "POST", "/repositories", bad, 422, nil)
+		}
+		var raw json.RawMessage
+		tag := c.requestVersion(t, domain.RoleAdmin, "POST", "/repositories", "", full, 200, &raw)
+		var repo domain.Repository
+		must(t, json.Unmarshal(raw, &repo))
+		if repo.Changes == nil || repo.Changes.Branch != "main" || strings.Contains(string(raw), "token") || strings.Contains(string(raw), "dispatch-only") {
+			t.Fatal("wrong public settings")
+		}
+		path := "/repositories/" + repo.ID
+		c.requestVersion(t, domain.RoleAdmin, "PUT", path, tag, strings.Replace(settings, "team/", "other/", 1)+"}}", 422, nil)
+		if got := c.requestVersion(t, domain.RoleAdmin, "PUT", path, tag, settings+"}}", 200, nil); tag != got {
+			t.Fatal("lost workflow credential")
+		}
+		if got := c.requestVersion(t, domain.RoleAdmin, "PUT", path, tag, strings.Replace(full, "dispatch-only", "new-token", 1), 200, nil); tag == got {
+			t.Fatal("token change kept the version")
+		}
+	})
+}

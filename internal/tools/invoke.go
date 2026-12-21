@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -30,6 +31,14 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	if p.tool.platform != nil && p.tool.platform.needsIncident && p.incidentID == "" {
 		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argIncident), "is required")
 	}
+	if name == propose {
+		if p.incidentID == "" {
+			return core.ToolOutcome{}, domain.Invalid("incident", "name an open incident")
+		}
+		if err := s.prepareChange(ctx, caller, &p); err != nil {
+			return core.ToolOutcome{}, err
+		}
+	}
 	call, held, err := s.record(ctx, caller, p)
 	if err != nil {
 		return core.ToolOutcome{}, err
@@ -38,7 +47,11 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	case domain.CallDenied:
 		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: "This was denied. " + call.DecisionWhy, IsError: true}, nil
 	case domain.CallPendingApproval:
-		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: waitingText(call, held)}, nil
+		text := waitingText(call, held)
+		if p.draft != nil && p.draft.change.Warning != "" {
+			text += " " + p.draft.change.Warning
+		}
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: text}, nil
 	}
 	// From here on the call runs whether or not the caller is still there to hear about
 	// it, so that what it did is always written down.
@@ -74,20 +87,16 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if err := s.runIsLive(ctx, caller, p.incidentID); err != nil {
-			return err
-		}
-		incident, err := s.incident(ctx, p.incidentID)
+		incident, decision, err := s.consider(ctx, caller, p)
 		if err != nil {
 			return err
 		}
-		decision, err := s.currentDecision(ctx, caller.Actor, caller.RunID, p, incident)
-		if err != nil {
-			return err
+		if p.spec.Name == propose && p.draft == nil && decision.Effect != domain.EffectDeny {
+			return domain.Conflict("What's allowed changed just now. Ask again.")
 		}
 		// Even if it would be allowed by now: otherwise it could run here, and again once
 		// somebody approves the one that's waiting.
-		if incident != nil && caller.Actor.Kind != domain.ActorUser && decision.Effect != domain.EffectDeny {
+		if p.draft == nil && incident != nil && caller.Actor.Kind != domain.ActorUser && decision.Effect != domain.EffectDeny {
 			waiting, found, err := s.alreadyWaiting(ctx, p)
 			if err != nil || found {
 				call = waiting
@@ -98,13 +107,18 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		if err := s.Store.InsertToolCall(ctx, &call); err != nil {
 			return err
 		}
-		if call.Status == domain.CallPendingApproval && p.tool.external {
+		if (call.Status == domain.CallPendingApproval || call.GrantID != "") && p.tool.external {
 			if err := s.Store.BindToolServer(ctx, call); err != nil {
 				return err
 			}
 		}
 		if p.tool.repository && (call.Status == domain.CallPendingApproval || call.GrantID != "") {
 			if err := s.Store.BindRepository(ctx, call); err != nil {
+				return err
+			}
+		}
+		if p.draft != nil && call.Status == domain.CallPendingApproval {
+			if err := s.saveChange(ctx, call, p.draft); err != nil {
 				return err
 			}
 		}
@@ -121,6 +135,19 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		return nil
 	})
 	return call, held, err
+}
+
+// consider decides on a call as things are now. They stay so only under the lock that record takes.
+func (s *Service) consider(ctx context.Context, caller core.ToolCaller, p prepared) (*domain.Incident, core.PolicyDecision, error) {
+	if err := s.runIsLive(ctx, caller, p.incidentID); err != nil {
+		return nil, core.PolicyDecision{}, err
+	}
+	incident, err := s.incident(ctx, p.incidentID)
+	if err != nil {
+		return nil, core.PolicyDecision{}, err
+	}
+	d, err := s.currentDecision(ctx, caller.Actor, caller.RunID, p, incident)
+	return incident, d, err
 }
 
 // alreadyWaiting finds the same call waiting for approval. One that can't be approved any
@@ -174,7 +201,7 @@ func (s *Service) newCall(caller core.ToolCaller, p prepared, d core.PolicyDecis
 func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, incident *domain.Incident, mode domain.Mode) (core.PolicyDecision, error) {
 	machine := actor.Kind == domain.ActorAgent || actor.Kind == domain.ActorToken
 	open := incident != nil && incident.Status.Open()
-	if machine && !open && p.spec.Class.Acts() {
+	if (machine || p.spec.Name == propose) && !open && p.spec.Class.Acts() {
 		return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil
 	}
 	components, err := s.components(ctx, incident)
@@ -185,6 +212,9 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
 		Incident: incident, Components: components, Mode: mode,
 	})
+	if err == nil && p.spec.Name == propose && d.Effect != domain.EffectDeny {
+		return core.PolicyDecision{Effect: domain.EffectAsk, Why: "A signed-in admin must approve this exact change."}, nil
+	}
 	if err != nil || d.Effect != domain.EffectAsk {
 		return d, err
 	}
@@ -302,6 +332,28 @@ func (s *Service) componentsByID(ctx context.Context) (map[string]domain.Compone
 
 // changed tells everyone watching that a call moved.
 func (s *Service) changed(ctx context.Context, c domain.ToolCall) error {
+	if c.Tool == propose && (c.Status == domain.CallCancelled || c.Status == domain.CallExpired || c.Status == domain.CallRejected) {
+		ch, err := s.Store.Change(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if ch.State == "waiting" {
+			ch.State = "withdrawn"
+			ch.Sentence = "The approval request was cancelled."
+			if c.Status == domain.CallExpired {
+				ch.Sentence = "The approval request expired."
+			}
+			if c.Status == domain.CallRejected {
+				ch.Sentence = "An admin rejected the change."
+			}
+			if err = s.Store.MoveChange(ctx, ch, time.Time{}); err != nil {
+				return err
+			}
+			if err = s.note(ctx, domain.System, c, domain.TimelineApproval, ch.Title, ch.Sentence); err != nil {
+				return err
+			}
+		}
+	}
 	return s.Publisher.Publish(ctx, core.EventToolCallChanged, deref(c.IncidentID), c.ID, map[string]string{"status": string(c.Status)})
 }
 

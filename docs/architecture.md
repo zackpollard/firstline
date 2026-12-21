@@ -27,7 +27,7 @@ internal/
   paging/                 hours, rotas, escalation, deliveries. channels/ holds one file per channel
   policy/                 rules -> allow, ask, deny; rate limits; grants
   tools/                  tool registry, invocation, approvals. platform tools live here
-  repository/             read-only Git tools and each replica’s bare cache
+  repository/             Git reads, exact edits and each replica’s bare cache
   mcp/                    MCP server over the registry, and the client for operator-connected servers
   responder/              orchestrator, brief, limits. claudecode/ and anthropic/ are the engines
   runnerproto/            wire messages and signing shared by both ends
@@ -144,7 +144,7 @@ A change closes the open row in `status_intervals` and opens another, in one tra
 
 Rules from config files run first. `PUT /check-rules` replaces only console rules in the order supplied, ignores entries with managed IDs and returns the whole ordered list. Check rules and runbooks use `domain.Glob` on check names, ignoring case and letting `*` match across slashes.
 
-**Incident impact.** `incident_components.impact` is the worst impact of the attached checks that count on that component, or `none` if none count. A person or the responder can also set a floor in `manual_impact`. Setting it to `none` removes it (null). Checks never change it. `IncidentComponent.EffectiveImpact()` takes the worse of the two. This is the impact used for status and uptime, grouping, severity, names, titles and public text. Incident JSON exposes it as `impact`, with the two inputs in `checkImpact` and `manualImpact`. A component that has recovered counts by `worst_impact` instead when grouping, in the responder's view of the incident, and for subscribers to that component, who hear how the incident ends.
+**Incident impact.** `incident_components.impact` is the worst impact of the attached checks that count on that component, or `none` if none count. A person or the responder can also set a floor in `manual_impact`. Setting it to `none` removes it (null). Checks never change it. `IncidentComponent.EffectiveImpact()` takes the worse of the two. This is the impact used for status and uptime, grouping, severity, names, titles and public text. Incident JSON exposes it as `impact`, with the two inputs in `checkImpact` and `manualImpact`. A component that has recovered counts by `worst_impact` instead in the responder's view of the incident, and for subscribers to that component, who hear how the incident ends.
 
 **Counting.** A check *counts* while it is `firing`, isn't muted and its effective impact isn't `none`. Only checks that count affect component status, incidents or severity. Disabling a source or monitor sets its checks to `unknown`, which isn't firing.
 
@@ -163,9 +163,9 @@ Each tick, on the leader, in one pass:
 1. Reconcile checks already attached to open incidents before grouping new ones. A cleared check that counts again goes back to its own incident through `AttachChecks`, which clears `stable_since` and moves `monitoring` to `investigating`. Recompute the check impact when a check moves, starts or stops counting, or changes impact in either direction. Skip checks that don't count and those already attached when forming new groups.
 2. If the check's component, or anything upstream of it, is in active maintenance, set `suppressed_by` and skip. When the window ends, lift it and set `suppressed_until`.
 3. Process due checks upstream-first, so a host's own check opens the incident that its services then join.
-4. Attach to the first match. Rules 1 to 3 ignore incident components whose `recovered_at` is more than `correlation.reopenSeconds` ago.
+4. Attach to the first match. Rules 1 to 3 ignore incident components whose `recovered_at` is more than `correlation.reopenSeconds` ago. An outage counts here until `correlation.reopenSeconds` after it ended (`outage_ended_at`), whether the component recovered or is still degraded, and whichever check or person said so. Where a version before it, or a leader of one during an upgrade, left that empty, the outage ended when the component recovered or, if it hasn't, when it joined. A host that reboots often comes back degraded, and what fails on it then belongs to the same incident. Only matching goes by this: impacts, severity, the public page and resolution go by what's true now.
    1. an open incident containing the same component;
-   2. an open incident containing something upstream of the component, if that upstream component's impact there is `outage`, or was before it recovered, or the incident opened within `correlation.groupSeconds` (default 300);
+   2. an open incident containing something upstream of the component, if that upstream component is in an outage there, or was within `correlation.reopenSeconds`, or the incident opened within `correlation.groupSeconds` (default 300);
    3. an open incident containing something downstream of it, under the same condition (the check names the root cause; it becomes the root component);
    4. an open incident, opened within `correlation.groupSeconds`, whose component shares an upstream component with this one;
    5. an incident resolved within `correlation.reopenSeconds` that contained this check: reopen it;
@@ -320,6 +320,22 @@ Tool output is capped at 48 KiB and redacted for known secret shapes before any 
 Platform tools answer with JSON, which `redact.JSON` masks value by value with a line for each. So a text that ends like the start of a credential, such as `token="`, can't take the next field's label along or break the JSON. A key that names a credential has its whole value replaced by `"[redacted]"`, whatever its type, and so has a `value` after a `name` that names one, or right after a key that ends in `-name`. Each text is masked as it reads by itself and as JSON writes it, where a backslash before an `n` isn't a line break and a quoted password can have several lines. Where a harmless text would still look like a credential inside its line, the `=`, `:` or `-` that makes it so is written as `\u003d` and so on, which decodes to the same text. The outcome is valid JSON, and `redact.Secrets` changes nothing more in it.
 
 The incident room returns at most the first 2,000 Unicode code points of each stored output and sets `outputCut: true` only when it omits text. Viewers can fetch the complete stored call with `GET /toolcalls/{id}`. Both responses use the same redacted output.
+
+### Repository changes
+
+`propose_change` always asks a signed-in admin unless denied. Its tool call ID also identifies the change. The call holds a SHA-256 digest of the repository and settings version, file images, edit, title, reason and checks. Migration 0004 stores the sealed patch separately in `repository_changes`. A partial unique index admits one waiting, starting or running change per repository address, however often it's connected. A denied call reads no files. Approval, cancellation and expiry use the existing tool call. Each approved connected tool server call also carries its settings version through to the server used for the request.
+
+Firstline fetches the configured change branch without a cache fallback before proposing and again before dispatch. A branch other than the one that's read has its own copy on disk. Unrelated commits become the new base. The tools tick checks the incident, the run, policy and settings once more and records `starting` in one transaction, under the locks that change them. Only then does it post a single `workflow_dispatch` for the configured workflow and branch. [What the workflow must do](responder.md#what-the-repositorys-workflow-must-do) has the inputs and the result.
+
+An undo swaps the sealed images of every file in a merged change, so it's the exact reverse or it's refused. It carries that change's ID, in the sealed patch and as the input `undo`, which no other change sends. An undo can't be undone, so nobody has to work out what a chain of them amounts to.
+
+When a changed line gives a value to a name ending in image, tag, version or digest, holds a digest or is a `FROM`, the proposal has a `warning` that it changes which version runs. The console shows it before the buttons, and the responder reads it in the tool's answer. The server decides, so every client shows the same.
+
+Firstline leaves out the workflow's reason if it holds a link, encoded data, a line of the patch or a word from the files that's masked elsewhere. It builds links from the repository address and numeric IDs. It never forwards credentials to artifact download redirects.
+
+A revision check claims each poll. The next poll is persisted, normally 30 seconds later, or when GitHub's rate limit ends. GitHub.com answers a dispatch with the run's ID. When there's no such answer, the leader looks through the runs started since for one with that event and display title. A crash between claiming and sending looks the same as a lost reply. Firstline never posts again. It reports `unknown` if it cannot establish the result within 30 minutes, and at once if several runs have the name, somebody ran the workflow again, it ended without a result, or GitHub refuses the token or can't find the run. A rate limit on the dispatch itself ends the change as `refused`, because nothing ran. Terminal state, timeline, tool result and responder notification commit together. During an upgrade, a leader of a version without changes can end a call and leave its change. The next tick of the new version ends that change as `withdrawn`, or `unknown` if it may have been sent.
+
+`GET /api/v1/incidents/{id}/repository-changes` returns the proposals also available as `changes` in the incident room. Only signed-in admins receive `diff`. Refresh on `toolcall.changed` events.
 
 ## 9. Responder
 

@@ -20,6 +20,10 @@ const maxFile = 1 << 20
 var errFile = errors.New("binary, oversized or unreadable file")
 
 func text(f *object.File) (string, error) {
+	raw, err := rawText(f)
+	return redact.NumberedText(raw), err
+}
+func rawText(f *object.File) (string, error) {
 	if f == nil {
 		return "", nil
 	}
@@ -35,7 +39,7 @@ func text(f *object.File) (string, error) {
 	if err != nil || len(b) > maxFile || !utf8.Valid(b) || strings.IndexByte(string(b), 0) >= 0 {
 		return "", errFile
 	}
-	return redact.NumberedText(string(b)), nil
+	return string(b), nil
 }
 
 func (q query) files(ctx context.Context, v domain.Repository, c *object.Commit, search bool) (string, error) {

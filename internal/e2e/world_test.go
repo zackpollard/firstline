@@ -55,6 +55,7 @@ func TestMain(m *testing.M) {
 
 // world is one installation and everything around it.
 type world struct {
+	logs    testLog
 	t       *testing.T
 	url     string
 	claude  string // its directory: play.json, trace.log
@@ -80,6 +81,7 @@ type options struct {
 func newWorld(t *testing.T, o options) *world {
 	t.Helper()
 	w := &world{t: t, claude: t.TempDir(), phone: newPhone(t), docker: newDocker(t)}
+	w.logs.t = t
 	if o.play == "" {
 		o.play = `{"rules": []}`
 	}
@@ -169,7 +171,7 @@ func (w *world) startServer() *server {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	log := slog.New(slog.NewTextHandler(&testLog{t: w.t}, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	log := slog.New(slog.NewTextHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	a, err := app.New(context.Background(), cfg, log)
 	if err != nil {
 		w.t.Fatal(err)
@@ -535,15 +537,17 @@ func (d *docker) count(call string) int {
 
 // testLog writes server logs to the test, and stops when the test has ended.
 type testLog struct {
-	t    *testing.T
-	mu   sync.Mutex
-	over bool
+	captured strings.Builder
+	t        *testing.T
+	mu       sync.Mutex
+	over     bool
 }
 
 func (l *testLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.over {
+		l.captured.Write(p)
 		l.t.Log(strings.TrimRight(string(p), "\n"))
 	}
 	return len(p), nil

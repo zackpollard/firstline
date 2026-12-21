@@ -77,7 +77,7 @@ func TestRecoveryCutoffOnlyAppliesToFirstThreeRules(t *testing.T) {
 			c := domain.Check{ComponentID: &web}
 			at := p.reopenSince
 			ic := &g.incident.Components[0]
-			ic.Impact, ic.WorstImpact, ic.RecoveredAt = domain.ImpactNone, ic.Impact, &at
+			ic.Impact, ic.RecoveredAt, ic.OutageEndedAt = domain.ImpactNone, &at, &at
 			if got := p.match(g, c); got != tc.want {
 				t.Fatal(got)
 			}
@@ -87,6 +87,32 @@ func TestRecoveryCutoffOnlyAppliesToFirstThreeRules(t *testing.T) {
 				want = sharedUpstream
 			}
 			if got := p.match(g, c); got != want {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestJoiningNeverLowersWhatAComponentCountsBy(t *testing.T) {
+	host, web := "host", "web"
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want rule
+	}{
+		{"just recovered", 15 * time.Minute, upstream},
+		{"recovered too long ago", 15*time.Minute + time.Millisecond, noMatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := matchingPass()
+			g := p.candidate(host, domain.ImpactNone, time.Hour)
+			at := p.now.Add(-tc.age)
+			g.incident.Components[0].RecoveredAt, g.incident.Components[0].OutageEndedAt = &at, &at
+			g.add(domain.Check{ComponentID: &host, ReportedImpact: domain.ImpactDegraded})
+			if got := p.match(g, domain.Check{ComponentID: &host}); got != sameComponent {
+				t.Fatal(got)
+			}
+			if got := p.match(g, domain.Check{ComponentID: &web}); got != tc.want {
 				t.Fatal(got)
 			}
 		})

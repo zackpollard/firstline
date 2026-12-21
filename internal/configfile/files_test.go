@@ -687,10 +687,11 @@ func TestRepositoryFiles(t *testing.T) {
 		const body = `repositories:
   - name: deploy
     branch: main
-    url: https://git.example.invalid/app
+    url: https://git.example.invalid/team/app
     description: '${TOKEN}'
     credential: {token: '${TOKEN}'}
     hidden: ["private/*"]
+    changes: {branch: stable, workflow: apply.yml, paths: ["apps/*.yaml"], token: '${TOKEN}'}
 `
 		f.apply(body)
 		if p := f.apply(body); len(p) != 0 {
@@ -701,12 +702,17 @@ func TestRepositoryFiles(t *testing.T) {
 		if len(rows) != 1 || !rows[0].Managed || rows[0].Description != "${TOKEN}" || strings.Contains(rows[0].CredentialEnc, "private-value") {
 			t.Fatal(rows)
 		}
+		token, err := d.Box.Open(rows[0].ID, rows[0].TokenEnc)
+		must(t, err)
+		if token != "private-value" || rows[0].Changes == nil || rows[0].Changes.Branch != "stable" {
+			t.Fatal("missing workflow settings")
+		}
 		var c struct{ Token string }
 		must(t, d.Box.OpenJSON(rows[0].ID, rows[0].CredentialEnc, &c))
 		if c.Token != "private-value" {
 			t.Fatal("token wasn't expanded")
 		}
-		const public = "repositories: [{name: deploy, branch: main, url: https://git.example.invalid/app"
+		const public = "repositories: [{name: deploy, branch: main, url: https://git.example.invalid/team/app"
 		f.refuse(public+"}]", "firstline.yaml:1:", "deploy", "public: true")
 		f.refuse(public+", public: true, credential: {token: '${TOKEN}'}}]", "public")
 		f.apply(public + ", public: true}]")

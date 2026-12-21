@@ -6,10 +6,10 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-const repositoryCols = "id, name, url, branch, description, credential_enc, hidden, managed"
+const repositoryCols = "id, name, url, branch, description, credential_enc, hidden, managed, changes, token_enc"
 
 func scanRepository(r scanner) (v domain.Repository, err error) {
-	err = r.Scan(&v.ID, &v.Name, &v.URL, &v.Branch, &v.Description, &v.CredentialEnc, jsonCol{&v.Hidden}, &v.Managed)
+	err = r.Scan(&v.ID, &v.Name, &v.URL, &v.Branch, &v.Description, &v.CredentialEnc, jsonCol{&v.Hidden}, &v.Managed, jsonCol{&v.Changes}, &v.TokenEnc)
 	v.Public = v.CredentialEnc == ""
 	return v, err
 }
@@ -23,10 +23,10 @@ func (s *Store) Repository(ctx context.Context, id string) (domain.Repository, e
 }
 
 func (s *Store) PutRepository(ctx context.Context, v domain.Repository) error {
-	_, err := s.exec(ctx, `INSERT INTO repositories (`+repositoryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO repositories (`+repositoryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, url = excluded.url, branch = excluded.branch, description = excluded.description,
-		credential_enc = excluded.credential_enc, hidden = excluded.hidden, managed = excluded.managed`,
-		v.ID, v.Name, v.URL, v.Branch, v.Description, v.CredentialEnc, asJSON(v.Hidden), v.Managed)
+		credential_enc = excluded.credential_enc, hidden = excluded.hidden, managed = excluded.managed, changes=excluded.changes, token_enc=excluded.token_enc`,
+		v.ID, v.Name, v.URL, v.Branch, v.Description, v.CredentialEnc, asJSON(v.Hidden), v.Managed, asJSON(v.Changes), v.TokenEnc)
 	return err
 }
 

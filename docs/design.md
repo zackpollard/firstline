@@ -114,6 +114,7 @@ The core manages the incident and routes every tool call through one policy and 
   - The incident, its alerts and the affected components and hosts.
   - Runbooks from the config directory or the app, matched by component or check.
   - Connected repository descriptions and branches. Read tools compare deployed revisions with the code and settings that changed.
+  - Where enabled, the responder can propose an exact edit. One signed-in admin reviews it. The repository's workflow checks the edit and merges it. Deploying it is up to the repository. Firstline follows the run and asks the responder to verify the outcome.
   - Recent changes reported through `POST /api/v1/changes`.
   - Similar past incidents and their postmortems.
 - **Platform tools, built in:**

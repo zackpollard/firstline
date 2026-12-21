@@ -103,6 +103,68 @@ func TestConsoleEditsDuringIncident(t *testing.T) {
 	})
 }
 
+// The tick corrects the incident before it groups, so the incident has no claim left on
+// the component its check was moved from.
+func TestNewCheckWhereAnotherWasMovedFrom(t *testing.T) {
+	each(t, func(f *fixture) {
+		photos, mail := f.component("Photos"), f.component("Mail")
+		c := f.fire("web", photos)
+		f.tick(time.Minute)
+		first := f.only(domain.IncidentTriggered)
+		f.fire("api", photos)
+		c = f.check(c.ID)
+		c.ComponentID = &mail
+		f.must(f.db.ConfigureCheck(f.ctx, &c))
+		f.clk.Advance(time.Minute)
+		(&night{fixture: f}).settle()
+		got := f.list(2)
+		if got[1].ID != first.ID || len(got[1].Components) != 1 || got[1].Components[0].ComponentID != mail {
+			f.t.Fatal(got[1])
+		}
+		if len(got[0].Components) != 1 || got[0].Components[0].ComponentID != photos {
+			f.t.Fatal(got[0])
+		}
+	})
+}
+
+func TestAnOutageEndedWhenItDidWhereverItsCheckBelongs(t *testing.T) {
+	for name, own := range map[string]time.Duration{ // when an outage of the other component ended, if it had one
+		"the only one": 0, "the later one": 5 * time.Minute, "the earlier one": 15 * time.Minute,
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				power := f.component("power")
+				atlas, hera := f.component("atlas", power), f.component("hera", power)
+				moved, disk := f.fire("host", atlas), f.fire("disk", hera)
+				disk.ReportedImpact = domain.ImpactDegraded
+				f.must(f.db.ObserveCheck(f.ctx, &disk))
+				var other domain.Check
+				if own > 0 {
+					other = f.fire("other", hera)
+				}
+				f.tick(time.Minute)
+				opened := f.clk.Now()
+				for _, at := range []time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute} {
+					f.clk.Set(opened.Add(at))
+					if at == own {
+						f.observe(&other, domain.CheckOK)
+					}
+					if at == 10*time.Minute {
+						f.observe(&moved, domain.CheckOK)
+					}
+					f.tick(0)
+				}
+				f.clk.Advance(20 * time.Minute)
+				f.must(f.call(f.deps.Publisher, http.MethodPatch, "/checks", fmt.Sprintf(`{"ids":[%q],"edit":{"componentId":%q}}`, moved.ID, hera)))
+				inc := f.only(domain.IncidentTriggered)
+				if at := f.part(inc, hera).OutageEndedAt; len(inc.Components) != 1 || at == nil || !at.Equal(opened.Add(max(own, 10*time.Minute))) {
+					f.t.Fatal(inc.Components, at)
+				}
+			})
+		})
+	}
+}
+
 func TestFileEditsDuringIncident(t *testing.T) {
 	each(t, func(f *fixture) {
 		d := f.fileDeps()

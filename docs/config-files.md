@@ -166,7 +166,25 @@ repositories:
 
 For an HTTPS repository that anyone can read, write `public: true` in place of `credential`. Firstline then sends no credential. SSH always needs its key.
 
-Only `credential` expands environment variables here. Firstline encrypts the whole credential. The description goes directly into the responder’s brief as guidance from you. Keep secrets out of it and out of the URL. See [security](security.md#repositories) for what to hide.
+Both `credential` and `changes.token` expand environment variables. Firstline encrypts them separately. The description goes directly into the responder’s brief as guidance from you. Keep secrets out of it and out of the URL. See [security](security.md#repositories) for what to hide.
+
+### Allowing proposals
+
+To let an admin approve edits on GitHub, add this block inside the repository entry, alongside `branch` and `credential`.
+
+```yaml
+changes:
+  branch: main
+  workflow: apply.yml
+  paths: ["apps/*/compose.yaml", "probes/*.yaml"]
+  token: "${DEPLOY_WORKFLOW_TOKEN}"
+```
+
+The repository URL must include the owner and repository name. The read branch and the change branch may differ. Give the workflow file name alone and at least one relative pattern. Patterns match the whole path, respect case and use a star for characters within one directory. Hidden files always stay hidden.
+
+Use a separate fine-grained token for this repository alone, with **Actions: write** and nothing else. [What it can still do](responder.md#the-token). Include it in the file even for a public repository. On API updates, omit the token to keep it at the same URL. Supply it again if the URL changes. Omitting the entire block turns proposals off.
+
+The repository needs a [workflow that checks and applies changes](responder.md#what-the-repositorys-workflow-must-do). Review its guard before enabling proposals.
 
 ## runbooks/photos.md
 

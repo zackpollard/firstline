@@ -463,7 +463,7 @@ type fakeExternal struct {
 
 func (f *fakeExternal) Tools(context.Context) ([]domain.ToolSpec, error) { return f.specs, f.down }
 
-func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage) (core.RunnerResult, error) {
+func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage, version string) (core.RunnerResult, error) {
 	f.calls = append(f.calls, tool+" "+string(args))
 	return f.out, f.callErr
 }

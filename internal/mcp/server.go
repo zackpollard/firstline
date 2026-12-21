@@ -163,9 +163,12 @@ func textResult(text string, isError bool) *mcp.CallToolResult {
 // explain turns an error into something the model can act on, and keeps the rest in the log.
 func (s *server) explain(err error) string {
 	var invalid *domain.InvalidError
+	var conflict *domain.ConflictError
 	switch {
 	case errors.As(err, &invalid):
 		return "This wasn't run: " + invalid.Error()
+	case errors.As(err, &conflict): // It can quote what somebody else wrote.
+		return "This wasn't run.\n" + redact.Untrusted("reason", conflict.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		return "This wasn't run: what it's about doesn't exist."
 	case errors.Is(err, domain.ErrForbidden):

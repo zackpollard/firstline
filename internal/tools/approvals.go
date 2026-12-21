@@ -73,6 +73,14 @@ func (s *Service) Decide(ctx context.Context, userID, callID string, decision co
 		if call, err = s.Store.ToolCall(ctx, callID); err != nil {
 			return err
 		}
+		if call.Tool == propose {
+			if user.Role != domain.RoleAdmin {
+				return domain.ErrForbidden
+			}
+			if decision.Grant != nil {
+				return domain.Invalid("grant", "approve this change only once")
+			}
+		}
 		if call.Status != domain.CallPendingApproval {
 			return s.alreadyDecided(ctx, call)
 		}
@@ -148,6 +156,17 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	p, err := s.stillAllowed(ctx, call)
 	if err != nil {
 		return err
+	}
+	if call.Tool == propose {
+		c, err := s.Store.Change(ctx, call.ID)
+		if err != nil {
+			return err
+		}
+		c.ApprovedBy = user.ID
+		c.Sentence = "An admin approved this change. Firstline will check the files again."
+		if err = s.Store.MoveChange(ctx, c, time.Time{}); err != nil {
+			return err
+		}
 	}
 	if err := s.Store.ApproveToolCall(ctx, call.ID, user.ID); err != nil {
 		return err
@@ -244,6 +263,17 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	}
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err
+	}
+	if call.Tool == propose {
+		_, patch, err := s.openChange(ctx, call)
+		if err != nil {
+			return prepared{}, err
+		}
+		delete(p.texts, "files")
+		delete(p.texts, "hash")
+		if patch.Edits != "" {
+			p.texts["edits"] = patch.Edits
+		}
 	}
 	p.target = p.targetText()
 	return p, nil

@@ -489,6 +489,8 @@ func asJSON(v any) string {
 		switch v.(type) {
 		case map[string]string, map[string]any:
 			return "{}"
+		case *domain.ChangeSettings:
+			return "null"
 		case json.RawMessage:
 			return "{}"
 		default:
