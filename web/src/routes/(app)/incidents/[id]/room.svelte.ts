@@ -187,8 +187,22 @@ export class RoomState {
 }
 
 /** "docker_logs on atlas", or only the tool when it has no host. */
+export function toolName(tool: string) {
+	switch (tool) {
+		case 'repo_log':
+			return 'View commit history';
+		case 'repo_show':
+			return 'Show changes';
+		case 'repo_read':
+			return 'Read a file';
+		case 'repo_search':
+			return 'Search files';
+		default:
+			return tool;
+	}
+}
 export function named(tool: string, runnerId: string | null): string {
-	return runnerId ? `${tool} on ${names.runner(runnerId)}` : tool;
+	return runnerId ? `${toolName(tool)} on ${names.runner(runnerId)}` : toolName(tool);
 }
 
 async function loadRoom(id: string, signal: AbortSignal): Promise<Room> {

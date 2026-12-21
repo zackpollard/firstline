@@ -64,7 +64,7 @@ export async function call<T>(request: Promise<{ data?: T; response: Response }>
 /** A list that's saved as a whole, with the version it has on the server. */
 export interface Versioned<T> {
 	list: T;
-	/** Empty when a proxy took it out of the answer. Then don't save. */
+	/** Empty when a proxy took it out of the answer. Then `ifMatch` refuses. */
 	version: string;
 }
 
@@ -74,9 +74,22 @@ export interface Versioned<T> {
  */
 export async function versioned<T>(request: Promise<{ data?: T; response: Response }>): Promise<Versioned<T>> {
 	const { data, response } = await request;
-	const tag = response.headers.get('ETag') ?? '';
-	// A proxy that compresses the answer marks the tag as weak or adds a suffix to it. Only the hash in it counts.
-	return { list: data as T, version: /[0-9a-f]{64}/.exec(tag)?.[0] ?? tag };
+	return { list: data as T, version: versionOf(response) };
 }
 
-export const ifMatch = (version: string) => ({ 'If-Match': `"${version}"` });
+/** The version of what's in an answer. Empty when a proxy took it out. */
+export function versionOf(response: Response): string {
+	const tag = response.headers.get('ETag') ?? '';
+	// A proxy that compresses the answer marks the tag as weak or adds a suffix to it. Only the hash in it counts.
+	return /[0-9a-f]{64}/.exec(tag)?.[0] ?? tag;
+}
+
+/** The header that makes the server refuse a save when someone else has saved since. Throws without a version. */
+export function ifMatch(version: string) {
+	if (!version)
+		throw new ApiError(
+			0,
+			"Something between this browser and Firstline removes the ETag header, so there's no telling whether someone else has changed this. Let that header through the proxy to save it here."
+		);
+	return { 'If-Match': `"${version}"` };
+}

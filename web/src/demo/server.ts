@@ -19,6 +19,7 @@ interface Route {
 	bodySchema: string | undefined;
 	bodyRequired: boolean;
 	empty: boolean;
+	needsVersion: boolean;
 }
 
 /** The routing table comes from openapi.json, like everything else about the API's shape. */
@@ -26,7 +27,13 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 	Object.entries(
 		methods as Record<
 			string,
-			{ operationId: string; description?: string; requestBody?: { required?: boolean }; responses: object }
+			{
+				operationId: string;
+				description?: string;
+				parameters?: { name: string; required?: boolean }[];
+				requestBody?: { required?: boolean };
+				responses: object;
+			}
 		>
 	).map(([method, operation]) => {
 		const params = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
@@ -39,7 +46,8 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			needs: /Needs the (\w+) role/.exec(operation.description ?? '')?.[1] as Route['needs'],
 			bodySchema: operation.requestBody ? `/paths/${escaped}/${method}/requestBody/content/application~1json/schema` : undefined,
 			bodyRequired: operation.requestBody?.required === true,
-			empty: '204' in operation.responses
+			empty: '204' in operation.responses,
+			needsVersion: !!operation.parameters?.some((p) => p.name === 'If-Match' && p.required)
 		};
 	})
 );
@@ -78,9 +86,13 @@ export function createDemo({ lively = false } = {}) {
 		}
 	}
 
-	const versionOf = async (list: string) => `"${await sha256(list)}"`;
-	/** The lists that have a version, so that nobody overwrites what someone else has just saved. */
-	const versionedBy: Partial<Record<Operation, () => unknown>> = {
+	const versionOf = async (said: string) => `"${await sha256(said)}"`;
+	const repository = (id?: string) => world.db.repositories.find((r) => r.id === id);
+	/** What has a version, so that nobody overwrites what someone else has just saved. */
+	const versionedBy: Partial<Record<Operation, (id?: string) => unknown>> = {
+		createRepository: repository,
+		getRepository: repository,
+		updateRepository: repository,
 		listPolicyRules: () => world.db.policyRules,
 		replacePolicyRules: () => world.db.policyRules,
 		listCheckRules: () => world.db.checkRules,
@@ -114,20 +126,26 @@ export function createDemo({ lively = false } = {}) {
 				value === 'true' ? true : /^\d+$/.test(value) && name !== 'search' ? Number(value) : value
 			])
 		);
-		const list = versionedBy[route.operation];
+		const current = versionedBy[route.operation];
 		const based = request.headers.get('if-match');
-		if (list && based && route.method === 'PUT') {
-			const seen = JSON.stringify(list());
+		if (route.needsVersion && !based) throw new Refusal(422, 'required header parameter is missing');
+		const seen = current && JSON.stringify(current(path['id']));
+		if (seen && based && route.method === 'PUT') {
 			// Hashing takes a moment, in which someone else may save. From here to the write nothing waits.
-			if (based !== (await versionOf(seen)) || seen !== JSON.stringify(list()))
-				throw new Refusal(409, 'The rules have changed. Reload them before saving.');
+			if (based !== (await versionOf(seen)) || seen !== JSON.stringify(current(path['id'])))
+				throw new Refusal(
+					409,
+					path['id']
+						? "The repository's settings have changed. Reload them before saving."
+						: 'The rules have changed. Reload them before saving.'
+				);
 		}
 
 		const result = await (act[route.operation] as (request: object) => unknown)({ path, query, body, user });
 
 		const headers = new Headers();
 		const said = JSON.stringify(result);
-		if (list) headers.set('etag', await versionOf(said));
+		if (current) headers.set('etag', await versionOf(said));
 		if (route.operation === 'login' || route.operation === 'setup')
 			headers.set('set-cookie', `${COOKIE}=${(result as User).id}; Path=/; SameSite=Lax`);
 		if (route.operation === 'logout') headers.set('set-cookie', `${COOKIE}=out; Path=/; SameSite=Lax`);

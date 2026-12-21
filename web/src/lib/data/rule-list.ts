@@ -1,9 +1,6 @@
 import { ApiError, ifMatch, sameSession, signedOutFirst, type Versioned } from '#lib/api/index.ts';
 import type { Resource } from './resource.svelte.ts';
 
-const NO_VERSION =
-	"Something between this browser and Firstline removes the ETag header, so there's no telling whether someone else has changed the rules. Let that header through the proxy to save them here.";
-
 /** Someone else saved the list first. By now it has been loaded again, and nothing of this change was saved. */
 export class ListChanged extends ApiError {
 	constructor(cause: unknown) {
@@ -40,10 +37,10 @@ export function ruleList<T, Sent>(
 			if (!rules.data) throw rules.error ?? new ApiError(0, "The rules didn't load. Try again.");
 			const version = since ?? rules.data.version;
 			// Without a version the server replaces whatever is there, and nobody would notice what got lost.
-			if (!version) throw new ApiError(0, NO_VERSION);
+			const header = ifMatch(version);
 			const list = edit(rules.data.list);
 			try {
-				const saved = await put(list, ifMatch(version));
+				const saved = await put(list, header);
 				rules.set(saved);
 				return saved;
 			} catch (error) {

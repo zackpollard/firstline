@@ -51,4 +51,5 @@ it('takes the version of a list from its tag, whatever a proxy made of that', as
 	}
 	vi.stubGlobal('fetch', () => Promise.resolve(Response.json([])));
 	expect((await versioned(api.GET('/api/v1/policy/rules'))).version).toBe('');
+	expect(() => ifMatch('')).toThrow(/removes the ETag header/);
 });

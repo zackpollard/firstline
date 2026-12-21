@@ -16,11 +16,11 @@
 	);
 </script>
 
-<div>
+<div class={[call.tool === 'repo_show' && 'max-sm:[&_pre]:pt-10 max-sm:[&_pre]:pr-3 max-sm:[&_pre]:text-xs']}>
 	<LogBlock
 		text={whole.data ?? call.output}
 		label="Output of {call.tool}"
-		lines={20}
+		lines={call.tool === 'repo_show' ? Infinity : 20}
 		error={call.isError || call.status === 'failed'}
 	/>
 	{#if cut && whole.data === undefined}

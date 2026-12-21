@@ -22,6 +22,7 @@
 		Switch,
 		toast
 	} from '#lib/ui/index.ts';
+	import Repositories from './Repositories.svelte';
 	import ServerForm from './ServerForm.svelte';
 	import ServerTools from './ServerTools.svelte';
 
@@ -130,6 +131,8 @@
 		{/snippet}
 	</Loadable>
 </Section>
+
+{#if session.can('admin')}<Repositories />{/if}
 
 <Dialog bind:open={dialog} title={chosen ? `Edit ${chosen.name}` : 'Connect a tool server'}>
 	<ServerForm server={chosen} onsaved={() => servers.refresh()} onclose={() => (dialog = false)} />

@@ -55,6 +55,36 @@ export function handlers(world: World, story: Story): Handlers {
 		world.publish('settings.changed', null, id, { kind });
 	};
 
+	function saveRepository({ body, user }: Request<'createRepository'> | Request<'updateRepository'>, id?: string) {
+		const rows = world.db.repositories;
+		const old = id ? world.editable(rows, id) : undefined;
+		const { credential, name, url, branch, description = '', hidden = [], public: open = false } = body;
+		if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64)
+			throw refuse('name', 'Use lowercase letters, numbers and hyphens.');
+		if (rows.some((r) => r.id !== id && r.name === name)) throw refuse('name', 'This name is already in use.');
+		if (!URL.canParse(url)) throw refuse('url', 'Enter an HTTPS or SSH address.');
+		const address = new URL(url);
+		if (
+			!['https:', 'ssh:'].includes(address.protocol) ||
+			!address.hostname ||
+			address.pathname.length < 2 ||
+			address.password ||
+			(address.protocol === 'https:' && address.username) ||
+			address.search ||
+			address.hash
+		)
+			throw refuse('url', 'Use an HTTPS or SSH address without a password, query or fragment.');
+		if (!branch) throw refuse('branch', 'Enter a branch.');
+		if (open && (credential || address.protocol !== 'https:'))
+			throw refuse('public', 'only an HTTPS repository without a credential can be public');
+		if (!credential && !open && (!old || old.public || old.url !== url))
+			throw refuse('credential', 'Enter a credential for this address.');
+		const values = { name, url, branch, description, hidden, public: open, managed: false };
+		const repo = id ? world.patch(rows, id, values) : { id: world.id('repo'), ...values };
+		if (!id) rows.push(repo);
+		settingsChanged(user, id ? 'update' : 'create', 'repository', repo.id);
+		return repo;
+	}
 	const paging = people(world);
 	const nothing = { path: undefined as never, query: undefined as never, body: undefined };
 
@@ -207,6 +237,20 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		listRunnerTokens: () => world.db.runnerTokens,
 		listPolicyRules: () => world.db.policyRules,
+		listRepositories: () => world.db.repositories,
+		getRepository: ({ path }) => world.find(world.db.repositories, path.id),
+		createRepository: (req) => saveRepository(req),
+		updateRepository: (req) => saveRepository(req, req.path.id),
+		deleteRepository: ({ path, user }) => {
+			world.editable(world.db.repositories, path.id);
+			world.remove(world.db.repositories, path.id);
+			settingsChanged(user, 'delete', 'repository', path.id);
+		},
+		testRepository: async ({ path }) => {
+			const repo = world.find(world.db.repositories, path.id);
+			await pause(450);
+			if (repo.branch === 'missing') throw new Refusal(422, 'The branch “missing” was not found. Check the branch name.');
+		},
 		listMcpServers: () => world.db.mcpServers,
 		deleteMcpServer: ({ path }) => {
 			world.editable(world.db.mcpServers, path.id);

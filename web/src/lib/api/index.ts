@@ -6,6 +6,7 @@ export {
 	sameSession,
 	signedOutFirst,
 	versioned,
+	versionOf,
 	whenSignedOut,
 	type Versioned
 } from './client.ts';

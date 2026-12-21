@@ -35,6 +35,7 @@ describe('the demo API', () => {
 			maintenance: 'mnt_vega',
 			users: 'usr_priya',
 			toolcalls: 'tcl_2',
+			repositories: 'repo_demo',
 			'mcp-servers': 'mcp_storage'
 		};
 		const reads = routes.filter((route) => route.method === 'GET');
@@ -93,6 +94,39 @@ describe('the demo API', () => {
 		expect((await send('POST', '/memories/' + id + '/retire', { version: 2 })).status).toBe(200);
 		expect((await send('DELETE', '/memories/' + id + '?version=3')).ok).toBe(true);
 		expect(demo.world.db.memoryLinks.some((l) => l.fromId === id)).toBe(false);
+	});
+
+	it('gives a repository a version, and refuses edits without one or with an old one', async () => {
+		const path = '/repositories/repo_demo';
+		const read = () => demo.fetch(new Request(url(path)));
+		const put = (version: string, more: object = {}) =>
+			demo.fetch(
+				new Request(url(path), {
+					method: 'PUT',
+					headers: version ? { 'if-match': version } : {},
+					body: JSON.stringify({
+						name: 'deploy',
+						branch: 'main',
+						url: 'https://git.harbourlane.example/home/deploy.git',
+						...more
+					})
+				})
+			);
+		const loaded = (await read()).headers.get('etag')!;
+		expect((await put('')).status).toBe(422);
+		const saved = await put(loaded, { hidden: ['private*'] });
+		expect(saved.status).toBe(200);
+		expect((await put(loaded, { description: 'Photos' })).status).toBe(409);
+		expect(demo.world.db.repositories[0]!.hidden).toEqual(['private*']);
+		const now = saved.headers.get('etag')!;
+		expect(now).toBe((await read()).headers.get('etag'));
+
+		const elsewhere = { url: 'https://code.example.com/app.git' };
+		expect((await put(now, elsewhere)).status).toBe(422);
+		expect((await put(now, { ...elsewhere, public: true, credential: { token: 'example' } })).status).toBe(422);
+		expect((await put(now, { url: 'ssh://git@code.example.com/app.git', public: true })).status).toBe(422);
+		const opened = await put(now, { ...elsewhere, public: true });
+		expect((await put(opened.headers.get('etag')!, elsewhere)).status).toBe(422);
 	});
 
 	it('shows statuses that follow from its checks and incidents', () => {

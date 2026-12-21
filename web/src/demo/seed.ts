@@ -516,7 +516,12 @@ export function seed(now: number): Db {
 		output: string,
 		extra: Partial<ToolCall> = {}
 	) => {
-		const spec = name === 'recall' || name === 'remember' ? { class: 'platform' as const } : tool(name);
+		const spec =
+			name === 'repo_show'
+				? { class: 'read' as const }
+				: name === 'recall' || name === 'remember'
+					? { class: 'platform' as const }
+					: tool(name);
 		const made: ToolCall = {
 			id: `tcl_${toolCalls.length + 1}`,
 			incidentId,
@@ -641,6 +646,22 @@ export function seed(now: number): Db {
 		'run_atlas',
 		{},
 		'NAME            STATUS                         IMAGE\nphotos-web      Up 11 days (healthy)           photos/server:2.31\nphotos-db       Restarting (1) 6 seconds ago   postgres:17\nphotos-cache    Up 11 days                     valkey:8\nfiles           Up 11 days (healthy)           files/server:31\n'
+	);
+	call(
+		live,
+		run,
+		11.8 * MIN,
+		'repo_show',
+		null,
+		{ repository: 'deploy', path: 'photos/compose.yaml' },
+		`diff --git a/photos/compose.yaml b/photos/compose.yaml
+--- a/photos/compose.yaml
++++ b/photos/compose.yaml
+@@ -2,3 +2,3 @@ services:
+   photos-web:
+-    image: photos/server:2.30
++    image: photos/server:2.31
+   photos-db:`
 	);
 	entry(live, 11 * MIN, 'alert', system, 'HighErrorRate joined', '38% of requests failed over 5 minutes', {
 		checkId: 'chk_higherrorrate'
@@ -1408,6 +1429,18 @@ export function seed(now: number): Db {
 		policyRules,
 		runners,
 		runnerTokens,
+		repositories: [
+			{
+				id: 'repo_demo',
+				name: 'deploy',
+				branch: 'main',
+				url: 'https://git.harbourlane.example/home/deploy.git',
+				description: 'Deployment files for Photos and its database.',
+				hidden: [],
+				public: false,
+				managed: false
+			}
+		],
 		mcpServers,
 		runbooks,
 		memories,

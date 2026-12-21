@@ -11,6 +11,7 @@
 	import { toneMark, toneText } from '#lib/ui/tones.ts';
 	import { word } from '#lib/words.ts';
 	import CallOutput from './CallOutput.svelte';
+	import { toolName } from './room.svelte.ts';
 	import Line from './Line.svelte';
 	import { argumentLine, argumentsOf } from './story.ts';
 
@@ -76,7 +77,7 @@
 <Line {mark} {more}>
 	{#if asked}Asked to run{:else if call.actor.kind === 'user'}<Who actor={call.actor} />
 		{did}{:else if call.actor.kind === 'token'}A connected agent {did}{/if}
-	<span class={['font-mono text-[0.9em]', acts && 'font-semibold']}>{visible(call.tool)}</span>
+	<span class={['font-mono text-[0.9em]', acts && 'font-semibold']}>{visible(toolName(call.tool))}</span>
 	{#if call.runnerId}<span>on {visible(names.runner(call.runnerId))}</span>{/if}
 	{#if asked}
 		<span class={['ml-1 font-medium', toneText[word('callStatus', decision).tone]]}>{word('callStatus', decision).label}</span>

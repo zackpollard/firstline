@@ -147,6 +147,7 @@ Most writes replace a whole object, and what's left out is emptied or goes back 
 - Settings go through `saveSettings(section, changes)`, with only what someone changed. It reads the section again, puts the changes in and sends all of it. Changes can be a function of what's there now, for lists that several people add to: see `mergedList`. When a change needs a yes first, use `saveOnceAgreed`, which decides that by what the server has and not by what the page shows. The server has no version for a section, so two saves in the same moment can still overwrite each other.
 - Components go through `componentBody(…)`, from a copy that was loaded just before, so nobody else's change is put back.
 - The lists of rules have a version. Load them with `versioned(…)` and change them with `ruleList`, which fails with `ListChanged` when somebody else was faster and has loaded the new list by then. What someone is writing stays in the form.
+- A repository has a version too. Its form loads it with `versionOf(response)`, saves with `ifMatch(version)`, and after a 409 offers to load it again around what was typed.
 
 Approving only puts it down. Firstline checks the call once more before it starts, so don't say that it runs. When asking for a tool fails, `mayHaveRun(error)` in `src/lib/room/calls.ts` tells a refusal from a failure that came after it may have started.
 
