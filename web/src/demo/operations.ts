@@ -82,14 +82,17 @@ export function handlers(world: World, story: Story): Handlers {
 		const values = { name, url, branch, description, hidden, public: open, managed: false };
 		if (body.changes) {
 			const { branch, workflow, paths, token } = body.changes;
-			if (!token && (!old?.changes || old.url !== url)) throw refuse('changes.token', 'Enter a workflow token.');
+			if (!body.changes.githubApp && !token && (!old?.changes || old.url !== url))
+				throw refuse('changes.token', 'Enter a workflow token.');
 			if (!branch || !workflow || !paths.length) throw refuse('changes.paths', 'Enter a branch, workflow and at least one path.');
 		}
 		const repo: (typeof rows)[number] = id ? world.patch(rows, id, values) : { id: world.id('repo'), ...values };
 		if (body.changes) {
 			const { branch, workflow, paths } = body.changes;
-			repo.changes = { branch, workflow, paths };
+			repo.changes = { branch, workflow, paths, ...(body.changes.githubApp && { githubApp: true }) };
 		} else delete repo.changes;
+		if (credential?.githubApp) repo.githubApp = true;
+		else if (credential || open) delete repo.githubApp;
 		if (!id) rows.push(repo);
 		settingsChanged(user, id ? 'update' : 'create', 'repository', repo.id);
 		return repo;
@@ -246,6 +249,19 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		listRunnerTokens: () => world.db.runnerTokens,
 		listPolicyRules: () => world.db.policyRules,
+		getGitHubApp: () => world.db.githubApp,
+		checkGitHubApp: () => ({
+			account: 'harbour',
+			permissions: { metadata: 'read', contents: 'read', actions: 'write' },
+			repositories: ['harbour/deploy', 'harbour/status'],
+			selection: 'selected'
+		}),
+		disconnectGitHubApp: () => (world.db.githubApp = { ...world.db.githubApp, id: 0, installation: 0, slug: '' }),
+		startGitHubApp: () => {
+			throw refuse('github', 'Creating an app is unavailable in the demo.');
+		},
+		convertGitHubApp: () => (world.db.githubApp = { ...world.db.githubApp, id: 24, slug: 'firstline-demo', installation: 0 }),
+		installGitHubApp: () => (world.db.githubApp = { ...world.db.githubApp, installation: 307 }),
 		listRepositories: () => world.db.repositories,
 		getRepository: ({ path }) => world.find(world.db.repositories, path.id),
 		createRepository: (req) => saveRepository(req),

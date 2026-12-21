@@ -6,7 +6,8 @@
 	import { Resource, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { Button, confirm, Dialog, Empty, Glyph, Loadable, Managed, Menu, Section, toast } from '#lib/ui/index.ts';
-	import RepositoryForm from './RepositoryForm.svelte';
+	import RepositoryForm, { type AppAdvice } from './RepositoryForm.svelte';
+	let { advice }: { advice?: AppAdvice } = $props();
 
 	const repositories = resource((signal) => call(api.GET('/api/v1/repositories', { signal })), { on: ['settings.changed'] });
 	type Loaded = Resource<Repository & { version: string }>;
@@ -139,10 +140,10 @@
 	<Dialog open title={name ? `Edit ${name}` : 'Connect a repository'} onclose={close}>
 		{#if repository}
 			<Loadable from={repository}>
-				{#snippet children()}<RepositoryForm {repository} onsaved={saved} onclose={close} />{/snippet}
+				{#snippet children()}<RepositoryForm {advice} {repository} onsaved={saved} onclose={close} />{/snippet}
 			</Loadable>
 		{:else}
-			<RepositoryForm onsaved={saved} onclose={close} />
+			<RepositoryForm {advice} onsaved={saved} onclose={close} />
 		{/if}
 	</Dialog>
 {/if}

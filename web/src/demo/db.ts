@@ -36,6 +36,7 @@ export interface Db {
 	policyRules: Api.PolicyRule[];
 	runners: Api.Runner[];
 	runnerTokens: Api.RunnerToken[];
+	githubApp: Api.GitHubApp;
 	repositories: Api.Repository[];
 	mcpServers: Api.McpServer[];
 	memories: Api.Memory[];

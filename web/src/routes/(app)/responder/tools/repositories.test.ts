@@ -6,6 +6,7 @@ import { clearShared } from '#lib/data/shared.svelte.ts';
 import { toast } from '#lib/ui/index.ts';
 import { signInToDemo } from '../../../../test-helpers.ts';
 import Tools from './+page.svelte';
+import GitHubReturn from './GitHubReturn.svelte';
 
 let demo: Awaited<ReturnType<typeof signInToDemo>>;
 afterEach(() => {
@@ -229,6 +230,7 @@ it.each(['usr_tom', 'usr_mette'])('hides repositories from %s', async (user) => 
 	render(Tools);
 	await screen.findByText('Storage');
 	expect(screen.queryByRole('heading', { name: 'Repositories' })).toBeNull();
+	expect(screen.queryByRole('heading', { name: 'GitHub' })).toBeNull();
 });
 
 it('allows testing a repository from files but leaves changes to the files', async () => {
@@ -283,6 +285,47 @@ it('keeps a replacement workflow token with its address through a conflict', asy
 	expect([value(/^Address/), value(/^Workflow token/)]).toEqual([url, 'replacement']);
 });
 
+it('keeps a typed workflow token when someone else chose the GitHub App', async () => {
+	demo = await signInToDemo();
+	const changes = { branch: 'main', workflow: 'apply.yml', paths: ['apps/*'] };
+	meanwhile({ changes });
+	const answer = globalThis.fetch;
+	const sent: Request[] = [];
+	vi.stubGlobal('fetch', (request: Request) => {
+		if (request.method === 'PUT') sent.push(request.clone());
+		return answer(request);
+	});
+	await edit('deploy');
+	await fill(/^Workflow token/, 'replacement');
+	meanwhile({ changes: { ...changes, githubApp: true } });
+	await press('Save repository');
+	await press('Load it again');
+	expect((await screen.findByText(/^Workflow credential:/)).textContent).toMatch(
+		/The GitHub App\s*Saving replaces this with yours/
+	);
+	expect(screen.queryByText(/^Workflow token:/)).toBeNull(); // There's none left to replace.
+	expect(value(/^Workflow token/)).toBe('replacement');
+	await press('Save repository');
+	await waitFor(() => expect(demo.world.db.repositories[0]!.changes).toEqual(changes));
+	expect((await sent.at(-1)!.json()).changes.token).toBe('replacement');
+});
+
+it('follows someone else to the GitHub App when no token was typed', async () => {
+	demo = await signInToDemo();
+	const changes = { branch: 'main', workflow: 'apply.yml', paths: ['apps/*'] };
+	meanwhile({ changes });
+	await edit('deploy');
+	await fill(/^What's in it/, 'Photos');
+	meanwhile({ changes: { ...changes, githubApp: true } });
+	await press('Save repository');
+	await press('Load it again');
+	expect((await screen.findByText(/^Workflow credential:/)).textContent).not.toMatch(/Saving replaces/);
+	await press('Save repository');
+	await waitFor(() =>
+		expect(demo.world.db.repositories[0]!).toMatchObject({ description: 'Photos', changes: { githubApp: true } })
+	);
+});
+
 it('keeps the workflow settings when only the description changes', async () => {
 	demo = await signInToDemo();
 	const changes = { branch: 'stable', workflow: 'apply.yml', paths: ['apps/*/compose.yaml', 'probes/*.yaml'] };
@@ -314,4 +357,51 @@ it('keeps the saved token at the same address and omits changes when disabled', 
 	await fireEvent.click(screen.getByRole('switch', { name: 'Let the responder propose changes' }));
 	await press('Save repository');
 	await waitFor(() => expect(demo.world.db.repositories[0]?.changes).toBeUndefined());
+});
+
+it('uses the GitHub App separately for Git and workflows', async () => {
+	demo = await signInToDemo();
+	render(Tools);
+	await screen.findByText('GitHub confirmed access.');
+	await press('Connect a repository');
+	await fill(/^Name/, 'example');
+	await fill(/^Address/, 'https://github.com/harbour/deploy.git');
+	await choose(/^The GitHub App Recommended. Read/);
+	await fireEvent.click(screen.getByRole('switch', { name: 'Let the responder propose changes' }));
+	await choose(/^The GitHub App Recommended. Start/);
+	await fill(/^Workflow file/, 'apply.yml');
+	await fill(/^Allowed paths/, 'deploy.yaml');
+	expect(screen.queryByLabelText(/^Workflow token/)).toBeNull();
+	await press('Save and test');
+	await waitFor(() =>
+		expect(demo.world.db.repositories.find((repo) => repo.name === 'example')).toMatchObject({
+			githubApp: true,
+			changes: { githubApp: true }
+		})
+	);
+});
+
+it('offers the manifest choices before connecting', async () => {
+	demo = await signInToDemo();
+	demo.world.db.githubApp.id = 0;
+	render(Tools);
+	await screen.findByRole('button', { name: 'Connect GitHub' });
+	expect(screen.getByLabelText('Read repositories')).toBeTruthy();
+	expect(screen.getByLabelText('Start change workflows')).toBeTruthy();
+	await press('Connect a repository');
+	expect(screen.queryByRole('radio', { name: /^The GitHub App/ })).toBeNull();
+});
+
+it('continues from creation to installation', async () => {
+	demo = await signInToDemo();
+	history.replaceState({}, '', '?code=example&state=example');
+	render(GitHubReturn);
+	expect((await screen.findByRole('link', { name: 'Install it on your repositories' })).getAttribute('href')).toBe(
+		'https://github.com/apps/firstline-demo/installations/new'
+	);
+	cleanup();
+	history.replaceState({}, '', '?installation_id=307');
+	render(GitHubReturn, { install: true });
+	expect(await screen.findByText(/GitHub confirmed the installation/)).toBeTruthy();
+	history.replaceState({}, '', '/app/');
 });

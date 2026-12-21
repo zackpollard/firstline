@@ -90,6 +90,9 @@ export function createDemo({ lively = false } = {}) {
 	const repository = (id?: string) => world.db.repositories.find((r) => r.id === id);
 	/** What has a version, so that nobody overwrites what someone else has just saved. */
 	const versionedBy: Partial<Record<Operation, (id?: string) => unknown>> = {
+		getGitHubApp: () => world.db.githubApp,
+		disconnectGitHubApp: () => world.db.githubApp,
+		installGitHubApp: () => world.db.githubApp,
 		createRepository: repository,
 		getRepository: repository,
 		updateRepository: repository,
@@ -130,7 +133,11 @@ export function createDemo({ lively = false } = {}) {
 		const based = request.headers.get('if-match');
 		if (route.needsVersion && !based) throw new Refusal(422, 'required header parameter is missing');
 		const seen = current && JSON.stringify(current(path['id']));
-		if (seen && based && route.method === 'PUT') {
+		if (
+			seen &&
+			based &&
+			(route.method === 'PUT' || route.operation === 'installGitHubApp' || route.operation === 'disconnectGitHubApp')
+		) {
 			// Hashing takes a moment, in which someone else may save. From here to the write nothing waits.
 			if (based !== (await versionOf(seen)) || seen !== JSON.stringify(current(path['id'])))
 				throw new Refusal(

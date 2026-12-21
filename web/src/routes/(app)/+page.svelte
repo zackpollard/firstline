@@ -148,6 +148,10 @@
 			</div>
 		</header>
 
+		{#if overview.githubProblem}
+			<Notice tone="bad" title="Check the GitHub connection" class="mt-8">{overview.githubProblem}</Notice>
+		{/if}
+
 		{#if overview.configProblem}
 			<Notice tone="bad" title="Your config files have a problem" class="mt-8">
 				<p class="my-1.5 font-mono text-sm break-words whitespace-pre-wrap text-ink">{visible(overview.configProblem)}</p>

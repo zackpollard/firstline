@@ -1531,6 +1531,17 @@ export function seed(now: number): Db {
 		policyRules,
 		runners,
 		runnerTokens,
+		githubApp: {
+			id: 24,
+			server: 'https://github.com',
+			name: 'Firstline demo',
+			slug: 'firstline-demo',
+			account: 'harbour',
+			owner: 'harbour',
+			installation: 307,
+			managed: false,
+			revision: 'demo'
+		},
 		repositories: [
 			{
 				id: 'repo_demo',

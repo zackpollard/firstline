@@ -22,13 +22,16 @@
 		Switch,
 		toast
 	} from '#lib/ui/index.ts';
+	import GitHub from './GitHub.svelte';
 	import Repositories from './Repositories.svelte';
+	import type { AppAdvice } from './RepositoryForm.svelte';
 	import ServerForm from './ServerForm.svelte';
 	import ServerTools from './ServerTools.svelte';
 
 	const servers = resource((signal) => call(api.GET('/api/v1/mcp-servers', { signal })), { on: ['settings.changed'] });
 	const admin = session.can('admin');
 
+	let advice = $state.raw<AppAdvice>();
 	let dialog = $state(false);
 	let sheet = $state(false);
 	let chosen = $state.raw<McpServer>();
@@ -132,7 +135,7 @@
 	</Loadable>
 </Section>
 
-{#if session.can('admin')}<Repositories />{/if}
+{#if session.can('admin')}<GitHub bind:advice /><Repositories {advice} />{/if}
 
 <Dialog bind:open={dialog} title={chosen ? `Edit ${chosen.name}` : 'Connect a tool server'}>
 	<ServerForm server={chosen} onsaved={() => servers.refresh()} onclose={() => (dialog = false)} />

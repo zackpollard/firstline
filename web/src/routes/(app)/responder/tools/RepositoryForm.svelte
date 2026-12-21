@@ -1,3 +1,11 @@
+<script module lang="ts">
+	/** What to say about choosing the GitHub App. */
+	export interface AppAdvice {
+		read: string;
+		change: string;
+	}
+</script>
+
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { api, ApiError, call, ifMatch, type Repository, type RepositoryInput } from '#lib/api/index.ts';
@@ -20,12 +28,15 @@
 
 	type Loaded = Repository & { version: string };
 	interface Props {
+		/** Missing when no GitHub App is connected. */
+		advice?: AppAdvice;
 		/** The one to edit, already loaded. Without it the form connects another one. */
 		repository?: Resource<Loaded>;
 		onsaved: (repo: Repository, created: boolean) => void;
 		onclose: () => void;
 	}
-	let { repository, onsaved, onclose }: Props = $props();
+	let { advice, repository, onsaved, onclose }: Props = $props();
+	const connected = $derived(!!advice);
 	/** What the form is based on. That's what the person has seen, and not always the newest. */
 	let original = $state.raw(untrack(() => repository?.data));
 	const newer = $derived(repository?.data?.version !== original?.version);
@@ -34,7 +45,7 @@
 	async function replaceCredential() {
 		replacing = true;
 		await tick();
-		controls?.querySelector<HTMLElement>('input, textarea')?.focus();
+		(controls?.querySelector<HTMLElement>('input:checked') ?? controls?.querySelector<HTMLElement>('input, textarea'))?.focus();
 	}
 	const empty = () => ({ token: '', username: '', privateKey: '', knownHosts: '' });
 	const valuesOf = (repo?: Repository) => ({
@@ -43,7 +54,8 @@
 		branch: repo?.branch ?? 'main',
 		description: repo?.description ?? '',
 		hidden: repo?.hidden.join('\n') ?? '',
-		access: (repo?.public ? 'public' : 'token') as 'public' | 'token',
+		access: (repo?.public ? 'public' : repo?.githubApp && connected ? 'app' : 'token') as 'public' | 'token' | 'app',
+		workflowApp: connected && !!repo?.changes?.githubApp,
 		enabled: !!repo?.changes,
 		changeBranch: repo?.changes?.branch ?? repo?.branch ?? 'main',
 		workflow: repo?.changes?.workflow ?? '',
@@ -53,7 +65,7 @@
 	});
 	const draft = form(
 		untrack(() => valuesOf(original)),
-		async ({ credential, hidden, access, enabled, changeBranch, workflow, paths, workflowToken, ...fields }) => {
+		async ({ credential, hidden, access, enabled, changeBranch, workflow, paths, workflowToken, workflowApp, ...fields }) => {
 			const body: RepositoryInput = {
 				...fields,
 				hidden: hidden
@@ -67,6 +79,8 @@
 					if (!privateKey.trim()) throw invalid('credential.privateKey', 'Enter a private key.');
 					if (!knownHosts.trim()) throw invalid('credential.knownHosts', 'Enter the host keys.');
 					body.credential = { privateKey, knownHosts };
+				} else if (access === 'app') {
+					body.credential = { githubApp: true };
 				} else if (access === 'public') {
 					body.public = true;
 				} else {
@@ -75,7 +89,7 @@
 				}
 			}
 			if (enabled) {
-				if (!workflowToken.trim() && (!original?.changes || changed))
+				if (!workflowApp && !workflowToken.trim() && (!original?.changes || original.changes.githubApp || changed))
 					throw invalid('changes.token', 'Enter a workflow token for this address.');
 				body.changes = {
 					branch: changeBranch,
@@ -84,7 +98,7 @@
 						.split('\n')
 						.map((line) => line.trim())
 						.filter(Boolean),
-					...(workflowToken.trim() && { token: workflowToken })
+					...(workflowApp ? { githubApp: true } : workflowToken.trim() && { token: workflowToken })
 				};
 			}
 			if (original) onsaved(await change(original, body), false);
@@ -119,6 +133,7 @@
 		enabled: 'Proposed changes',
 		changeBranch: 'Change branch',
 		workflow: 'Workflow file',
+		workflowApp: 'Workflow credential',
 		paths: 'Allowed paths'
 	};
 	/** What someone else has changed, once that's loaded. `replaced` is where the person typed something else. */
@@ -132,13 +147,20 @@
 		// A credential stays with the address it was typed for, so it can't end up at another one.
 		const signIn = replacing || mine.url !== was.url || mine.access !== was.access;
 		const keepAddress = signIn || !!mine.workflowToken;
+		const typedToken = !mine.workflowApp && !!mine.workflowToken;
 		const next = { ...now, workflowToken: mine.workflowToken, ...(signIn && { credential: mine.credential }) };
 		theirs = (Object.keys(labels) as (keyof typeof labels)[]).flatMap((field) => {
-			const typed = field === 'url' ? keepAddress : field === 'access' ? signIn : mine[field] !== was[field];
+			const typed =
+				field === 'url'
+					? keepAddress
+					: field === 'access'
+						? signIn
+						: mine[field] !== was[field] || (field === 'workflowApp' && typedToken);
 			if (typed) Object.assign(next, { [field]: mine[field] });
 			if (now[field] === was[field] || (field === 'changeBranch' && !now.enabled && !was.enabled)) return [];
 			const text = {
 				...now,
+				workflowApp: now.workflowApp ? 'The GitHub App' : 'A token',
 				enabled: now.enabled ? 'On' : 'Off',
 				access: now.access === 'public' ? "No sign-in, it's public" : 'Saved',
 				hidden: now.hidden.replaceAll('\n', ', ')
@@ -147,7 +169,7 @@
 			const replaced = next[field] !== now[field] || (field === 'access' && signIn && now.access === 'token');
 			return [{ label: labels[field], now: text || 'Empty', replaced }];
 		});
-		const tokenMayHaveChanged = was.enabled && now.enabled && (mine.workflowToken || !theirs.length);
+		const tokenMayHaveChanged = was.enabled && now.enabled && !now.workflowApp && (mine.workflowToken || !theirs.length);
 		// Only the version tells that a credential was replaced, and not when something else changed too.
 		if (was.access === 'token' && now.access === 'token' && !repository!.data!.managed && (signIn || !theirs.length))
 			theirs.push({
@@ -232,6 +254,7 @@
 					<Choice
 						bind:value={draft.values.access}
 						options={[
+							...(advice ? [{ value: 'app' as const, label: 'The GitHub App', help: advice.read }] : []),
 							{ value: 'token', label: 'A token', help: 'For a private repository.' },
 							{
 								value: 'public',
@@ -251,7 +274,9 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="mb-2 text-ink-2">A credential is saved for this address.</p>
+			<p class="mb-2 text-ink-2">
+				{original?.githubApp ? 'This address uses the GitHub App.' : 'A credential is saved for this address.'}
+			</p>
 			<Button size="small" onclick={replaceCredential}>Change credential</Button>
 		{/if}
 	</Field>
@@ -287,17 +312,28 @@
 		>
 			<Textarea mono rows={2} placeholder="apps/*/compose.yaml" bind:value={draft.values.paths} />
 		</Field>
-		<Field
-			name="changes.token"
-			label="Workflow token"
-			optional={!!original?.changes && !changed}
-			help="Firstline only needs permission to start workflows and read their results. The workflow writes the files."
-		>
-			<Input type="password" autocomplete="new-password" bind:value={draft.values.workflowToken} />
-		</Field>
-		{#if original?.changes}<p class="text-ink-2" role="status">
-				{changed ? 'The address changed. Enter a new workflow token.' : 'Leave this blank to keep the saved workflow token.'}
-			</p>{/if}
+		{#if advice}<Field group name="changes.githubApp" label="Workflow credential">
+				<Choice
+					bind:value={draft.values.workflowApp}
+					options={[
+						{ value: true, label: 'The GitHub App', help: advice.change },
+						{ value: false, label: 'A workflow token' }
+					]}
+				/>
+			</Field>{/if}
+		{#if !draft.values.workflowApp}
+			<Field
+				name="changes.token"
+				label="Workflow token"
+				optional={!!original?.changes && !original.changes.githubApp && !changed}
+				help="Firstline only needs permission to start workflows and read their results. The workflow writes the files."
+			>
+				<Input type="password" autocomplete="new-password" bind:value={draft.values.workflowToken} />
+			</Field>
+			{#if original?.changes && !original.changes.githubApp}<p class="text-ink-2" role="status">
+					{changed ? 'The address changed. Enter a new workflow token.' : 'Leave this blank to keep the saved workflow token.'}
+				</p>{/if}
+		{/if}
 	{/if}
 	{#if theirs}
 		<div bind:this={news} tabindex="-1" class="outline-none">
