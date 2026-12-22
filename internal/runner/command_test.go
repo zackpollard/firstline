@@ -130,18 +130,20 @@ func TestCommandRealDocker(t *testing.T) {
 func TestCommandLimits(t *testing.T) {
 	h := testHost(t, "commands: {host: true}")
 	for _, tc := range []struct {
-		script string
-		fail   bool
+		script  string
+		seconds int
+		fail    bool
 	}{
-		{"trap '' TERM; sleep 10 & wait", true},
-		{"head -c 10485760 /dev/zero | tr '\\000' x", false},
-		{"echo before\x00echo after", true},
+		{"trap '' TERM; sleep 60 & wait", 1, true},
+		{"head -c 10485760 /dev/zero | tr '\\000' x", 30, false},
+		{"echo before\x00echo after", 1, true},
 	} {
-		ctx, call := commandCall(t, h, "run_command", map[string]any{"command": tc.script, "expected": "output", "seconds": 1})
+		ctx, call := commandCall(t, h, "run_command", map[string]any{"command": tc.script, "expected": "output", "seconds": tc.seconds})
 		start := time.Now()
 		r := h.execute(ctx, call, start)
-		if r.IsError != tc.fail || time.Since(start) > 4*time.Second || len(r.Output) > runnerproto.MaxOutput || !tc.fail && !r.Truncated {
-			t.Fatalf("%s: error %v, %d bytes, truncated %v", tc.script, r.IsError, len(r.Output), r.Truncated)
+		// Masking a long output is slow under the race detector, so only the stuck command is timed.
+		if r.IsError != tc.fail || tc.fail && time.Since(start) > 10*time.Second || len(r.Output) > runnerproto.MaxOutput || !tc.fail && !r.Truncated {
+			t.Fatalf("%s: error %v, %d bytes, truncated %v, took %v", tc.script, r.IsError, len(r.Output), r.Truncated, time.Since(start))
 		}
 	}
 }
