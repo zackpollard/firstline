@@ -18,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/bus"
+	"github.com/zackpollard/firstline/internal/chat"
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/configfile"
@@ -73,6 +74,7 @@ type App struct {
 	policy  *policy.Engine
 	hub     *runnerhub.Hub
 	files   *configfile.Service
+	chat    *chat.Service
 	paging  *paging.Service
 	agent   *responder.Service
 
@@ -174,7 +176,8 @@ func (a *App) build(c *Core) {
 
 	var agent *responder.Service
 	a.paging = paging.New(paging.Deps{
-		Store: s, Publisher: c.Bus, Incidents: incidents, Conversation: conversation, Settings: c.Vault, Secrets: c.Vault, Box: c.Box, Mailer: mailer,
+		ChatReader: true,
+		Store:      s, Publisher: c.Bus, Incidents: incidents, Conversation: conversation, Settings: c.Vault, Secrets: c.Vault, Box: c.Box, Mailer: mailer,
 		Clock: clk, Log: log, PublicURL: cfg.PublicURL, OutboundAllow: cfg.OutboundAllow,
 		ResponderReady: func(ctx context.Context) bool { return agent.Ready(ctx) },
 	})
@@ -214,7 +217,9 @@ func (a *App) build(c *Core) {
 	a.files = configFiles(c, projector, a.sources, incidents)
 	a.agent, a.subscribers = agent, subscribers
 
-	a.tickers = []core.Ticker{projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
+	chatRooms := &chat.Service{DB: s, Bus: c.Bus, Paging: a.paging, Tools: toolbox, Incidents: incidents, Conversation: agent, URL: cfg.PublicURL, Box: c.Box, Clock: clk, Log: log, Ready: agent.Ready}
+	a.chat = chatRooms
+	a.tickers = []core.Ticker{chatRooms, projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
@@ -347,6 +352,11 @@ func (a *App) lead(ctx context.Context, _ int64) {
 	now := a.clock.Now()
 	a.leadingSince.Store(&now)
 	defer a.leadingSince.Store(nil)
+	if a.chat != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); a.chat.Readers(ctx) }()
+		defer func() { <-done }()
+	}
 	loop.Run(ctx, a.clock, a.bus, a.log, a.health, a.tickers...)
 	a.agent.Wait() // turns run beside the loop, and must be over before another replica leads
 }

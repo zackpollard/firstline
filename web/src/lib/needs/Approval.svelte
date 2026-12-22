@@ -69,6 +69,7 @@
 </script>
 
 <article bind:this={article} aria-label="Approve {call.tool}">
+	{#if call.approvalWords}<p class="mb-1 text-lg font-semibold break-words">{visible(call.approvalWords)}</p>{/if}
 	<p class="mb-2 text-ink-2">
 		{call.actor.kind === 'agent' ? 'The responder wants to run' : 'A connected agent wants to run'}
 	</p>

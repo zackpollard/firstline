@@ -343,7 +343,7 @@ func TestPageTimeline(t *testing.T) {
 		f.tick()
 		f.ack(f.latest(), f.u)
 		notes := f.notes("")
-		if len(notes) != 4 || notes[3].Title != "Ada has it, from the console" || notes[0].Title != "Someone is needed: approval for docker_stop on atlas" || notes[0].Body != c.ApprovalText("atlas") || notes[1].Title != "Paged Ada (Phone, Email)" || notes[2].Title != "Nobody answered" || p.Reasons[0].Text != notes[0].Body {
+		if len(notes) != 4 || notes[3].Title != "Ada saw the page, from the console" || notes[0].Title != "Someone is needed: approval for docker_stop on atlas" || notes[0].Body != c.ApprovalText("atlas") || notes[1].Title != "Paged Ada (Phone, Email)" || notes[2].Title != "Nobody answered" || p.Reasons[0].Text != "Stop photos on atlas\nThe responder's claim, not checked: a claim" {
 			t.Fatal(notes)
 		}
 	})

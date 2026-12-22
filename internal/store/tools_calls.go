@@ -34,9 +34,9 @@ func (s *Store) InsertToolCall(ctx context.Context, c *domain.ToolCall) error {
 	default:
 		c.Ran = domain.RanNo
 	}
-	_, err := s.exec(ctx, `INSERT INTO tool_calls (`+toolCallCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(ctx, `INSERT INTO tool_calls (`+toolCallCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.IncidentID, c.RunID, string(c.Actor.Kind), c.Actor.ID, c.Tool, string(c.Class), string(c.Args), c.Reason, c.RunnerID, string(c.Decision), c.DecisionWhy, c.RuleID, c.GrantID,
-		string(c.Status), c.Ran, c.Output, c.IsError, ms(c.RequestedAt), msPtr(c.ExpiresAt), msPtr(c.DecidedAt), c.DecidedBy, msPtr(c.StartedAt), msPtr(c.DeadlineAt), msPtr(c.FinishedAt))
+		string(c.Status), c.Ran, c.Output, c.IsError, ms(c.RequestedAt), msPtr(c.ExpiresAt), msPtr(c.DecidedAt), c.DecidedBy, msPtr(c.StartedAt), msPtr(c.DeadlineAt), msPtr(c.FinishedAt), c.DecidedVia)
 	return err
 }
 

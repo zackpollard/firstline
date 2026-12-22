@@ -519,6 +519,13 @@
       "Channel": {
         "additionalProperties": false,
         "properties": {
+          "chatOptions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Chat switches, without the bot token",
+            "type": "object"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -627,6 +634,11 @@
             ],
             "type": "string"
           },
+          "linkCode": {
+            "description": "Private Start code when linking a group channel",
+            "maxLength": 64,
+            "type": "string"
+          },
           "name": {
             "maxLength": 100,
             "minLength": 1,
@@ -729,6 +741,46 @@
           "canAck",
           "available",
           "fields"
+        ],
+        "type": "object"
+      },
+      "ChatLinkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ChatLinkResult": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "code",
+          "account"
         ],
         "type": "object"
       },
@@ -4524,6 +4576,9 @@
           "answeredBy": {
             "type": "string"
           },
+          "answeredVia": {
+            "type": "string"
+          },
           "body": {
             "type": "string"
           },
@@ -5060,6 +5115,10 @@
             "description": "The caller's labelled claim, when supplied",
             "type": "string"
           },
+          "approvalWords": {
+            "description": "The same action in plain words",
+            "type": "string"
+          },
           "args": {},
           "class": {
             "enum": [
@@ -5086,6 +5145,9 @@
             ]
           },
           "decidedBy": {
+            "type": "string"
+          },
+          "decidedVia": {
             "type": "string"
           },
           "decision": {
@@ -6427,6 +6489,10 @@
             "description": "The caller's labelled claim, when supplied",
             "type": "string"
           },
+          "approvalWords": {
+            "description": "The same action in plain words",
+            "type": "string"
+          },
           "args": {},
           "class": {
             "enum": [
@@ -6453,6 +6519,9 @@
             ]
           },
           "decidedBy": {
+            "type": "string"
+          },
+          "decidedVia": {
             "type": "string"
           },
           "decision": {
@@ -7331,6 +7400,56 @@
           }
         ],
         "summary": "Ways to reach people, and what each needs",
+        "tags": [
+          "Paging"
+        ]
+      }
+    },
+    "/api/v1/channels/link": {
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "linkChat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatLinkResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Link your private chat",
         "tags": [
           "Paging"
         ]

@@ -190,21 +190,9 @@ export class RoomState {
 }
 
 /** "docker_logs on atlas", or only the tool when it has no host. */
+import { toolLabels } from '#lib/words.ts';
 export function toolName(tool: string) {
-	switch (tool) {
-		case 'propose_change':
-			return 'Propose a repository change';
-		case 'repo_log':
-			return 'View commit history';
-		case 'repo_show':
-			return 'Show changes';
-		case 'repo_read':
-			return 'Read a file';
-		case 'repo_search':
-			return 'Search files';
-		default:
-			return tool;
-	}
+	return Object.hasOwn(toolLabels, tool) ? toolLabels[tool]! : tool;
 }
 export function named(tool: string, runnerId: string | null): string {
 	return runnerId ? `${toolName(tool)} on ${names.runner(runnerId)}` : toolName(tool);

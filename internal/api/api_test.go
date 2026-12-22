@@ -119,7 +119,7 @@ func TestOverviewProblemAndApproval(t *testing.T) {
 			if (o.ConfigProblem != "") != (role == domain.RoleAdmin) {
 				t.Fatal(role, o.ConfigProblem)
 			}
-			if len(o.Waiting.Approvals) != 1 || o.Waiting.Approvals[0].Action != c.ApprovalAction(r.Name) || o.Waiting.Approvals[0].Claim != c.ApprovalClaim() {
+			if len(o.Waiting.Approvals) != 1 || o.Waiting.Approvals[0].Action != c.ApprovalAction(r.Name) || o.Waiting.Approvals[0].Claim != c.ApprovalClaim() || o.Waiting.Approvals[0].Words != "Stop photos on atlas" {
 				t.Fatal(o.Waiting)
 			}
 		}

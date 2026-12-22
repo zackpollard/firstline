@@ -573,7 +573,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			});
 			const incident = world.incident(page.incidentId);
 			world.touch(incident, { acknowledgedAt: incident.acknowledgedAt ?? world.now() });
-			world.note(page.incidentId, 'page', me(user), `${user.name} has it, from the console`, '', { pageId: page.id });
+			world.note(page.incidentId, 'page', me(user), `${user.name} saw the page, from the console`, '', { pageId: page.id });
 			world.publish('page.changed', page.incidentId, page.id);
 			world.say(page.incidentId, 'in', 'ack', `${user.name} acknowledged the page.`, user.id);
 			return next;

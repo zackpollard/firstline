@@ -1,0 +1,382 @@
+package chat
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/secretbox"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
+	"github.com/zackpollard/firstline/internal/words"
+)
+
+func TestLongChoices(t *testing.T) {
+	long := "Restart the queue and " + strings.Repeat("then check every worker ", 4) + "again"
+	for _, full := range []bool{true, false} {
+		storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+			s, r, i, app := fixture(t, db, clk, full)
+			talk := &listener{}
+			s.Conversation = talk
+			check(t, db.InsertQuestion(t.Context(), &domain.Question{IncidentID: i.ID, Body: "What next?", Options: []string{"Wait", long, "Use password=planted-secret"}}))
+			check(t, s.syncRoom(t.Context(), r))
+			p := app.last()
+			text := p.Plain()
+			if !strings.Contains(text, "1. Wait") || !strings.Contains(text, "2. "+long) || !strings.Contains(text, "3. Use password=[redacted]") {
+				t.Fatal("not every choice is shown", text)
+			}
+			if !full {
+				if !strings.HasSuffix(strings.TrimSpace(text), "Reply with your answer.") {
+					t.Fatal("it doesn't say how to answer", text)
+				}
+				return
+			}
+			if len(p.Buttons) != 3 || p.Buttons[0].Label != "1" || p.Buttons[1].Label != "2" || p.Buttons[2].Label != "Other answer" {
+				t.Fatal(p.Buttons)
+			}
+			take(t, s, []room{r}, press(1, 4, p.Buttons[1].Value, "12"))
+			if len(talk.texts) != 1 || talk.texts[0] != long {
+				t.Fatal(talk.texts, app.said())
+			}
+		})
+	}
+}
+
+func TestApprovalSaysWhyItAsks(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		c := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Args: []byte(`{"container":"photos"}`), Actor: domain.Actor{Kind: domain.ActorAgent}, Class: domain.ClassOperate, Reason: "The queue is stuck.", Status: domain.CallPendingApproval, Decision: domain.EffectAsk,
+			DecisionWhy: "Restarts need a person. Runs on this target in the last day: 1. The latest at 03:58 UTC failed."}
+		check(t, db.InsertToolCall(t.Context(), &c))
+		check(t, s.syncRoom(t.Context(), r))
+		p := app.last()
+		if p.Title != "Restart photos?" || p.Facts[0].Label != "Why it asks" || p.Facts[0].Value != c.DecisionWhy {
+			t.Fatal("it doesn't say why", p)
+		}
+		if p.Body[0].Credit != "The responder's claim, not checked" || p.Body[0].Text != c.Reason {
+			t.Fatal("the claim isn't kept apart", p.Body)
+		}
+		user, err := db.User(t.Context(), r.UserID)
+		check(t, err)
+		_, before, err := s.approval(t.Context(), r, user, c)
+		check(t, err)
+		c.DecisionWhy = "Another rule asks."
+		_, after, err := s.approval(t.Context(), r, user, c)
+		check(t, err)
+		c.Args = []byte(`{"container":"films"}`)
+		_, other, err := s.approval(t.Context(), r, user, c)
+		check(t, err)
+		if before != after || before == other {
+			t.Fatal("the digest is over what would run, and nothing else")
+		}
+	})
+}
+
+// Without topics everything is in one chat, so an approval has to say which incident it's for.
+func TestPostsWithoutTopicsNameTheirIncident(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		flat := &flatRecorder{recorder: app}
+		r.app = flat
+		restart(t, db, page(t, db, clk, r, "Films is down"))
+		restart(t, db, i)
+		check(t, db.InsertQuestion(t.Context(), &domain.Question{IncidentID: i.ID, Body: "Can uploads wait?"}))
+		for range 3 {
+			check(t, s.syncRoom(t.Context(), r))
+		}
+		found := ""
+		for _, p := range app.sent() {
+			if p.Kind == "approval" || p.Kind == "question" {
+				found += p.Kind + " " + p.Facts[0].Label + " " + p.Facts[0].Value + "\n"
+			}
+		}
+		if found != "approval Incident #2 Films is down\nquestion Incident #1 Photos is down\napproval Incident #1 Photos is down\n" {
+			t.Fatal(found)
+		}
+		preview := app.last()
+		take(t, s, []room{r}, press(1, int64(len(app.sent())), pressed(preview, "Approve"), "12"))
+		if p := app.last(); pressed(p, "Yes, run it") == "" || p.Facts[0].Value != "#1 Photos is down" || p.Title != "Restart photos? Confirm within a minute." {
+			t.Fatal(p)
+		}
+	})
+}
+
+type flatRecorder struct{ *recorder }
+
+func (flatRecorder) Preferences() (bool, bool) { return false, true }
+
+func TestCardIsShortAndFormatted(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		check(t, s.syncRoom(t.Context(), r))
+		if card := app.sent()[1]; len(card.Body) != 0 {
+			t.Fatal("there's nothing to fold yet", card.Body)
+		}
+		i.Summary = "Uploads are **stuck**.\nExisting photos are safe.\n\n- The queue is full\n- `photos` is up"
+		check(t, db.UpdateIncident(t.Context(), &i))
+		c := restart(t, db, i)
+		check(t, db.AppendTimeline(t.Context(), &domain.TimelineEntry{IncidentID: i.ID, Kind: domain.TimelineTool, Title: "Someone is needed: approval for docker_restart", Data: []byte(`{"toolCallId":"` + c.ID + `"}`)}))
+		check(t, s.syncRoom(t.Context(), r))
+		var card post
+		for _, p := range app.sent() {
+			if p.Kind == "card" {
+				card = p
+			}
+		}
+		if len(card.Body) != 4 || card.Body[0].Spans[1] != (span{Text: "stuck", Bold: true}) || card.Body[1].Text != "Existing photos are safe." {
+			t.Fatal("the first paragraph should be there, with its formatting", card.Body)
+		}
+		if rest := card.Body[2]; rest.Kind != "fold" || rest.Summary != "Rest of the summary" || rest.Children[0].Kind != "list" {
+			t.Fatal("the rest should be folded", rest)
+		}
+		steps := card.Body[3]
+		if steps.Summary != "Recent steps" || steps.Children[0].Children[0].Spans[0].Text != " Someone is needed: approval for restarting photos" {
+			t.Fatal(steps)
+		}
+		now := clk.Now()
+		i.Status, i.ResolvedAt = domain.IncidentResolved, &now
+		i.Postmortem = "## What happened\nThe disk was full.\n\n## Next\nAdd an alert."
+		check(t, db.UpdateIncident(t.Context(), &i))
+		check(t, s.syncRoom(t.Context(), r))
+		for _, p := range app.sent() {
+			if p.Kind == "card" {
+				card = p
+			}
+		}
+		if n := len(card.Body); n != 6 || card.Body[3].Kind != "heading" || card.Body[4].Text != "The disk was full." || card.Body[5].Summary != "Rest of the postmortem" {
+			t.Fatal(card.Body)
+		}
+	})
+}
+
+func TestTimelineFoldsByTheReadersHour(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		for n := range 10 {
+			check(t, db.AppendTimeline(t.Context(), &domain.TimelineEntry{IncidentID: i.ID, Kind: domain.TimelineNote, Title: "Step " + strconv.Itoa(n)}))
+			clk.Advance(20 * time.Minute)
+		}
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, 2, pressed(app.sent()[1], "Timeline"), "12"))
+		folds := app.last().Body
+		if len(folds) < 3 {
+			t.Fatal(folds)
+		}
+		for n, fold := range folds {
+			if fold.Open != (n == 0) {
+				t.Fatal("only the newest hour should be there at once")
+			}
+			if fold.Kind != "fold" || fold.Summary != "" || fold.At.IsZero() || fold.At.Minute() != 0 {
+				t.Fatal("the hour has to be a time that the app shows in the reader's own", fold)
+			}
+			for _, step := range fold.Children[0].Children {
+				if d := step.Spans[0].At.Sub(fold.At); d < 0 || d >= time.Hour {
+					t.Fatal("a step is under another hour")
+				}
+			}
+		}
+	})
+}
+
+func TestReasonForDeclining(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		talk := &listener{}
+		s.Tools, s.Conversation = refusing{db: db}, talk
+		c := restart(t, db, i)
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, 4, pressed(app.last(), "Deny"), "12"))
+		if p := app.last(); p.Kind != "prompt" || !strings.HasPrefix(p.Text, "Denied: restart photos.") {
+			t.Fatal(p)
+		}
+		u := press(2, 0, "", "12")
+		u.CallbackID, u.Text, u.Reply = "", "It's being backed up.", int64(len(app.sent()))
+		take(t, s, []room{r}, u)
+		if len(talk.messages) != 1 || talk.messages[0].Body != "Denied: restart photos (docker_restart, call "+c.ID+"). It's being backed up." {
+			t.Fatal(talk.messages)
+		}
+	})
+}
+
+// Once it's decided, what matters is what came of it, and not why somebody was asked.
+func TestOutcome(t *testing.T) {
+	s, r := Service{}, room{app: &recorder{full: true}}
+	c := domain.ToolCall{Tool: "docker_restart", Args: []byte(`{"container":"photos"}`), Class: domain.ClassOperate, Reason: "It hangs.", DecisionWhy: "Restarts need a person.", Output: "No such container."}
+	for status, title := range map[domain.ToolCallStatus]string{domain.CallFailed: "Failed · Restart photos", domain.CallSucceeded: "Succeeded · Restart photos", domain.CallRejected: "Denied · Restart photos"} {
+		c.Status = status
+		p, _, err := s.approval(t.Context(), r, domain.User{Role: domain.RoleAdmin}, c)
+		check(t, err)
+		if p.Title != title || len(p.Facts) != 0 || p.Body[len(p.Body)-1].Kind != "quote" {
+			t.Error(status, p)
+		}
+		if p.Body[0].Summary != "Output" || p.Body[0].Open != (status != domain.CallSucceeded) {
+			t.Error(status, "what went wrong has to be there at once", p.Body)
+		}
+	}
+}
+
+func TestLastOutputIsFromAHost(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		for _, c := range []domain.ToolCall{{Tool: "docker_logs", Class: domain.ClassRead, Args: []byte(`{"container":"photos"}`), Output: "queue is full"}, {Tool: "ask_human", Class: domain.ClassPlatform, Args: []byte(`{}`), Output: "The question is asked."}} {
+			c.IncidentID, c.Status, c.Decision = &i.ID, domain.CallSucceeded, domain.EffectAllow
+			check(t, db.InsertToolCall(t.Context(), &c))
+		}
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, 2, pressed(app.sent()[1], "Last output"), "12"))
+		if p := app.last(); p.Code != "queue is full" || p.State.Description != "Read the log of photos" {
+			t.Fatal(p)
+		}
+	})
+}
+
+func TestStatus(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, _ := fixture(t, db, clk, true)
+		photos := domain.Component{Slug: "photos", Name: "Photos"}
+		check(t, db.PutComponent(t.Context(), &photos))
+		is := func(status domain.ComponentStatus) {
+			_, err := db.SetComponentStatus(t.Context(), photos.ID, status, clk.Now())
+			check(t, err)
+		}
+		is(domain.StatusOutage)
+		expect := func(title, facts string) {
+			t.Helper()
+			p, err := s.command(t.Context(), "/status", r)
+			check(t, err)
+			got := ""
+			for _, f := range p.Facts {
+				got += f.Label + ": " + f.Value + "\n"
+			}
+			if p.Title != title || got != facts {
+				t.Fatalf("got %q\n%s", p.Title, got)
+			}
+		}
+		expect("One open incident", "#1 Photos is down: Investigating since\nPhotos: Outage\n")
+		now := clk.Now()
+		i.Status, i.ResolvedAt = domain.IncidentResolved, &now
+		check(t, db.UpdateIncident(t.Context(), &i))
+		expect("Some services need attention.", "Photos: Outage\nLast incident: #1 Photos is down, opened\n")
+		is(domain.StatusMaintenance)
+		expect("All is well.", "Photos: Maintenance\nLast incident: #1 Photos is down, opened\n")
+	})
+}
+
+type refusing struct {
+	core.Tools
+	db *store.Store
+}
+
+func (d refusing) Decide(ctx context.Context, user, call string, _ core.ApprovalDecision) (*domain.ToolCall, error) {
+	return nil, d.db.RejectToolCall(ctx, call, user)
+}
+
+func TestMaskedChangeCannotBeApproved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		box, err := secretbox.New(strings.Repeat("a", 32))
+		check(t, err)
+		s.Box = box
+		for _, title := range []string{"Tune workers", "Use password=[redacted]"} {
+			c := domain.ToolCall{IncidentID: &i.ID, Tool: "propose_change", Status: domain.CallPendingApproval, Decision: domain.EffectAsk, Args: []byte(`{"title":"` + title + `","repository":"photos","files":["config"]}`)}
+			check(t, db.InsertToolCall(t.Context(), &c))
+			sealed, err := box.SealJSON(c.ID, domain.ChangePatch{Diff: "diff --git a/config b/config\n@@ -1 +1 @@\n-workers: 1\n+workers: 2"})
+			check(t, err)
+			check(t, db.InsertRepositoryChange(t.Context(), i.ID, store.Change{Address: title, RepositoryChange: domain.RepositoryChange{ID: c.ID, State: "waiting"}, PatchEnc: sealed}))
+			check(t, s.syncRoom(t.Context(), r))
+			if p := app.last(); p.Kind != "approval" || (pressed(p, "Approve") == "") != strings.Contains(title, "redacted") || pressed(p, "Deny") == "" {
+				t.Fatal(title, p)
+			}
+		}
+	})
+}
+
+// Whoever approves it here sees all that the console shows, and a press only counts for that.
+func TestApprovalSaysHowItWentBefore(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		tool := &decisions{db: db}
+		s.Tools = tool
+		started := clk.Now()
+		before := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Args: []byte(`{"container":"photos"}`), Class: domain.ClassOperate, Status: domain.CallSucceeded, StartedAt: &started, FinishedAt: &started}
+		check(t, db.InsertToolCall(t.Context(), &before))
+		clk.Advance(20 * time.Minute)
+		until := clk.Now().Add(time.Hour)
+		c := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Args: before.Args, Class: domain.ClassOperate, Status: domain.CallPendingApproval, Decision: domain.EffectAsk, DecisionWhy: "This just ran and didn't help, so a person has to approve doing it again.", ExpiresAt: &until}
+		check(t, db.InsertToolCall(t.Context(), &c))
+		expect := func(outcome string) post {
+			t.Helper()
+			check(t, s.syncRoom(t.Context(), r))
+			p := app.last()
+			want := []fact{{Label: "Why it asks", Value: c.DecisionWhy}, {Label: "Tried before", At: started, After: ", " + outcome + " (#1)"}, {Label: "Risk", Value: words.Label("toolClass", "operate")}, {Label: "Answer by", At: until}}
+			if len(p.Facts) != len(want) {
+				t.Fatal(p.Facts)
+			}
+			for n, f := range p.Facts {
+				if f.Label != want[n].Label || f.Value != want[n].Value || f.After != want[n].After || !f.At.Equal(want[n].At) {
+					t.Errorf("got %+v, want %+v", f, want[n])
+				}
+			}
+			return p
+		}
+		p := expect("unclear")
+		check(t, db.CorrectOutcome(t.Context(), before.ID, "didn't help"))
+		take(t, s, []room{r}, press(1, 4, pressed(p, "Approve"), "12"))
+		if said := app.said(); said != "What you saw has changed. Check it once more." || pressed(app.last(), "Yes, run it") != "" {
+			t.Fatal("it counted for something else than the message said: ", said)
+		}
+		p = expect("didn't help")
+		take(t, s, []room{r}, press(2, 4, pressed(p, "Approve"), "12"))
+		check(t, db.CorrectOutcome(t.Context(), before.ID, "helped"))
+		take(t, s, []room{r}, press(3, 4, pressed(app.last(), "Yes, run it"), "12"))
+		if p = app.last(); tool.count != 0 || p.Message != 4 || !strings.Contains(p.Plain(), ", helped (#1)") {
+			t.Fatal("it ran, or the old message is still there: ", tool.count, p)
+		}
+		take(t, s, []room{r}, press(4, 4, pressed(p, "Approve"), "12"))
+		take(t, s, []room{r}, press(5, 4, pressed(app.last(), "Yes, run it"), "12"))
+		if tool.count != 1 {
+			t.Fatal(app.said())
+		}
+	})
+}
+
+// What came of an action is an edit of its message, and never a new one.
+func TestWhatCameOfAnApprovedAction(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		c := restart(t, db, i)
+		check(t, s.syncRoom(t.Context(), r))
+		check(t, db.ApproveToolCall(t.Context(), c.ID, r.UserID))
+		check(t, db.StartToolCall(t.Context(), c.ID, clk.Now(), clk.Now().Add(time.Minute)))
+		check(t, s.syncRoom(t.Context(), r))
+		check(t, db.FinishToolCall(t.Context(), c.ID, domain.CallSucceeded, domain.RanYes, "ok", false))
+		expect := func(title, why string) {
+			t.Helper()
+			check(t, s.syncRoom(t.Context(), r))
+			if p := app.last(); p.Message != 4 || p.Title != title || p.State.Description != why {
+				t.Fatal(p)
+			}
+		}
+		expect("Succeeded · Unclear · Restart photos", "No active checks")
+		check(t, db.CorrectOutcome(t.Context(), c.ID, "didn't help"))
+		expect("Succeeded · Didn't help · Restart photos", "Corrected by a person")
+		sent := len(app.sent())
+		app.hook = func(p post) error {
+			if p.Message != 0 {
+				return channels.StatusError(400) // it's too old to edit, or gone
+			}
+			return nil
+		}
+		check(t, db.CorrectOutcome(t.Context(), c.ID, "helped"))
+		check(t, s.syncRoom(t.Context(), r))
+		if len(app.sent()) != sent {
+			t.Fatal("it was posted again", app.last())
+		}
+	})
+}

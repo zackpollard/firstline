@@ -71,7 +71,7 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 		if err = s.d.Store.StopPageDeliveries(ctx, p); err != nil {
 			return err
 		}
-		if err = s.note(ctx, domain.UserActor(userID), p, domain.Visible(nameOf(user))+" has it, "+ackSource(via), ""); err != nil {
+		if err = s.note(ctx, domain.UserActor(userID), p, domain.Visible(nameOf(user))+" saw the page, "+ackSource(via), ""); err != nil {
 			return err
 		}
 		if err = s.d.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, Direction: domain.ToAgent, Kind: domain.MessageAck, AuthorID: userID, RefID: p.ID, Body: nameOf(user) + " acknowledged the page."}); err != nil {

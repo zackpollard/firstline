@@ -16,6 +16,7 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 type Channels struct{ s *Service }
@@ -30,6 +31,7 @@ func (c *Channels) clean(ch domain.Channel) domain.Channel {
 			ch.EndpointHash = id.Hash(sub.Endpoint)
 		}
 	}
+	c.chatOptions(&ch)
 	ch.ConfigEnc, ch.HookHash = "", nil
 	return ch
 }
@@ -75,14 +77,42 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 		}
 		saved.Name, saved.Position, saved.Enabled, saved.UrgentOnly = ch.Name, ch.Position, ch.Enabled, ch.UrgentOnly
 		if len(config) > 0 || ch.ID == "" {
+			config, switches, err := c.mergeChat(saved, config)
+			if err != nil {
+				return err
+			}
 			summary, err := c.validate(saved.Kind, config)
 			if err != nil {
 				return err
 			}
-			saved.ConfigEnc = integration.Seal(c.s.d.Box, "channel/"+saved.ID, "", string(config))
+			if err := c.chatConsent(ctx, by, saved, config); err != nil {
+				return err
+			}
+			previous := saved.ConfigEnc
+			saved.ConfigEnc = integration.Seal(c.s.d.Box, "channel/"+saved.ID, previous, string(config))
+			if switches {
+				if err := c.s.d.Store.SwitchChat(ctx, saved.ID, previous, saved.ConfigEnc); err != nil {
+					return err
+				}
+			}
 			saved.Summary, saved.LastError, saved.TestedAt = summary, "", nil
 		}
-		return c.s.d.Store.PutChannel(ctx, &saved)
+		if err := c.s.d.Store.PutChannel(ctx, &saved); err != nil {
+			return err
+		}
+		if ch.LinkCode != "" {
+			if by != domain.UserActor(saved.UserID) {
+				return domain.ErrForbidden
+			}
+			app, err := c.s.Chat(ctx, saved)
+			if err != nil {
+				return err
+			}
+			if _, account := app.Address(); account == "" {
+				return c.s.d.Store.LinkGroup(ctx, saved, ChatDestination(app), string(saved.Kind)+":"+id.Hash(app.Account()), id.Hash(ch.LinkCode))
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -177,6 +207,10 @@ type adapter struct {
 }
 
 func (a adapter) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
+	if _, ok := a.Channel.(channels.Chat); ok {
+		m.Title = redact.StoredText(m.Title)
+		m.Body = redact.StoredText(m.Body)
+	}
 	result, err := a.Channel.Send(ctx, m)
 	return result, a.safe(err)
 }
@@ -193,6 +227,9 @@ func newUnsupported(kind domain.ChannelKind) error {
 func (unsupported) Is(target error) bool { return target == channels.ErrRefused }
 
 func (s *Service) provider(ctx context.Context, ch domain.Channel, token string) (adapter, error) {
+	return s.openProvider(ctx, ch, token, false)
+}
+func (s *Service) openProvider(ctx context.Context, ch domain.Channel, token string, poll bool) (adapter, error) {
 	var a adapter
 	e, ok := channels.Providers.Lookup(string(ch.Kind))
 	if !ok {
@@ -202,11 +239,18 @@ func (s *Service) provider(ctx context.Context, ch domain.Channel, token string)
 	if err != nil {
 		return a, err
 	}
+	if poll {
+		if client == s.admin {
+			client = s.pollAdmin
+		} else {
+			client = s.pollPublic
+		}
+	}
 	raw, err := s.d.Box.Open("channel/"+ch.ID, ch.ConfigEnc)
 	if err != nil {
 		return a, err
 	}
-	setup := channels.Setup{Runtime: integration.NewRuntime(client, s.d.Clock, s.d.Log)}
+	setup := channels.Setup{Pacer: &s.pace, Runtime: integration.NewRuntime(client, s.d.Clock, s.d.Log)}
 	if e.Has("callback") {
 		setup.Hook = s.d.PublicURL.JoinPath("hooks", string(ch.Kind), token).String()
 	}

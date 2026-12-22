@@ -21,13 +21,17 @@ import (
 )
 
 type Message struct {
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	URL    string `json:"url"`
-	AckURL string `json:"ackUrl,omitempty"`
-	Urgent bool   `json:"urgent"`
+	State  State     `json:"-"`
+	Since  time.Time `json:"-"`
+	Title  string    `json:"title"`
+	Body   string    `json:"body"`
+	URL    string    `json:"url"`
+	AckURL string    `json:"ackUrl,omitempty"`
+	Urgent bool      `json:"urgent"`
 	// Final means nobody has to respond, as with a test message.
 	Final bool `json:"final"`
+	// Asks is the action that waits for approval, for a channel without room for the body.
+	Asks string `json:"-"`
 }
 
 // Details is the body, and the link to the incident room unless the body ends with it.

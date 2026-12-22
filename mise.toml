@@ -18,7 +18,7 @@ run = ["npm ci", "npm run build", "rm -rf ../internal/webui/dist && cp -r build 
 
 [tasks.api]
 description = "Regenerate the OpenAPI document and the web client's types"
-run = ["UPDATE_OPENAPI=1 go test ./internal/providers -run IntegrationCatalog", "UPDATE_OPENAPI=1 go test ./internal/api -run OpenAPI", "npm --prefix web run api", "cd web && ./node_modules/.bin/prettier --write src/lib/config/integrations.json"]
+run = ["node web/words.mjs", "UPDATE_OPENAPI=1 go test ./internal/providers -run IntegrationCatalog", "UPDATE_OPENAPI=1 go test ./internal/api -run OpenAPI", "npm --prefix web run api", "cd web && ./node_modules/.bin/prettier --write src/lib/config/integrations.json"]
 
 [tasks.build]
 description = "Build the binary with the console inside"

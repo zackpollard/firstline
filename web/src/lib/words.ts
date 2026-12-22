@@ -144,7 +144,7 @@ export const words = {
 	pageStatus: {
 		held: { label: 'Held', tone: 'idle', shape: 'hold', means: 'Nobody is in hours, so it waits until someone is.' },
 		active: { label: 'Paging', tone: 'call', shape: 'live', means: 'Someone is being paged now.' },
-		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'A person has it.' },
+		acked: { label: 'Acknowledged', tone: 'ok', shape: 'ok', means: 'A person saw it.' },
 		exhausted: {
 			label: 'Nobody answered',
 			tone: 'bad',
@@ -275,4 +275,80 @@ export const labels = {
 		postmortem: 'Postmortem',
 		settings: 'Setting'
 	} satisfies Record<TimelineEntry['kind'], string>
+};
+
+export const toolLabels: Record<string, string> = {
+	propose_change: 'Propose a repository change',
+	repo_log: 'View commit history',
+	repo_show: 'Show changes',
+	repo_read: 'Read a file',
+	repo_search: 'Search files'
+};
+
+/**
+ * What a tool does, for somebody who doesn't know its name: what they're asked to approve, and
+ * what the responder is doing meanwhile. `{}` is what the call acts on, and the host comes after it. Pages, chats
+ * and the console's approvals all say it like this. `mise run api` copies it for the server.
+ */
+export const toolActions: Record<string, [ask: string, doing: string]> = {
+	docker_list: ['List the containers', 'Listing the containers'],
+	docker_inspect: ['Look at the container {}', 'Looking at the container {}'],
+	docker_logs: ['Read the log of {}', 'Reading the log of {}'],
+	docker_stats: ['Measure what {} uses', 'Measuring what {} uses'],
+	docker_restart: ['Restart {}', 'Restarting {}'],
+	docker_start: ['Start {}', 'Starting {}'],
+	docker_stop: ['Stop {}', 'Stopping {}'],
+	compose_up: ['Start or update the project in {}', 'Starting or updating the project in {}'],
+	systemd_status: ['Look at the service {}', 'Looking at the service {}'],
+	systemd_failed: ['List the failed services', 'Listing the failed services'],
+	systemd_restart: ['Restart the service {}', 'Restarting the service {}'],
+	journal: ['Read the system log of {}', 'Reading the system log of {}'],
+	http_check: ['Try the address {}', 'Trying the address {}'],
+	tcp_check: ['Try to connect to {}', 'Trying to connect to {}'],
+	host_info: ['Look at the load and memory', 'Looking at the load and memory'],
+	disk_usage: ['Look at the disk space', 'Looking at the disk space'],
+	processes: ['Look at the busiest processes', 'Looking at the busiest processes'],
+	read_file: ['Read the file {}', 'Reading the file {}'],
+	list_dir: ['List the files in {}', 'Listing the files in {}'],
+	zfs_status: ['Look at the storage pools', 'Looking at the storage pools'],
+	smart_status: ['Look at the health of the disk {}', 'Looking at the health of the disk {}'],
+	shell: ['Run a command', 'Running a command'],
+	kube_get: ['List the {} in the cluster', 'Listing the {} in the cluster'],
+	kube_describe: ['Look at {} in the cluster', 'Looking at {} in the cluster'],
+	kube_logs: ['Read the log of the pod {}', 'Reading the log of the pod {}'],
+	kube_rollout_restart: ['Restart {}', 'Restarting {}'],
+	kube_delete_pod: ['Delete the pod {}', 'Deleting the pod {}'],
+	propose_change: ['Change files in {}', 'Proposing a change to files in {}'],
+	repo_log: ['Look at the latest commits in {}', 'Looking at the latest commits in {}'],
+	repo_show: ['Look at a change in {}', 'Looking at a change in {}'],
+	repo_read: ['Read a file in {}', 'Reading a file in {}'],
+	repo_search: ['Search the files in {}', 'Searching the files in {}'],
+	get_incident: ['Read the incident', 'Reading the incident'],
+	get_checks: ['Look at the checks', 'Looking at the checks'],
+	list_components: ['List the components', 'Listing the components'],
+	get_component: ['Look at a component', 'Looking at a component'],
+	list_runners: ['List the hosts', 'Listing the hosts'],
+	recent_changes: ['Look at what changed lately', 'Looking at what changed lately'],
+	record_change: ['Note a change that was made', 'Noting a change that was made'],
+	search_incidents: ['Search earlier incidents', 'Searching earlier incidents'],
+	list_runbooks: ['List the runbooks', 'Listing the runbooks'],
+	get_runbook: ['Read a runbook', 'Reading a runbook'],
+	recall: ['Look for earlier notes', 'Looking for earlier notes'],
+	remember: ['Note something for next time', 'Noting something for next time'],
+	update_memory: ['Correct an earlier note', 'Correcting an earlier note'],
+	update_my_runbook: ['Update its own runbook', 'Updating its own runbook'],
+	add_note: ['Add a note', 'Adding a note'],
+	set_status: ['Change the incident’s status', 'Changing the incident’s status'],
+	set_severity: ['Change the severity', 'Changing the severity'],
+	set_component_status: ['Change a component’s status', 'Changing a component’s status'],
+	set_public_title: ['Change the public title', 'Changing the public title'],
+	set_summary: ['Write the summary', 'Writing the summary'],
+	post_update: ['Post a public update', 'Posting a public update'],
+	write_postmortem: ['Write the postmortem', 'Writing the postmortem'],
+	resolve_incident: ['Resolve the incident', 'Resolving the incident'],
+	hold_resolve: ['Set if the incident may end by itself', 'Setting if the incident may end by itself'],
+	schedule_followup: ['Plan another look', 'Planning another look'],
+	ask_human: ['Ask a person', 'Asking a person'],
+	page_human: ['Page somebody', 'Paging somebody'],
+	propose_fix: ['Suggest a fix', 'Suggesting a fix']
 };

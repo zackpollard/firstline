@@ -74,7 +74,7 @@ func (s *Service) poll(ctx context.Context, list []domain.PageDelivery) error {
 		switch {
 		case e.Has("receipt"):
 			jobs = append(jobs, func() error { return s.pollReceipt(ctx, d) })
-		case e.Has("updates") && !looked[*d.ChannelID]:
+		case e.Has("updates") && (!s.d.ChatReader || !e.Has("chat")) && !looked[*d.ChannelID]:
 			looked[*d.ChannelID] = true
 			jobs = append(jobs, func() error { return s.pollInbox(ctx, *d.ChannelID) })
 		}

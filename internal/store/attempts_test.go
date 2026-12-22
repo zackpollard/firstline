@@ -352,6 +352,11 @@ func TestWhatCameOfAnAction(t *testing.T) {
 				c := o.call(inc, "restart", `{}`)
 				test.do(o, inc, checks[0], exec)
 				o.want(inc, c, test.outcome, test.reason)
+				list, err := s.Attempts(t.Context(), inc)
+				o.must(err)
+				if list[0].Undecided != (name == "nothing yet") {
+					t.Error("a check can only still come back within ten minutes")
+				}
 			})
 		})
 	}
@@ -604,29 +609,41 @@ func TestActionsOnTwoRunners(t *testing.T) {
 	})
 }
 
-func TestPreviousAttemptsCompareTheExactArguments(t *testing.T) {
+func TestWhatExactlyThisCallDidBefore(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		o := newOutages(t, s, clk)
-		inc, _ := o.start(o.app)
-		old := o.call(inc, "restart", `{"name":"app","password":"one"}`)
-		clk.Advance(11 * time.Minute)
-		inc.Status = domain.IncidentResolved
-		o.must(s.UpdateIncident(t.Context(), &inc))
-		next, _ := o.start(o.app)
-		same := o.call(next, "restart", string(old.Args))
-		other := o.call(next, "restart", `{"name":"app","password":"two"}`)
-		history, err := s.PreviousAttempts(t.Context(), next, &same)
-		o.must(err)
-		if !strings.Contains(history, "didn't help") || strings.Contains(history, "one") {
-			t.Errorf("got %q for the same call", history)
+		tried := func(inc domain.Incident, args string) string {
+			t.Helper()
+			list, err := s.Tried(t.Context(), domain.ToolCall{IncidentID: &inc.ID, Tool: "restart", Args: []byte(args)})
+			o.must(err)
+			return store.TriedBefore(list)
 		}
-		if history, err = s.PreviousAttempts(t.Context(), next, &other); err != nil || history != "" {
-			t.Errorf("got %q, %v for another call that only looks the same", history, err)
+		const same, other = `{"name":"app","password":"one"}`, `{"name":"app","password":"two"}`
+		var want []string
+		var inc domain.Incident
+		for range 2 {
+			inc, _ = o.start(o.app)
+			for range 2 {
+				at := clk.Now()
+				o.call(inc, "restart", same)
+				clk.Advance(11 * time.Minute)
+				want = append(want, fmt.Sprintf("%s, didn't help (#%d)", at.UTC().Format("2 Jan 2006 15:04 UTC"), inc.Number))
+			}
+			if inc.Number == 1 {
+				inc.Status = domain.IncidentResolved
+				o.must(s.UpdateIncident(t.Context(), &inc))
+			}
+		}
+		// Newest first, three at most, from this incident and from the one before.
+		if got := tried(inc, same); got != "Tried before: "+want[3]+"\nBefore that: "+want[2]+"\nBefore that: "+want[1] {
+			t.Error(got)
+		}
+		if got := tried(inc, other); got != "" {
+			t.Errorf("got %q for another call that only looks the same", got)
 		}
 	})
 }
 
-// The approval path asks this, so it must not get slower with every action that ran before.
 // What's stored with a named request changes with its settings, and what was asked doesn't.
 func TestAnAttemptOfARequestOutlivesItsSettings(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
@@ -655,6 +672,7 @@ func TestAnAttemptOfARequestOutlivesItsSettings(t *testing.T) {
 	})
 }
 
+// The approval path asks this, so it must not get slower with every action that ran before.
 func TestPreviousAttemptsTakeAFewQueries(t *testing.T) {
 	clk := clock.NewFake(storetest.Start)
 	path := filepath.Join(t.TempDir(), "test.db")
@@ -685,6 +703,14 @@ func TestPreviousAttemptsTakeAFewQueries(t *testing.T) {
 	}
 	if n := queries.Load(); n > 12 {
 		t.Errorf("it took %d queries", n)
+	}
+	before := queries.Load()
+	list, err := s.Tried(t.Context(), domain.ToolCall{IncidentID: &next.ID, Tool: "restart", Args: []byte(`{}`)})
+	if err != nil || len(list) != 3 {
+		t.Fatal(list, err)
+	}
+	if n := queries.Load() - before; n > 14 {
+		t.Errorf("approving it took %d queries", n)
 	}
 }
 

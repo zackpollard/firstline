@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -188,10 +190,14 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if user.Disabled || !ch.Enabled || ch.UrgentOnly && p.Urgency != domain.UrgencyUrgent {
 		return s.record(ctx, p, d, ch, channels.Result{}, errDisabled)
 	}
+	action, err := s.waitsFor(ctx, p)
+	if err != nil {
+		return err
+	}
 	token := s.token(d.ID)
 	provider, err := s.provider(ctx, ch, token)
 	var result channels.Result
-	message := channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent}
+	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent}
 	if e, _ := channels.Providers.Lookup(string(ch.Kind)); err == nil && !message.Urgent && !e.Has("title") {
 		// The page matters more than what can wait.
 		if e := s.mentionQuiet(ctx, d.ID, &message); e != nil {
@@ -213,13 +219,31 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	return s.record(ctx, p, d, ch, result, err)
 }
 
+// waitsFor is the last action on a page that still waits for approval, in a line.
+func (s *Service) waitsFor(ctx context.Context, p domain.Page) (string, error) {
+	for _, r := range slices.Backward(p.Reasons) {
+		if r.Kind != domain.ReasonApproval {
+			continue
+		}
+		if open, err := s.openRequest(ctx, p.IncidentID, r); err != nil || open {
+			line, _, _ := strings.Cut(asks(r), "\n")
+			return line, err
+		}
+	}
+	return "", nil
+}
+
 // roomForQuiet is how long a message may be with all it mentions. No channel shortens one like that.
 const roomForQuiet = 1000
 
 // mentionQuiet adds the questions and notes that wait without a page to a message that goes out
 // anyway. Each goes with one delivery, and with another only if that one never arrives.
 func (s *Service) mentionQuiet(ctx context.Context, deliveryID string, m *channels.Message) error {
-	items, err := s.d.Store.QuietItems(ctx, deliveryID)
+	var chats []string
+	if s.d.ChatReader {
+		chats = channels.Providers.With("chat")
+	}
+	items, err := s.d.Store.QuietItems(ctx, deliveryID, chats...)
 	for _, item := range items {
 		with := *m
 		with.Body += "\nWaiting without a page · " + item.Text
@@ -290,6 +314,17 @@ func (s *Service) record(ctx context.Context, original domain.Page, d domain.Pag
 		}
 		if err = s.d.Store.RecordPageDelivery(ctx, d); err != nil {
 			return err
+		}
+		if sendErr == nil && s.d.ChatReader {
+			if e, ok := channels.Providers.Lookup(string(ch.Kind)); ok && e.Has("chat") {
+				app, err := s.Chat(ctx, ch)
+				if err != nil {
+					return err
+				}
+				if err := s.d.Store.RouteChat(ctx, d.ID, ch.ID, ChatDestination(app)); err != nil {
+					return err
+				}
+			}
 		}
 		if !disabled {
 			if err = s.d.Store.PagingChannelResult(ctx, ch, d.Error, nil, expired); err != nil {

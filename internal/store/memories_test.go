@@ -1,13 +1,10 @@
 package store_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -23,34 +20,7 @@ import (
 
 // upgraded opens a database of the first version, with these rows, in this one.
 func upgraded(t *testing.T, rows string, check func(t *testing.T, s *store.Store)) {
-	for _, driver := range []string{"sqlite", "pgx"} {
-		t.Run(driver, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "old.db")
-			dsn, url, serial := path, "sqlite://"+path, "INTEGER PRIMARY KEY AUTOINCREMENT"
-			if driver == "pgx" {
-				dsn = storetest.Postgres(t)
-				url, serial = dsn, "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
-			}
-			schema, err := os.ReadFile("migrations/0001_init.sql")
-			must(t, err)
-			db, err := sql.Open(driver, dsn)
-			must(t, err)
-			defer db.Close()
-			_, err = db.Exec(strings.ReplaceAll(string(schema), "{{serial}}", serial) + `
- CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL);
- INSERT INTO schema_migrations VALUES(1,0);` + rows)
-			must(t, err)
-			s, err := store.Open(ctx, url, clock.NewFake(storetest.Start))
-			must(t, err)
-			defer s.Close()
-			if s.CheckSchema(ctx) == nil {
-				t.Fatal("accepted old schema")
-			}
-			must(t, s.Migrate(ctx))
-			must(t, s.CheckSchema(ctx))
-			check(t, s)
-		})
-	}
+	storetest.Upgraded(t, 1, rows, func(t *testing.T, s *store.Store, _ *clock.Fake) { check(t, s) })
 }
 
 func TestMemoryUpgrade(t *testing.T) {

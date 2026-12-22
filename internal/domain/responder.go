@@ -197,7 +197,9 @@ func (r ToolRan) FailureNotice() string {
 // ToolCall is the audit record of one tool call, whoever made it.
 type ToolCall struct {
 	Once        bool            `json:"once,omitempty" doc:"This call cannot grant standing approval."`
+	DecidedVia  string          `json:"decidedVia,omitempty"`
 	Action      string          `json:"approvalAction,omitempty" doc:"The action to approve, rendered by Firstline"`
+	Words       string          `json:"approvalWords,omitempty" doc:"The same action in plain words"`
 	Claim       string          `json:"approvalClaim,omitempty" doc:"The caller's labelled claim, when supplied"`
 	ID          string          `json:"id"`
 	IncidentID  *string         `json:"incidentId"`
@@ -234,17 +236,18 @@ const (
 )
 
 type Question struct {
-	ID         string         `json:"id"`
-	IncidentID string         `json:"incidentId"`
-	RunID      *string        `json:"runId"`
-	Body       string         `json:"body"`
-	Options    []string       `json:"options" doc:"Suggested answers; any text is accepted"`
-	Status     QuestionStatus `json:"status" enum:"open,answered,withdrawn"`
-	Answer     string         `json:"answer"`
-	AnsweredBy string         `json:"answeredBy"`
-	CreatedAt  time.Time      `json:"createdAt"`
-	AnsweredAt *time.Time     `json:"answeredAt"`
-	Quiet      bool           `json:"quiet" doc:"It waits without a page, and the incident can resolve without an answer."`
+	ID          string         `json:"id"`
+	IncidentID  string         `json:"incidentId"`
+	RunID       *string        `json:"runId"`
+	Body        string         `json:"body"`
+	Options     []string       `json:"options" doc:"Suggested answers; any text is accepted"`
+	Status      QuestionStatus `json:"status" enum:"open,answered,withdrawn"`
+	Answer      string         `json:"answer"`
+	AnsweredBy  string         `json:"answeredBy"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	AnsweredAt  *time.Time     `json:"answeredAt"`
+	AnsweredVia string         `json:"answeredVia,omitempty"`
+	Quiet       bool           `json:"quiet" doc:"It waits without a page, and the incident can resolve without an answer."`
 }
 
 // ToolSpec describes a tool to a model. Schema is a JSON Schema object.

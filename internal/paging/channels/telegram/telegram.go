@@ -2,11 +2,15 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +22,9 @@ import (
 type Channel struct {
 	Client        integration.HTTP
 	Token, ChatID string
+	Flat, Approve bool
+	pacer         *channels.Pacer
+	now           func() time.Time
 }
 
 // confirmed is added to a message once its button has been pressed.
@@ -35,40 +42,120 @@ type update struct {
 	} `json:"callback_query"`
 }
 
+// reply is what the Bot API puts around every answer.
+type reply struct {
+	Description string
+	OK          bool
+	ErrorCode   int `json:"error_code"`
+	Result      json.RawMessage
+	Parameters  struct {
+		Retry int `json:"retry_after"`
+	}
+}
+
 func (t Channel) call(ctx context.Context, method string, data, result any) error {
-	var reply struct {
-		OK        bool
-		ErrorCode int `json:"error_code"`
-		Result    json.RawMessage
+	body, err := json.Marshal(data)
+	if err != nil {
+		return channels.ErrInvalidReply
 	}
-	if err := channels.Post(ctx, t.Client, api+t.Token+"/"+method, data, &reply); err != nil {
-		return err
+	return t.post(ctx, method, "application/json", body, result)
+}
+
+// post sends one request. A chat that Telegram wants left alone isn't asked again before
+// that's over, because each try can make the wait longer. Reading, and answering a press,
+// aren't about the chat.
+func (t Channel) post(ctx context.Context, method, content string, body []byte, result any) error {
+	paced := t.pacer != nil && method != "getUpdates" && method != "answerCallbackQuery"
+	if paced {
+		if left := t.pacer.Held(t.Token, t.ChatID, t.now()); left > 0 {
+			return channels.RateLimit(left)
+		}
 	}
-	if !reply.OK && reply.ErrorCode >= 400 {
-		return channels.StatusError(reply.ErrorCode)
+	err := t.request(ctx, method, content, body, result)
+	if paced && errors.Is(err, channels.StatusError(http.StatusTooManyRequests)) {
+		now := t.now()
+		t.pacer.Hold(t.Token, t.ChatID, now.Add(max(5*time.Second, channels.RetryAfter(err, now))))
 	}
-	if !reply.OK || result != nil && json.Unmarshal(reply.Result, result) != nil {
+	return err
+}
+
+func (t Channel) request(ctx context.Context, method, content string, body []byte, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+t.Token+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return channels.ErrInvalidReply
+	}
+	req.Header.Set("Content-Type", content)
+	res, err := t.Client.Do(req)
+	if err != nil {
+		return channels.Unreachable(err)
+	}
+	defer res.Body.Close()
+	var answer reply
+	decode := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&answer)
+	if res.StatusCode >= 400 || answer.ErrorCode >= 400 {
+		return refusal(res, answer)
+	}
+	if decode != nil || !answer.OK || result != nil && json.Unmarshal(answer.Result, result) != nil {
 		return channels.ErrInvalidReply
 	}
 	return nil
 }
 
+// refusal says why Telegram didn't do something, in our words and never in its own. It's nil when
+// there was nothing left to do.
+func refusal(res *http.Response, answer reply) error {
+	if answer.ErrorCode >= 400 {
+		res.StatusCode = answer.ErrorCode
+	}
+	switch res.StatusCode {
+	case http.StatusTooManyRequests:
+		if answer.Parameters.Retry > 0 {
+			res.Header.Set("Retry-After", strconv.Itoa(answer.Parameters.Retry))
+		}
+	case http.StatusBadRequest, http.StatusForbidden:
+		reason := strings.ReplaceAll(strings.ToLower(answer.Description), "_", " ")
+		if strings.Contains(reason, "message is not modified") {
+			return nil // it says so already
+		}
+		if why := explain(res.StatusCode, reason); why != nil {
+			return errors.Join(channels.StatusError(res.StatusCode), why)
+		}
+	}
+	return channels.ResponseError(res)
+}
+
+func explain(code int, reason string) error {
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(reason, word) })
+	}
+	switch {
+	case code == http.StatusBadRequest && has("rich") && has("not allowed", "unsupported", "forbidden", "not supported", "restricted"):
+		return errFormat
+	case has("thread not found", "topic deleted"):
+		return errors.Join(channels.ErrNoThread, channels.ChatProblem("An incident’s topic was deleted. Firstline posts a new card for it."))
+	case has("blocked"):
+		return channels.ChatProblem("The bot is blocked. Unblock it and press Start.")
+	case has("rights", "permission"):
+		return channels.ChatProblem("Give the bot permission to send and pin messages and manage topics.")
+	case has("parse", "format"):
+		return channels.ChatProblem("The chat refused this format. Open the incident in the console and test the channel.")
+	}
+	return nil
+}
+
 func (t Channel) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
-	data := map[string]any{"chat_id": t.ChatID, "text": m.Fit(4096-len(confirmed), channels.Characters, channels.Message.Text), "link_preview_options": map[string]bool{"is_disabled": true}}
+	p := channels.ChatPost{Kind: "page", Title: m.Title, Text: m.Body, Since: m.Since, State: m.State}
 	if m.AckURL != "" {
-		button := map[string]string{"text": "Acknowledge", "callback_data": path.Base(m.AckURL)}
-		data["reply_markup"] = map[string]any{"inline_keyboard": [][]map[string]string{{button}}}
+		p.Buttons = append(p.Buttons, channels.Button{Label: "Acknowledge", Style: "primary", Value: path.Base(m.AckURL)})
 	}
-	var msg struct {
-		ID int64 `json:"message_id"`
+	if m.URL != "" {
+		p.Buttons = append(p.Buttons, channels.Button{Label: "Open", URL: m.URL})
 	}
-	if err := t.call(ctx, "sendMessage", data, &msg); err != nil {
+	n, err := t.Write(ctx, p)
+	if err != nil {
 		return channels.Result{}, err
 	}
-	if msg.ID == 0 {
-		return channels.Result{}, channels.ErrInvalidReply
-	}
-	return channels.Result{Ref: strconv.FormatInt(msg.ID, 10)}, nil
+	return channels.Result{Ref: strconv.FormatInt(n, 10)}, nil
 }
 
 func (t Channel) Updates(ctx context.Context, offset int64) ([]channels.Update, error) {
@@ -87,7 +174,7 @@ func (t Channel) Updates(ctx context.Context, offset int64) ([]channels.Update, 
 
 // Answer tells whoever pressed a button what came of it.
 func (t Channel) Answer(ctx context.Context, u channels.Update, text string) error {
-	return t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": u.CallbackID, "text": text}, nil)
+	return t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": u.CallbackID, "text": clip(text, 200)}, nil)
 }
 
 func (t Channel) Confirm(ctx context.Context, u channels.Update) error {
@@ -101,21 +188,24 @@ func (t Channel) Confirm(ctx context.Context, u channels.Update) error {
 }
 
 var bot = regexp.MustCompile(`^[A-Za-z0-9_:-]+$`)
+var username = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 func Definition() channels.Definition {
 	return channels.Definition{
 		Info: integration.Info{
-			Kind: "telegram", Name: "Telegram", Description: "A bot message with an acknowledgement button.", Docs: "docs/integrations.md#channels",
+			Kind: "telegram", Name: "Telegram", Description: "Work an incident and talk to the responder in chat.", Docs: "docs/telegram.md",
 			Fields: []integration.Field{
 				integration.Required("botToken", "Bot token", "secret"),
 				integration.Required("chatId", "Numeric chat ID", "text"),
+				{Name: "topics", Label: "One topic per incident", Type: "boolean", Default: "true", Help: "Requires permission to manage topics in a forum group."},
+				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Telegram account on an unlocked phone can approve."},
 			},
-			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "updates"}},
-			Display:      integration.Display{Icon: "send"},
+			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "updates"}, {Name: "chat"}},
+			Display:      integration.Display{Icon: "send", Chat: &integration.ChatSetup{Token: "botToken", Address: "chatId", Approval: "approve", Help: "Press Start in a private chat. For a group, link privately first and enter the group ID."}},
 		},
 		Example: `{"chatId":"-42","botToken":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {
-			return Channel{Client: s.HTTP(), Token: cfg["botToken"], ChatID: cfg["chatId"]}
+			return Channel{pacer: s.Pacer, now: s.Now, Client: s.HTTP(), Token: cfg["botToken"], ChatID: cfg["chatId"], Flat: cfg["topics"] == "false", Approve: cfg["approve"] == "true"}
 		},
 		Check: func(cfg map[string]string) error {
 			chat, err := strconv.ParseInt(cfg["chatId"], 10, 64)
@@ -128,7 +218,7 @@ func Definition() channels.Definition {
 			return nil
 		},
 		// JSON can need six bytes for a character, and Telegram counts characters.
-		Longest: 6*4096 + 1024,
+		Longest: 6*32768 + 1024,
 		Watch: channels.Watchdog{
 			Env: []channels.WatchEnv{
 				{Name: "TELEGRAM_TOKEN", Into: func(c *channels.WatchConfig) *string { return &c.Token }},
@@ -172,7 +262,7 @@ func watchPoll(ctx context.Context, ch channels.WatchMessage, d *channels.WatchS
 		if !current {
 			text = "This page is out of date. If there's a newer one, acknowledge that."
 		}
-		if err := channels.Post(ctx, ch.HTTP(), base+"answerCallbackQuery", map[string]string{"callback_query_id": q.ID, "text": text}, nil); err != nil {
+		if err := channels.Post(ctx, ch.HTTP(), base+"answerCallbackQuery", map[string]string{"callback_query_id": q.ID, "text": clip(text, 200)}, nil); err != nil {
 			ch.Log(integration.Unreachable)
 		}
 		if current {

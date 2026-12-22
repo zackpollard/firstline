@@ -28,6 +28,9 @@ var System = Actor{Kind: ActorSystem}
 func UserActor(id string) Actor  { return Actor{Kind: ActorUser, ID: id} }
 func AgentActor(id string) Actor { return Actor{Kind: ActorAgent, ID: id} }
 
+// ReviewActor is the responder as it looks back on an incident that's over.
+func ReviewActor(incidentID string) Actor { return AgentActor("review_" + incidentID) }
+
 type Severity string
 
 const (

@@ -88,10 +88,10 @@ func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
 
 // Questions -------------------------------------------------------------------
 
-const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at, quiet`
+const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at, quiet, answered_via`
 
 func scanQuestion(r scanner) (q domain.Question, err error) {
-	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt}, &q.Quiet)
+	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt}, &q.Quiet, &q.AnsweredVia)
 	return q, err
 }
 
@@ -137,12 +137,12 @@ func (s *Store) WithdrawStaleQuestions(ctx context.Context) ([]string, error) {
 // Tool calls ------------------------------------------------------------------
 
 const toolCallCols = `id, incident_id, run_id, actor_kind, actor_id, tool, class, args, reason, runner_id, decision, decision_why, rule_id, grant_id,
-	status, ran, output, is_error, requested_at, expires_at, decided_at, decided_by, started_at, deadline_at, finished_at`
+	status, ran, output, is_error, requested_at, expires_at, decided_at, decided_by, started_at, deadline_at, finished_at, decided_via`
 
 func scanToolCall(r scanner) (c domain.ToolCall, err error) {
 	var args string
 	err = r.Scan(&c.ID, &c.IncidentID, &c.RunID, &c.Actor.Kind, &c.Actor.ID, &c.Tool, &c.Class, &args, &c.Reason, &c.RunnerID, &c.Decision, &c.DecisionWhy, &c.RuleID, &c.GrantID,
-		&c.Status, &c.Ran, &c.Output, &c.IsError, timeCol{&c.RequestedAt}, timePtrCol{&c.ExpiresAt}, timePtrCol{&c.DecidedAt}, &c.DecidedBy, timePtrCol{&c.StartedAt}, timePtrCol{&c.DeadlineAt}, timePtrCol{&c.FinishedAt})
+		&c.Status, &c.Ran, &c.Output, &c.IsError, timeCol{&c.RequestedAt}, timePtrCol{&c.ExpiresAt}, timePtrCol{&c.DecidedAt}, &c.DecidedBy, timePtrCol{&c.StartedAt}, timePtrCol{&c.DeadlineAt}, timePtrCol{&c.FinishedAt}, &c.DecidedVia)
 	c.Args = json.RawMessage(args)
 	return c, err
 }

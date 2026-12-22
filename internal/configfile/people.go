@@ -11,6 +11,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
 // setUsers holds off other account changes, so nobody can remove the last admin who
@@ -127,6 +128,9 @@ func (a *apply) channels(ctx context.Context, pos position, u domain.User, list 
 			if err := a.Store.PutChannel(ctx, &c); err != nil {
 				return err
 			}
+			if err := a.auditApprovals(ctx, old, c, v.stored); err != nil {
+				return err
+			}
 		}
 		delete(existing, v.Name)
 	}
@@ -145,6 +149,17 @@ func (a *apply) channels(ctx context.Context, pos position, u domain.User, list 
 		}
 	}
 	return nil
+}
+
+// auditApprovals records it when the files let a chat approve, or stop that, as the console does.
+func (a *apply) auditApprovals(ctx context.Context, old, c domain.Channel, stored string) error {
+	e, _ := channels.Providers.Lookup(string(c.Kind))
+	before, _ := a.Box.Open("channel/"+c.ID, old.ConfigEnc)
+	on := e.Provider.Approvals([]byte(stored))
+	if on == e.Provider.Approvals([]byte(before)) {
+		return nil
+	}
+	return a.Store.AuditApprovals(ctx, domain.System, c, on)
 }
 
 func (a *apply) onCall(ctx context.Context) error {

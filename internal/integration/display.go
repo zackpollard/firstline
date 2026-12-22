@@ -9,6 +9,7 @@ import (
 // Display is what the console shows about a provider besides its name and fields. It's plain
 // text, and the console decides how it looks. Everything in it is optional.
 type Display struct {
+	Chat *ChatSetup `json:"chat,omitempty"`
 	// Label is what people call it where Name would be odd, such as "Phone call".
 	Label string `json:"label,omitempty"`
 	// Spoken is the name in the middle of a sentence, such as "the Anthropic API".
@@ -151,4 +152,11 @@ func (d Display) problem(fields []Field) string {
 		return "a credential needs a label and a field"
 	}
 	return ""
+}
+
+type ChatSetup struct {
+	Token    string `json:"token"`
+	Address  string `json:"address"`
+	Approval string `json:"approval"`
+	Help     string `json:"help"`
 }

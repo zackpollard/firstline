@@ -24,6 +24,8 @@ type Attempt struct {
 	Components []string  `json:"components"`
 	Outcome    string    `json:"outcome"`
 	Reason     string    `json:"reason"`
+	// Undecided means its checks can still recover in time, so the outcome isn't one yet.
+	Undecided bool `json:"-"`
 
 	call         attemptCall
 	componentIDs []string
@@ -135,7 +137,7 @@ func (s *Store) attempts(ctx context.Context, incidents []domain.Incident) ([]At
 			}
 			a.Outcome, a.Reason = f.judge(&a, s.clock.Now())
 			if c.outcome != "" {
-				a.Outcome, a.Reason = c.outcome, "Corrected by a person"
+				a.Outcome, a.Reason, a.Undecided = c.outcome, "Corrected by a person", false
 			}
 			out = append(out, a)
 		}
@@ -225,13 +227,14 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		}
 		return ""
 	}
+	a.Undecided = again.IsZero() && waiting && now.Before(c.end())
 	switch {
 	case !again.IsZero():
 		if what := first(again, func(o between) bool { return o.acts }); what != "" {
 			return unclear, what
 		}
 		return didntHelp, "A check failed again"
-	case waiting && !now.Before(c.end()):
+	case waiting && !a.Undecided:
 		return didntHelp, "Checks did not clear within ten minutes"
 	case left:
 		return unclear, "A check left the incident without recovering"
@@ -440,30 +443,35 @@ func (s *Store) JustFailed(ctx context.Context, inc domain.Incident, v domain.To
 	return last.Outcome == didntHelp && last.call.same(&v), nil
 }
 
-// PreviousAttempts lists what was tried on the same components before, most useful first. With a
-// call, it only lists what ran exactly that.
-func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident, target ...*domain.ToolCall) (string, error) {
-	past, err := s.SimilarIncidents(ctx, inc.ID, 10)
+// before is what ran in these incidents on the components that inc affects, newest first.
+func (s *Store) before(ctx context.Context, inc domain.Incident, incidents []domain.Incident) ([]Attempt, error) {
+	list, err := s.attempts(ctx, incidents)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	affected := map[string]bool{}
 	for _, c := range inc.Components {
 		affected[c.ComponentID] = true
 	}
-	past = slices.DeleteFunc(past, func(p domain.Incident) bool {
-		return !slices.ContainsFunc(p.Components, func(c domain.IncidentComponent) bool { return affected[c.ComponentID] })
+	list = slices.DeleteFunc(list, func(a Attempt) bool {
+		return a.IncidentID != inc.ID && !slices.ContainsFunc(a.componentIDs, func(id string) bool { return affected[id] })
 	})
-	list, err := s.attempts(ctx, past)
+	slices.SortStableFunc(list, func(x, y Attempt) int { return cmp.Or(cmp.Compare(y.Number, x.Number), y.At.Compare(x.At)) })
+	return list, nil
+}
+
+// PreviousAttempts lists what was tried on the same components before, most useful first.
+func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident) (string, error) {
+	past, err := s.SimilarIncidents(ctx, inc.ID, 10)
 	if err != nil {
 		return "", err
 	}
-	slices.SortStableFunc(list, func(x, y Attempt) int { return cmp.Or(cmp.Compare(y.Number, x.Number), y.At.Compare(x.At)) })
+	list, err := s.before(ctx, inc, past)
+	if err != nil {
+		return "", err
+	}
 	var lines, uncertain []string
 	for _, a := range list {
-		if len(target) > 0 && !a.call.same(target[0]) || !slices.ContainsFunc(a.componentIDs, func(id string) bool { return affected[id] }) {
-			continue
-		}
 		line := fmt.Sprintf("%.500s: %s on %s (#%d)", a.Action, a.Outcome, a.At.Format("2 Jan 2006"), a.Number)
 		if a.Outcome == unclear {
 			uncertain = append(uncertain, line)
@@ -474,3 +482,46 @@ func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident, targe
 	lines = append(lines, uncertain...)
 	return strings.Join(lines[:min(len(lines), 8)], "\n"), nil
 }
+
+// Tried is how exactly this call went before, in this incident and in earlier ones on the same
+// components: the last three times, newest first. Whoever approves it sees this everywhere.
+func (s *Store) Tried(ctx context.Context, c domain.ToolCall) ([]Attempt, error) {
+	if c.IncidentID == nil {
+		return nil, nil
+	}
+	inc, err := s.Incident(ctx, *c.IncidentID)
+	if err != nil {
+		return nil, err
+	}
+	past, err := s.SimilarIncidents(ctx, inc.ID, 10)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.before(ctx, inc, append(past, inc))
+	if err != nil {
+		return nil, err
+	}
+	list = slices.DeleteFunc(list, func(a Attempt) bool { return !a.call.same(&c) })
+	slices.SortStableFunc(list, func(x, y Attempt) int { return y.At.Compare(x.At) })
+	return list[:min(len(list), 3)], nil
+}
+
+// TriedBefore is what Tried found, in words.
+func TriedBefore(list []Attempt) string {
+	var lines []string
+	for n, a := range list {
+		lines = append(lines, TriedLabel(n)+": "+a.At.UTC().Format("2 Jan 2006 15:04 UTC")+a.Result())
+	}
+	return strings.Join(lines, "\n")
+}
+
+// TriedLabel names one of the times that something was tried.
+func TriedLabel(n int) string {
+	if n == 0 {
+		return "Tried before"
+	}
+	return "Before that"
+}
+
+// Result goes after the time that an action ran.
+func (a Attempt) Result() string { return fmt.Sprintf(", %s (#%d)", a.Outcome, a.Number) }

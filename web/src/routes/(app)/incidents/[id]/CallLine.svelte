@@ -81,6 +81,7 @@
 	{#if call.runnerId}<span>on {visible(names.runner(call.runnerId))}</span>{/if}
 	{#if asked}
 		<span class={['ml-1 font-medium', toneText[word('callStatus', decision).tone]]}>{word('callStatus', decision).label}</span>
+		{#if call.decidedVia}<span class="text-ink-2">by {names.user(call.decidedBy)} through {call.decidedVia}</span>{/if}
 	{:else if running}<span class="ml-1 text-work-text">running, <Elapsed since={call.startedAt ?? call.requestedAt} /></span>
 	{:else if call.status !== 'succeeded'}<span class={['ml-1 font-medium', toneText[status.tone]]}>{status.label}</span>
 	{:else}<span class="sr-only">{status.label}</span>{#if took !== undefined && took >= 1000}<span

@@ -101,7 +101,7 @@ func TestApprovalFromAPhone(t *testing.T) {
 
 	w.eventually("the phone rings", func() bool { return len(w.phone.messages()) > 0 })
 	message := w.phone.messages()[0]
-	if !strings.Contains(message, "docker_stop") || !strings.Contains(message, "app") {
+	if !strings.Contains(message, "Waiting for approval: Stop app on atlas\n") {
 		t.Errorf("the page must show the action:\n%s", message)
 	}
 	var waiting struct {

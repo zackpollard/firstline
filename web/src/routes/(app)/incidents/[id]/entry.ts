@@ -53,7 +53,9 @@ export function wordsOf(entry: TimelineEntry, called: Called, timeline: readonly
 
 	// A title that gives the reason has no room for a name, and one that starts with it has it already.
 	const complete =
-		entry.actor.kind === 'system' || / because /.test(entry.title) || (entry.kind === 'page' && / has it, /.test(entry.title));
+		entry.actor.kind === 'system' ||
+		/ because /.test(entry.title) ||
+		(entry.kind === 'page' && / (saw the page|has it), /.test(entry.title));
 	return complete ? { text: title } : { text: title, by: 'last' };
 }
 

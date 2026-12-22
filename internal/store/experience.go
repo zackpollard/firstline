@@ -54,6 +54,21 @@ func (s *Store) Experience(ctx context.Context, id string, limit int) ([]Experie
 	return all(ctx, s, func(r scanner) (v Experience, err error) { err = r.Scan(jsonCol{&v}); return }, "SELECT document FROM experience WHERE component_id=? ORDER BY version DESC LIMIT ?", id, limit)
 }
 
+// ExperienceAdded is the lines that a version has and the one before it hasn't.
+func (s *Store) ExperienceAdded(ctx context.Context, id string, version int) ([]string, error) {
+	list, err := all(ctx, s, func(r scanner) (v Experience, err error) { err = r.Scan(jsonCol{&v}); return }, "SELECT document FROM experience WHERE component_id=? AND version IN (?,?) ORDER BY version DESC", id, version, version-1)
+	if err != nil || len(list) == 0 || list[0].Version != version {
+		return nil, err
+	}
+	var added []string
+	for _, l := range list[0].Lines {
+		if len(list) < 2 || !slices.ContainsFunc(list[1].Lines, func(old ExperienceLine) bool { return old.Text == l.Text }) {
+			added = append(added, l.Text)
+		}
+	}
+	return added, nil
+}
+
 // LooksLikeOrder reports whether a line would tell the next responder what to do. A log could have planted it.
 func LooksLikeOrder(text string) bool {
 	for line := range strings.SplitSeq(text, "\n") {

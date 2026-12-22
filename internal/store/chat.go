@@ -1,0 +1,161 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+)
+
+type ChatLink struct{ Digest, User, Bot, Kind, Config, Account string }
+
+func (s *Store) StartLink(ctx context.Context, l ChatLink) error {
+	_, err := s.exec(ctx, `INSERT INTO chat_links(digest,user_id,bot,kind,config_enc,expires) VALUES(?,?,?,?,?,?)`, l.Digest, l.User, l.Bot, l.Kind, l.Config, ms(s.clock.Now().Add(10*time.Minute)))
+	return err
+}
+func (s *Store) PendingLinks(ctx context.Context) ([]ChatLink, error) {
+	return all(ctx, s, func(r scanner) (l ChatLink, err error) {
+		err = r.Scan(&l.Digest, &l.User, &l.Bot, &l.Kind, &l.Config)
+		return l, err
+	}, `SELECT digest,user_id,bot,kind,config_enc FROM chat_links WHERE account='' AND expires>?`, ms(s.clock.Now()))
+}
+
+// PruneChat removes links and buttons that can't be used any more.
+func (s *Store) PruneChat(ctx context.Context, before time.Time) (int64, error) {
+	links, err := s.exec(ctx, `DELETE FROM chat_links WHERE expires<=?`, ms(before))
+	if err != nil {
+		return 0, err
+	}
+	actions, err := s.exec(ctx, `DELETE FROM chat_actions WHERE expires<=?`, ms(before))
+	return links + actions, err
+}
+func (s *Store) FinishLink(ctx context.Context, bot, digest, account string) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE chat_links SET account=?,config_enc='' WHERE bot=? AND digest=? AND account='' AND expires>?`, account, bot, digest, ms(s.clock.Now()))
+	return n == 1, err
+}
+func (s *Store) LinkedAccount(ctx context.Context, user, digest string) (string, error) {
+	return one(ctx, s, scanString, `SELECT account FROM chat_links WHERE user_id=? AND digest=? AND expires>?`, user, digest, ms(s.clock.Now()))
+}
+
+type ChatPost struct {
+	Channel, Revision, Incident, Item, Fingerprint string
+	Message, Thread                                int64
+}
+
+func (s *Store) ChatPosts(ctx context.Context, ch, rev string) ([]ChatPost, error) {
+	return all(ctx, s, func(r scanner) (p ChatPost, err error) {
+		p.Channel, p.Revision = ch, rev
+		err = r.Scan(&p.Incident, &p.Item, &p.Message, &p.Thread, &p.Fingerprint)
+		return p, err
+	}, `SELECT incident_id,item,message,thread,fingerprint FROM chat_posts WHERE channel_id=? AND revision=?`, ch, rev)
+}
+
+// ChatIncidents are the open ones and yesterday's, and those with a question that still waits, or
+// was answered since yesterday.
+func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]string, error) {
+	yesterday, lastMonth := ms(s.clock.Now().Add(-24*time.Hour)), ms(s.clock.Now().Add(-30*24*time.Hour))
+	return all(ctx, s, scanString, `SELECT DISTINCT p.incident_id FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id JOIN incidents i ON i.id=p.incident_id
+		WHERE d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL AND (i.resolved_at IS NULL OR i.resolved_at>?
+			OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.quiet AND (q.status='open' AND q.created_at>? OR q.answered_at>?)))
+		ORDER BY p.incident_id DESC`, ch, rev, yesterday, lastMonth, yesterday)
+}
+func (s *Store) SaveChatPost(ctx context.Context, p ChatPost, account string, actions map[string]string, ttl time.Duration) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if _, err := s.exec(ctx, `INSERT INTO chat_posts(channel_id,revision,incident_id,item,message,thread,fingerprint) VALUES(?,?,?,?,?,?,?) ON CONFLICT(channel_id,revision,incident_id,item) DO UPDATE SET message=excluded.message,thread=excluded.thread,fingerprint=excluded.fingerprint`, p.Channel, p.Revision, p.Incident, p.Item, p.Message, p.Thread, p.Fingerprint); err != nil {
+			return err
+		}
+		if _, err := s.exec(ctx, `DELETE FROM chat_actions WHERE channel_id=? AND revision=? AND message=?`, p.Channel, p.Revision, p.Message); err != nil {
+			return err
+		}
+		for digest, action := range actions {
+			if _, err := s.exec(ctx, `INSERT INTO chat_actions(digest,channel_id,revision,incident_id,account,message,action,expires) VALUES(?,?,?,?,?,?,?,?)`, digest, p.Channel, p.Revision, p.Incident, account, p.Message, action, ms(s.clock.Now().Add(ttl))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ForgetThread is for a thread that somebody deleted. The card, and what still waits for an
+// answer, are then posted anew. What the responder said there isn't said again.
+func (s *Store) ForgetThread(ctx context.Context, ch, rev, incident string) error {
+	_, err := s.exec(ctx, `DELETE FROM chat_posts WHERE channel_id=? AND revision=? AND incident_id=? AND item NOT LIKE 'page:%' AND item NOT LIKE 'text:%'`, ch, rev, incident)
+	return err
+}
+func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest string, message int64) (incident, action string, err error) {
+	type pair struct{ i, a string }
+	v, err := one(ctx, s, func(r scanner) (p pair, e error) { e = r.Scan(&p.i, &p.a); return p, e }, `DELETE FROM chat_actions WHERE digest=? AND channel_id=? AND revision=? AND (account=? OR account='') AND message=? AND expires>? RETURNING incident_id,action`, digest, ch, rev, account, message, ms(s.clock.Now()))
+	if err == nil {
+		// A one-time button on a persistent card needs a fresh value for the next use.
+		_, err = s.exec(ctx, `UPDATE chat_posts SET fingerprint='' WHERE channel_id=? AND revision=? AND message=? AND (item='card' OR item LIKE 'call:%' OR item LIKE 'question:%')`, ch, rev, message)
+	}
+	return v.i, v.a, err
+}
+
+// Claim the update before running its effects in this transaction.
+func (s *Store) ClaimChatUpdate(ctx context.Context, key string, seq int64) (bool, error) {
+	n, err := s.exec(ctx, `INSERT INTO cursors(name,seq,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET seq=excluded.seq,updated_at=excluded.updated_at WHERE cursors.seq<excluded.seq OR cursors.updated_at<?`, key, seq, ms(s.clock.Now()), ms(s.clock.Now().Add(-24*time.Hour)))
+	return n == 1, err
+}
+
+func (s *Store) ChatChannels(ctx context.Context) ([]domain.Channel, error) {
+	return all(ctx, s, scanChannel, `SELECT `+channelCols+` FROM channels WHERE enabled AND user_id IN (SELECT id FROM users WHERE NOT disabled) ORDER BY id`)
+}
+
+func (s *Store) RouteChat(ctx context.Context, delivery, channel, rev string) error {
+	_, err := s.exec(ctx, `INSERT INTO chat_routes(delivery_id,channel_id,revision) SELECT id,channel_id,? FROM page_deliveries WHERE id=? AND channel_id=? ON CONFLICT DO NOTHING`, rev, delivery, channel)
+	return err
+}
+
+// ChatSource is called in the same transaction as Answer or Decide.
+func (s *Store) ChatSource(ctx context.Context, by domain.Actor, kind, key, app, account string) error {
+	query := `UPDATE questions SET answered_via=? WHERE id=? AND answered_by=?`
+	if kind == "approval" {
+		query = `UPDATE tool_calls SET decided_via=? WHERE id=? AND decided_by=?`
+	}
+	if err := s.execOne(ctx, query, app, key, by.ID); err != nil {
+		return err
+	}
+	return s.AppendAudit(ctx, by, "chat."+kind, kind, key, app, map[string]string{"account": account})
+}
+
+// AuditApprovals records that a chat may approve now, or may not any more.
+func (s *Store) AuditApprovals(ctx context.Context, by domain.Actor, ch domain.Channel, on bool) error {
+	return s.AppendAudit(ctx, by, "channel.approvals", "channel", ch.ID, ch.Name, map[string]bool{"enabled": on})
+}
+
+// LinkGroup consumes the private Start proof when its owner saves a group channel.
+func (s *Store) LinkGroup(ctx context.Context, ch domain.Channel, rev, bot, digest string) error {
+	account, err := one(ctx, s, scanString, `DELETE FROM chat_links WHERE digest=? AND bot=? AND user_id=? AND expires>? AND account<>'' RETURNING account`, digest, bot, ch.UserID, ms(s.clock.Now()))
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(ctx, `INSERT INTO chat_members(channel_id,revision,account) VALUES(?,?,?) ON CONFLICT(channel_id) DO UPDATE SET revision=excluded.revision,account=excluded.account`, ch.ID, rev, account)
+	return err
+}
+func (s *Store) ChatMember(ctx context.Context, ch, rev string) (string, error) {
+	return one(ctx, s, scanString, `SELECT COALESCE((SELECT account FROM chat_members WHERE channel_id=? AND revision=?),'')`, ch, rev)
+}
+
+type ChatAck struct{ ID, Title, Body, By, Message, Status string }
+
+// ChatAcks also picks up acknowledgements made in the console or on another channel.
+func (s *Store) ChatAcks(ctx context.Context, ch, rev, incident string) ([]ChatAck, error) {
+	return all(ctx, s, func(r scanner) (a ChatAck, err error) {
+		err = r.Scan(&a.ID, &a.Title, &a.Body, &a.By, &a.Message, &a.Status)
+		return a, err
+	}, `SELECT d.id,p.title,p.body,COALESCE(p.acked_by,''),d.provider_ref,p.status FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id WHERE r.channel_id=? AND r.revision=? AND p.incident_id=? AND d.provider_ref<>''`, ch, rev, incident)
+}
+
+// SwitchChat keeps the live page's credentials intact while its owner changes
+// only boolean preferences. The caller has checked the patch and owns the transaction.
+func (s *Store) SwitchChat(ctx context.Context, id, old, next string) error {
+	return s.execOne(ctx, `UPDATE channels SET config_enc=? WHERE id=? AND config_enc=? AND NOT managed`, next, id, old)
+}
+
+func (s *Store) RecentTimeline(ctx context.Context, incident string, limit int) ([]domain.TimelineEntry, error) {
+	return all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
+		err = r.Scan(&e.Title, jsonCol{&e.Data}, timeCol{&e.CreatedAt})
+		return e, err
+	}, `SELECT title,data,created_at FROM timeline WHERE incident_id=? ORDER BY seq DESC LIMIT ?`, incident, limit)
+}

@@ -1044,7 +1044,7 @@ export function seed(now: number): Db {
 				{ kind: 'severity', text: 'The incident is critical.', severity: 'critical', at: at(12.9 * MIN) },
 				{
 					kind: 'approval',
-					text: 'storage__set_quota (write)\ndataset: "tank/apps/photos-db"\nquota: "60G"',
+					text: "Set quota through storage\nThe responder's claim, not checked: The database needs room to recover.",
 					refId: approvalId,
 					at: at(7 * MIN)
 				},

@@ -4,6 +4,7 @@
   list; `ThisDevice` sets those up.
 -->
 <script lang="ts">
+	import ChatLink from './ChatLink.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
 	import { can, nameOf, providerOf } from '#lib/config/catalog.ts';
@@ -27,17 +28,26 @@
 
 	let chosen = $state<ChannelKindInfo>();
 	let replacing = $state(false);
+	let proof = $state<{ token: string; code: string }>();
 	const kind = $derived(channel ? kinds.find((k) => k.kind === channel.kind) : chosen);
 	const label = (k: string) => nameOf('channels', k);
 	/** It's one browser's address, which only that browser can give. */
 	const enrolled = (k: ChannelKindInfo) => can(providerOf('channels', k.kind), 'subscription');
+	const chat = $derived(kind && providerOf('channels', kind.kind)?.display.chat);
 	const settings = $derived(!channel || replacing);
+
+	/** The switches that were changed here. The others may have been changed elsewhere since, so they aren't sent. */
+	function switched(config: Record<string, string>) {
+		const changed = Object.entries(channel?.chatOptions ?? {}).filter(([key, was]) => config[key] !== was);
+		return changed.length ? { config: Object.fromEntries(changed.map(([key]) => [key, config[key]!])) } : {};
+	}
 
 	const draft = form({ name: '', urgentOnly: false, config: {} as Record<string, string> }, async (values) => {
 		const body = {
+			...(settings && chat && proof && proof.token === values.config[chat.token] && { linkCode: proof.code }),
 			...{ name: values.name, urgentOnly: values.urgentOnly, position: channel?.position ?? position },
 			...{ kind: kind!.kind as Channel['kind'], enabled: channel?.enabled ?? true },
-			...(settings && { config: channelConfig(kind!, values.config) })
+			...(settings ? { config: channelConfig(kind!, values.config) } : switched(values.config))
 		};
 		const saved = channel
 			? await call(api.PUT('/api/v1/channels/{id}', { params: { path: { id: channel.id } }, body }))
@@ -51,12 +61,23 @@
 		if (next) draft.reset({ name: label(next.kind), urgentOnly: false, config: startValues(next) });
 	}
 
+	/** Asks for the address and keys again. They may be another chat's, which nobody has let approve yet. */
+	function replace() {
+		replacing = true;
+		if (chat) draft.values.config[chat.approval] = 'false';
+	}
+
 	$effect(() => {
 		if (!open) return;
 		replacing = false;
+		proof = undefined;
 		if (channel) {
 			const known = kinds.find((k) => k.kind === channel.kind);
-			draft.reset({ name: channel.name, urgentOnly: channel.urgentOnly, config: known ? startValues(known) : {} });
+			draft.reset({
+				name: channel.name,
+				urgentOnly: channel.urgentOnly,
+				config: known ? { ...startValues(known), ...channel.chatOptions } : {}
+			});
 		} else choose(undefined);
 	});
 
@@ -101,12 +122,30 @@
 			<Field name="name" label="Name" help="Tells your channels apart, such as Work phone.">
 				<Input bind:value={draft.values.name} />
 			</Field>
-			{#if settings}
-				<ProviderFields fields={kind.fields} bind:values={draft.values.config} />
-			{:else if kind.fields.length && !enrolled(kind)}
+			{#if settings || (chat && self && channel?.chatOptions)}
+				{#each kind.fields.filter((f) => settings || f.type === 'boolean') as field (field.name)}
+					{#if chat && self && field.name === chat.address}
+						<ChatLink
+							kind={kind.kind}
+							token={draft.values.config[chat.token] ?? ''}
+							help={chat.help}
+							onlink={(account, code) => {
+								if (chat) proof = { token: draft.values.config[chat.token] ?? '', code };
+								if (chat) draft.values.config[chat.address] = account;
+							}}
+						/>
+					{/if}
+					{#if field.name === chat?.approval && !self}
+						<p class="text-sm text-ink-2">Only the owner can enable approvals.</p>
+					{:else}
+						<ProviderFields fields={[field]} bind:values={draft.values.config} />
+					{/if}
+				{/each}
+			{/if}
+			{#if !settings && kind.fields.length && !enrolled(kind)}
 				<div class="border-y border-line py-3">
 					<p>Its address and keys are stored and stay as they are. Firstline doesn't show them again.</p>
-					<div class="mt-2.5"><Button size="small" onclick={() => void (replacing = true)}>Enter new ones</Button></div>
+					<div class="mt-2.5"><Button size="small" onclick={replace}>Enter new ones</Button></div>
 				</div>
 			{/if}
 			<Checkbox

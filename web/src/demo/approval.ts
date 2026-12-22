@@ -1,3 +1,4 @@
+import { toolActions } from '#lib/words.ts';
 import type { RoomToolCall, Runner, ToolCall } from './db.ts';
 
 /** The words of domain.ToolCall: what a call would run, and what its caller says about it. The server writes both. */
@@ -7,9 +8,20 @@ export function withApproval<C extends ToolCall>(call: C, runners: readonly Runn
 	const who = call.actor.kind === 'agent' ? 'The responder' : 'The API client';
 	return {
 		...call,
+		approvalWords: plainWords(call) + (runner ? ` on ${runner}` : ''),
 		approvalAction: `${call.tool}${runner ? ` on ${runner}` : ''} (${call.class})\n${argumentLines(call.args)}`,
 		...(call.reason && { approvalClaim: `${who}'s claim, not checked: ${call.reason}` })
 	};
+}
+
+/** What the server's words package makes of a call, near enough for the tools in the demo. */
+export function plainWords({ tool, args }: Pick<ToolCall, 'tool' | 'args'>): string {
+	const texts = Object.values(args ?? {}).filter((value) => typeof value === 'string');
+	const ask = toolActions[tool]?.[0];
+	if (ask) return ask.replace('{}', texts[0] ?? '');
+	const [server, name] = tool.includes('__') ? tool.split('__') : ['', tool];
+	const said = [name!.replace(/[_-]/g, ' '), ...(texts.length === 1 ? texts : [])].join(' ');
+	return said.charAt(0).toUpperCase() + said.slice(1) + (server && ` through ${server}`);
 }
 
 export function argumentLines(args: unknown): string {

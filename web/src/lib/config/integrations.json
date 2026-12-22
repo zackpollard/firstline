@@ -74,8 +74,8 @@
     {
       "kind": "telegram",
       "name": "Telegram",
-      "description": "A bot message with an acknowledgement button.",
-      "capabilities": ["ack", "updates"],
+      "description": "Work an incident and talk to the responder in chat.",
+      "capabilities": ["ack", "updates", "chat"],
       "fields": [
         {
           "name": "botToken",
@@ -88,9 +88,30 @@
           "label": "Numeric chat ID",
           "type": "text",
           "required": true
+        },
+        {
+          "name": "topics",
+          "label": "One topic per incident",
+          "help": "Requires permission to manage topics in a forum group.",
+          "type": "boolean",
+          "default": "true",
+          "required": false
+        },
+        {
+          "name": "approve",
+          "label": "Approve from this chat",
+          "help": "Anyone who can use this Telegram account on an unlocked phone can approve.",
+          "type": "boolean",
+          "required": false
         }
       ],
       "display": {
+        "chat": {
+          "token": "botToken",
+          "address": "chatId",
+          "approval": "approve",
+          "help": "Press Start in a private chat. For a group, link privately first and enter the group ID."
+        },
         "icon": "send"
       }
     },

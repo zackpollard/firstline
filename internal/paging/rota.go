@@ -233,3 +233,18 @@ func (s *Service) Now(ctx context.Context) ([]core.OnCallNow, error) {
 	}
 	return result, nil
 }
+
+// ShiftEnd includes the next override, just as Now does.
+func (s *Service) ShiftEnd(ctx context.Context, rotaID string) (time.Time, error) {
+	now := s.d.Clock.Now()
+	r, err := s.d.Store.Rota(ctx, rotaID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	overrides, err := s.d.Store.RotaOverrides(ctx, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_, until := shift(r, overrides, now)
+	return until, nil
+}

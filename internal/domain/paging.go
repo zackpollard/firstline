@@ -11,22 +11,24 @@ type ChannelKind string
 // Channel is one way to reach a user. Its configuration holds credentials and
 // is never returned by the API; Summary describes it instead.
 type Channel struct {
-	ID           string      `json:"id"`
-	UserID       string      `json:"userId"`
-	Kind         ChannelKind `json:"kind"`
-	Name         string      `json:"name"`
-	EndpointHash string      `json:"endpointHash,omitempty" doc:"Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8"`
-	ConfigEnc    string      `json:"-"`
-	Summary      string      `json:"summary" example:"topic alerts on ntfy.sh"`
-	HookHash     *string     `json:"-"`
-	Position     int         `json:"position"`
-	UrgentOnly   bool        `json:"urgentOnly" doc:"Used only for urgent pages"`
-	Enabled      bool        `json:"enabled"`
-	Managed      bool        `json:"managed"`
-	TestedAt     *time.Time  `json:"testedAt"`
-	LastError    string      `json:"lastError"`
-	CreatedAt    time.Time   `json:"createdAt"`
-	UpdatedAt    time.Time   `json:"updatedAt"`
+	LinkCode     string            `json:"-"`
+	ChatOptions  map[string]string `json:"chatOptions,omitempty" doc:"Chat switches, without the bot token"`
+	ID           string            `json:"id"`
+	UserID       string            `json:"userId"`
+	Kind         ChannelKind       `json:"kind"`
+	Name         string            `json:"name"`
+	EndpointHash string            `json:"endpointHash,omitempty" doc:"Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8"`
+	ConfigEnc    string            `json:"-"`
+	Summary      string            `json:"summary" example:"topic alerts on ntfy.sh"`
+	HookHash     *string           `json:"-"`
+	Position     int               `json:"position"`
+	UrgentOnly   bool              `json:"urgentOnly" doc:"Used only for urgent pages"`
+	Enabled      bool              `json:"enabled"`
+	Managed      bool              `json:"managed"`
+	TestedAt     *time.Time        `json:"testedAt"`
+	LastError    string            `json:"lastError"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	UpdatedAt    time.Time         `json:"updatedAt"`
 }
 
 // Rota shares on-call between members in turn, ShiftDays at a time from StartsAt.
@@ -91,7 +93,7 @@ type PageStatus string
 const (
 	PageHeld      PageStatus = "held"      // nobody is in hours
 	PageActive    PageStatus = "active"    // escalating
-	PageAcked     PageStatus = "acked"     // someone has it
+	PageAcked     PageStatus = "acked"     // someone saw it, whoever has the incident
 	PageExhausted PageStatus = "exhausted" // nobody answered
 	PageCancelled PageStatus = "cancelled" // no longer needed
 )

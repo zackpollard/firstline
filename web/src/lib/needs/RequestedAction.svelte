@@ -1,7 +1,7 @@
 <!--
   What a pending call would do, in Firstline's own rendering of the stored call: the tool, where, its class,
-  and every argument. It's the same text that the page and the approval's record have. Nothing here adds to
-  it or takes away from it, because this is what someone says yes to.
+  every argument, and how the same action went before. A chat and the incident's timeline have the same text.
+  Nothing here adds to it or takes away from it, because this is what someone says yes to.
 -->
 <script lang="ts">
 	import type { ToolCall } from '#lib/api/index.ts';

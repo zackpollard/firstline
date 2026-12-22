@@ -42,7 +42,7 @@ The rules here are half of it. [Each host's own file](runners.md) says what's po
 
 ## Approvals
 
-An approval shows exactly what will run and where. It also shows how many confirmed runs on that target started in the preceding 24 hours across all incidents and how the last one ended. The agent's reason is shown apart from it, because that part is its own words.
+An approval shows exactly what will run and where. It also shows how many confirmed runs on that target started in the preceding 24 hours across all incidents and how the last one ended. **Tried before** lists the last three times that exactly this was done for the same kind of incident, and whether it helped. A page, a phone call and a chat name the action in plain words. The agent's reason is shown apart from it, because that part is its own words.
 
 You can approve once, or approve the same kind of call for the rest of the incident. That ends early if the tool server's settings or the script's command, class, description or arguments change. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
 
@@ -70,7 +70,7 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 
 These are clues about timing, not proof of cause. Correct an outcome in the incident room. Future briefs, `recall` and approval requests use the correction.
 
-Once every check has recovered, `ask_human` and responder notes wait without paging, and don't stop the incident from resolving. The console lists them under **When you have time**, on the incident and for a week on the overview, and doesn't count them in **Needs you**. Ordinary notifications can carry these items. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
+Once every check has recovered, `ask_human` and responder notes wait without paging, and don't stop the incident from resolving. The console lists them under **When you have time**, on the incident and for a week on the overview, and doesn't count them in **Needs you**. Ordinary notifications can carry these items, unless you have the question in your chat already. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
 
 **What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
 
@@ -247,3 +247,17 @@ Use **Test login** to check which keys the login sees. Firstline shows the list 
 Under **Responder → Connected tools → Requests**, give the request a name, a question it answers and a fixed address. For a header, pick a secret and what goes before it, such as Bearer. Paste a sample JSON answer to choose the fields to return. The sample stays in your browser. Save and use **Try it** to send a real request with the saved settings. Check any fields that matched nothing. This action can change the app even if you usually require approval.
 
 An approval shows the method, address, headers, secret names, destination, body, answer selection and each argument. The caller's reason is separate. Changing a request, or the hosts, key or store of a secret it uses, ends its outstanding approvals and standing grants. Other edits don't, and neither does a new login for the store. See [the file example](config-files.md#named-requests) and [security limits](security.md#named-requests).
+
+## Work an incident in chat
+
+Under **On call → Channels**, add Telegram. Use a bot dedicated to Firstline. Enter the token and choose **Link my account**. Scan the code or open the link, press **Start**, then save the channel once the number appears. You can also enter your private chat ID. To use a group, complete Start in private and replace the number with the group ID before saving. Others should link their own private channels with the same bot. Group members need their own Firstline accounts.
+
+Give the bot permission to pin messages and manage topics in a forum group. If group privacy mode prevents the bot from seeing ordinary text, reply directly to its message. Turn off **One topic per incident** to use replies. Telegram can also limit which bots can start topics.
+
+The page is loud. Acknowledge it to stop escalation. The incident card stays up to date after acknowledgement. Reply to it, the responder or the incident topic to send text. A thumbs-up means the message was accepted. Use a choice on a question or reply with your own answer. The chat says when the responder is off. Send text instead of attachments.
+
+Use `/status` for incidents and maintenance, `/incidents` for open incidents, `/oncall` for the people on duty, `/responder` for current work and `/help` for the list. The card has the timeline, last output and a link to the incident. Taking over, handing back and resolving each need a second press.
+
+After the incident, the card lists the questions that could wait, and what the review saved. You can still answer there. None of it makes a sound.
+
+Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) before turning them on. Read the repeated action before confirming it. Denying takes one press. You can reply with a reason. Once it's known whether an approved action helped, its message says so. A correction in the incident room changes it too.

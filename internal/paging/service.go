@@ -14,11 +14,13 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 type Deps struct {
+	ChatReader     bool
 	Store          *store.Store
 	Publisher      core.Publisher
 	Incidents      core.Incidents
@@ -35,11 +37,13 @@ type Deps struct {
 }
 
 type Service struct {
-	d             Deps
-	admin, public *http.Client
-	cancelling    atomic.Bool
-	polls         pace
-	working       sync.WaitGroup // providers being called, beside or after the tick
+	pace                  channels.Pacer
+	d                     Deps
+	admin, public         *http.Client
+	pollAdmin, pollPublic *http.Client
+	cancelling            atomic.Bool
+	polls                 pace
+	working               sync.WaitGroup // providers being called, beside or after the tick
 	// patience is how long a tick waits for providers before leaving them to finish.
 	patience time.Duration
 }
@@ -53,7 +57,7 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, patience: 2 * time.Second, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
+	return &Service{d: d, pollAdmin: outbound.Client(outbound.Options{Timeout: 60 * time.Second}), pollPublic: outbound.Client(outbound.Options{Timeout: 60 * time.Second, PublicOnly: true, Allow: d.OutboundAllow}), patience: 2 * time.Second, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
 		public: outbound.Client(outbound.Options{Timeout: 10 * time.Second, PublicOnly: true, Allow: d.OutboundAllow})}
 }
 

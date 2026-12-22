@@ -166,7 +166,7 @@ func TestTelegramSharedBot(t *testing.T) {
 				}
 			}
 			switch r.URL.Path {
-			case "/bot123:bot/sendMessage":
+			case "/bot123:bot/sendRichMessage":
 				sent++
 				chat := body["chat_id"].(string)
 				buttons := body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
@@ -174,7 +174,8 @@ func TestTelegramSharedBot(t *testing.T) {
 				if chat == "-42" {
 					token = data
 				}
-				if len(data) > 64 || body["text"] != p.Title+"\n"+p.Body+"\nhttps://firstline.example/app/incidents/1" {
+				missing := slices.ContainsFunc(strings.Split(p.Body, "\n"), func(line string) bool { return !strings.Contains(fmt.Sprint(body["rich_message"]), line) })
+				if len(data) > 64 || missing || !strings.Contains(fmt.Sprint(body["reply_markup"]), "/app/incidents/1") {
 					t.Error(body)
 				}
 				fmt.Fprint(w, `{"ok":true,"result":{"message_id":7}}`)
@@ -470,8 +471,8 @@ func (b *telegramBot) serve(t *testing.T) http.HandlerFunc {
 		case "/bot123:bot/answerCallbackQuery":
 			b.answers = append(b.answers, body["callback_query_id"].(string)+" "+body["text"].(string))
 			fmt.Fprint(w, `{"ok":true,"result":true}`)
-		case "/bot123:bot/sendMessage":
-			b.sent = append(b.sent, body["text"].(string))
+		case "/bot123:bot/sendRichMessage":
+			b.sent = append(b.sent, fmt.Sprint(body["rich_message"]))
 			fmt.Fprint(w, `{"ok":true,"result":{"message_id":7}}`)
 		default:
 			fmt.Fprint(w, `{"ok":true,"result":true}`)

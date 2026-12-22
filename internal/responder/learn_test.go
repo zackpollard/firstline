@@ -965,22 +965,21 @@ func TestApprovalHistoryUsesTheExactTargetAndCorrection(t *testing.T) {
 		h.clock.Advance(12 * time.Minute)
 		h.resolve(first.ID)
 		second := h.incident()
-		history, err := h.store.PreviousAttempts(h.ctx, second, &call)
-		must(t, err)
-		if !strings.Contains(history, "didn't help") || !strings.Contains(history, "(#1)") {
-			t.Fatal(history)
+		again := call
+		again.IncidentID = &second.ID
+		tried := func(want string) {
+			t.Helper()
+			list, err := h.store.Tried(h.ctx, again)
+			must(t, err)
+			if got := store.TriedBefore(list); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
 		}
+		when := "Tried before: " + at.UTC().Format("2 Jan 2006 15:04 UTC")
+		tried(when + ", didn't help (#1)")
 		must(t, h.store.CorrectOutcome(h.ctx, call.ID, "helped"))
-		history, err = h.store.PreviousAttempts(h.ctx, second, &call)
-		must(t, err)
-		if !strings.Contains(history, "helped on") {
-			t.Fatal(history)
-		}
-		call.Args = []byte(`{"container":"other"}`)
-		history, err = h.store.PreviousAttempts(h.ctx, second, &call)
-		must(t, err)
-		if history != "" {
-			t.Fatal(history)
-		}
+		tried(when + ", helped (#1)")
+		again.Args = []byte(`{"container":"other"}`)
+		tried("")
 	})
 }

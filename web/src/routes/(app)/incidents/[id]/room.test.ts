@@ -36,6 +36,10 @@ describe('the incident room', () => {
 	const button = (name: string | RegExp) => screen.findByRole('button', { name });
 	const type = (label: string | RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
 
+	it('shows where the decision came from', async () => {
+		await enter(undefined, '139');
+		expect(await screen.findByText(/through Telegram/)).toBeTruthy();
+	});
 	it.each(['usr_tom', 'usr_mette'])('shows the proposal without a diff or controls to %s', async (user) => {
 		await enter(user, '143');
 		expect(await screen.findByText('An admin can review and approve this change.')).toBeTruthy();

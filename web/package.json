@@ -23,10 +23,12 @@
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@internationalized/date": "^3.12.4",
     "@lucide/svelte": "^1.94.0",
+    "@types/qrcode": "^1.5.6",
     "bits-ui": "^2.24.3",
     "dompurify": "^3.5.1",
     "marked": "^18.4.2",
-    "openapi-fetch": "^0.17.0"
+    "openapi-fetch": "^0.17.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",

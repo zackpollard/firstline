@@ -56,8 +56,16 @@ The settings are stored encrypted as a whole. Leaving them out of an edit keeps 
 
 - `receipt` asks about one page until somebody acknowledges it, `updates` reads an inbox that several pages share, and `callback` takes a signed form from the provider.
 - `repeat` is for a provider that repeats a page by itself. Set how long, and `Cancel`. Firstline keeps what's needed to cancel until it worked, even when the channel is deleted. That doesn't take a `receipt`.
-- `title` is for a channel that only passes on the title, like a phone call. What can wait for the next message then waits for one that shows it.
+- `title` is for a channel that only passes on the title, like a phone call. What can wait for the next message then waits for one that shows it. If an approval waits, `Message.Asks` says which, for such a channel to pass on too.
 - `Watch` lets the watchdog use the channel too.
+
+### Incident chats
+
+Add the `chat` capability to a channel and implement [channels.Chat](../internal/paging/channels/chat.go). [Letter](../internal/providers/examples/letter/letter.go) shows the plain-message case. Register the definition beside the other providers. `Send` still delivers pages. `Read` long polls one account from the supplied offset. The sender account must come from the provider, never from the message text. `Address` returns the destination and, only for a private conversation, its account. `Write` returns the provider message ID, or the thread ID for a new topic. Preserve reply targets, silence and the distinction between text, code and buttons. Keep configuration, raw responses and message contents out of errors. Return `channels.ErrNoThread` when a thread was deleted, and a 429 as `channels.StatusError` with its wait.
+
+Declare editing, buttons, threads, drafts, files, commands and reactions through `Features`. Only offer approval where the adapter can identify the sender and show the action exactly. A block with `At` shows a time in the reader's zone after its summary. What a tool is called in pages, chats and approvals comes from `toolActions` in [words.ts](../web/src/lib/words.ts), and `mise run api` copies it. Give a new built-in tool its words there. A script or a connected server's tool keeps its own name. Optional setup uses `Display.Chat`, `Linker` and `Configurer`. Chat switch edits may contain only the boolean fields. Other configuration edits still replace the whole object.
+
+For Telegram, use `botToken` and a numeric `chatId` as strings. The optional string settings are `topics` (default `"true"`) and `approve` (default `"false"`). See [setup and use](telegram.md). The adapter uses [Bot API messages and updates](https://core.telegram.org/bots/api), [private Start links](https://core.telegram.org/bots/features#deep-linking) and [Telegram’s sending limits](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this).
 
 ## Publish targets
 

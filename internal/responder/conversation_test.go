@@ -146,6 +146,34 @@ func TestAnswerReachesTheResponderOnce(t *testing.T) {
 	})
 }
 
+// A question that could wait is still there when the incident is over. Its answer is kept and wakes nobody.
+func TestAnswerAfterTheEnd(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		h.resolve(inc.ID)
+		h.settled()
+		h.engine.said()
+		q := domain.Question{IncidentID: inc.ID, Body: "Was the disk new?"}
+		must(t, h.store.InsertQuestion(h.ctx, &q))
+		must(t, h.store.QuietQuestion(h.ctx, q.ID))
+		h.settled()
+		must(t, h.service.Answer(h.ctx, h.user.ID, q.ID, "Yes, from March."))
+		h.settled()
+		got, err := h.store.Question(h.ctx, q.ID)
+		must(t, err)
+		now, err := h.store.Incident(h.ctx, inc.ID)
+		must(t, err)
+		if got.Answer != "Yes, from March." || got.AnsweredBy != h.user.ID || now.Status != domain.IncidentResolved {
+			t.Error(got, now.Status)
+		}
+		if said := h.engine.said(); len(said) != 0 {
+			t.Errorf("the responder went to work: %q", said)
+		}
+		wantContains(t, h.titles(inc.ID), "Answered the responder's question: Yes, from March.")
+	})
+}
+
 // Only signed-in people are heard as themselves.
 func TestWhoIsTrusted(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {

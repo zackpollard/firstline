@@ -25,6 +25,7 @@ export interface Step {
 }
 
 export interface Display {
+	chat?: { token: string; address: string; approval: string; help: string };
 	label?: string;
 	spoken?: string;
 	icon?: string;

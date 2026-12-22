@@ -21,6 +21,7 @@ type (
 // Setup is what a channel may use. Everything but the runtime needs a capability, and is
 // empty without it.
 type Setup struct {
+	Pacer *Pacer
 	integration.Runtime
 	// Mailer comes with "smtp".
 	Mailer Mailer

@@ -64,6 +64,7 @@ type Operations =
 	| 'createEscalation'
 	| 'updateEscalation'
 	| 'deleteEscalation'
+	| 'linkChat'
 	| 'listChannelKinds'
 	| 'getWebPushKey'
 	| 'listChannels'
@@ -168,6 +169,12 @@ export function people(world: World): Pick<Handlers, Operations> {
 			throw refuse('topic', 'use letters, digits, underscores or hyphens');
 		if (kind === 'ntfy' && given['token'] && given['username']) throw refuse('config', 'use a token or a username and password');
 	};
+	function chatSettings(kind: string, config: unknown) {
+		const fields = channelKinds.find((k) => k.kind === kind)?.fields ?? [];
+		const given = (config ?? {}) as Record<string, string>;
+		const options = fields.filter((f) => f.type === 'boolean').map((f) => [f.name, given[f.name] ?? f.default ?? 'false']);
+		return options.length ? { chatOptions: Object.fromEntries(options) as Record<string, string> } : {};
+	}
 	const summaryOf = (kind: string) => channelKinds.find((k) => k.kind === kind)?.name ?? kind;
 
 	// The responder -----------------------------------------------------------
@@ -278,6 +285,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 			changed(user, 'escalation.delete', 'escalation', path.id);
 		},
 
+		linkChat: ({ body }) => ({ link: 'https://example.invalid/start', code: 'demo', account: body.code ? '143' : '' }),
 		listChannelKinds: () => channelKinds,
 		getWebPushKey: () => ({ key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' }),
 		listChannels: ({ path, user }) => {
@@ -292,6 +300,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 				...{ id: world.id('chn'), userId: path.id, kind: body.kind, name: body.name, summary: summaryOf(body.kind) },
 				...{ position: body.position ?? 0, urgentOnly: body.urgentOnly ?? false, enabled: body.enabled ?? true },
 				...{ managed: false, testedAt: null, lastError: '', ...stamp() },
+				...chatSettings(body.kind, body.config),
 				...(body.kind === 'webpush' && endpoint && { endpointHash: await sha256(endpoint) })
 			};
 			world.db.channels.push(made);
@@ -301,9 +310,16 @@ export function people(world: World): Pick<Handlers, Operations> {
 		updateChannel: ({ path, body, user }) => {
 			const channel = world.editable(world.db.channels, path.id);
 			mine(user, channel.userId);
-			const { config, ...rest } = body;
-			if (config) checkConfig(channel.kind, config);
-			const fresh = config ? { lastError: '', summary: summaryOf(channel.kind), testedAt: null } : {};
+			const { config, linkCode: _code, ...rest } = body;
+			const switches = config && channel.chatOptions && Object.keys(config).every((k) => k in channel.chatOptions!);
+			if (config && !switches) checkConfig(channel.kind, config);
+			const fresh = config
+				? {
+						...{ lastError: '', summary: summaryOf(channel.kind), testedAt: null },
+						// Switches alone leave the others as they are.
+						...chatSettings(channel.kind, switches ? { ...channel.chatOptions, ...config } : config)
+					}
+				: {};
 			const next = world.patch(world.db.channels, path.id, { ...rest, ...fresh });
 			changed(user, 'channel.put', 'channel', path.id);
 			return next;

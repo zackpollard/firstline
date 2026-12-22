@@ -44,9 +44,18 @@ export const channelKinds: ChannelKindInfo[] = [
 		field('username', 'Username', 'text', optional),
 		field('password', 'Password', 'secret', optional)
 	]),
-	kind('telegram', 'Telegram', 'A bot message with an acknowledgement button.', true, [
+	kind('telegram', 'Telegram', 'Work an incident and talk to the responder in chat.', true, [
 		field('botToken', 'Bot token', 'secret'),
-		field('chatId', 'Numeric chat ID', 'text')
+		field('chatId', 'Numeric chat ID', 'text'),
+		field('topics', 'One topic per incident', 'boolean', {
+			...optional,
+			default: 'true',
+			help: 'Requires permission to manage topics in a forum group.'
+		}),
+		field('approve', 'Approve from this chat', 'boolean', {
+			...optional,
+			help: 'Anyone who can use this Telegram account on an unlocked phone can approve.'
+		})
 	]),
 	kind('email', 'Email', 'Send a text and HTML email.', false, [field('to', 'Email address', 'email')]),
 	kind('webpush', 'Web Push', "Send to this browser's push subscription.", false, [

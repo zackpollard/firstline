@@ -54,12 +54,16 @@
 			await refresh();
 		}
 	}
+	/** A chat links here, and by the time this has loaded the browser has given up on looking for it. */
+	function arrive(node: HTMLElement) {
+		if (location.hash === '#learned') node.closest('section')?.scrollIntoView({ block: 'start' });
+	}
 	const isNew = (added: string) => Date.now() - Date.parse(added) < 7 * 86_400_000;
 </script>
 
 {#if book}
 	<Section title="Responder’s runbook">
-		<p class="text-sm text-ink-2">
+		<p class="text-sm text-ink-2" {@attach arrive}>
 			Version {book.version} · <Time at={book.at} /> · Experience only. Your runbooks take priority.
 		</p>
 		{#if editing}

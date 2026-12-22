@@ -15,7 +15,18 @@ import (
 
 // Paging ----------------------------------------------------------------------
 
+type chatLinkRequest struct {
+	Kind  string `json:"kind"`
+	Token string `json:"token,omitempty" maxLength:"256"`
+	Code  string `json:"code,omitempty" maxLength:"64"`
+}
+type ChatLinkResult struct {
+	Link    string `json:"link"`
+	Code    string `json:"code"`
+	Account string `json:"account"`
+}
 type channelBody struct {
+	LinkCode   string             `json:"linkCode,omitempty" maxLength:"64" doc:"Private Start code when linking a group channel"`
 	Kind       domain.ChannelKind `json:"kind"`
 	Name       string             `json:"name" minLength:"1" maxLength:"100"`
 	Config     json.RawMessage    `json:"config,omitempty" doc:"Fields from the channel kind. Left out when editing, the stored ones are kept."`
@@ -81,7 +92,20 @@ func (a *API) registerPaging() {
 		}
 		return a.Channels.ForUser(ctx, in.ID)
 	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/link", "linkChat", "Link your private chat", func(ctx context.Context, in *Sent[chatLinkRequest]) (*ChatLinkResult, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b := in.Body
+		link, value, err := a.Channels.LinkChat(ctx, u.ID, b.Kind, b.Token, b.Code)
+		if b.Code != "" {
+			return &ChatLinkResult{Account: value}, err
+		}
+		return &ChatLinkResult{Link: link, Code: value}, err
+	})
 	fill := func(ch domain.Channel, b channelBody) domain.Channel {
+		ch.LinkCode = b.LinkCode
 		ch.Kind, ch.Name, ch.Position, ch.UrgentOnly, ch.Enabled = b.Kind, b.Name, b.Position, b.UrgentOnly, b.Enabled == nil || *b.Enabled
 		return ch
 	}

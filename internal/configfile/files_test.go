@@ -149,6 +149,27 @@ func TestChannelsWork(t *testing.T) {
 	})
 }
 
+func TestApprovalFromAChatIsAudited(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := newFolder(t, fixture(db, clk))
+		var got []string
+		for _, approve := range []string{"false", "true", "true", "false"} {
+			f.apply(`users: [{email: me@example.org, role: admin, channels: [{name: Chat, kind: telegram, config: {botToken: "${BOT}", chatId: 5, approve: ` + approve + `}}]}]`)
+			entries, err := db.Audit(t.Context(), 1<<60, 100)
+			must(t, err)
+			got = nil
+			for _, e := range entries {
+				if e.Action == "channel.approvals" && e.Actor == domain.System && e.ObjectName == "Chat" {
+					got = append(got, string(e.Data))
+				}
+			}
+		}
+		if len(got) != 2 || !strings.Contains(got[0], "false") || !strings.Contains(got[1], "true") {
+			t.Fatal("each change should be there once", got)
+		}
+	})
+}
+
 func TestMonitorsAndSourcesAreCheckedLikeTheConsoleDoes(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		f := newFolder(t, fixture(db, clk))

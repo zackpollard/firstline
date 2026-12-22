@@ -92,6 +92,7 @@ func TestLongPageGetsThrough(t *testing.T) {
 	for name, unit := range map[string]string{"ascii": "volume ", "wide": "é🙂<&>\"\n"} {
 		m := message
 		m.Title = strings.TrimSpace(strings.Repeat(unit, 120))
+		m.Asks = "Waiting for approval: " + strings.Repeat(unit, 40)
 		m.Body = "Approval needed\n" + strings.Repeat(unit, 4000)
 		for _, tc := range []struct {
 			name  string
@@ -105,9 +106,17 @@ func TestLongPageGetsThrough(t *testing.T) {
 				return text + form.Get("url"), utf8.RuneCountInString(text) <= 1024 && utf8.RuneCountInString(form.Get("title")) <= 250
 			}, []string{m.URL, m.AckURL}},
 			{"telegram", func(c *http.Client) channels.Channel { return telegram.Channel{Client: c, Token: "1:a", ChatID: "1"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
-				var v struct{ Text string }
-				_ = json.Unmarshal(b, &v)
-				return v.Text, utf8.RuneCountInString(v.Text) <= 4096
+				var v struct {
+					Rich struct{ Blocks []struct{ Text string } } `json:"rich_message"`
+				}
+				if json.Unmarshal(b, &v) != nil {
+					return "", false
+				}
+				n := 0
+				for _, block := range v.Rich.Blocks {
+					n += utf8.RuneCountInString(block.Text)
+				}
+				return string(b), n > 0 && n <= 32768
 			}, []string{m.URL}},
 			{"discord", func(c *http.Client) channels.Channel {
 				return discord.Channel{Client: c, URL: "https://discord.com/api/webhooks/1/a"}

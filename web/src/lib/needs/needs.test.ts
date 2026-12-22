@@ -26,6 +26,7 @@ describe('what needs you', () => {
 		const approval = await screen.findByRole('article', { name: 'Approve storage__set_quota' });
 		expect(screen.getByRole('link', { name: 'Review the proposed change' }).getAttribute('href')).toContain('#change-');
 		expect(screen.queryByRole('article', { name: 'Approve propose_change' })).toBeNull();
+		expect(approval.textContent).toContain('Set quota through storage');
 		expect(approval.textContent).toContain('storage__set_quota (write)');
 		expect(approval.textContent).toContain('dataset: "tank/apps/photos-db"\nquota: "60G"');
 		expect(approval.textContent).toContain("The responder's claim, not checked: The database needs room");

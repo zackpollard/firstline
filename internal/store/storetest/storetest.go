@@ -4,6 +4,7 @@ package storetest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -55,6 +56,56 @@ func Postgres(t testing.TB) string {
 		t.Skip("FIRSTLINE_TEST_POSTGRES_DSN is not set")
 	}
 	return postgresDatabase(t, dsn)
+}
+
+// Upgraded opens a database of an earlier version, with these rows, in this one.
+func Upgraded(t *testing.T, version int, rows string, check func(t *testing.T, s *store.Store, clk *clock.Fake)) {
+	for _, driver := range []string{"sqlite", "pgx"} {
+		t.Run(driver, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "old.db")
+			dsn, url, serial := path, "sqlite://"+path, "INTEGER PRIMARY KEY AUTOINCREMENT"
+			if driver == "pgx" {
+				dsn = Postgres(t)
+				url, serial = dsn, "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+			}
+			files, err := filepath.Glob("../store/migrations/*.sql") // for any package in internal
+			if err != nil || len(files) <= version {
+				t.Fatal("no migrations", files, err)
+			}
+			db, err := sql.Open(driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var schema strings.Builder
+			for _, file := range files[:version] {
+				text, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				schema.WriteString(strings.ReplaceAll(string(text), "{{serial}}", serial))
+			}
+			fmt.Fprintf(&schema, `
+ CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL);
+ INSERT INTO schema_migrations VALUES(%d,0);%s`, version, rows)
+			if _, err = db.Exec(schema.String()); err != nil {
+				t.Fatal(err)
+			}
+			clk := clock.NewFake(Start)
+			s, err := store.Open(t.Context(), url, clk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if s.CheckSchema(t.Context()) == nil {
+				t.Fatal("accepted old schema")
+			}
+			if err = errors.Join(s.Migrate(t.Context()), s.CheckSchema(t.Context())); err != nil {
+				t.Fatal(err)
+			}
+			check(t, s, clk)
+		})
+	}
 }
 
 func open(t testing.TB, databaseURL string, clk clock.Clock) *store.Store {

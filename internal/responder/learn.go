@@ -249,7 +249,7 @@ func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) erro
 		} else if err != nil {
 			return err
 		}
-		by := domain.AgentActor("review_" + r.inc.ID)
+		by := domain.ReviewActor(r.inc.ID)
 		if err := s.saveLesson(ctx, r, by, a); err != nil {
 			return err
 		}

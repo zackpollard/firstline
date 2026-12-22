@@ -65,7 +65,7 @@ export function withRooms(db: Db, now: number): Db {
 	const rejected = call(5, 'compose_up', 'run_juno', { project: 'files' }, '', {
 		...asked(5),
 		reason: 'Files could run on juno until atlas is back. Its newest copy there is from last night.',
-		...{ status: 'rejected', decidedAt: at(8), decidedBy: 'usr_tom', finishedAt: at(8) }
+		...{ status: 'rejected', decidedAt: at(8), decidedBy: 'usr_tom', decidedVia: 'Telegram', finishedAt: at(8) }
 	});
 	const toolCalls = [
 		call(
@@ -180,7 +180,7 @@ export function withRooms(db: Db, now: number): Db {
 			}
 		),
 		entry(5.55, 'page', system, 'Paged Priya Raman (Phone, Email)', '', { pageId: 'pag_139', round: 0, step: 1 }),
-		entry(6, 'page', tom, 'Tom Okafor has it, from the link on their phone', '', { pageId: 'pag_139' }),
+		entry(6, 'page', tom, 'Tom Okafor saw the page, from the link on their phone', '', { pageId: 'pag_139' }),
 		entry(
 			8,
 			'approval',

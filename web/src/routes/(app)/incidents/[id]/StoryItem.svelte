@@ -73,7 +73,11 @@
 		{:else if item.kind === 'answer'}
 			<div class="border-l-4 border-ink bg-surface py-2 pr-3 pl-3.5">
 				<p class="text-sm">
-					<span class="font-semibold">{person(item.question.answeredBy)}</span> <span class="text-ink-2">answered</span>
+					<span class="font-semibold">{person(item.question.answeredBy)}</span>
+					<span class="text-ink-2">
+						answered{#if item.question.answeredVia}
+							through {item.question.answeredVia}{/if}
+					</span>
 				</p>
 				<p class="mt-0.5 line-clamp-1 text-sm text-ink-2">{visible(item.question.body)}</p>
 				<p class="mt-0.5 whitespace-pre-wrap">{item.question.answer}</p>

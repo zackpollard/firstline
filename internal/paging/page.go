@@ -11,6 +11,8 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/words"
 )
 
 func (s *Service) room(number int64) string {
@@ -65,7 +67,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		if req.Urgent {
 			title = "Someone is needed urgently"
 		}
-		var decision string
+		exact := reason.Text // the timeline keeps what a page only names
 		switch req.Kind {
 		case domain.ReasonApproval:
 			call, err := s.d.Store.ToolCall(ctx, req.RefID)
@@ -84,18 +86,22 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 				runner = v.Name
 			}
 			title += ": approval for " + call.ActionName(runner)
-			reason.Text = call.ApprovalText(runner)
-			history, err := s.d.Store.PreviousAttempts(ctx, i, &call)
+			tried, err := s.d.Store.Tried(ctx, call)
 			if err != nil {
 				return err
 			}
-			if history != "" {
-				reason.Text += "\nPrevious attempts\n" + history
+			var before string
+			if len(tried) > 0 {
+				before = "\n" + store.TriedBefore(tried)
 			}
+			exact = call.ApprovalText(runner) + before
+			if call.DecisionWhy != "" {
+				exact += "\n" + call.DecisionWhy
+			}
+			reason.Text = approvalText(call, runner) + before
 			if call.Tool == "propose_change" {
 				reason.Text += "\n" + s.room(i.Number)
 			}
-			decision = call.DecisionWhy
 		case domain.ReasonSeverity:
 			reason.Severity = i.Severity
 		case domain.ReasonQuestion, domain.ReasonRequested, domain.ReasonHandover, domain.ReasonUnavailable, domain.ReasonUnresolved:
@@ -107,12 +113,9 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		if err != nil {
 			return err
 		}
-		note := core.TimelineNote{Kind: domain.TimelinePage, Title: title, Body: reason.Text, Data: map[string]any{"pageId": page.ID}}
+		note := core.TimelineNote{Kind: domain.TimelinePage, Title: title, Body: exact, Data: map[string]any{"pageId": page.ID}}
 		if req.Kind == domain.ReasonApproval {
 			note.Data["toolCallId"] = req.RefID
-			if decision != "" {
-				note.Body += "\n" + decision
-			}
 		}
 		if _, err = s.d.Incidents.Note(ctx, by, i.ID, note); err != nil {
 			return err
@@ -128,15 +131,35 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 	return &page, nil
 }
 
+// approvalText is what a page says about an approval: what for, in plain words, and why. The
+// exact arguments are where somebody approves it.
+func approvalText(c domain.ToolCall, runner string) string {
+	if c.Tool == "propose_change" {
+		return redact.Secrets(c.ApprovalText(runner))
+	}
+	text := redact.Secrets(words.Of(c, runner).Ask)
+	if claim := c.ApprovalClaim(); claim != "" {
+		text += "\n" + redact.Secrets(claim)
+	}
+	return text
+}
+
+// asks is what one reason of a page says.
+func asks(r domain.PageReason) string {
+	switch {
+	case r.Text == "":
+		return strings.ReplaceAll(string(r.Kind), "_", " ")
+	case r.Kind == domain.ReasonApproval && !strings.HasPrefix(r.Text, "Waiting for"): // a change says so itself
+		return "Waiting for approval: " + r.Text
+	}
+	return r.Text
+}
+
 func pageText(reasons []domain.PageReason) string {
 	var b strings.Builder
 	b.WriteString("A person is needed to help with this incident.")
 	for _, r := range reasons {
-		text := r.Text
-		if text == "" {
-			text = strings.ReplaceAll(string(r.Kind), "_", " ")
-		}
-		b.WriteString("\n• " + text)
+		b.WriteString("\n• " + asks(r))
 	}
 	return b.String()
 }

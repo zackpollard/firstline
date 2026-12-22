@@ -11,7 +11,9 @@ import (
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/words"
 )
 
 type messageBody struct {
@@ -310,18 +312,13 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 			name = names[id]
 		}
 		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
-		if c.IncidentID != nil {
-			inc, err := a.Store.Incident(ctx, *c.IncidentID)
-			if err != nil {
-				return err
-			}
-			history, err := a.Store.PreviousAttempts(ctx, inc, c)
-			if err != nil {
-				return err
-			}
-			if history != "" {
-				c.Action += "\nPrevious attempts\n" + history
-			}
+		c.Words = redact.StoredText(words.Of(*c, name).Ask)
+		tried, err := a.Store.Tried(ctx, *c)
+		if err != nil {
+			return err
+		}
+		if len(tried) > 0 {
+			c.Action += "\n" + store.TriedBefore(tried)
 		}
 		c.ShowRequest()
 	}

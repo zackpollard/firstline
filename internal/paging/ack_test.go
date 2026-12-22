@@ -53,7 +53,7 @@ func TestAckLink(t *testing.T) {
 				t.Fatal(html)
 			}
 		}
-		if len(f.notes("Ada has it, from the link on their phone")) != 1 {
+		if len(f.notes("Ada saw the page, from the link on their phone")) != 1 {
 			t.Fatal(f.notes(""))
 		}
 		if f.latest().Deliveries[0].Status != domain.DeliveryAcked {

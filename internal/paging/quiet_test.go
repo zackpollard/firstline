@@ -9,6 +9,8 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 // quietly leaves questions that wait on another incident, which has recovered.
@@ -193,4 +195,82 @@ func TestQuietQuestionsWaitForAMessageThatShowsThem(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The page that opens an incident in somebody's chat doesn't say what the chat is about to ask. Their mail doesn't either.
+func TestTheFirstPageInAChatLeavesTheQuestionToIt(t *testing.T) {
+	for _, mode := range []string{"chat", "chat and mail", "chat is off", "another incident"} {
+		t.Run(mode, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				f.s.d.ChatReader = mode != "chat is off"
+				q := domain.Question{IncidentID: f.i.ID, Body: "What fixed it?", Options: []string{}}
+				must(f.t, f.db.InsertQuestion(f.ctx, &q))
+				must(f.t, f.db.QuietQuestion(f.ctx, q.ID))
+				if mode == "another incident" {
+					must(f.t, f.db.AnswerQuestion(f.ctx, q.ID, "I did.", f.u.ID))
+					f.quietly("What fixed it?")
+				}
+				said := make(chan string, 10)
+				f.route(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					said <- string(raw)
+					io.WriteString(w, `{"ok":true,"result":{"message_id":7}}`)
+				})
+				f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
+				if mode == "chat and mail" {
+					f.email(f.u)
+				}
+				f.request(false)
+				f.tick()
+				f.s.Wait()
+				if len(said) != 1 {
+					f.t.Fatal(len(said), "messages in the chat")
+				}
+				n := f.mentions("What fixed it?") + strings.Count(<-said, "What fixed it?")
+				if want := map[bool]int{true: 1}[mode == "chat is off" || mode == "another incident"]; n != want {
+					f.t.Errorf("it was mentioned %d times, want %d", n, want)
+				}
+			})
+		})
+	}
+}
+
+// A chat keeps its own list of them, so a page doesn't tell its reader again. Others still hear it.
+func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
+	each(t, func(f *fixture) {
+		other := f.user("Bob", domain.RoleResponder)
+		f.email(f.u)
+		f.quietly("What fixed it?")
+		open, err := f.db.OpenQuestions(f.ctx)
+		must(f.t, err)
+		chat := f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
+		say := func(item string, message int64) {
+			f.t.Helper()
+			must(f.t, f.db.SaveChatPost(f.ctx, store.ChatPost{Channel: chat.ID, Revision: "one", Incident: open[0].IncidentID, Item: item, Message: message}, "", nil, 0))
+		}
+		page := f.request(false)
+		want := func(what string, u domain.User, n int) {
+			f.t.Helper()
+			d := domain.PageDelivery{ID: id.New("dlv"), PageID: page.ID, UserID: u.ID, CreatedAt: f.clk.Now(), AckHash: id.New("ack")}
+			must(f.t, f.db.QueuePageDelivery(f.ctx, d))
+			items, err := f.db.QuietItems(f.ctx, d.ID)
+			must(f.t, err)
+			if len(items) != n {
+				f.t.Errorf("%s: %d items, want %d", what, len(items), n)
+			}
+		}
+		say("card", 5)
+		want("the card of an open incident doesn't have it", f.u, 1)
+		i, err := f.db.Incident(f.ctx, open[0].IncidentID)
+		must(f.t, err)
+		now := f.clk.Now()
+		i.Status, i.ResolvedAt = domain.IncidentResolved, &now
+		must(f.t, f.db.UpdateIncident(f.ctx, &i))
+		want("the card has it now", f.u, 0)
+		want("nobody told Bob", other, 1)
+		say("card", 0)
+		want("without a card", f.u, 1)
+		say("question:"+open[0].ID, 6)
+		want("it has its own message", f.u, 0)
+	})
 }

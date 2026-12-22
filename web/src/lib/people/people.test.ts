@@ -24,6 +24,25 @@ afterEach(() => {
 });
 
 describe('channels', () => {
+	it('offers topics and asks the owner to opt in to approvals', async () => {
+		const demo = await signInToDemo('usr_tom');
+		render(ChannelList, { userId: 'usr_tom', self: true });
+		const add = await screen.findByRole('button', { name: 'Add a channel' });
+		await waitFor(() => expect(add).toHaveProperty('disabled', false));
+		add.click();
+		const dialog = await screen.findByRole('dialog');
+		within(dialog)
+			.getByRole('button', { name: /^Telegram/ })
+			.click();
+		const topics = await within(dialog).findByRole('checkbox', { name: /One topic per incident/ });
+		const approve = within(dialog).getByRole('checkbox', { name: /Approve from this chat/ });
+		expect(topics).toHaveProperty('checked', true);
+		expect(approve).toHaveProperty('checked', false);
+		await fireEvent.click(approve);
+		expect(approve).toHaveProperty('checked', true);
+		expect(within(dialog).getByText(/unlocked phone/)).toBeTruthy();
+		demo.stop();
+	});
 	it('builds the form from the kind, puts errors on their fields, and sends only what was filled in', async () => {
 		const demo = await signInToDemo('usr_tom');
 		render(ChannelList, { userId: 'usr_tom', self: true });
@@ -47,6 +66,50 @@ describe('channels', () => {
 		await waitFor(() => expect(said()).toEqual(['ntfy added.']));
 		expect(demo.world.db.channels.at(-1)).toMatchObject({ kind: 'ntfy', userId: 'usr_tom', enabled: true });
 		demo.stop();
+	});
+
+	describe('of a linked chat', () => {
+		const telegram = 'chn_tom_telegram';
+		/** Opens the form on Tom's chat, whose approvals are on, and returns what it sends. */
+		async function editing() {
+			const demo = await signInToDemo('usr_tom');
+			const saved = demo.world.db.channels.find((c) => c.id === telegram)!;
+			saved.chatOptions = { topics: 'true', approve: 'true' };
+			render(ChannelList, { userId: 'usr_tom', self: true });
+			const row = (await screen.findByText('Telegram')).closest('li')!;
+			within(row)
+				.getByRole('button', { name: /^More|actions/i })
+				.click();
+			(await screen.findByRole('menuitem', { name: 'Edit' })).click();
+			const dialog = within(await screen.findByRole('dialog'));
+			const requests = vi.spyOn(globalThis, 'fetch');
+			const sent = async () => {
+				dialog.getByRole('button', { name: 'Save channel' }).click();
+				const put = () => requests.mock.calls.map(([r]) => r as Request).find((r) => r.method === 'PUT');
+				await waitFor(() => expect(put()).toBeTruthy());
+				await waitFor(() => expect(said()).toEqual(['Telegram saved.']));
+				return demo.world.db.channels.find((c) => c.id === telegram)!.chatOptions;
+			};
+			return { demo, dialog, saved, sent };
+		}
+
+		it('leaves approvals alone when only the topics change', async () => {
+			const { demo, dialog, saved, sent } = await editing();
+			await fireEvent.click(dialog.getByRole('checkbox', { name: /One topic per incident/ }));
+			saved.chatOptions = { topics: 'true', approve: 'false' }; // switched off elsewhere since
+			expect(await sent()).toEqual({ topics: 'false', approve: 'false' });
+			demo.stop();
+		});
+
+		it('asks again whether another chat may approve', async () => {
+			const { demo, dialog, sent } = await editing();
+			dialog.getByRole('button', { name: 'Enter new ones' }).click();
+			await fireEvent.input(await dialog.findByLabelText(/^Bot token/), { target: { value: '1:new' } });
+			await fireEvent.input(dialog.getByLabelText(/^Numeric chat ID/), { target: { value: '99' } });
+			expect(dialog.getByRole('checkbox', { name: /Approve from this chat/ })).toHaveProperty('checked', false);
+			expect(await sent()).toEqual({ topics: 'true', approve: 'false' });
+			demo.stop();
+		});
 	});
 
 	it('says which test failed and why, and marks the channel', async () => {

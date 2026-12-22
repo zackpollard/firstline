@@ -35,8 +35,12 @@ func (t Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	resource := "Messages"
 	if t.Voice {
 		resource = "Calls"
-		title := xmlText(channels.Headline(m.Title))
-		say := "<Say>" + title + ". " + title + ".</Say>"
+		text := m.Title
+		if m.Asks != "" {
+			text = channels.Headline(text) + ". " + m.Asks
+		}
+		text = xmlText(channels.Headline(text))
+		say := "<Say>" + text + ". " + text + ".</Say>"
 		if m.AckURL != "" {
 			say = `<Gather numDigits="1" method="POST" action="` + xmlText(t.Hook) + `">` + say + "<Say>Press 1 to acknowledge.</Say></Gather>"
 		}

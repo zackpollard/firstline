@@ -75,6 +75,12 @@ describe('what the server wrote in the story', () => {
 		expect(said('settings', title, ada, { from: 'Atlas', to: '' })).toEqual({ text: title });
 		expect(said('settings', 'Summary changed', ada)).toMatchObject({ by: 'last' });
 	});
+
+	it('names somebody who saw a page only once', () => {
+		// It used to say that they have it.
+		for (const seen of ['Ada saw the page, from the console', 'Ada has it, from the console'])
+			expect(said('page', seen, ada)).toEqual({ text: seen });
+	});
 });
 
 it('knows what reopening brings back', () => {

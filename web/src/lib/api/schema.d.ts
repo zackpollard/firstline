@@ -133,6 +133,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link your private chat
+         * @description Needs the viewer role.
+         */
+        post: operations["linkChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/webpush-key": {
         parameters: {
             query?: never;
@@ -2652,6 +2672,10 @@ export interface components {
             workflow: string;
         };
         Channel: {
+            /** @description Chat switches, without the bot token */
+            chatOptions?: {
+                [key: string]: string;
+            };
             /** Format: date-time */
             createdAt: string;
             enabled: boolean;
@@ -2681,6 +2705,8 @@ export interface components {
             enabled?: boolean;
             /** @enum {string} */
             kind: "pushover" | "ntfy" | "telegram" | "email" | "webpush" | "twilio_sms" | "twilio_voice" | "discord" | "slack" | "webhook";
+            /** @description Private Start code when linking a group channel */
+            linkCode?: string;
             name: string;
             /** Format: int64 */
             position?: number;
@@ -2706,6 +2732,16 @@ export interface components {
             kind: string;
             name: string;
             unavailable?: string;
+        };
+        ChatLinkRequest: {
+            code?: string;
+            kind: string;
+            token?: string;
+        };
+        ChatLinkResult: {
+            account: string;
+            code: string;
+            link: string;
         };
         Check: {
             /**
@@ -3788,6 +3824,7 @@ export interface components {
             /** Format: date-time */
             answeredAt: string | null;
             answeredBy: string;
+            answeredVia?: string;
             body: string;
             /** Format: date-time */
             createdAt: string;
@@ -3944,6 +3981,8 @@ export interface components {
             approvalAction?: string;
             /** @description The caller's labelled claim, when supplied */
             approvalClaim?: string;
+            /** @description The same action in plain words */
+            approvalWords?: string;
             args: unknown;
             /** @enum {string} */
             class: "platform" | "read" | "operate" | "write" | "dangerous";
@@ -3952,6 +3991,7 @@ export interface components {
             /** Format: date-time */
             decidedAt: string | null;
             decidedBy: string;
+            decidedVia?: string;
             /** @enum {string} */
             decision: "allow" | "ask" | "deny";
             decisionWhy: string;
@@ -4332,6 +4372,8 @@ export interface components {
             approvalAction?: string;
             /** @description The caller's labelled claim, when supplied */
             approvalClaim?: string;
+            /** @description The same action in plain words */
+            approvalWords?: string;
             args: unknown;
             /** @enum {string} */
             class: "platform" | "read" | "operate" | "write" | "dangerous";
@@ -4340,6 +4382,7 @@ export interface components {
             /** Format: date-time */
             decidedAt: string | null;
             decidedBy: string;
+            decidedVia?: string;
             /** @enum {string} */
             decision: "allow" | "ask" | "deny";
             decisionWhy: string;
@@ -4497,6 +4540,8 @@ export type Channel = components['schemas']['Channel'];
 export type ChannelBody = components['schemas']['ChannelBody'];
 export type ChannelField = components['schemas']['ChannelField'];
 export type ChannelKindInfo = components['schemas']['ChannelKindInfo'];
+export type ChatLinkRequest = components['schemas']['ChatLinkRequest'];
+export type ChatLinkResult = components['schemas']['ChatLinkResult'];
 export type Check = components['schemas']['Check'];
 export type CheckEdit = components['schemas']['CheckEdit'];
 export type CheckRule = components['schemas']['CheckRule'];
@@ -4883,6 +4928,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelKindInfo"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    linkChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatLinkResult"];
                 };
             };
             /** @description Error */
