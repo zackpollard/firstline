@@ -20,6 +20,7 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -27,6 +28,7 @@ import (
 // Deps is what the API needs. Reads go straight to the store. Writes go through
 // the service that owns the data.
 type Deps struct {
+	Requests       *requests.Service
 	Box            *secretbox.Box
 	TestRepository func(context.Context, domain.Repository) error
 	ConfigProblem  func() string
@@ -101,6 +103,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerPolicy()
 	a.registerResponder()
 	a.registerRepositories()
+	a.registerRequests()
 	a.registerKnowledge()
 	a.registerAdmin()
 	a.documentVersions()
@@ -117,6 +120,9 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	enum("PageDelivery", "channelKind", domain.ChannelKinds())
 	enum("PublishTarget", "kind", domain.TargetKinds())
 	enum("ResponderSettings", "engine", domain.EngineKinds())
+	// Not an enum, because clients send all stores back to change anything, and one that another
+	// version left behind has to get through.
+	schemas["SecretStore"].Properties["kind"].Examples = domain.SecretStoreKinds()
 	// MarshalJSON also exposes the effective impact.
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]

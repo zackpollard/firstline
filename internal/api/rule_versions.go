@@ -8,6 +8,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/repository/settings"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -63,7 +64,7 @@ func checkVersion(version string, current any, changed string) error {
 
 func versionHeaders(ctx huma.Context, _ string, v any) (any, error) {
 	switch v.(type) {
-	case []domain.PolicyRule, []domain.CheckRule, domain.Repository, store.GitHubApp:
+	case requests.Catalog, []domain.PolicyRule, []domain.CheckRule, domain.Repository, store.GitHubApp:
 		tag, err := versionOf(v)
 		if err != nil {
 			return nil, err
@@ -87,6 +88,8 @@ func (a *API) documentVersions() {
 		document("this ordered list", item.Get, item.Put)
 	}
 	document("the GitHub connection", a.OpenAPI().Paths["/api/v1/github-app"].Get)
+	r := a.OpenAPI().Paths["/api/v1/requests"]
+	document("the requests and secrets", r.Get, r.Put)
 	list, item := a.OpenAPI().Paths["/api/v1/repositories"], a.OpenAPI().Paths["/api/v1/repositories/{id}"]
 	document("these settings", list.Post, item.Get, item.Put)
 }

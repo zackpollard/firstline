@@ -1,0 +1,181 @@
+package requests
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+)
+
+// storeTime is how long a store may take to give out one secret or to be tested.
+const storeTime = 10 * time.Second
+
+func kindOf(name string) (secretstores.Definition, error) {
+	e, ok := secretstores.Providers.Lookup(name)
+	if !ok {
+		return secretstores.Definition{}, &domain.UnknownKindError{Field: "kind", What: "secret store", Kind: name}
+	}
+	return e.Provider, nil
+}
+
+func (s Service) runtime() integration.Runtime {
+	return integration.NewRuntime(outbound.Client(outbound.Options{NoRedirects: true, Once: true, Timeout: storeTime}), s.Clock, s.Log)
+}
+
+// CheckStore says what's wrong with the settings of a store that has its login with it.
+func (s Service) CheckStore(st SecretStore) error {
+	d, err := kindOf(st.Kind)
+	if err == nil {
+		_, err = d.Open(s.runtime(), st.Config)
+	}
+	return err
+}
+
+func sealContext(store string) string { return "secret-store/" + store }
+
+// split checks a store and takes its login out. The stored login stays when none is given,
+// unless an address changed: whoever changes that could be sending it anywhere.
+func (s Service) split(old Settings, st SecretStore) (SecretStore, string, error) {
+	d, err := kindOf(st.Kind)
+	if err != nil {
+		// What another version left behind can stay while something else changes.
+		if slices.ContainsFunc(old.Stores, func(prev SecretStore) bool { return Same(prev, st) }) {
+			return st, old.LoginEnc[st.Name], nil
+		}
+		return st, "", err
+	}
+	// With the defaults, so that a later version with other ones doesn't send the login elsewhere.
+	config, login := d.Complete(st.Config), map[string]string{}
+	for _, f := range d.Fields {
+		if f.Secret && config[f.Name] != "" {
+			login[f.Name] = config[f.Name]
+			delete(config, f.Name)
+		}
+	}
+	st.Config = config
+	kept := ""
+	for _, prev := range old.Stores {
+		if prev.Name == st.Name && prev.Kind == st.Kind && sameAddress(d, d.Complete(prev.Config), config) {
+			kept = old.LoginEnc[st.Name]
+		}
+	}
+	given := len(login) > 0
+	if !given && kept != "" && s.Box.OpenJSON(sealContext(st.Name), kept, &login) != nil {
+		return st, "", domain.Invalid("config", "enter the login of %s again", st.Name)
+	}
+	full := maps.Clone(config)
+	maps.Copy(full, login)
+	if _, err := d.Open(s.runtime(), full); err != nil || !given {
+		return st, kept, err
+	}
+	raw, err := json.Marshal(login)
+	if err != nil {
+		return st, "", err
+	}
+	return st, integration.Seal(s.Box, sealContext(st.Name), kept, string(raw)), nil
+}
+
+func sameAddress(d secretstores.Definition, a, b map[string]string) bool {
+	return !slices.ContainsFunc(d.Fields, func(f integration.Field) bool {
+		return f.Type == "url" && a[f.Name] != b[f.Name]
+	})
+}
+
+// Settled is a store the way it's saved, without its login when that's the stored one already.
+// One that would be saved differently or refused comes back as it is.
+func (s Service) Settled(old Settings, st SecretStore) SecretStore {
+	saved, login, err := s.split(old, st)
+	if err != nil || login != old.LoginEnc[st.Name] {
+		return st
+	}
+	return saved
+}
+
+// openStore is a store in use, with what must not turn up in an error.
+type openStore struct {
+	secretstores.Store
+	kind  secretstores.Definition
+	login []string
+}
+
+func (s Service) open(v Settings, name string) (*openStore, error) {
+	i := slices.IndexFunc(v.Stores, func(st SecretStore) bool { return st.Name == name })
+	if i < 0 {
+		return nil, domain.ErrNotFound
+	}
+	d, err := kindOf(v.Stores[i].Kind)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]string{}
+	if sealed := v.LoginEnc[name]; sealed != "" && s.Box.OpenJSON(sealContext(name), sealed, &config) != nil {
+		return nil, errors.New("enter its login again")
+	}
+	maps.Copy(config, v.Stores[i].Config)
+	st, err := d.Open(s.runtime(), config)
+	return &openStore{st, d, d.Secrets(config)}, err
+}
+
+// fetch keeps the stores it opened, so that a request with several secrets signs in once.
+func (s Service) fetch(ctx context.Context, v Settings, opened map[string]*openStore, store, key string) (value string, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("could not read from store %s: %w", store, err)
+		}
+	}()
+	st := opened[store]
+	if st == nil {
+		if st, err = s.open(v, store); err != nil {
+			return "", err
+		}
+		opened[store] = st
+	}
+	if err := st.kind.CheckKey(key); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeTime)
+	defer cancel()
+	if value, err = st.Fetch(ctx, key); err != nil {
+		return "", integration.Conceal(err, st.login...)
+	}
+	if value == "" {
+		return "", errors.New("it didn't show the value. Check that the key has one and that the login may read it")
+	}
+	return value, nil
+}
+
+// Test signs in to a store and lists what it sees there.
+func (s Service) Test(ctx context.Context, by domain.Actor, name string) ([]secretstores.StoreKey, error) {
+	v, err := s.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.open(v, name)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.DB.AppendAudit(ctx, by, "store.test", "store", name, name, nil); err != nil {
+		return nil, errors.New("could not record the test")
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeTime)
+	defer cancel()
+	if err = st.Check(ctx); err != nil {
+		return nil, fmt.Errorf("could not sign in to store %s: %w", name, integration.Conceal(err, st.login...))
+	}
+	found, err := st.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the login for store %s works, but its keys could not be listed: %w", name, integration.Conceal(err, st.login...))
+	}
+	found = append([]secretstores.StoreKey{}, found...)
+	slices.SortFunc(found, func(a, b secretstores.StoreKey) int { return cmp.Compare(cmp.Or(a.Name, a.Key), cmp.Or(b.Name, b.Key)) })
+	return found, nil
+}

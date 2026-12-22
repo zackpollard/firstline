@@ -198,6 +198,7 @@ func (s *Service) recentCalls(ctx context.Context, incidentID string, who people
 		if c.Tool == "recall" {
 			output = "" // a memory that's cut short can lose its author and confirmation label
 		}
+		c.ShowRequest()
 		views = append(views, callView{ID: c.ID, Tool: c.Tool, Runner: names[deref(c.RunnerID)], Args: c.Args, By: who.name(c.Actor), Status: string(c.Status), Ran: c.Ran, Output: output})
 	}
 	return views[max(0, len(views)-callsShown):], nil

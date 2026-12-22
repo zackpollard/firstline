@@ -19,6 +19,8 @@ type Display struct {
 	NameHelp   string      `json:"nameHelp,omitempty"`
 	Guide      *Guide      `json:"guide,omitempty"`
 	Credential *Credential `json:"credential,omitempty"`
+	// Key is what people enter to say which secret in a secret store they mean.
+	Key *Field `json:"key,omitempty"`
 	// Place says in short where a publish target's copy goes.
 	Place   []Part   `json:"place,omitempty"`
 	Install *Install `json:"install,omitempty"`
@@ -28,10 +30,10 @@ type Display struct {
 // Icons are the pictures the console has. It shows a bell for a provider without one.
 var Icons = []string{"bell", "browser", "mail", "message", "phone", "send", "webhook"}
 
-// Guide is what to do in the other tool. Its text can hold {{address}}, the address to send
-// to, and with the "mapping" capability {{example}}, a message that the settings read, and
-// {{config.NAME}}, one of the settings. {{address|shell}} is quoted for a shell and
-// {{address|json}} for JSON or YAML.
+// Guide is what to do in the other tool. For an alert source, its text can hold {{address}},
+// the address to send to, and with the "mapping" capability {{example}}, a message that the
+// settings read, and {{config.NAME}}, one of the settings. {{address|shell}} is quoted for a
+// shell and {{address|json}} for JSON or YAML.
 type Guide struct {
 	Steps []Step `json:"steps"`
 	// Test is how to try it, and what to expect then.

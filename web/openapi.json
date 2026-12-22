@@ -135,6 +135,25 @@
         ],
         "type": "object"
       },
+      "Answer": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerField"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "AnswerBody": {
         "additionalProperties": false,
         "properties": {
@@ -146,6 +165,43 @@
         },
         "required": [
           "answer"
+        ],
+        "type": "object"
+      },
+      "AnswerField": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "type": "object"
+      },
+      "Argument": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "description"
         ],
         "type": "object"
       },
@@ -193,6 +249,44 @@
           "objectName",
           "data",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "Catalog": {
+        "additionalProperties": false,
+        "properties": {
+          "managed": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/Request"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "secretStores": {
+            "items": {
+              "$ref": "#/components/schemas/SecretStore"
+            },
+            "type": "array"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/RequestSecret"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "secretStores",
+          "secrets",
+          "requests"
         ],
         "type": "object"
       },
@@ -4451,6 +4545,105 @@
         ],
         "type": "object"
       },
+      "Request": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/Answer"
+          },
+          "args": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Argument"
+            },
+            "type": "object"
+          },
+          "ask": {
+            "type": "string"
+          },
+          "body": {
+            "description": "JSON text",
+            "type": "string"
+          },
+          "class": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "method": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "method",
+          "url",
+          "class"
+        ],
+        "type": "object"
+      },
+      "RequestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      },
+      "RequestSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "description": "Which secret in the store. The kind of store says what that looks like.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "store": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ResponderSettings": {
         "additionalProperties": false,
         "properties": {
@@ -4708,6 +4901,10 @@
             ]
           },
           "isError": {
+            "type": "boolean"
+          },
+          "once": {
+            "description": "This call cannot grant standing approval.",
             "type": "boolean"
           },
           "output": {
@@ -5419,6 +5616,33 @@
         ],
         "type": "object"
       },
+      "SecretStore": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The settings its kind asks for. The login is never returned. Leave it out to keep it, unless an address changes.",
+            "type": "object"
+          },
+          "kind": {
+            "examples": [
+              "infisical"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "config"
+        ],
+        "type": "object"
+      },
       "SecretURL": {
         "additionalProperties": false,
         "properties": {
@@ -5787,6 +6011,21 @@
         ],
         "type": "object"
       },
+      "StoreKey": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
       "Subscription": {
         "additionalProperties": false,
         "properties": {
@@ -6026,6 +6265,10 @@
           "isError": {
             "type": "boolean"
           },
+          "once": {
+            "description": "This call cannot grant standing approval.",
+            "type": "boolean"
+          },
           "output": {
             "type": "string"
           },
@@ -6150,6 +6393,25 @@
           "description",
           "class",
           "schema"
+        ],
+        "type": "object"
+      },
+      "TryRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "args"
         ],
         "type": "object"
       },
@@ -11995,6 +12257,180 @@
         ]
       }
     },
+    "/api/v1/requests": {
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getRequests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of the requests and secrets. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Read requests, allowed hosts and stores",
+        "tags": [
+          "Responder"
+        ]
+      },
+      "put": {
+        "description": "Needs the admin role.",
+        "operationId": "putRequests",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Catalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Version of the requests and secrets. Send it as If-Match when saving.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Save requests, allowed hosts and stores",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
+    "/api/v1/requests/{name}/try": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "tryRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TryRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Run a saved request once",
+        "tags": [
+          "Responder"
+        ]
+      }
+    },
     "/api/v1/responder": {
       "get": {
         "description": "Needs the viewer role.",
@@ -12823,6 +13259,59 @@
         "summary": "Cut a host off for good",
         "tags": [
           "Runners"
+        ]
+      }
+    },
+    "/api/v1/secret-stores/{name}/test": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "testSecretStore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoreKey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Sign in to a store and list its keys once, without their values",
+        "tags": [
+          "Administration"
         ]
       }
     },

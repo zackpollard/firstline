@@ -11,6 +11,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
 )
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
@@ -132,7 +133,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 			f.bad(x.pos, "Source %q needs a kind", x.v.Name)
 		} else if unknown(err) {
 			f.lacks(x.pos, "Source "+strconv.Quote(x.v.Name), err)
-			f.sources[i].v.skip = true
+			f.sources[i].skip = true
 		} else if err != nil {
 			f.bad(x.pos, "Source %q: %v", x.v.Name, err)
 		}
@@ -166,6 +167,30 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		}
 	}
 	f.people(d)
+	stores := map[string]bool{}
+	for i, x := range f.stores {
+		f.unique(x.field("name"), stores, "secret store name", x.v.Name)
+		problems := len(f.errors)
+		if kind, ok := secretstores.Providers.Lookup(x.v.Kind); ok {
+			for _, field := range kind.Provider.Fields {
+				if value := x.v.Config[field.Name]; field.Secret && value != "" {
+					x.v.Config[field.Name] = f.expand(x.field("config"), value, d.Lookup)
+				}
+			}
+		}
+		if len(f.errors) > problems {
+			continue
+		}
+		what := "Secret store " + strconv.Quote(x.v.Name)
+		if err := d.requestService().CheckStore(x.v); x.v.Kind == "" {
+			f.bad(x.pos, "%s needs a kind", what)
+		} else if unknown(err) {
+			f.lacks(x.field("kind"), what, err)
+			f.stores[i].skip = true
+		} else if err != nil {
+			f.bad(x.field("config"), "%s: %v", what, err)
+		}
+	}
 	names := map[string]bool{}
 	if x := f.app; x != nil {
 		x.v.PrivateKey = f.expand(x.field("privateKey"), x.v.PrivateKey, d.Lookup)

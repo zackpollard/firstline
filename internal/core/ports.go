@@ -217,6 +217,7 @@ type PolicyRequest struct {
 	Incident   *domain.Incident // nil outside an incident
 	Components []domain.Component
 	Mode       domain.Mode
+	CallID     string // set for a call that's recorded already, so that it isn't counted against itself
 }
 
 type PolicyDecision struct {

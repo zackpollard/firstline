@@ -174,6 +174,9 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	name := call.ActionName(p.runnerName())
 	body := decision.Comment
 	if decision.Grant != nil {
+		if n := p.tool.request; n != nil && n.request.Ask != "policy" {
+			return domain.Invalid("grant", "approve this request only once")
+		}
 		grant, err := s.grant(ctx, user, call, p, *decision.Grant)
 		if err != nil {
 			return err
@@ -210,9 +213,10 @@ func (s *Service) reject(ctx context.Context, user domain.User, call domain.Tool
 }
 
 // stillAllowed checks a recorded call once more before it's approved, and again before it
-// runs. Approval settles an ask, so it's refused only if policy denies it now, nobody
-// needs it any more, or it's no longer the same thing the approver was shown. It asks
-// nobody outside, so it's quick and works inside a transaction.
+// runs. Approval settles an ask, so an approved call is refused only if policy denies it now,
+// nobody needs it any more, or it's no longer the same thing the approver was shown. One that
+// runs without a person's approval has to be allowed still. It asks nobody outside, so it's
+// quick and works inside a transaction.
 func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepared, error) {
 	if err := s.over(ctx, call); err != nil {
 		return prepared{}, err
@@ -236,13 +240,16 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 		}
 		return prepared{}, refused("policy doesn't allow it any more: " + strings.TrimSuffix(d.Why, "."))
 	}
+	if err == nil && d.Effect == domain.EffectAsk && call.Status == domain.CallRunning && call.DecidedAt == nil {
+		return prepared{}, refused("a person has to approve it now")
+	}
 	return p, err
 }
 
 // recall rebuilds a call from its row, or refuses if its tool is no longer the one that
 // was asked for. The arguments are exactly the stored ones.
 func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, error) {
-	p := prepared{args: call.Args, reason: call.Reason, incidentID: deref(call.IncidentID)}
+	p := prepared{callID: call.ID, args: call.Args, reason: call.Reason, incidentID: deref(call.IncidentID)}
 	var err error
 	if isExternal(call.Tool) {
 		p.tool = tool{spec: domain.ToolSpec{Name: call.Tool, Class: call.Class}, external: true}
@@ -263,6 +270,13 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	args, err := parseArgs(call.Args)
 	if err != nil {
 		return prepared{}, err
+	}
+	if n := p.tool.request; n != nil {
+		if args["_version"] != n.settings.Versions[n.request.Name] {
+			return prepared{}, settingsChanged
+		}
+		delete(args, "_version")
+		delete(args, "_request")
 	}
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err
@@ -305,7 +319,7 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 	if t.repository {
 		return s.sameRepository(ctx, call)
 	}
-	if t.platform != nil {
+	if t.platform != nil || t.request != nil {
 		return nil
 	}
 	i := slices.IndexFunc(t.runners, func(r domain.Runner) bool { return r.ID == deref(call.RunnerID) })
@@ -395,7 +409,12 @@ func (s *Service) switchedOff(ctx context.Context, call domain.ToolCall) error {
 }
 
 // argumentsOf is the part of a notice that repeats what the caller sent.
-func argumentsOf(call domain.ToolCall) string { return "Arguments: " + string(call.Args) }
+func argumentsOf(call domain.ToolCall) string {
+	if isRequest(call.Tool) {
+		return call.ArgumentLines()
+	}
+	return "Arguments: " + string(call.Args)
+}
 
 // Grants ----------------------------------------------------------------------
 
@@ -427,7 +446,7 @@ func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolC
 	if err := s.Store.InsertGrant(ctx, &g); err != nil {
 		return g, err
 	}
-	if isExternal(call.Tool) || isRepository(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
+	if isRequest(call.Tool) || isExternal(call.Tool) || isRepository(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
 		return g, s.Store.BindGrant(ctx, g, call)
 	}
 	return g, nil

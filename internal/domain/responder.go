@@ -196,6 +196,7 @@ func (r ToolRan) FailureNotice() string {
 
 // ToolCall is the audit record of one tool call, whoever made it.
 type ToolCall struct {
+	Once        bool            `json:"once,omitempty" doc:"This call cannot grant standing approval."`
 	Action      string          `json:"approvalAction,omitempty" doc:"The action to approve, rendered by Firstline"`
 	Claim       string          `json:"approvalClaim,omitempty" doc:"The caller's labelled claim, when supplied"`
 	ID          string          `json:"id"`

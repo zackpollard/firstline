@@ -32,6 +32,7 @@ type tool struct {
 	runners    []domain.Runner // the connected ones that offer it
 	external   bool
 	repository bool
+	request    *namedRequest
 }
 
 // all merges the platform's tools, those of connected runners and those of connected
@@ -56,6 +57,11 @@ func (s *Service) all(ctx context.Context) ([]tool, error) {
 		return nil, err
 	}
 	rest = append(rest, repos...)
+	named, err := s.requestTools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rest = append(rest, named...)
 	for _, spec := range external {
 		if isExternal(spec.Name) && spec.Class.Valid() && spec.Class != domain.ClassPlatform {
 			rest = append(rest, tool{spec: spec, external: true})
@@ -74,7 +80,13 @@ func (s *Service) find(ctx context.Context, name string) (tool, error) {
 		}
 	}
 	var candidates []tool
-	if isRepository(name) {
+	if isRequest(name) {
+		var err error
+		candidates, err = s.requestTools(ctx)
+		if err != nil {
+			return tool{}, err
+		}
+	} else if isRepository(name) {
 		var err error
 		candidates, err = s.repositoryTools(ctx)
 		if err != nil {
@@ -119,7 +131,7 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	at := map[string]int{}
 	for _, r := range runners {
 		for _, spec := range r.Tools {
-			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
+			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
 				continue
 			}
 			i, known := at[spec.Name]

@@ -101,7 +101,7 @@ func (e *Engine) byRule(rules []domain.PolicyRule, req core.PolicyRequest) (core
 
 // timesRun counts calls with the same tool, runner and target that ran or are running.
 func (e *Engine) timesRun(ctx context.Context, req core.PolicyRequest) (int, error) {
-	calls, err := e.store.RanToolArgs(ctx, req.Incident.ID, req.Tool.Name, req.RunnerID)
+	calls, err := e.store.RanToolArgs(ctx, req.Incident.ID, req.Tool.Name, req.RunnerID, req.CallID)
 	if err != nil || req.Tool.TargetArg == "" {
 		return len(calls), err
 	}

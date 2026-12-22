@@ -19,6 +19,10 @@ func ServerVersion(m domain.MCPServer) string {
 	return id.Hash(asJSON([]any{m.ID, m.Slug, m.URL, m.HeadersEnc, m.Class, m.ReadTools}))
 }
 
+func namedRequest(tool string) bool {
+	return strings.HasPrefix(tool, "request_") && !strings.Contains(tool, "__")
+}
+
 func readsRepository(tool string) bool {
 	return strings.HasPrefix(tool, "repo_") && !strings.Contains(tool, "__")
 }
@@ -126,6 +130,13 @@ func (s *Store) CallServerVersion(ctx context.Context, id string) (string, error
 }
 
 func (s *Store) BindGrant(ctx context.Context, g domain.Grant, c domain.ToolCall) error {
+	if namedRequest(g.Tool) {
+		var args map[string]string
+		if err := json.Unmarshal(c.Args, &args); err != nil {
+			return err
+		}
+		return s.execOne(ctx, `UPDATE grants SET tool_version=? WHERE id=?`, args["_version"], g.ID)
+	}
 	if strings.HasPrefix(g.Tool, "script_") {
 		return s.execOne(ctx, `UPDATE grants SET tool_version=(SELECT COALESCE(NULLIF(server_version,''),?) FROM tool_calls WHERE id=?) WHERE id=?`, string(c.Class), c.ID, g.ID)
 	}
@@ -168,12 +179,28 @@ func (s *Store) ToolGrants(ctx context.Context) ([]ToolGrant, error) {
 		err = r.Scan(&v.ID, &v.IncidentID, &v.Tool, &v.RunnerID, &v.Version, jsonCol{&v.Args})
 		return
 	}, `SELECT id,incident_id,tool,COALESCE(runner_id,''),tool_version,args FROM grants
- WHERE (substr(tool,1,7)='script_' OR substr(tool,1,5)='repo_' OR tool LIKE '%!_!_%' ESCAPE '!')
+ WHERE (substr(tool,1,8)='request_' OR substr(tool,1,7)='script_' OR substr(tool,1,5)='repo_' OR tool LIKE '%!_!_%' ESCAPE '!')
  AND incident_id IN (SELECT id FROM incidents WHERE status <> 'resolved') ORDER BY incident_id,id`)
 }
 
 // GrantChanged also protects a call made before the next tools tick.
 func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
+	if namedRequest(g.Tool) {
+		raw, _, err := s.Setting(ctx, "namedRequests")
+		if err != nil {
+			return "", err
+		}
+		var v struct{ Versions map[string]string }
+		if raw != nil {
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return "", err
+			}
+		}
+		if now := v.Versions[strings.TrimPrefix(g.Tool, "request_")]; now == "" || now != g.Version {
+			return "the request's settings changed", nil
+		}
+		return "", nil
+	}
 	if g.Version == "" {
 		return "the approved tool version wasn't recorded", nil
 	}
@@ -230,7 +257,7 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 }
 
 func (s *Store) GrantCurrent(ctx context.Context, g domain.Grant) (bool, error) {
-	if !strings.HasPrefix(g.Tool, "script_") && !strings.Contains(g.Tool, "__") && !readsRepository(g.Tool) {
+	if !namedRequest(g.Tool) && !strings.HasPrefix(g.Tool, "script_") && !strings.Contains(g.Tool, "__") && !readsRepository(g.Tool) {
 		return true, nil
 	}
 	version, err := one(ctx, s, scanString, `SELECT tool_version FROM grants WHERE id=?`, g.ID)

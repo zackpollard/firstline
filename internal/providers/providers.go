@@ -29,6 +29,8 @@ import (
 	"github.com/zackpollard/firstline/internal/publish/targets/directory"
 	targetgithub "github.com/zackpollard/firstline/internal/publish/targets/github"
 	"github.com/zackpollard/firstline/internal/publish/targets/s3"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/infisical"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/responder/engines/anthropic"
 	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
@@ -61,4 +63,6 @@ func init() {
 	engines.Register(anthropic.Definition())
 
 	codehost.Register(codegithub.Definition())
+
+	secretstores.Register(infisical.Definition())
 }

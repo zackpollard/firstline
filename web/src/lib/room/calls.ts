@@ -37,7 +37,7 @@ export function aftermath(call: Call): string | undefined {
 			.trim()
 			.split('\n')[0]!
 			.replace(/^It didn't run\.\s*/, '');
-	if (approvedAndDropped(call)) return reason() || undefined;
+	if (call.status === 'cancelled') return reason() || undefined;
 	if (call.status !== 'failed') return undefined;
 	if (call.ran === 'no') return reason() || 'It never got there, so nothing changed.';
 	if (call.ran === 'yes') return undefined;

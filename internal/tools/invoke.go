@@ -242,8 +242,14 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 	}
 	d, err := s.Policy.Evaluate(ctx, core.PolicyRequest{
 		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
-		Incident: incident, Components: components, Mode: mode,
+		Incident: incident, Components: components, Mode: mode, CallID: p.callID,
 	})
+	if n := p.tool.request; err == nil && n != nil && n.request.Ask != "policy" && d.Effect != domain.EffectDeny {
+		if !open {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil
+		}
+		return core.PolicyDecision{Effect: domain.EffectAsk, Why: domain.RequestApproval}, nil
+	}
 	if err == nil && p.spec.Name == propose && d.Effect != domain.EffectDeny {
 		return core.PolicyDecision{Effect: domain.EffectAsk, Why: "A signed-in admin must approve this exact change."}, nil
 	}
@@ -420,6 +426,11 @@ func (s *Service) history(ctx context.Context, p prepared) (string, error) {
 		return "", err
 	}
 	req := core.PolicyRequest{Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID()}
+	own := func(args string) string {
+		c := domain.ToolCall{Tool: p.spec.Name, Args: json.RawMessage(args)}
+		c.ShowRequest() // the settings may have changed since
+		return string(c.Args)
+	}
 	count := 0
 	var last string
 	for _, row := range rows {
@@ -431,7 +442,7 @@ func (s *Service) history(ctx context.Context, p prepared) (string, error) {
 			if !same {
 				continue
 			}
-		} else if row.Args != string(p.args) {
+		} else if own(row.Args) != own(string(p.args)) {
 			continue
 		}
 		if count == 0 {

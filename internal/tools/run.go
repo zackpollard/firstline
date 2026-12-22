@@ -11,6 +11,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -123,10 +124,18 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 	}()
 	var out core.RunnerResult
 	var err error
-	if t.external || t.repository {
+	if t.external || t.repository || t.request != nil {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		if t.repository {
+		if t.request != nil {
+			out, err = s.Requests.Call(ctx, call, func(ctx context.Context) error {
+				// The transaction keeps the responder's switch as it is until all of this is checked.
+				return s.Store.Tx(ctx, func(ctx context.Context) error { _, err := s.stillAllowed(ctx, call); return err })
+			})
+			if errors.Is(err, requests.ErrChanged) {
+				err = settingsChanged
+			}
+		} else if t.repository {
 			out, err = s.readRepository(ctx, call)
 		} else {
 			var version string

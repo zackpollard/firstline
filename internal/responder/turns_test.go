@@ -2,6 +2,7 @@ package responder
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -137,6 +138,20 @@ func TestAFailedTurnIsTriedAgainTwice(t *testing.T) {
 		if n := len(h.engine.turns()); n != 3 {
 			t.Errorf("got %d turns, want 3", n)
 		}
+	})
+}
+
+// What Firstline stores with a request's arguments is long, and mustn't push them out of the list.
+func TestARetryListsARequestsOwnArguments(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		run := h.run(inc.ID)
+		args, _ := json.Marshal(map[string]string{"_request": strings.Repeat("Header X: y\n", 40), "_version": "v1", "job": "photo-42"})
+		must(t, h.store.InsertToolCall(h.ctx, &domain.ToolCall{IncidentID: &inc.ID, RunID: &run.ID, Actor: domain.AgentActor(run.ID), Tool: "request_retry", Class: domain.ClassOperate, Args: args, Decision: domain.EffectAllow, Status: domain.CallSucceeded}))
+		note, err := h.service.restartNote(h.ctx, run)
+		must(t, err)
+		wantContains(t, note.Body, `request_retry {"job":"photo-42"} ->`)
 	})
 }
 

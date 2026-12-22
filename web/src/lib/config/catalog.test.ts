@@ -19,7 +19,8 @@ vi.mock('./integrations.json', () => {
 					display: { credential: { label: 'Login', fields: [{ name: 'user' }, { name: 'password' }] } }
 				})
 			],
-			engines: [provider('one', { display: signIn('one_key') }), provider('two')]
+			engines: [provider('one', { display: signIn('one_key') }), provider('two')],
+			stores: []
 		}
 	};
 });

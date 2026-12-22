@@ -1543,6 +1543,35 @@ export function seed(now: number): Db {
 			managed: false,
 			revision: 'demo'
 		},
+		catalog: {
+			revision: 'demo',
+			secretStores: [],
+			secrets: [
+				{ name: 'storage_token', description: 'Read queue and deployment status', hosts: ['app.example', 'deploy.example'] }
+			],
+			requests: [
+				{
+					name: 'queue-length',
+					description: 'How many jobs are waiting for a worker?',
+					method: 'GET',
+					url: 'https://app.example/queue',
+					headers: { Authorization: 'Bearer {{secret.storage_token}}' },
+					answer: { fields: [{ name: 'Waiting', path: 'queue.waiting' }] },
+					class: 'read',
+					ask: 'always'
+				},
+				{
+					name: 'deployment-status',
+					description: 'Check the latest deployment.',
+					method: 'GET',
+					url: 'https://deploy.example/latest',
+					headers: { Authorization: 'Bearer {{secret.storage_token}}' },
+					answer: { fields: [{ name: 'Status', path: 'status' }] },
+					class: 'read',
+					ask: 'policy'
+				}
+			]
+		},
 		repositories: [
 			{
 				id: 'repo_demo',

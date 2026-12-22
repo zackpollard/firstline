@@ -1,0 +1,229 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import { live } from '#lib/data/index.ts';
+import { clearShared } from '#lib/data/shared.svelte.ts';
+import { toast } from '#lib/ui/index.ts';
+import { signInToDemo } from '../../test-helpers.ts';
+import Named from './Named.svelte';
+
+let demo: Awaited<ReturnType<typeof signInToDemo>>;
+afterEach(() => {
+	cleanup();
+	live.stop();
+	clearShared();
+	demo.stop();
+	toast.list = [];
+	document.body.innerHTML = '';
+});
+
+const catalog = () => demo.world.db.catalog;
+const button = (name: string, n = 0) => screen.findAllByRole('button', { name }).then((all) => all[n]!);
+const press = async (name: string, n = 0) => (await button(name, n)).click();
+const pick = async (label: RegExp, value: string) => fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+const closed = (name: string) => waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+const chosen = (label: RegExp) => (screen.getByLabelText(label) as HTMLSelectElement).selectedOptions[0]!.textContent;
+const settled = () => new Promise((done) => setTimeout(done, 50));
+
+/** Holds back the answers to some requests until each is let go. */
+function hold(path: string) {
+	const waiting: (() => void)[] = [];
+	const inner = globalThis.fetch;
+	vi.stubGlobal('fetch', async (request: Request) => {
+		if (new URL(request.url).pathname.endsWith(path) && request.method !== 'GET')
+			await new Promise<void>((go) => void waiting.push(go));
+		return inner(request);
+	});
+	return { waiting, inner };
+}
+
+it('saves a request exactly as it was when nothing in it changes', async () => {
+	demo = await signInToDemo();
+	const before = {
+		...catalog().requests[0]!,
+		method: 'POST',
+		headers: { Authorization: 'Token {{secret.storage_token}}', 'X-Pair': '{{secret.storage_token}}/{{secret.storage_token}}' },
+		body: '{ "account": 9007199254740993,\n\t"amount": 1.0 }',
+		args: { place: { description: 'Where', values: ['London, UK', ' west ', ''] }, job: { description: 'Job', pattern: 'a,b' } }
+	};
+	catalog().requests[0] = structuredClone(before);
+	render(Named);
+	await press('Edit');
+	await press('Save request');
+	await closed('Save request');
+	expect(catalog().requests[0]).toEqual(before);
+	cleanup();
+
+	render(Named, { secrets: true, stored: ['spare'] });
+	await press('Allow a secret');
+	await pick(/^Stored secret/, 'spare');
+	await press('Save access');
+	await closed('Save access');
+	expect(catalog().secrets.map((s) => s.name)).toEqual(['storage_token', 'spare']);
+	expect(catalog().requests[0]).toEqual(before);
+});
+
+it('says in words what a header holds, and keeps typed text out of one that signs in', async () => {
+	demo = await signInToDemo();
+	render(Named);
+	await press('Edit');
+	await screen.findByLabelText(/^What it holds/);
+	expect(chosen(/^What it holds/)).toBe('Bearer, then storage_token');
+	expect([...(screen.getByLabelText(/^What it holds/) as HTMLSelectElement).options].map((o) => o.textContent)).toEqual([
+		'Bearer, then storage_token',
+		'Basic, then storage_token',
+		'storage_token alone',
+		'Other text, then storage_token'
+	]);
+	expect(document.body.textContent).not.toContain('{{secret.');
+	await pick(/^What it holds/, 'after');
+	await fireEvent.input(await screen.findByLabelText('Text before the secret'), { target: { value: 'Token ' } });
+	await press('Save request');
+	await closed('Save request');
+	expect(catalog().requests[0]!.headers).toEqual({ Authorization: 'Token {{secret.storage_token}}' });
+
+	await press('Edit', 1);
+	const name = await screen.findByLabelText('Header name');
+	await fireEvent.input(name, { target: { value: 'X-Odd' } });
+	await pick(/^What it holds/, 'text');
+	await fireEvent.input(await screen.findByLabelText('Text'), { target: { value: 'typed-credential' } });
+	await fireEvent.input(name, { target: { value: 'authorization' } });
+	await waitFor(() => expect(screen.queryByLabelText('Text')).toBeNull());
+	await pick(/^Secret/, '');
+	await press('Save request');
+	await waitFor(() => expect(JSON.stringify(toast.list)).toContain('Pick a secret for the header authorization.'));
+	expect(JSON.stringify(catalog())).not.toContain('typed-credential');
+});
+
+it('never puts what was typed as text before a secret', async () => {
+	demo = await signInToDemo();
+	catalog().requests[0]!.headers = { 'X-Odd': '' };
+	render(Named);
+	await press('Edit');
+	const name = await screen.findByLabelText('Header name');
+	await fireEvent.input(await screen.findByLabelText('Text'), { target: { value: 'typed-credential' } });
+	await fireEvent.input(name, { target: { value: 'Authorization' } });
+	await pick(/^Secret/, 'storage_token');
+	await pick(/^What it holds/, 'after');
+	expect((await screen.findByLabelText<HTMLInputElement>('Text before the secret')).value).toBe('');
+	await fireEvent.input(screen.getByLabelText('Text before the secret'), { target: { value: 'Token ' } });
+	await pick(/^What it holds/, 'Bearer');
+	await pick(/^What it holds/, 'after');
+	await press('Save request');
+	await closed('Save request');
+	expect(catalog().requests[0]!.headers).toEqual({ Authorization: 'Token {{secret.storage_token}}' });
+});
+
+it('tries a request that lists a value twice', async () => {
+	demo = await signInToDemo();
+	catalog().requests[0]!.args = { place: { description: 'Where', values: ['east', 'east', 'west'] } };
+	render(Named);
+	await press('Try it');
+	await screen.findByText('place · Where');
+	expect(await button('Send once')).toBeTruthy();
+});
+
+it('never shows a late answer under another request', async () => {
+	demo = await signInToDemo();
+	const { waiting } = hold('/try');
+	render(Named);
+	await press('Try it');
+	await press('Send once');
+	await waitFor(() => expect(waiting.length).toBe(1));
+	await press('Close');
+	await closed('Send once');
+	await press('Try it', 1);
+	await button('Send once');
+	waiting[0]!();
+	await settled();
+	expect(screen.getByRole('status').textContent).toBe('');
+	await press('Send once');
+	await waitFor(() => expect(waiting.length).toBe(2));
+	waiting[1]!();
+	await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Status: complete'));
+});
+
+it('leaves a form open when an earlier save finishes', async () => {
+	demo = await signInToDemo();
+	const { waiting } = hold('/requests');
+	render(Named);
+	await press('Edit');
+	await press('Save request');
+	await waitFor(() => expect(waiting.length).toBe(1));
+	await press('Close');
+	await closed('Save request');
+	await press('Edit', 1);
+	const name = (await screen.findAllByLabelText<HTMLInputElement>('Name'))[0]!;
+	await fireEvent.input(name, { target: { value: 'half-typed' } });
+	waiting[0]!();
+	await settled();
+	expect(name.isConnected && name.value).toBe('half-typed');
+});
+
+it('connects a store from what its kind asks for, and says whose keys it lists', async () => {
+	demo = await signInToDemo();
+	const store = (name: string) => ({
+		name,
+		kind: 'infisical',
+		config: { address: 'https://keys.example', projectId: 'jobs', folder: '/' }
+	});
+	catalog().secretStores = [store('first'), store('second')];
+	const { waiting } = hold('/test');
+	render(Named, { secrets: true });
+	expect((await screen.findAllByText('Infisical · https://keys.example · jobs · /')).length).toBe(2);
+	await press('Test login', 0);
+	await press('Test login', 1);
+	await waitFor(() => expect(waiting.length).toBe(2));
+	waiting[1]!();
+	await screen.findByRole('dialog', { name: 'Keys in second' });
+	waiting[0]!();
+	await settled();
+	expect(screen.getByRole('dialog', { name: 'Keys in second' }).textContent).toContain('DEPLOY_READ\nQUEUE_READ');
+	await press('Close');
+
+	await press('Connect a store');
+	expect((await screen.findByLabelText<HTMLInputElement>(/^Address/)).value).toBe('https://app.infisical.com');
+	expect((await screen.findByRole('region', { name: 'Steps' })).textContent).toContain('Universal Auth');
+	for (const [label, value] of Object.entries({
+		Name: 'third',
+		'Project ID': 'jobs',
+		Environment: 'prod',
+		'Client ID': 'who',
+		'Client secret': 'typed-login'
+	}))
+		await fireEvent.input(screen.getByLabelText(label), { target: { value } });
+	await press('Save store');
+	await closed('Save store');
+	expect(catalog().secretStores[2]).toEqual({
+		name: 'third',
+		kind: 'infisical',
+		config: { address: 'https://app.infisical.com', projectId: 'jobs', environment: 'prod', folder: '/' }
+	});
+
+	await screen.findByText('third');
+	await press('Allow a secret');
+	await pick(/^Source/, 'third');
+	expect((await screen.findByLabelText('Key in the store')).getAttribute('aria-describedby')).toBe('key-help');
+	expect(document.getElementById('key-help')!.textContent).toContain('QUEUE_READ');
+});
+
+it("shows what's wrong with a store beside the field, and keeps the login of one that changes", async () => {
+	demo = await signInToDemo();
+	const config = { address: 'https://keys.example', projectId: 'jobs', environment: 'prod', folder: '/' };
+	catalog().secretStores = [{ name: 'keys', kind: 'infisical', config }];
+	const answer = globalThis.fetch;
+	const sent: unknown[] = [];
+	vi.stubGlobal('fetch', async (request: Request) => {
+		if (request.method !== 'PUT') return answer(request);
+		sent.push((await request.json()).secretStores[0].config);
+		const errors = [{ location: 'body.clientSecret', message: 'is required' }];
+		return Response.json({ status: 422, detail: 'clientSecret: is required', errors }, { status: 422 });
+	});
+	render(Named, { secrets: true });
+	await press('Edit', 0);
+	await screen.findByText(/^Leave the login blank to keep it/);
+	expect(screen.queryByRole('region', { name: 'Steps' })).toBeNull();
+	expect(screen.queryByRole('radio')).toBeNull();
+	await press('Save store');
+	await waitFor(() => expect(screen.getByLabelText(/^Client secret/).getAttribute('aria-invalid')).toBe('true'));
+	expect(sent).toEqual([{ ...config, clientId: '', clientSecret: '' }]);
+});

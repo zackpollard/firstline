@@ -105,12 +105,12 @@
 			>
 				Approve
 			</Button>
-			{#if onsimilar}<Button needs="responder" disabled={!call.approvalAction} {blocked} onclick={onsimilar}>
+			{#if onsimilar && !call.once}<Button needs="responder" disabled={!call.approvalAction} {blocked} onclick={onsimilar}>
 					Approve similar
 				</Button>{/if}
 			<Button needs="responder" {blocked} data-reject class="min-w-24" onclick={() => void (rejecting = true)}>Reject</Button>
 		</div>
-		{#if !onsimilar}
+		{#if !onsimilar && !call.once}
 			<Checkbox bind:checked={again} label="Don't ask again for exactly this during this incident" class="mt-3.5" />
 		{/if}
 	{/if}

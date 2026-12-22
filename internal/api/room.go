@@ -277,6 +277,7 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 	for i := range calls {
 		c := &calls[i]
 		if c.Status != domain.CallPendingApproval {
+			c.ShowRequest()
 			continue
 		}
 		name := ""
@@ -292,6 +293,7 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 			name = names[id]
 		}
 		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
+		c.ShowRequest()
 	}
 	return nil
 }

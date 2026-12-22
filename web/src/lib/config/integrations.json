@@ -638,6 +638,83 @@
       }
     }
   ],
+  "stores": [
+    {
+      "kind": "infisical",
+      "name": "Infisical",
+      "description": "One folder of a project, in Infisical Cloud or on your own server.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "url",
+          "default": "https://app.infisical.com",
+          "required": false
+        },
+        {
+          "name": "projectId",
+          "label": "Project ID",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "environment",
+          "label": "Environment",
+          "help": "Its slug, such as prod.",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "folder",
+          "label": "Folder",
+          "type": "text",
+          "default": "/",
+          "required": false
+        },
+        {
+          "name": "clientId",
+          "label": "Client ID",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "clientSecret",
+          "label": "Client secret",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In Infisical, make a folder that holds only the keys Firstline needs."
+            },
+            {
+              "say": "Create a machine identity for Firstline. Give it a project role that can list and read secrets in this environment and folder only, and remove broader roles."
+            },
+            {
+              "say": "Turn on **Universal Auth** for it and create a client secret."
+            },
+            {
+              "say": "Enter the project's ID, the environment, the folder and both parts of the login here."
+            }
+          ],
+          "test": {
+            "say": "Save it and press **Test login**. That lists the names of the keys in the folder. What else the identity can read, only Infisical shows."
+          }
+        },
+        "key": {
+          "name": "key",
+          "label": "Key",
+          "help": "Its name in the folder, such as QUEUE_READ.",
+          "type": "text",
+          "required": true
+        }
+      }
+    }
+  ],
   "targets": [
     {
       "kind": "s3",

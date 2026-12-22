@@ -9,6 +9,24 @@ import (
 	"unicode"
 )
 
+const RequestApproval = "This request needs approval every time."
+
+// ShowRequest leaves a named request only its own arguments, without the preview and the version
+// that are stored with them. Render the approval first. Any other call stays as it is.
+func (c *ToolCall) ShowRequest() {
+	if !strings.HasPrefix(c.Tool, "request_") || strings.Contains(c.Tool, "__") {
+		return
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(c.Args, &args) != nil {
+		return
+	}
+	delete(args, "_request")
+	delete(args, "_version")
+	c.Args, _ = json.Marshal(args)
+	c.Once = strings.HasPrefix(c.DecisionWhy, RequestApproval) // the history can come after it
+}
+
 // Visible writes out characters a reader can't see, or that rearrange the text around
 // them, so what a person approves can't look like something else.
 func Visible(s string) string {
@@ -41,10 +59,19 @@ func (c ToolCall) ArgumentLines() string {
 	if len(c.Args) > 0 && json.Unmarshal(c.Args, &args) != nil {
 		return "Arguments: " + Visible(string(c.Args))
 	}
-	if len(args) == 0 {
+	var lines []string
+	if strings.HasPrefix(c.Tool, "request_") && !strings.Contains(c.Tool, "__") {
+		var summary string
+		if json.Unmarshal(args["_request"], &summary) == nil && summary != "" {
+			lines = append(lines, summary)
+		}
+		delete(args, "_request")
+		delete(args, "_version")
+	}
+	if len(args) == 0 && len(lines) == 0 {
 		return "No arguments."
 	}
-	lines := make([]string, 0, len(args))
+	// A request's text shows where they go, but not always where one ends and the next begins.
 	for _, name := range slices.Sorted(maps.Keys(args)) {
 		lines = append(lines, Visible(name)+": "+Visible(string(args[name])))
 	}

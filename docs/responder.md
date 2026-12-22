@@ -4,7 +4,7 @@ When an incident opens, Firstline puts an AI agent on it. The agent looks into i
 
 ## Stop the responder from the server
 
-Run `firstline responder off` inside the server container. The switch blocks new runs immediately. The server stops current runs, withdraws their pending approvals and pages for incidents without a human owner. An action already sent to a runner or a tool server may still finish. One that still waits for its runner is withdrawn, also when you switch the responder on again soon after.
+Run `firstline responder off` inside the server container. The switch blocks new runs immediately. The server stops current runs, withdraws their pending approvals and pages for incidents without a human owner. An action already on its way to a runner, a tool server or an app may still finish. One that still waits for its runner is withdrawn, also when you switch the responder on again soon after.
 
 `firstline responder status` reports the command-line switch. It exits with 0 for on, 2 for off and 1 for an error. `firstline responder on` clears the switch. Normal responder settings still apply. The switch is shared by replicas, survives restarts and settings edits, and its changes appear in the audit log.
 
@@ -212,3 +212,13 @@ The client can use `recall`, `remember` and `update_memory`, and record deploys 
 ```sh
 FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m ./internal/e2e
 ```
+
+## Ask an app a question
+
+Use **Settings → Secrets** to store a read-only key or connect a store you have already, such as Infisical. The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
+
+Use **Test login** to check which keys the login sees. Firstline shows the list once. Check in the store itself what else the login may do. Under **Secret access**, choose the source, name the key and enter each allowed host, with its port if present. Keep descriptions free of credentials. The responder reads them.
+
+Under **Responder → Connected tools → Requests**, give the request a name, a question it answers and a fixed address. For a header, pick a secret and what goes before it, such as Bearer. Paste a sample JSON answer to choose the fields to return. The sample stays in your browser. Save and use **Try it** to send a real request with the saved settings. Check any fields that matched nothing. This action can change the app even if you usually require approval.
+
+An approval shows the method, address, headers, secret names, destination, body, answer selection and each argument. The caller's reason is separate. Changing a request, or the hosts, key or store of a secret it uses, ends its outstanding approvals and standing grants. Other edits don't, and neither does a new login for the store. See [the file example](config-files.md#named-requests) and [security limits](security.md#named-requests).

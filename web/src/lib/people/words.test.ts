@@ -30,6 +30,10 @@ describe('the audit log', () => {
 		const self = { kind: 'user' as const, id: 'usr_1' };
 		const own = { action: 'user.password', objectKind: 'user', objectId: 'usr_1', objectName: 'Grace', actor: self };
 		expect(auditAction(own)).toEqual({ before: 'changed their password' });
+		expect(said('secret.use', 'secret', 'queue', 'queue')).toBe('read the secret queue for a request');
+		expect(said('request.try', 'request', 'try_1', 'queue-length')).toBe('tried the request queue-length');
+		expect(said('store.test', 'store', 'keys', 'keys')).toBe('tested the login of the secret store keys');
+		expect(said('requests.put', 'settings', 'namedRequests', 'Named requests')).toMatch(/^changed the requests.*stores$/);
 		expect(said('new_thing.poke', 'new_thing', 'x')).toBe('new thing: poke');
 	});
 

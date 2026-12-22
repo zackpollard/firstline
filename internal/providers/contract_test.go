@@ -11,6 +11,8 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels/channelstest"
 	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/publish/targets/targetstest"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/secretstorestest"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/responder/engines/enginestest"
 )
@@ -38,5 +40,8 @@ func TestContracts(t *testing.T) {
 	}
 	for _, e := range codehost.Providers.List() {
 		check("code host "+e.Kind, func(*testing.T) []string { return codehosttest.Problems(e.Provider) })
+	}
+	for _, e := range secretstores.Providers.List() {
+		check("secret store "+e.Kind, func(*testing.T) []string { return secretstorestest.Problems(e.Provider) })
 	}
 }

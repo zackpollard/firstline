@@ -1,13 +1,16 @@
-import type { Channel, ChannelField, ChannelKindInfo } from '#lib/api/index.ts';
-import { missing } from '#lib/config/catalog.ts';
+import type { Channel, ChannelField } from '#lib/api/index.ts';
+import { missing, type ProviderField } from '#lib/config/catalog.ts';
+
+/** A kind of channel or of secret store. */
+type Asks = { fields: readonly ProviderField[] };
 
 /** What each field of a kind starts as: its default, or empty. */
-export function startValues(kind: Pick<ChannelKindInfo, 'fields'>): Record<string, string> {
+export function startValues(kind: Asks): Record<string, string> {
 	return Object.fromEntries(kind.fields.map((field) => [field.name, field.default ?? (field.type === 'boolean' ? 'false' : '')]));
 }
 
-/** The `config` of a channel from what was typed. Optional fields left empty aren't sent. */
-export function channelConfig(kind: Pick<ChannelKindInfo, 'fields'>, typed: Record<string, string>): Record<string, string> {
+/** The `config` of a channel or a store from what was typed. Optional fields left empty aren't sent. */
+export function channelConfig(kind: Asks, typed: Record<string, string>): Record<string, string> {
 	return Object.fromEntries(
 		kind.fields.flatMap((field) => {
 			const value = (typed[field.name] ?? '').trim();
@@ -26,7 +29,7 @@ const inputs: Record<ChannelField['type'], { type: string; mono: boolean; autoco
 	boolean: { type: 'checkbox', mono: false, autocomplete: 'off' },
 	select: { type: 'select', mono: false, autocomplete: 'off' }
 };
-export const inputFor = (field: Pick<ChannelField, 'type'>) => inputs[field.type];
+export const inputFor = (field: Pick<ProviderField, 'type'>) => inputs[field.type as ChannelField['type']];
 
 /** The body that keeps a channel as it is, for changing one thing about it. */
 export function channelBody(channel: Channel) {

@@ -33,6 +33,8 @@ type Options struct {
 	// NoRedirects returns redirect responses as they are.
 	NoRedirects   bool
 	SkipTLSVerify bool
+	// Once uses a fresh HTTP/1 connection so the transport cannot replay a request.
+	Once bool
 	// Headers are added to every request that stays on the original host.
 	Headers map[string]string
 }
@@ -99,7 +101,8 @@ func Client(o Options) *http.Client {
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: o.SkipTLSVerify, MinVersion: tls.VersionTLS12}, //nolint:gosec // an operator's choice for their own monitor
 		TLSHandshakeTimeout:   o.Timeout,
 		ResponseHeaderTimeout: o.Timeout,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:     !o.Once,
+		DisableKeepAlives:     o.Once,
 		MaxIdleConnsPerHost:   2,
 		IdleConnTimeout:       30 * time.Second,
 	}

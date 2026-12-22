@@ -80,3 +80,11 @@ An incident tool that's down during an incident is worse than none. Run the [wat
 ## Reporting a problem
 
 Report vulnerabilities through [GitHub's private reporting](https://github.com/zackpollard/firstline/security/advisories/new), not in a public issue.
+
+## Named requests
+
+Choose a separate read-only key for each app. Restrict its permissions in the app, even if the request is classed as a read. Use HTTPS. HTTP sends the key in clear text. Allow only hosts you control. Private addresses work, certificates are checked and redirects are never followed. Firstline gives the call 20 seconds and reads at most 1 MiB. If the answer is lost, check the app before repeating an operation.
+
+Firstline seals the store login. It fetches a referenced value for each call and keeps no cache. Each time it reads one, it records the secret's name, the request and the call, also when the request isn't sent after all. The approval, tool arguments and settings are visible to people who review them. Never paste a key into a description, address, argument, example saved as a body or plain header.
+
+Firstline drops unselected fields and masks the key before shortening an answer, however it's escaped for JSON, a URL or a web page, and in base64 and hexadecimal. Keys shorter than eight characters are refused because masking them could hide ordinary text. Masking cannot detect arbitrary transformations, fragments, other private data in a selected field or information conveyed by status or timing. The receiving app can log or forward what it gets. Prefer status alone or a few scalar fields from a trusted endpoint.

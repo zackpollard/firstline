@@ -24,7 +24,7 @@ func (a *apply) setSources(ctx context.Context) error {
 		if !ok {
 			old = existing[renamed[v.Name]]
 		}
-		if v.skip {
+		if x.skip {
 			a.sources[v.Name] = old.ID
 			delete(existing, old.Name)
 			continue

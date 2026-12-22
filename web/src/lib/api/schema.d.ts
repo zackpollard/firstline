@@ -1605,6 +1605,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read requests, allowed hosts and stores
+         * @description Needs the admin role.
+         */
+        get: operations["getRequests"];
+        /**
+         * Save requests, allowed hosts and stores
+         * @description Needs the admin role.
+         */
+        put: operations["putRequests"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{name}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a saved request once
+         * @description Needs the admin role.
+         */
+        post: operations["tryRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/responder": {
         parameters: {
             query?: never;
@@ -1895,6 +1939,26 @@ export interface paths {
          * @description Needs the admin role.
          */
         post: operations["revokeRunner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/secret-stores/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in to a store and list its keys once, without their values
+         * @description Needs the admin role.
+         */
+        post: operations["testSecretStore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2428,8 +2492,23 @@ export interface components {
             summary: string;
             title: string;
         };
+        Answer: {
+            fields?: components["schemas"]["AnswerField"][];
+            /** Format: int64 */
+            limit?: number;
+            text?: boolean;
+        };
         AnswerBody: {
             answer: string;
+        };
+        AnswerField: {
+            name: string;
+            path: string;
+        };
+        Argument: {
+            description: string;
+            pattern?: string;
+            values?: string[];
         };
         AuditEntry: {
             /** @example component.update */
@@ -2444,6 +2523,15 @@ export interface components {
             objectName: string;
             /** Format: int64 */
             seq: number;
+        };
+        Catalog: {
+            managed?: {
+                [key: string]: boolean;
+            };
+            requests: components["schemas"]["Request"][];
+            revision?: string;
+            secretStores: components["schemas"]["SecretStore"][];
+            secrets: components["schemas"]["RequestSecret"][];
         };
         Change: {
             author: string;
@@ -3646,6 +3734,36 @@ export interface components {
             public?: boolean;
             url: string;
         };
+        Request: {
+            answer?: components["schemas"]["Answer"];
+            args?: {
+                [key: string]: components["schemas"]["Argument"];
+            };
+            ask?: string;
+            /** @description JSON text */
+            body?: string;
+            class: string;
+            description: string;
+            headers?: {
+                [key: string]: string;
+            };
+            method: string;
+            name: string;
+            url: string;
+        };
+        RequestResult: {
+            failed?: boolean;
+            missing?: string[];
+            output: string;
+        };
+        RequestSecret: {
+            description?: string;
+            hosts?: string[];
+            /** @description Which secret in the store. The kind of store says what that looks like. */
+            key?: string;
+            name: string;
+            store?: string;
+        };
         ResponderSettings: {
             enabled: boolean;
             /** @enum {string} */
@@ -3726,6 +3844,8 @@ export interface components {
             id: string;
             incidentId: string | null;
             isError: boolean;
+            /** @description This call cannot grant standing approval. */
+            once?: boolean;
             output: string;
             /** @description Output stops after 2,000 characters. Get the full call with GET /toolcalls/{id}. */
             outputCut?: boolean;
@@ -3924,6 +4044,15 @@ export interface components {
         SecretInputBody: {
             value: string;
         };
+        SecretStore: {
+            /** @description The settings its kind asks for. The login is never returned. Leave it out to keep it, unless an address changes. */
+            config: {
+                [key: string]: string;
+            };
+            /** @example infisical */
+            kind: string;
+            name: string;
+        };
         SecretURL: {
             /** @description Shown once */
             url: string;
@@ -4032,6 +4161,10 @@ export interface components {
             timezone: string;
             title: string;
         };
+        StoreKey: {
+            key: string;
+            name?: string;
+        };
         Subscription: {
             /** @description Component IDs; empty means all */
             components: string[];
@@ -4094,6 +4227,8 @@ export interface components {
             id: string;
             incidentId: string | null;
             isError: boolean;
+            /** @description This call cannot grant standing approval. */
+            once?: boolean;
             output: string;
             /**
              * @description Firstline received a result (yes), knows the call did not run (no), or cannot confirm what happened (unknown).
@@ -4123,6 +4258,12 @@ export interface components {
             /** Format: int64 */
             scriptTimeoutMs?: number;
             targetArg?: string;
+        };
+        TryRequestBody: {
+            args: {
+                [key: string]: string;
+            };
+            revision: string;
         };
         Update: {
             actor: components["schemas"]["Actor"];
@@ -4216,8 +4357,12 @@ export interface components {
 export type ApiToken = components['schemas']['APIToken'];
 export type Actor = components['schemas']['Actor'];
 export type Alert = components['schemas']['Alert'];
+export type Answer = components['schemas']['Answer'];
 export type AnswerBody = components['schemas']['AnswerBody'];
+export type AnswerField = components['schemas']['AnswerField'];
+export type Argument = components['schemas']['Argument'];
 export type AuditEntry = components['schemas']['AuditEntry'];
+export type Catalog = components['schemas']['Catalog'];
 export type Change = components['schemas']['Change'];
 export type ChangeBody = components['schemas']['ChangeBody'];
 export type ChangeInput = components['schemas']['ChangeInput'];
@@ -4318,6 +4463,9 @@ export type Repository = components['schemas']['Repository'];
 export type RepositoryChange = components['schemas']['RepositoryChange'];
 export type RepositoryCredential = components['schemas']['RepositoryCredential'];
 export type RepositoryInput = components['schemas']['RepositoryInput'];
+export type Request = components['schemas']['Request'];
+export type RequestResult = components['schemas']['RequestResult'];
+export type RequestSecret = components['schemas']['RequestSecret'];
 export type ResponderSettings = components['schemas']['ResponderSettings'];
 export type ResponderStatus = components['schemas']['ResponderStatus'];
 export type RetentionSettings = components['schemas']['RetentionSettings'];
@@ -4335,6 +4483,7 @@ export type Runner = components['schemas']['Runner'];
 export type RunnerToken = components['schemas']['RunnerToken'];
 export type RunnerTokenBody = components['schemas']['RunnerTokenBody'];
 export type SecretInputBody = components['schemas']['SecretInputBody'];
+export type SecretStore = components['schemas']['SecretStore'];
 export type SecretUrl = components['schemas']['SecretURL'];
 export type Session = components['schemas']['Session'];
 export type Settings = components['schemas']['Settings'];
@@ -4346,12 +4495,14 @@ export type SourceEdit = components['schemas']['SourceEdit'];
 export type StartMaintenanceBody = components['schemas']['StartMaintenanceBody'];
 export type StatusBody = components['schemas']['StatusBody'];
 export type StatusPageSettings = components['schemas']['StatusPageSettings'];
+export type StoreKey = components['schemas']['StoreKey'];
 export type Subscription = components['schemas']['Subscription'];
 export type TextBody = components['schemas']['TextBody'];
 export type TimelineEntry = components['schemas']['TimelineEntry'];
 export type TokenCreate = components['schemas']['TokenCreate'];
 export type ToolCall = components['schemas']['ToolCall'];
 export type ToolSpec = components['schemas']['ToolSpec'];
+export type TryRequestBody = components['schemas']['TryRequestBody'];
 export type Update = components['schemas']['Update'];
 export type Uptime = components['schemas']['Uptime'];
 export type User = components['schemas']['User'];
@@ -7718,6 +7869,109 @@ export interface operations {
             };
         };
     };
+    getRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of the requests and secrets. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putRequests: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Catalog"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Version of the requests and secrets. Send it as If-Match when saving. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    tryRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TryRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     getResponder: {
         parameters: {
             query?: never;
@@ -8256,6 +8510,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    testSecretStore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreKey"][];
+                };
             };
             /** @description Error */
             default: {

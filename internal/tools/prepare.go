@@ -15,6 +15,7 @@ import (
 
 // prepared is a call whose arguments have been checked, before anyone decided on it.
 type prepared struct {
+	callID  string // empty until it's recorded
 	history string
 	draft   *draft
 	tool    tool
@@ -104,11 +105,26 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	case "recall", "remember", "update_memory", "record_change":
 		maskTexts(args)
 	}
+	if n := t.request; n != nil {
+		fields := map[string]string{}
+		for k, v := range args {
+			fields[k], _ = v.(string)
+		}
+		summary, err := n.settings.Preview(n.request, fields)
+		if err != nil {
+			return prepared{}, err
+		}
+		args["_request"], args["_version"] = summary, n.settings.Versions[n.request.Name]
+	}
 	if p.args, err = canonical(args); err != nil {
 		return prepared{}, err
 	}
 	if len(p.args) > maxArgsBytes { // numbers can grow when they're written out
 		return prepared{}, errTooLong
+	}
+	if t.request != nil {
+		delete(args, "_request")
+		delete(args, "_version")
 	}
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err

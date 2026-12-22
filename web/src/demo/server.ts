@@ -90,6 +90,8 @@ export function createDemo({ lively = false } = {}) {
 	const repository = (id?: string) => world.db.repositories.find((r) => r.id === id);
 	/** What has a version, so that nobody overwrites what someone else has just saved. */
 	const versionedBy: Partial<Record<Operation, (id?: string) => unknown>> = {
+		getRequests: () => world.db.catalog,
+		putRequests: () => world.db.catalog,
 		getGitHubApp: () => world.db.githubApp,
 		disconnectGitHubApp: () => world.db.githubApp,
 		installGitHubApp: () => world.db.githubApp,

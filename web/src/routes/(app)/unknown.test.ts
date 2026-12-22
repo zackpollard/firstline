@@ -83,6 +83,17 @@ describe('an integration that this version does not have', () => {
 		expect(await screen.findByText(/old_key isn't stored/)).toBeTruthy();
 	});
 
+	it('is named among the secret stores, which can still be removed', async () => {
+		demo.world.db.catalog.secretStores = [{ name: 'old-keys', kind: gone, config: { path: 'jobs' } }];
+		render(Secrets);
+		const row = (await screen.findByText('old-keys')).closest<HTMLElement>('.row')!;
+		expect(row.textContent).toContain('This version of Firstline has no kind of secret store called “gone”.');
+		expect(row.textContent).not.toContain('undefined');
+		expect(off(within(row).getByRole('button', { name: /^Test login/ }))).toBe(true);
+		expect(off(within(row).getByRole('button', { name: /^Edit/ }))).toBe(true);
+		expect(off(within(row).getByRole('button', { name: /^Remove/ }))).toBe(false);
+	});
+
 	it('is named as the engine, and another one can be chosen', async () => {
 		demo.world.db.settings.responder.engine = gone;
 		render(Responder);

@@ -5,6 +5,11 @@ package examples_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zackpollard/firstline/internal/codehost"
@@ -20,14 +25,19 @@ import (
 	"github.com/zackpollard/firstline/internal/providers/examples/bell"
 	"github.com/zackpollard/firstline/internal/providers/examples/doorbell"
 	"github.com/zackpollard/firstline/internal/providers/examples/localrunner"
+	"github.com/zackpollard/firstline/internal/providers/examples/locker"
 	"github.com/zackpollard/firstline/internal/providers/examples/preview"
 	"github.com/zackpollard/firstline/internal/providers/examples/quiet"
 	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/publish/targets/targetstest"
 	"github.com/zackpollard/firstline/internal/repository/settings"
+	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/secretstorestest"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/responder/engines/enginestest"
 	"github.com/zackpollard/firstline/internal/secretbox"
+	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
 func init() {
@@ -36,6 +46,7 @@ func init() {
 	targets.Register(preview.Definition())
 	engines.Register(quiet.Definition())
 	codehost.Register(localrunner.Definition())
+	secretstores.Register(locker.Definition())
 }
 
 func none(t *testing.T, problems []string) {
@@ -102,5 +113,44 @@ func TestLocalRunner(t *testing.T) {
 	v.Changes.Token, v.Changes.GitHubApp = "", true
 	if _, err := v.Apply(box, domain.Repository{}); err == nil || err.Error() != "changes.githubApp: Local runner can't use the GitHub App" {
 		t.Error(err)
+	}
+}
+
+// A request gets its key out of a locker like out of any other store.
+func TestLocker(t *testing.T) {
+	none(t, secretstorestest.Problems(locker.Definition()))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/queue" {
+			fmt.Fprint(w, r.Header.Get("X-Key") == "long-enough")
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer letmein" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, map[string]string{"/me": `{}`, "/lockers": `[{"number":"12","label":"Queue"}]`, "/lockers/12": `{"secret":"long-enough"}`}[r.URL.Path])
+	}))
+	defer server.Close()
+	db, _ := storetest.New(t)
+	box, err := secretbox.New("0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := requests.Service{DB: db, Box: box}
+	saved, err := s.Save(t.Context(), domain.System, requests.Settings{}, requests.Catalog{
+		Stores:   []requests.SecretStore{{Name: "hall", Kind: "locker", Config: map[string]string{"address": server.URL, "token": "letmein"}}},
+		Secrets:  []requests.RequestSecret{{Name: "queue", Store: "hall", Key: "12", Hosts: []string{server.Listener.Addr().String()}}},
+		Requests: []requests.Request{{Name: "jobs", Description: "Jobs", Method: "GET", Class: "read", URL: server.URL + "/queue", Headers: map[string]string{"X-Key": "{{secret.queue}}"}, Answer: requests.Answer{Text: true}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := s.Test(t.Context(), domain.System, "hall")
+	if err != nil || !slices.Equal(found, []secretstores.StoreKey{{Key: "12", Name: "Queue"}}) {
+		t.Error(found, err)
+	}
+	got, err := s.Try(t.Context(), domain.System, "try", "jobs", saved.Revision, nil)
+	if err != nil || !strings.HasSuffix(got.Output, "true") {
+		t.Error(got, err)
 	}
 }

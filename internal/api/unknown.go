@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 )
 
 // providerProblem names what's switched on and needs an integration that this version of
@@ -85,6 +86,15 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 		_, _, err := codehost.Resolve(v.URL)
 		if unknown, ok := errors.AsType[*domain.UnknownKindError](err); ok {
 			add(v.Managed, fmt.Sprintf("Repository %q", v.Name), unknown)
+		}
+	}
+	named, err := requests.Service{DB: a.Store}.Load(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range named.Stores {
+		if !slices.Contains(domain.SecretStoreKinds(), any(v.Kind)) {
+			add(named.Managed["store/"+v.Name], fmt.Sprintf("Secret store %q", v.Name), &domain.UnknownKindError{What: "secret store", Kind: v.Kind})
 		}
 	}
 	return strings.Join(lines, "\n"), nil

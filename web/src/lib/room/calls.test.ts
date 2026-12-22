@@ -52,11 +52,14 @@ describe('whether a call ran', () => {
 		expect(mayHaveRun(new TypeError('terminated'))).toBe(true);
 	});
 
-	it('says why an approved call was left alone', () => {
+	it('says why a call was left alone', () => {
 		const why = "This wasn't run, because the incident is resolved.";
 		const dropped = call('cancelled', 'no', why, { decidedAt: '2026-12-20T03:01:00Z' });
 		expect(ending(dropped).label).toBe('Approved, but not run');
 		expect(aftermath(dropped)).toBe(why);
-		expect(ending(call('cancelled', 'no')).label).toBe('Cancelled');
+		const allowed = call('cancelled', 'no', why); // by a rule, and stopped before it was sent
+		expect(ending(allowed).label).toBe('Cancelled');
+		expect(aftermath(allowed)).toBe(why);
+		expect(aftermath(call('cancelled', 'no'))).toBeUndefined();
 	});
 });

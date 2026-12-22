@@ -14,6 +14,7 @@ Every provider is a package of its own. To add one:
 | [Publish targets](#publish-targets) | `internal/publish/targets` | `targetstest` | [preview](../internal/providers/examples/preview/preview.go) |
 | [Code hosts](#code-hosts) | `internal/codehost` | `codehosttest` | [localrunner](../internal/providers/examples/localrunner/localrunner.go) |
 | [Engines](#engines) | `internal/responder/engines` | `enginestest` | [quiet](../internal/providers/examples/quiet/quiet.go) |
+| [Secret stores](#secret-stores) | `internal/requests/secretstores` | `secretstorestest` | [locker](../internal/providers/examples/locker/locker.go) |
 
 The examples are complete. Only their own test registers them, so they never turn up in the console. Start with a copy of one.
 
@@ -27,7 +28,7 @@ A provider imports its family's interface package, `internal/integration` and li
 - **`Fields`** become the form. `Info.Check` checks them, with patterns last. `Secret` marks what has to stay out of logs and errors; `Required` and `Optional` set it for the type `secret`.
 - **`Capabilities`** switch on what a provider can do beyond the minimum. Each family's `Definition` lists its own. Firstline passes in a credential, a mailer or a callback address only with the capability for it.
 - **`Order`** moves a provider down the list people choose from. Those with the same number keep the order of registration, which is also the order in the API's description.
-- **`Display`** is what the console shows about it: an icon, the steps to set up the other tool, the form for a credential, how to install and sign in. It's plain text and Markdown. The console needs no code for a new provider.
+- **`Display`** is what the console shows about it: an icon, the steps to set up the other tool, the form for a credential, what a key looks like, how to install and sign in. It's plain text and Markdown. The console needs no code for a new provider.
 
 A mistake in any of it stops the tests and the start, with the reason.
 
@@ -77,6 +78,16 @@ Firstline does the approval, reads the files, keeps the token and checks the res
 
 Set `Display.SignIn` when it needs a key. Engines that name the same secret share it. With `install`, implement `Installer`; the API then has a route to install it.
 
+## Secret stores
+
+`Build` makes a store from checked settings and calls nobody. `Check` signs in, `List` says what there is to choose from without any value, and `Fetch` returns one value. Firstline opens a store for one test or for all the secrets of one request, and drops it afterwards. Sign in once and keep the token in it. Each secret and each test gets 10 seconds, however many calls that takes. Firstline seals the login, keeps no value it read, and does the audit log and the masking.
+
+- `Display.Key` is the field for a key. What a key looks like is up to the store: a name, an ID, or a path with a field and a version. Its `Pattern` refuses what can't be one, before anything is asked.
+- `List` may return folders or items instead of single secrets. `StoreKey.Key` is then how a key begins. Set `StoreKey.Name` when the key alone says nothing to people.
+- Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.
+- The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. A store without a login has no such field.
+- Return `integration.Invalid` from `Build` for what the fields can't say, such as two ways to sign in at once.
+
 ## When a provider is gone
 
 After a downgrade, or when somebody removes a provider, the database and config files still name it. Firstline starts and works without it:
@@ -86,8 +97,9 @@ After a downgrade, or when somebody removes a provider, the database and config 
 - Pages go out through the other channels. The page's own list says why this one failed.
 - The other publish targets go on. Saving them keeps the settings of the one that's gone.
 - The responder hands over to people until somebody chooses another engine.
+- A named request with a secret from a store that's gone fails before anything is sent, and says why. The others go on, and saving them keeps the store as it is.
 - A change that waits for a code host is withdrawn, and one that has started ends as unknown.
-- The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
+- The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. If a secret store isn't here yet, or still has another kind, that goes for its secrets too, and for the requests that use them. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
 - The watchdog skips the channel and logs that. It refuses to start when it has no other.
 
 ## What stays outside

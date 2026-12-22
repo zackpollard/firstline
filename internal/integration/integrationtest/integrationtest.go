@@ -38,6 +38,7 @@ type Server struct {
 }
 
 type Sent struct {
+	Host   string
 	Header http.Header
 	Body   []byte
 }
@@ -49,7 +50,7 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 		r.Body.Close()
 	}
 	s.mu.Lock()
-	s.sent = append(s.sent, Sent{r.Header.Clone(), body})
+	s.sent = append(s.sent, Sent{r.URL.Host, r.Header.Clone(), body})
 	if s.stop == nil {
 		s.stop = make(chan struct{})
 	}

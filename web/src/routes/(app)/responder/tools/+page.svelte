@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Named from '#lib/requests/Named.svelte';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -135,7 +136,7 @@
 	</Loadable>
 </Section>
 
-{#if session.can('admin')}<GitHub bind:advice /><Repositories {advice} />{/if}
+{#if session.can('admin')}<Named /><GitHub bind:advice /><Repositories {advice} />{/if}
 
 <Dialog bind:open={dialog} title={chosen ? `Edit ${chosen.name}` : 'Connect a tool server'}>
 	<ServerForm server={chosen} onsaved={() => servers.refresh()} onclose={() => (dialog = false)} />

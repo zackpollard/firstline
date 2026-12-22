@@ -31,6 +31,7 @@ export interface Display {
 	nameHelp?: string;
 	guide?: { steps: Step[]; test: Step; notes?: Step[] };
 	credential?: { label: string; fields: ProviderField[] };
+	key?: ProviderField;
 	place?: { field: string; before?: string; empty?: string }[];
 	install?: { before: string; after: string };
 	signIn?: {
@@ -77,6 +78,7 @@ const what: Record<Family, string> = {
 	channels: 'kind of channel',
 	engines: 'engine',
 	sources: 'kind of source',
+	stores: 'kind of secret store',
 	targets: 'kind of place to publish to'
 };
 

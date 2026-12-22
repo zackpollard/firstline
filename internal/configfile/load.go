@@ -17,6 +17,7 @@ import (
 	"github.com/goccy/go-yaml/parser"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/repository/settings"
+	"github.com/zackpollard/firstline/internal/requests"
 )
 
 type position struct {
@@ -27,6 +28,7 @@ type position struct {
 type item[T any] struct {
 	pos    position
 	fields map[string]position
+	skip   bool // because this version doesn't have its kind
 	v      T
 }
 
@@ -38,6 +40,9 @@ func (x item[T]) field(key string) position {
 }
 
 type files struct {
+	stores      []item[requests.SecretStore]
+	secrets     []item[requests.RequestSecret]
+	requests    []item[requests.Request]
 	groups      []item[group]
 	components  []item[component]
 	sources     []item[source]
@@ -198,6 +203,12 @@ func (f *files) load(name, text string) {
 				loadList(f, name, seq, &f.rotas)
 			case "escalationPolicies":
 				loadList(f, name, seq, &f.escalations)
+			case "secretStores":
+				loadList(f, name, seq, &f.stores)
+			case "secrets":
+				loadList(f, name, seq, &f.secrets)
+			case "requests":
+				loadList(f, name, seq, &f.requests)
 			case "repositories":
 				loadList(f, name, seq, &f.repos)
 			case "policyRules":

@@ -2,7 +2,7 @@
 
 Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. Run `firstline apply --dry-run --dir ./config` to preview changes in `./config` and roll them back. A dry run never migrates the database. If the schema is behind or ahead, use the same version as the running server. The server looks at the files every second and applies a change once they've stayed the same for a second. Every 30 seconds it also checks for changes made directly in the database. If it can't use the files, it logs the problem once, shows it to admins in the overview and changes nothing.
 
-Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config, the GitHub App private key and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
+Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config, the GitHub App private key, store logins and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
 ## firstline.yaml
 
@@ -239,3 +239,49 @@ Omit `name`, `timezone` or `hours` to let the person change that field in the co
 Files can't set passwords. An admin who comes from a file signs in through single sign-on, or with a password set by `firstline reset-password <email>`. Files that would take away the last admin who has a password or has signed in through single sign-on are refused.
 
 For a GitHub publish target, set `repository` to `owner/repo`, optionally set `branch` (default `gh-pages`), and use `secretName` to name a stored access token. For S3 set `bucket`, `endpoint`, `region` and `secretName`. The stored credential is a JSON object with `accessKey`, `secretKey` and optionally `sessionToken`. Both targets accept a `prefix`. Give each target a location of its own. If a directory target already has a file that a page needs to go in, and Firstline didn't publish it, publishing is refused. Leave `.firstline-manifest.json` alone: it lists which files are Firstline's.
+
+## Named requests
+
+An admin can define a store, give a secret a local name and let the responder ask one question. Only a store's login fields, here `clientId` and `clientSecret`, expand environment variables. Leave `address` out of its `config` for Infisical Cloud. A reference needs both a store and a key. In Infisical, the key is the secret's name in the folder. To use a secret already stored in Firstline, give its name and hosts and leave out both fields.
+
+```yaml
+secretStores:
+  - name: operations
+    kind: infisical
+    config:
+      projectId: jobs
+      environment: prod
+      folder: /diagnostics
+      clientId: ${INFISICAL_CLIENT_ID}
+      clientSecret: ${INFISICAL_CLIENT_SECRET}
+secrets:
+  - name: queue_read
+    description: Read job counts only.
+    hosts: [jobs.example]
+    store: operations
+    key: QUEUE_READ
+requests:
+  - name: queue-length
+    description: How many jobs are waiting for a worker?
+    class: read
+    ask: always
+    method: GET
+    url: "https://jobs.example/queues/{queue}"
+    headers:
+      Authorization: "Bearer {{secret.queue_read}}"
+    args:
+      queue:
+        description: Queue to check
+        values: [images, mail]
+    answer:
+      fields:
+        - {name: Waiting, path: counts.waiting}
+        - {name: Workers, path: workers.*.state}
+      limit: 10
+```
+
+Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. Hosts match the address exactly, including any written port. An empty list allows no requests. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
+
+Paths use dots between keys. Use `workers.0.state` for the first worker and `workers.*.state` for all of them. The default limit is 20 items per path and the maximum is 100. Selecting an object includes its contents, so prefer individual fields. Use `answer: {text: true}` for up to 4 KiB of text. Omit the answer for just the status and duration.
+
+Use `read`, `operate` or `write` according to the effect on the app. Every request defaults to `ask: always`. Choose `ask: policy` to let the normal rules decide. A deny still stands. File entries follow the same adoption, removal and preview rules as repositories.

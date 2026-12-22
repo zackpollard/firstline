@@ -14,11 +14,13 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 type Deps struct {
+	Requests     *requests.Service
 	Box          *secretbox.Box
 	PublicURL    *url.URL
 	Store        *store.Store

@@ -2,18 +2,35 @@ package tools
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 )
 
 func (e *env) flip(off bool) {
 	e.t.Helper()
 	must(e.t, e.s.SwitchResponder(bg, off))
+}
+
+// waits switches the responder off, which can't be done until what runs now has ended.
+func (e *env) waits(off chan error, what string) {
+	e.t.Helper()
+	go func() { off <- e.s.SwitchResponder(bg, true) }()
+	select {
+	case err := <-off:
+		off <- err
+		e.t.Error("switched off in the middle of " + what)
+	case <-time.After(300 * time.Millisecond):
+	}
 }
 
 // Off has to wait for a decision that's being made, or make it fail. Otherwise a standing
@@ -24,15 +41,7 @@ func TestSwitchingOffWhileSomebodyApproves(t *testing.T) {
 		off := make(chan error, 1)
 		var once sync.Once
 		e.settings.read = func() {
-			once.Do(func() {
-				go func() { off <- e.s.SwitchResponder(bg, true) }()
-				select {
-				case err := <-off:
-					off <- err
-					t.Error("switched off in the middle of an approval")
-				case <-time.After(300 * time.Millisecond):
-				}
-			})
+			once.Do(func() { e.waits(off, "an approval") })
 		}
 		e.decide(out.CallID, core.ApprovalDecision{Approve: true})
 		must(t, <-off)
@@ -122,6 +131,57 @@ func TestSwitchedOffWhileAToolServerConnects(t *testing.T) {
 		}
 		e.external.connecting = func() { e.flip(true) }
 		e.call(e.person(), "grafana__silence", `{}`, domain.CallSucceeded)
+	})
+}
+
+// Reading a secret from a store can take seconds, and the request only goes out after it.
+func TestSwitchedOffWhileARequestReadsItsSecret(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		var sent atomic.Int32
+		app := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+		defer app.Close()
+		secrets := &slowSecrets{}
+		e.Requests = &requests.Service{DB: e.s, Secrets: secrets}
+		saved, err := e.Requests.Save(bg, domain.System, requests.Settings{}, requests.Catalog{
+			Secrets:  []requests.RequestSecret{{Name: "read", Hosts: []string{app.Listener.Addr().String()}}},
+			Requests: []requests.Request{{Name: "queue", URL: app.URL, Method: "GET", Description: "Read queue", Headers: map[string]string{"X-Key": "{{secret.read}}"}, Class: domain.ClassRead, Ask: "policy"}},
+		})
+		must(t, err)
+		for _, back := range []bool{false, true} { // still off, and on again
+			secrets.meanwhile = func() {
+				e.flip(true)
+				if back {
+					e.flip(false)
+				}
+			}
+			out := e.call(e.agent(), "request_queue", `{}`, domain.CallCancelled)
+			if row := e.row(out.CallID); row.Ran != domain.RanNo || !strings.Contains(row.Output, "switched off") || sent.Load() != 0 {
+				t.Errorf("on again %v: %s %q, sent %d times", back, row.Ran, row.Output, sent.Load())
+			}
+			if got := e.timeline(out.CallID); !slices.Equal(got, []string{"request_queue wasn't run"}) {
+				t.Error(got)
+			}
+			e.exec(`DELETE FROM settings WHERE key = 'responder_command'`) // for the next one
+		}
+
+		// The last check is one step, so the switch can't go off halfway through it. What passed it
+		// is on its way, and may still finish.
+		off := make(chan error, 1)
+		secrets.meanwhile = func() {
+			var once sync.Once
+			e.settings.read = func() { once.Do(func() { e.waits(off, "the last check") }) }
+		}
+		e.call(e.agent(), "request_queue", `{}`, domain.CallSucceeded)
+		must(t, <-off)
+		if sent.Swap(0) != 1 {
+			t.Error("want it sent once")
+		}
+
+		e.settings.read = nil
+		secrets.meanwhile = func() {}
+		if _, err := e.Requests.Try(bg, domain.UserActor(e.user.ID), "try", "queue", saved.Revision, nil); err != nil || sent.Load() != 1 {
+			t.Errorf("a person's own try: %v, sent %d times", err, sent.Load())
+		}
 	})
 }
 

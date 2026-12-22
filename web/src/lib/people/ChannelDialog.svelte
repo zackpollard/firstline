@@ -7,9 +7,10 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
 	import { can, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import ProviderFields from '#lib/config/ProviderFields.svelte';
 	import { names } from '#lib/data/index.ts';
-	import { Button, Checkbox, Dialog, Field, Form, form, Input, PasswordInput, Select, toast } from '#lib/ui/index.ts';
-	import { channelConfig, inputFor, startValues } from './channels.ts';
+	import { Button, Checkbox, Dialog, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
+	import { channelConfig, startValues } from './channels.ts';
 
 	interface Props {
 		open: boolean;
@@ -101,41 +102,7 @@
 				<Input bind:value={draft.values.name} />
 			</Field>
 			{#if settings}
-				{#each kind.fields as field (field.name)}
-					{#if field.type === 'boolean'}
-						<Checkbox
-							label={field.label}
-							{...field.help && { help: field.help }}
-							bind:checked={
-								() => draft.values.config[field.name] === 'true', (on) => (draft.values.config[field.name] = String(on))
-							}
-						/>
-					{:else}
-						<Field name={field.name} label={field.label} optional={!field.required} {...field.help && { help: field.help }}>
-							{#if field.type === 'select'}
-								<Select
-									bind:value={() => draft.values.config[field.name] ?? '', (next) => (draft.values.config[field.name] = next)}
-									options={(field.options ?? []).map((value) => ({ value, label: value }))}
-								/>
-							{:else if field.type === 'secret'}
-								<PasswordInput
-									autocomplete="off"
-									bind:value={() => draft.values.config[field.name] ?? '', (next) => (draft.values.config[field.name] = next)}
-								/>
-							{:else}
-								<Input
-									type={inputFor(field).type as 'text'}
-									mono={inputFor(field).mono}
-									autocomplete={inputFor(field).autocomplete as 'off'}
-									placeholder={field.type === 'phone' ? '+44 7700 900118' : undefined}
-									bind:value={
-										() => draft.values.config[field.name] ?? '', (next) => (draft.values.config[field.name] = String(next ?? ''))
-									}
-								/>
-							{/if}
-						</Field>
-					{/if}
-				{/each}
+				<ProviderFields fields={kind.fields} bind:values={draft.values.config} />
 			{:else if kind.fields.length && !enrolled(kind)}
 				<div class="border-y border-line py-3">
 					<p>Its address and keys are stored and stay as they are. Firstline doesn't show them again.</p>

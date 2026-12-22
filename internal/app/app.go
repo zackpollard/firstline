@@ -37,6 +37,7 @@ import (
 	_ "github.com/zackpollard/firstline/internal/providers" // everything it can work with
 	"github.com/zackpollard/firstline/internal/publish"
 	"github.com/zackpollard/firstline/internal/repository"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/responder"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/runnerhub"
@@ -181,8 +182,10 @@ func (a *App) build(c *Core) {
 	a.policy = policy.New(policy.Deps{Store: s, Clock: clk, Log: log})
 	external := mcp.NewClient(mcp.ClientDeps{Store: s, Publisher: c.Bus, Box: c.Box, Clock: clk, Log: log})
 	repos := repository.New(s, c.Box, clk, cfg.DataDir)
+	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Clock: clk, Log: log}
 	toolbox := tools.New(tools.Deps{
-		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
+		Requests: named,
+		Store:    s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
 	a.hub = runnerhub.New(runnerhub.Deps{Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
@@ -215,6 +218,7 @@ func (a *App) build(c *Core) {
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
+		Requests:      named,
 		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, Box: c.Box, TestRepository: repos.Test,
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,

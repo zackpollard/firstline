@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -137,6 +138,7 @@ func TestAMissingKindStopsTheServerToo(t *testing.T) {
 		text := `sources: [{name: Pager, kind: webhook, token: "${ONE}"}]
 users: [{email: me@example.org, role: admin, channels: [{name: Phone, kind: ntfy, config: {topic: phone}}]}]
 settings: {publish: {targets: [{id: site, kind: directory, path: site}]}}
+secretStores: [{name: keys, kind: infisical, config: {projectId: jobs, environment: prod, clientId: "${ID}", clientSecret: "${PASSWORD}"}}]
 `
 		f.apply(text)
 		me, err := db.UserByEmail(ctx, "me@example.org")
@@ -145,6 +147,7 @@ settings: {publish: {targets: [{id: site, kind: directory, path: site}]}}
 			"firstline.yaml:1: Source \"New\"":  strings.Replace(text, `{name: Pager, kind: webhook, token: "${ONE}"}`, `{name: New, token: "${TWO}"}`, 1),
 			"firstline.yaml:2: Channel \"New\"": strings.Replace(text, "{name: Phone, kind: ntfy,", `{name: New, kind: "",`, 1),
 			"firstline.yaml:3: publish":         strings.Replace(text, "{id: site, kind: directory,", "{id: new,", 1),
+			"firstline.yaml:4: Secret store":    strings.Replace(text, "{name: keys, kind: infisical,", "{name: new,", 1),
 		} {
 			s := New(f.d)
 			s.Load(ctx, f.write(next).dir)
@@ -157,9 +160,111 @@ settings: {publish: {targets: [{id: site, kind: directory, path: site}]}}
 			must(t, err)
 			publish, _, err := db.Setting(ctx, "publish")
 			must(t, err)
+			named, err := requests.Service{DB: db, Box: f.d.Box}.Load(ctx)
+			must(t, err)
+			if len(named.Stores) != 1 || named.Stores[0].Name != "keys" {
+				t.Errorf("%s: the secret store was removed: %v", want, named.Stores)
+			}
 			if len(sources) != 1 || sources[0].Name != "Pager" || len(channels) != 1 || channels[0].Name != "Phone" || !strings.Contains(string(publish), `"site"`) {
 				t.Errorf("%s: something was removed: %v %v %s", want, sources, channels, publish)
 			}
+		}
+	})
+}
+
+// Secrets in a store of such a kind stay with it, and so do the requests that send them.
+func TestUnknownSecretStoresAreSkipped(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		const text = `secretStores:
+  - {name: keys, kind: infisical, config: {projectId: jobs, environment: prod, clientId: "${ID}", clientSecret: "${PASSWORD}"}}
+  - {name: spare, kind: infisical, config: {projectId: jobs, environment: prod, clientId: "${ID}", clientSecret: "${PASSWORD}"}}
+secrets:
+  - {name: queue, store: keys, key: QUEUE, hosts: [app.example]}
+  - {name: moved, store: keys, key: MOVED, hosts: [app.example]}
+  - {name: lost, store: spare, key: LOST, hosts: [app.example]}
+requests:
+  - {name: jobs, description: Jobs, method: GET, url: "https://app.example/", headers: {X-Key: "{{secret.queue}}"}, class: read}
+  - {name: moved, description: Moved, method: GET, url: "https://app.example/", headers: {X-Key: "{{secret.moved}}"}, class: read}
+  - {name: lost, description: Lost, method: GET, url: "https://app.example/", headers: {X-Key: "{{secret.lost}}"}, class: read}
+`
+		f.apply(text)
+		s := requests.Service{DB: db, Box: f.d.Box}
+		before, err := s.Load(ctx)
+		must(t, err)
+		// This is what a newer version would have left here.
+		before.Stores[0].Kind = "gone"
+		must(t, db.PutSetting(ctx, "namedRequests", before, false))
+
+		next := strings.NewReplacer(
+			"name: keys, kind: infisical", "name: keys, kind: gone",
+			"name: spare, kind: infisical", "name: vault, kind: gone",
+			"name: moved, store: keys", "name: moved, store: vault",
+			"name: lost, store: spare", "name: lost, store: vault",
+			"description: Jobs", "description: All jobs",
+			"description: Moved", "description: Moved with its key",
+			"requests:\n", `  - {name: door, store: vault, key: DOOR, hosts: [app.example]}
+requests:
+  - {name: early, description: Early, method: GET, url: "https://app.example/early", headers: {X-Key: "{{secret.moved}}"}, class: read}
+  - {name: open, description: Open, method: POST, url: "https://app.example/", headers: {X-Key: "{{secret.door}}"}, class: operate}
+  - {name: plain, description: Plain, method: GET, url: "https://app.example/", class: read}
+`,
+		).Replace(text)
+		wants := []string{
+			`firstline.yaml:2: Secret store "keys": this version of Firstline has no secret store called "gone"`,
+			`firstline.yaml:3: Secret store "vault": this version of Firstline has no secret store called "gone"`,
+		}
+		f.refuse(next, wants...)
+
+		c := New(f.d)
+		c.Load(ctx, f.write(next).dir)
+		if c.Problem() != "" || c.Skipped() != strings.Join(wants, "\n") {
+			t.Fatalf("problem %q, skipped %q", c.Problem(), c.Skipped())
+		}
+		now, err := s.Load(ctx)
+		must(t, err)
+		if len(now.Stores) != 1 || !requests.Same(now.Stores[0], before.Stores[0]) || now.LoginEnc["keys"] != before.LoginEnc["keys"] || !now.Managed["store/keys"] {
+			t.Error("the store changed", now.Stores)
+		}
+		if !requests.Same(now.Secrets, before.Secrets[:2]) {
+			t.Error("want the secrets whose store is still here, as they were:", now.Secrets)
+		}
+		var names []string
+		for _, r := range now.Requests {
+			names = append(names, r.Name+" "+r.Description)
+		}
+		if !slices.Equal(names, []string{"plain Plain", "jobs All jobs", "moved Moved"}) {
+			t.Error("requests", names)
+		}
+		c.Load(ctx, f.dir)
+		if again, err := s.Load(ctx); err != nil || again.Revision != now.Revision {
+			t.Error("not idempotent", err)
+		}
+
+		// The other way round, the files are ahead of the store that's here.
+		f.apply(text)
+		before, err = s.Load(ctx)
+		must(t, err)
+		c.Load(ctx, f.write(strings.NewReplacer("name: keys, kind: infisical", "name: keys, kind: gone", "key: QUEUE", "key: jobs/queue@3").Replace(text)).dir)
+		if now, err = s.Load(ctx); err != nil || c.Problem() != "" || c.Skipped() != wants[0] || !requests.Same(now, before) {
+			t.Errorf("problem %q, skipped %q, %v", c.Problem(), c.Skipped(), now.Catalog)
+		}
+
+		// A secret that would move isn't left with a store that's somewhere else by then.
+		c.Load(ctx, f.write(strings.NewReplacer(
+			"name: spare, kind: infisical", "name: vault, kind: gone",
+			"name: moved, store: keys", "name: moved, store: vault",
+			"name: lost, store: spare", "name: lost, store: vault",
+			"name: keys, kind: infisical, config: {projectId: jobs", "name: keys, kind: infisical, config: {projectId: other",
+		).Replace(text)).dir)
+		if now, err = s.Load(ctx); err != nil || c.Problem() != "" || len(now.Secrets) != 1 || now.Secrets[0].Name != "queue" || len(now.Requests) != 1 {
+			t.Errorf("problem %q, %v", c.Problem(), now.Catalog)
+		}
+
+		c.Load(ctx, f.write(text).dir)
+		if now, err = s.Load(ctx); err != nil || c.Problem() != "" || c.Skipped() != "" || len(now.Stores) != 2 || len(now.Secrets) != 3 || len(now.Requests) != 3 {
+			t.Errorf("problem %q, skipped %q, %v", c.Problem(), c.Skipped(), now.Catalog)
 		}
 	})
 }

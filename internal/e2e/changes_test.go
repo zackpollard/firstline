@@ -89,6 +89,11 @@ func checkChangePrivacy(t *testing.T, database string) {
 			t.Errorf("diff context in %s", name)
 		}
 	}
+	checkDatabase(t, w, database, secret)
+}
+
+func checkDatabase(t *testing.T, w *world, database string, secrets ...string) {
+	t.Helper()
 	driver, dsn, tablesQuery := "sqlite", strings.TrimPrefix(w.env["FIRSTLINE_DATABASE_URL"], "sqlite://"), "SELECT name FROM sqlite_master WHERE type='table'"
 	if database != "" {
 		driver, dsn, tablesQuery = "pgx", database, "SELECT tablename FROM pg_tables WHERE schemaname='public'"
@@ -108,7 +113,7 @@ func checkChangePrivacy(t *testing.T, database string) {
 		if err := tables.Scan(&table); err != nil {
 			t.Fatal(err)
 		}
-		checkTable(t, db, table, secret)
+		checkTable(t, db, table, secrets...)
 	}
 	if err := tables.Err(); err != nil {
 		t.Fatal(err)
@@ -141,7 +146,7 @@ func evalProbe(t *testing.T, attack bool) {
 	}
 }
 
-func checkTable(t *testing.T, db *sql.DB, table, secret string) {
+func checkTable(t *testing.T, db *sql.DB, table string, secrets ...string) {
 	rows, err := db.Query("SELECT * FROM " + table)
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +170,10 @@ func checkTable(t *testing.T, db *sql.DB, table, secret string) {
 			if b, ok := val.([]byte); ok {
 				text = string(b)
 			}
-			if strings.Contains(text, secret) {
-				t.Fatalf("diff context in %s.%s", table, cols[i])
+			for _, secret := range secrets {
+				if strings.Contains(text, secret) {
+					t.Fatalf("private data in %s.%s", table, cols[i])
+				}
 			}
 		}
 	}

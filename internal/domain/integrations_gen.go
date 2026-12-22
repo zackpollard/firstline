@@ -7,8 +7,9 @@ func SourceKinds() []any {
 func ChannelKinds() []any {
 	return []any{"pushover", "ntfy", "telegram", "email", "webpush", "twilio_sms", "twilio_voice", "discord", "slack", "webhook"}
 }
-func TargetKinds() []any { return []any{"directory", "s3", "github"} }
-func EngineKinds() []any { return []any{"claude-code", "anthropic"} }
+func TargetKinds() []any      { return []any{"directory", "s3", "github"} }
+func EngineKinds() []any      { return []any{"claude-code", "anthropic"} }
+func SecretStoreKinds() []any { return []any{"infisical"} }
 
 const defaultEngine = "claude-code"
 

@@ -1,3 +1,4 @@
+import integrations from '../lib/config/integrations.json' with { type: 'json' };
 import { memoryOperations } from './memories.ts';
 import { configOperations } from './configOperations.ts';
 import type { operations, User } from './db.ts';
@@ -249,6 +250,17 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		listRunnerTokens: () => world.db.runnerTokens,
 		listPolicyRules: () => world.db.policyRules,
+		getRequests: () => world.db.catalog,
+		putRequests: ({ body }) => {
+			for (const s of body.secretStores)
+				for (const f of integrations.stores.find((k) => k.kind === s.kind)?.fields ?? [])
+					if (f.type === 'secret') delete s.config[f.name];
+			return (world.db.catalog = body);
+		},
+		testSecretStore: () => [{ key: 'DEPLOY_READ' }, { key: 'QUEUE_READ' }],
+		tryRequest: ({ path }) => ({
+			output: 'HTTP 200 in 38 ms\n' + (path.name === 'queue-length' ? 'Waiting: 127' : 'Status: complete')
+		}),
 		getGitHubApp: () => world.db.githubApp,
 		checkGitHubApp: () => ({
 			account: 'harbour',
