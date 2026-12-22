@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
@@ -19,6 +21,7 @@ type Attempt struct {
 	IncidentID string    `json:"incidentId"`
 	Number     int64     `json:"number"`
 	Action     string    `json:"action"`
+	Script     string    `json:"script,omitempty" doc:"The script that it ran, without its credentials"`
 	At         time.Time `json:"at"`
 	Checks     []string  `json:"checks"`
 	Components []string  `json:"components"`
@@ -36,6 +39,8 @@ const (
 	didntHelp  = "didn't help"
 	unclear    = "unclear"
 	attemptFor = 10 * time.Minute // how long an action has to bring its checks back
+
+	longestAttempt = 500 // characters of an action in a brief
 )
 
 // attemptCall is a call that ran, or one that says how an earlier one went.
@@ -58,15 +63,80 @@ type attemptCall struct {
 func (c attemptCall) same(v *domain.ToolCall) bool {
 	runner := ""
 	if v.RunnerID != nil {
-		runner = *v.RunnerID
+		runner = actsOn(v.Tool, *v.RunnerID)
 	}
 	return c.tool == v.Tool && c.runnerID == runner && ownArgs(c.tool, c.args) == ownArgs(v.Tool, string(v.Args))
 }
 
+// actsOn is the runner that a call changes something on. A named request only passes through one:
+// the app it's for can be on any host.
+func actsOn(tool, runnerID string) string {
+	if namedRequest(tool) {
+		return ""
+	}
+	return runnerID
+}
+
+// commandArgs is what a command does. The rest only says how it was approved: the container's ID
+// is another one after each update, and the expected result is the responder's own words.
+type commandArgs struct{ Container, Network, Command string }
+
 func ownArgs(tool, args string) string {
+	var c commandArgs
+	if domain.IsCommand(tool) && json.Unmarshal([]byte(args), &c) == nil {
+		c.Command = domain.Script(c.Command)
+		return asJSON(c)
+	}
 	v := domain.ToolCall{Tool: tool, Args: json.RawMessage(args)}
 	v.ShowRequest()
 	return string(v.Args)
+}
+
+// words says what an action was and where, and which script it ran, without any credential. A
+// stored secret only appears by its name.
+func (c attemptCall) words() (action, script string) {
+	v := domain.ToolCall{Tool: c.tool, Args: json.RawMessage(c.args)}
+	var a struct {
+		commandArgs
+		Secrets string
+	}
+	if !domain.IsCommand(c.tool) || json.Unmarshal(v.Args, &a) != nil {
+		v.ShowRequest()
+		return redact.Secrets(v.ActionName(c.runner) + " " + v.ArgumentLines()), ""
+	}
+	if c.tool == "docker_network_connect" {
+		return redact.Secrets(v.ActionName(c.runner) + ": " + domain.Visible(a.Container) + " to the network " + domain.Visible(a.Network)), ""
+	}
+	if a.Container != "" {
+		v.Tool += " inside " + a.Container
+	}
+	action = v.ActionName(c.runner)
+	if a.Secrets != "" {
+		var names []string
+		for item := range strings.SplitSeq(a.Secrets, ",") {
+			_, name, _ := strings.Cut(item, "=")
+			names = append(names, strings.TrimSpace(name))
+		}
+		what := " (with the secret "
+		if len(names) > 1 {
+			what = " (with the secrets "
+		}
+		action += what + domain.Visible(strings.Join(names, ", ")) + ")"
+	}
+	return redact.Secrets(action), redact.Secrets(domain.Script(a.Command))
+}
+
+// Text is the action on one line for the responder, with the start of a long script.
+func (a Attempt) Text() string {
+	if a.Script == "" {
+		return a.Action
+	}
+	text := []rune(redact.Secrets(a.Action + ": " + domain.Visible(strconv.Quote(a.Script))))
+	if len(text) <= longestAttempt {
+		return string(text)
+	}
+	const left = `…" (shortened)`
+	return strings.TrimRight(string(text[:longestAttempt-utf8.RuneCountInString(left)]), `\`) + left
 }
 
 func (c attemptCall) end() time.Time {
@@ -126,12 +196,7 @@ func (s *Store) attempts(ctx context.Context, incidents []domain.Incident) ([]At
 				continue
 			}
 			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, call: c, componentIDs: c.affects}
-			v := domain.ToolCall{Tool: c.tool, Args: json.RawMessage(c.args), RunnerID: &c.runnerID}
-			if c.runnerID == "" {
-				v.RunnerID = nil
-			}
-			v.ShowRequest()
-			a.Action = redact.Secrets(v.ActionName(c.runner) + " " + v.ArgumentLines())
+			a.Action, a.Script = c.words()
 			for _, id := range c.affects {
 				a.Components = append(a.Components, f.slugs[id])
 			}
@@ -211,7 +276,8 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 	slices.Sort(a.Checks)
 	others, said := f.since(*a)
 	switch {
-	case said:
+	// A command that may never have run could still be the fix, whatever was seen after it.
+	case said && (c.ran != domain.RanUnknown || !domain.IsCommand(c.tool)):
 		return didntHelp, "Firstline saw that it didn't work"
 	case c.ran == domain.RanUnknown:
 		return unclear, "Its result was lost, so it may not have run"
@@ -314,6 +380,7 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 	calls, err := all(ctx, s, func(r scanner) (c attemptCall, err error) {
 		err = r.Scan(&c.id, &c.incidentID, &c.tool, &c.class, &c.args, &c.runnerID, &c.runner, &c.status, &c.ran, &c.isError, &c.outcome,
 			timeCol{&c.requested}, timePtrCol{&c.started}, timePtrCol{&c.finished})
+		c.runnerID = actsOn(c.tool, c.runnerID)
 		if c.tool == "add_note" {
 			var note struct {
 				ActionFailed bool `json:"action_failed"`
@@ -472,7 +539,7 @@ func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident) (stri
 	}
 	var lines, uncertain []string
 	for _, a := range list {
-		line := fmt.Sprintf("%.500s: %s on %s (#%d)", a.Action, a.Outcome, a.At.Format("2 Jan 2006"), a.Number)
+		line := fmt.Sprintf("%.*s: %s on %s (#%d)", longestAttempt, a.Text(), a.Outcome, a.At.Format("2 Jan 2006"), a.Number)
 		if a.Outcome == unclear {
 			uncertain = append(uncertain, line)
 		} else {

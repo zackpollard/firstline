@@ -2,6 +2,7 @@ package responder
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -981,5 +982,56 @@ func TestApprovalHistoryUsesTheExactTargetAndCorrection(t *testing.T) {
 		tried(when + ", helped (#1)")
 		again.Args = []byte(`{"container":"other"}`)
 		tried("")
+	})
+}
+
+// A script can hold a password, and what it did is worth knowing next time.
+func TestCommandsAreLearnedFromWithoutTheirPasswords(t *testing.T) {
+	const password = "wrenches-and-lemons"
+	each(t, func(t *testing.T, h *harness) {
+		runner := domain.Runner{Name: "atlas", PublicKey: "k"}
+		must(t, h.store.CreateRunner(h.ctx, &runner))
+		i := h.incident()
+		h.settled()
+		checks, err := h.store.FiringIncidentChecks(h.ctx, i.ID)
+		must(t, err)
+		run := func(command string) {
+			args, err := json.Marshal(map[string]any{"command": command, "expected": "It answers.", "seconds": 5})
+			must(t, err)
+			at := h.clock.Now()
+			must(t, h.store.InsertToolCall(h.ctx, &domain.ToolCall{IncidentID: &i.ID, Tool: "run_command", Class: domain.ClassDangerous, RunnerID: &runner.ID, Args: args, Actor: domain.AgentActor("run_test"), StartedAt: &at, FinishedAt: &at, Status: domain.CallSucceeded}))
+		}
+		run("export DB_PASSWORD=" + password + "\n/srv/app/migrate")
+		h.clock.Advance(11 * time.Minute)
+		run("rm -f /srv/app.lock")
+		h.clock.Advance(time.Minute)
+		h.clear(i, checks[0])
+		h.resolve(i.ID)
+		i, err = h.store.Incident(h.ctx, i.ID)
+		must(t, err)
+		facts, err := h.service.reviewFacts(h.ctx, i)
+		must(t, err)
+		wantContains(t, facts.text, `run_command on atlas: "export DB_PASSWORD=[redacted]\n/srv/app/migrate": didn't help`, `run_command on atlas: "rm -f /srv/app.lock": helped`)
+
+		body, err := json.Marshal("Running `rm -f /srv/app.lock` on atlas brought it back.\nrun_command with DB_PASSWORD=" + password + " and /srv/app/migrate made no difference.")
+		must(t, err)
+		h.reviews(`{"tool":"update_my_runbook","component":"photos","version":0,"body":` + string(body) + `,"summary":"The lock was stale. DB_PASSWORD=` + password + ` is no use."}`)
+		h.settled()
+		h.wantBook(1)
+		books, err := h.store.Experience(h.ctx, h.photos.ID, 1)
+		must(t, err)
+		if len(books[0].Lines) != 2 || !strings.Contains(books[0].Lines[0].Text, "`rm -f /srv/app.lock` on atlas") {
+			t.Errorf("%+v", books[0].Lines)
+		}
+
+		next := h.incident()
+		h.settled()
+		brief := h.messages(next.ID, domain.MessageBrief)[0].Body
+		wantContains(t, brief, "`rm -f /srv/app.lock` on atlas brought it back", `run_command on atlas: "rm -f /srv/app.lock": helped on`, `/srv/app/migrate": didn't help on`)
+		for name, text := range map[string]string{"facts": facts.text, "runbook": fmt.Sprint(books), "lesson": h.lesson(i.ID), "brief": brief} {
+			if strings.Contains(text, password) {
+				t.Errorf("the %s has the password: %s", name, text)
+			}
+		}
 	})
 }

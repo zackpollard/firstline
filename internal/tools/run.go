@@ -331,7 +331,7 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	approved := call.DecidedAt != nil
 	// What a platform tool did is already on the timeline, written by the service it used.
 	if call.Class != domain.ClassPlatform || approved {
-		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, call.ActionName(runner)+" "+endedAs(res.status), call.ArgumentLines()); err != nil {
+		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, call.ActionName(runner)+" "+endedAs(call), call.ArgumentLines()); err != nil {
 			return call, err
 		}
 	}
@@ -341,12 +341,14 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	return call, s.tellResult(ctx, call, runner, *res)
 }
 
-func endedAs(status domain.ToolCallStatus) string {
-	switch status {
-	case domain.CallSucceeded:
+func endedAs(call domain.ToolCall) string {
+	switch {
+	case call.Status == domain.CallSucceeded:
 		return "finished"
-	case domain.CallCancelled:
+	case call.Status == domain.CallCancelled:
 		return "wasn't run"
+	case call.CommandLost():
+		return "may have run"
 	default:
 		return "failed"
 	}
@@ -367,16 +369,18 @@ func (s *Service) runnerName(ctx context.Context, call domain.ToolCall) (string,
 // tellResult queues the outcome of an approved call for the responder.
 func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner string, res result) error {
 	notice := fmt.Sprintf("%s (call %s) was approved", call.ActionName(runner), call.ID)
-	switch res.status {
-	case domain.CallSucceeded:
+	switch {
+	case res.status == domain.CallSucceeded:
 		notice += " and finished."
-	case domain.CallCancelled:
+	case res.status == domain.CallCancelled:
 		notice += " but not run."
+	case call.CommandLost():
+		notice += ", and nobody knows how it ended."
 	default:
 		notice += " but failed."
-		if res.untrusted {
-			notice += " " + call.Ran.FailureNotice()
-		}
+	}
+	if res.status == domain.CallFailed && res.untrusted {
+		notice += " " + call.Ran.FailureNotice()
 	}
 	data := argumentsOf(call)
 	if res.untrusted {

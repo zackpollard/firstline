@@ -150,6 +150,8 @@ Set `commands.host: true` to allow `run_command` without a container. The defaul
 
 On the host the runner kills the process group when the script ends or times out. Inside a container the runner reads the shell’s process ID and uses a second Docker exec to kill the group on cancellation. The image needs a working `kill` command. If the runner cannot confirm the kill within ten seconds, use the reported Docker exec ID to investigate. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands.
 
+Firstline keeps what came of each command, as it does for a restart. [What happened after an action](responder.md#what-happened-after-an-action) explains the outcomes.
+
 
 ### Secrets for scripts
 

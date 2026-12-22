@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -124,6 +126,45 @@ func TestOverviewProblemAndApproval(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The console has the same text as a page, for a command as for a restart.
+func TestApprovingWhatWasTriedBefore(t *testing.T) {
+	for tool, args := range map[string]string{
+		"docker_restart":         `{"container":"photos"}`,
+		"docker_network_connect": `{"container":"photos","network":"edge","containerId":"aa","image":"i","expected":"It answers."}`,
+		"run_command":            `{"command":"` + strings.Repeat(`echo waiting >> /srv/app.log\n`, 40) + `echo end","expected":"end","seconds":5}`,
+	} {
+		storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+			runner, app := domain.Runner{Name: "atlas", PublicKey: "key"}, domain.Component{Slug: "photos", Name: "Photos"}
+			must(t, db.CreateRunner(t.Context(), &runner))
+			must(t, db.PutComponent(t.Context(), &app))
+			var c domain.ToolCall
+			for _, status := range []domain.IncidentStatus{domain.IncidentResolved, domain.IncidentInvestigating} {
+				i := domain.Incident{Title: "Down", Status: status, Severity: domain.SeverityMajor, Components: []domain.IncidentComponent{{ComponentID: app.ID, Impact: domain.ImpactOutage, AddedAt: clk.Now()}}}
+				must(t, db.CreateIncident(t.Context(), &i))
+				now := clk.Now()
+				c = domain.ToolCall{IncidentID: &i.ID, Actor: domain.AgentActor("run"), Tool: tool, Class: domain.ClassWrite, Args: json.RawMessage(args), RunnerID: &runner.ID, Status: domain.CallPendingApproval}
+				if status == domain.IncidentResolved {
+					c.Status, c.StartedAt, c.FinishedAt = domain.CallSucceeded, &now, &now
+				}
+				must(t, db.InsertToolCall(t.Context(), &c))
+				clk.Advance(time.Hour)
+			}
+			var o Overview
+			newConsole(db, clk).request(t, domain.RoleResponder, "GET", "/overview", "", 200, &o)
+			if len(o.Waiting.Approvals) != 1 {
+				t.Fatalf("%s: %+v", tool, o.Waiting)
+			}
+			request, history, _ := strings.Cut(o.Waiting.Approvals[0].Action, "\nTried before: ")
+			if request != c.ApprovalAction("atlas") || tool == "run_command" && strings.Count(request, "│ echo") != 41 {
+				t.Errorf("%s: %s", tool, request)
+			}
+			if !strings.Contains(history, " UTC, unclear (#") || strings.Contains(history, "echo") {
+				t.Errorf("%s: %s", tool, history)
+			}
+		})
+	}
 }
 
 func TestPublicRoutesDocumented(t *testing.T) {

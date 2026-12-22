@@ -12,6 +12,18 @@ import (
 
 func IsCommand(name string) bool { return name == "run_command" || name == "docker_network_connect" }
 
+// Script is a run_command script as it's compared with another. The space around it and the kind
+// of its line breaks make no difference. Everything else can.
+func Script(command string) string {
+	return strings.Trim(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(command), " \t\n")
+}
+
+// CommandLost reports whether a command was sent and nobody knows how it ended. That isn't a
+// failure: it may have done all it should.
+func (c ToolCall) CommandLost() bool {
+	return IsCommand(c.Tool) && c.Status == CallFailed && c.Ran == RanUnknown
+}
+
 // RunnerVersion binds one command to the words shown and the runner session.
 // Fixed scripts already have their own revision.
 func (c ToolCall) RunnerVersion(revision string) string {

@@ -414,6 +414,26 @@ func TestKubeLimitCountsOneKindInOneNamespace(t *testing.T) {
 	})
 }
 
+func TestCommandLimitCountsOneScriptInOnePlace(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow, MaxPerIncident: ptr(1)})
+		command := func(script, container string) core.PolicyRequest {
+			req := e.restart("")
+			req.Tool = domain.ToolSpec{Name: "run_command", Class: domain.ClassDangerous, TargetArg: "command"}
+			req.Args, req.Target = map[string]any{"command": script, "expected": "done"}, script
+			if container != "" {
+				req.Args["container"] = container
+			}
+			return req
+		}
+		e.record(command("rm app.lock\necho done", "photos"), domain.CallSucceeded)
+		e.want(command("rm app.lock\r\necho done\n", "photos"), domain.EffectAsk, "already run once")
+		e.want(command("rm app.lock\necho done", ""), domain.EffectAllow, "")
+		e.want(command("rm app.lock\necho done", "mail"), domain.EffectAllow, "")
+		e.want(command("rm app.pid\necho done", "photos"), domain.EffectAllow, "")
+	})
+}
+
 func TestPodLimitUsesWorkloadOnlyForCounting(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.rules(domain.PolicyRule{Effect: domain.EffectAllow, MaxPerIncident: ptr(1), Args: map[string]string{"pod": ".+-.+"}})

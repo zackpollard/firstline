@@ -128,6 +128,9 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 }
 
 func outcome(c domain.ToolCall) string {
+	if c.CommandLost() {
+		return "nobody knows how it ended. " + c.Ran.FailureNotice() + " " + short(c.Output, 300)
+	}
 	switch c.Status {
 	case domain.CallPendingApproval:
 		return "waiting for approval"

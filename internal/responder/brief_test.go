@@ -291,16 +291,64 @@ func TestTheRecapOfALongIncidentEndsWithTheNewest(t *testing.T) {
 }
 
 func TestTheSystemPrompt(t *testing.T) {
-	prompt := systemPrompt(domain.ResponderSettings{})
+	prompt := systemPrompt(domain.ResponderSettings{}, false)
 	if n := len(strings.Fields(prompt)); n > 1176 {
 		t.Errorf("it's %d words long, want 1176 at most", n)
 	}
 	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update")
 
-	withOwn := systemPrompt(domain.ResponderSettings{Instructions: "  Never restart the NAS.\n"})
+	withOwn := systemPrompt(domain.ResponderSettings{Instructions: "  Never restart the NAS.\n"}, false)
 	if !strings.HasPrefix(withOwn, prompt) || !strings.HasSuffix(withOwn, "Never restart the NAS.") {
 		t.Error("the operator's instructions should come last, after the unchanged prompt")
 	}
+
+	commands := systemPrompt(domain.ResponderSettings{}, true)
+	before, after, found := strings.Cut(commands, strings.TrimSpace(commandPrompt)+"\n\n")
+	if !found || before+after != prompt || !strings.HasSuffix(before, "guess a secret.\n\n") || !strings.HasPrefix(after, "1. ") {
+		t.Error("commands should add their own paragraph before the steps, and change nothing else")
+	}
+}
+
+// Whoever allows no commands anywhere gets the prompt that was there before them.
+func TestTheSystemPromptMentionsCommandsOnlyWhereARunnerTakesThem(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		mentioned := func() bool {
+			t.Helper()
+			i := h.incident()
+			h.settled()
+			run, prompt := h.run(i.ID), ""
+			h.resolve(i.ID)
+			for _, turn := range h.engine.turns() {
+				if turn.RunID == run.ID {
+					prompt = turn.SystemPrompt
+				}
+			}
+			told := prompt == systemPrompt(domain.ResponderSettings{}, true)
+			if !told && (prompt != strings.TrimSpace(basePrompt) || strings.Contains(prompt, "run_command") || strings.Contains(prompt, "docker_network_connect")) {
+				t.Errorf("an odd prompt: %s", prompt)
+			}
+			return told
+		}
+		runner := domain.Runner{Name: "atlas", PublicKey: "k", Tools: []domain.ToolSpec{{Name: "docker_restart", Class: domain.ClassOperate}}}
+		must(t, h.store.CreateRunner(h.ctx, &runner))
+		if mentioned() {
+			t.Error("no runner takes commands")
+		}
+		runner.Tools = append(runner.Tools, domain.ToolSpec{Name: "run_command", Class: domain.ClassDangerous})
+		_, err := h.store.ConnectRunner(h.ctx, "rep_1", runner)
+		must(t, err)
+		if !mentioned() {
+			t.Error("a runner takes commands")
+		}
+		h.clock.Advance(24 * time.Hour)
+		if !mentioned() {
+			t.Error("the prompt changed because the runner went away for a while")
+		}
+		must(t, h.store.RevokeRunner(h.ctx, runner.ID))
+		if mentioned() {
+			t.Error("the runner is gone for good")
+		}
+	})
 }
 
 func TestAgo(t *testing.T) {

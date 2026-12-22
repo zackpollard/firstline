@@ -124,7 +124,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		if v.At.After(last) {
 			last = v.At
 		}
-		tried = append(tried, fmt.Sprintf("%s %s: %s. %s.", clockTime(v.At), short(v.Action, 500), v.Outcome, v.Reason))
+		tried = append(tried, fmt.Sprintf("%s %s: %s. %s.", clockTime(v.At), short(v.Text(), 500), v.Outcome, v.Reason))
 	}
 	f.part("What was tried", 4000, tried...)
 

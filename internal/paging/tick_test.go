@@ -2,6 +2,7 @@ package paging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -345,6 +346,45 @@ func TestPageTimeline(t *testing.T) {
 		notes := f.notes("")
 		if len(notes) != 4 || notes[3].Title != "Ada saw the page, from the console" || notes[0].Title != "Someone is needed: approval for docker_stop on atlas" || notes[0].Body != c.ApprovalText("atlas") || notes[1].Title != "Paged Ada (Phone, Email)" || notes[2].Title != "Nobody answered" || p.Reasons[0].Text != "Stop photos on atlas\nThe responder's claim, not checked: a claim" {
 			t.Fatal(notes)
+		}
+	})
+}
+
+// A page only names the script and says what came of it before. The timeline keeps all of it.
+func TestAPageForACommandThatWasTriedBefore(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		runner, app := domain.Runner{Name: "atlas", PublicKey: "key"}, domain.Component{Slug: "photos", Name: "Photos"}
+		must(t, f.db.CreateRunner(f.ctx, &runner))
+		must(t, f.db.PutComponent(f.ctx, &app))
+		args, err := json.Marshal(map[string]any{"command": strings.Repeat("echo waiting >> /srv/app.log\n", 40) + "echo end", "expected": "end", "seconds": 5})
+		must(t, err)
+		call := func(status domain.IncidentStatus, c domain.ToolCall) domain.ToolCall {
+			i := domain.Incident{Title: "Photos is down", Status: status, Severity: domain.SeverityMajor, Components: []domain.IncidentComponent{{ComponentID: app.ID, Impact: domain.ImpactOutage, AddedAt: f.clk.Now()}}}
+			must(t, f.db.CreateIncident(f.ctx, &i))
+			c.Tool, c.Class, c.RunnerID, c.Args, c.Actor, c.IncidentID = "run_command", domain.ClassDangerous, &runner.ID, args, domain.AgentActor("run"), &i.ID
+			must(t, f.db.InsertToolCall(f.ctx, &c))
+			f.clk.Advance(time.Hour)
+			return c
+		}
+		now := f.clk.Now()
+		call(domain.IncidentResolved, domain.ToolCall{Status: domain.CallSucceeded, StartedAt: &now, FinishedAt: &now})
+		c := call(domain.IncidentInvestigating, domain.ToolCall{Status: domain.CallPendingApproval, Reason: "it may be stuck"})
+		p, err := f.s.Page(f.ctx, c.Actor, core.PageRequest{IncidentID: *c.IncidentID, RefID: c.ID, Kind: domain.ReasonApproval})
+		must(t, err)
+		const before = "\nTried before: "
+		words, history, _ := strings.Cut(p.Reasons[0].Text, before)
+		if words != "Run a script on atlas\nThe responder's claim, not checked: it may be stuck" || !strings.Contains(history, " UTC, unclear (#") || strings.Contains(history, "echo") {
+			t.Error(p.Reasons[0].Text)
+		}
+		f.i.ID = *c.IncidentID
+		notes := f.notes("Someone is needed")
+		if len(notes) != 1 {
+			t.Fatal(notes)
+		}
+		request, kept, _ := strings.Cut(notes[0].Body, before)
+		if request != c.ApprovalText("atlas") || strings.Count(request, "│ echo waiting") != 40 || !strings.Contains(request, "│ echo end\n") || kept != history {
+			t.Error(request, kept)
 		}
 	})
 }

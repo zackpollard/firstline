@@ -57,6 +57,15 @@ it("corrects an outcome, and puts the old one back when that isn't saved", async
 	expect(demo.world.db.attempt.outcome).toBe('unclear');
 });
 
+it('shows a script line by line, with nothing hidden in it', async () => {
+	await enter('141', undefined, () => {
+		demo.world.db.attempt.action = 'run_command inside photos-app on atlas (with the secret metrics-key)';
+		demo.world.db.attempt.script = 'rm -f /tmp/app.lock\necho \u202edone';
+	});
+	expect(await screen.findByText(/^run_command inside photos-app on atlas/)).toBeTruthy();
+	expect(screen.getByRole('region', { name: 'Script' }).textContent).toBe('rm -f /tmp/app.lock\necho \\u{202e}done');
+});
+
 it('shows a viewer the outcome without a way to correct it', async () => {
 	await enter('141', 'usr_mette');
 	expect(await screen.findByText('Checks did not clear within ten minutes.')).toBeTruthy();

@@ -3,7 +3,7 @@
 	import { api, call, explain, type Attempt } from '#lib/api/index.ts';
 	import Question from '#lib/needs/Question.svelte';
 	import { session } from '#lib/session.svelte.ts';
-	import { Section, Select, Time } from '#lib/ui/index.ts';
+	import { CodeBlock, Section, Select, Time } from '#lib/ui/index.ts';
 	import { useRoom } from './room.svelte.ts';
 
 	const room = useRoom();
@@ -28,6 +28,9 @@
 		{#each room.room.attempts as attempt (attempt.callId)}
 			<div class="mb-4 wrap-anywhere">
 				<p class="font-semibold">{attempt.action}</p>
+				{#if attempt.script}
+					<CodeBlock code={attempt.script} label="Script" wrap copy={false} class="my-1.5" />
+				{/if}
 				<p><Time at={attempt.at} /> · {attempt.outcome}</p>
 				<p class="text-sm text-ink-2">{attempt.reason}</p>
 				{#if session.can('responder')}

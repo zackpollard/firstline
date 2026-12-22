@@ -196,6 +196,10 @@ func (s *Service) park(ctx context.Context, run domain.Run, w *wake) error {
 // launch claims the run and starts the engine once that has committed. The turn is
 // registered first, so a person who stops the run the moment it's claimed finds it.
 func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, engine engines.Engine, briefed bool) error {
+	commands, err := s.commandsAllowed(ctx)
+	if err != nil {
+		return err
+	}
 	t := &turn{run: run, inbox: make(chan domain.Message, inboxSize), sent: map[string]bool{}}
 	t.run.Status = domain.RunWorking
 	t.used.since = s.d.Clock.Now()
@@ -214,7 +218,7 @@ func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Ru
 	}
 	session := engines.Session{
 		RunID: run.ID, SessionID: run.SessionID, Attempt: run.Attempt, MCPURL: s.d.MCPURL, Token: o.token,
-		Model: run.Model, SystemPrompt: systemPrompt(set.Responder), Recap: o.recap,
+		Model: run.Model, SystemPrompt: systemPrompt(set.Responder, commands), Recap: o.recap,
 	}
 	if limit := set.Responder.MaxCostUSD; limit > 0 {
 		session.CostLeftUSD = limit - run.CostUSD

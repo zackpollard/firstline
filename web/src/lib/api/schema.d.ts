@@ -2607,6 +2607,8 @@ export interface components {
             number: number;
             outcome: string;
             reason: string;
+            /** @description The script that it ran, without its credentials */
+            script?: string;
         };
         AuditEntry: {
             /** @example component.update */

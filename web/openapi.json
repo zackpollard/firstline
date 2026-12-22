@@ -261,6 +261,10 @@
           },
           "reason": {
             "type": "string"
+          },
+          "script": {
+            "description": "The script that it ran, without its credentials",
+            "type": "string"
           }
         },
         "required": [

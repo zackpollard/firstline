@@ -1080,4 +1080,8 @@ func TestRestartOutcomeUsesRan(t *testing.T) {
 			t.Errorf("%s: %s", ran, got)
 		}
 	}
+	lost := domain.ToolCall{Tool: "run_command", Status: domain.CallFailed, Ran: domain.RanUnknown, Output: "The runner went away."}
+	if got := outcome(lost); got != "nobody knows how it ended. It may have run, so check before repeating it. The runner went away." {
+		t.Error(got)
+	}
 }

@@ -102,6 +102,9 @@ func SameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
 			return false, nil
 		}
 	}
+	if req.Tool.Name == "run_command" && text(args["container"]) != text(req.Args["container"]) {
+		return false, nil
+	}
 	value, given := args[req.Tool.TargetArg]
 	if !given {
 		return req.Target == "", nil
@@ -112,6 +115,9 @@ func SameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
 // limitTarget is what a limit counts by. A deleted pod comes back under another name, so
 // pods count by the workload that replaces them.
 func limitTarget(req core.PolicyRequest, target string) string {
+	if req.Tool.Name == "run_command" {
+		return domain.Script(target)
+	}
 	if req.Tool.Name == "kube_delete_pod" && req.RunnerID != "" {
 		return podWorkload(target)
 	}

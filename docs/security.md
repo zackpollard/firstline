@@ -46,6 +46,8 @@ An exact patch can include private lines next to an edit. Firstline seals the pa
 
 Firstline separates the responder’s observations from instructions people wrote. It masks credentials, rejects common forms of orders and supplies experience as untrusted data. Every new line points to the current incident and is visible on the overview for a week. This filter cannot prove that a claim is true. Check the evidence before copying a line into a trusted runbook.
 
+Scripts that ran are part of that experience. A stored secret only appears by its name. A password or token written into a script is masked when Firstline recognises it, as in `DB_PASSWORD=…`, `--token …` or an address with a password. It misses others, such as `curl -u name:password`. Don't approve a script with a password in it. Use a [stored secret](runners.md#secrets-for-scripts).
+
 A review receives recorded outcomes, changes, incident notes and the time containers last started, without raw tool output. It cannot page, approve or operate systems. It can only write about components of the incident it looks at, and policy applies to what it saves. Only a signed-in person with responder access can correct outcomes, pin lines or promote observations. A record of each version remains after an edit.
 
 ### Memories

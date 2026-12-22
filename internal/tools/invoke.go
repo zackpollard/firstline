@@ -264,7 +264,11 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		if incident.OwnerKind == domain.OwnerUser {
 			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "A person has taken over this incident."}, nil
 		}
-		return core.PolicyDecision{Effect: domain.EffectAsk, Why: "A person must approve each command."}, nil
+		why := "A person must approve each command."
+		if failed {
+			why = "This just ran and didn't help. " + why
+		}
+		return core.PolicyDecision{Effect: domain.EffectAsk, Why: why}, nil
 	}
 	if n := p.tool.request; err == nil && n != nil && n.request.Ask != "policy" && d.Effect != domain.EffectDeny {
 		if !open {

@@ -58,7 +58,7 @@ Use a memory for a single fact worth checking again. Use the responder’s runbo
 
 Open the component to read the book, compare versions, pin a line, or change or remove one with a reason. Each observation links to its incident. The overview lists new lines for seven days. **Add to** puts a line at the end of a matching runbook you can edit. Files never manage the responder’s book.
 
-Your runbooks come first in the brief and take priority. The responder can rewrite its own book with `update_my_runbook`. It has 4,096 bytes per component, so it must condense older observations and preserve pinned lines. A removed line needs evidence from a later incident.
+Your runbooks come first in the brief and take priority. The responder can rewrite its own book with `update_my_runbook`. It has 4,096 bytes per component, so it must condense older observations and preserve pinned lines. A removed line needs evidence from a later incident. The book can name a command that worked. [Passwords and tokens](security.md#the-responders-experience) that Firstline recognises are masked first.
 
 ### What happened after an action
 
@@ -67,6 +67,10 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 - **helped**: all affected checks recovered within ten minutes, and nothing else explains it.
 - **didn't help**: they didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
 - **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+
+This covers restarts, [commands and network connections](#approving-a-command), and named requests that change something. A request with class `read` only asks, so it isn't listed. For a script you see where it ran, the script and the names of its secrets.
+
+If a command was sent and its result got lost, it's **unclear**, whatever happened next. It never counts as failed. Only a person can correct that.
 
 These are clues about timing, not proof of cause. Correct an outcome in the incident room. Future briefs, `recall` and approval requests use the correction.
 
@@ -270,5 +274,8 @@ Use a listed tool first, then a named request. When neither can make a repair, t
 
 Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins. A runner reconnect invalidates the proposal. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).
 
+**Tried before** works for a command as for a restart. The same script on the same host, or in the same container, counts as the same command. Space around it and the kind of line breaks make no difference. Any other change to the script makes it another command.
+
+The responder reads what was tried before when the next incident starts. A long script is cut to about 500 characters there. An approval always shows all of it.
 
 For a repair that needs a script, check the runner’s allowed places. Inspect the container and compare its ID, image and user with the approval. Each script line starts with a vertical bar. Check the expected effect against the responder’s claim. Use a listed secret by name only, for example `TOKEN=metrics-key`. Never ask for its value. Read the script for ways it could reveal the value or pass it elsewhere, then verify the effect with a read tool.
