@@ -112,8 +112,14 @@ export const runnerTools: ToolSpec[] = [
 export const runbackup: ToolSpec = {
 	name: 'script_rerun-backup',
 	class: 'operate',
-	description: "Run the host owner's fixed script rerun-backup and return combined output. Takes no arguments.",
-	schema: schema({}),
+	description: "Host owner's description: Run a backup and verify the archive before reporting success.",
+	schema: schema(
+		{
+			scope: { type: 'string', enum: ['documents', 'photos'], description: 'Which files to back up' },
+			label: text('Archive label')
+		},
+		['scope']
+	),
 	scriptTimeoutMs: 900_000
 };
 

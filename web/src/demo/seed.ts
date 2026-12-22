@@ -743,7 +743,8 @@ export function seed(now: number): Db {
 		reason:
 			'The database needs room to recover. The pool has 6.9 TB free, and a quota can be lowered again later. Photos should be back about a minute after this.',
 		decision: 'ask',
-		decisionWhy: 'Changing data or configuration needs a person.',
+		decisionWhy:
+			'Changing data or configuration needs a person. Runs on this target in the last day: 2. The latest at 14:10 UTC succeeded.',
 		ruleId: 'pol_write',
 		status: 'pending_approval',
 		expiresAt: soon(53 * MIN),

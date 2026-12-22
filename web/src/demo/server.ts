@@ -212,6 +212,18 @@ export function createDemo({ lively = false } = {}) {
 				cutUntil = Date.now() + Number(value) * 1000;
 				for (const end of [...streams]) end();
 				break;
+			case 'responder-off': {
+				const offAt = world.now();
+				world.db.responder = {
+					...world.db.responder,
+					ready: false,
+					running: 0,
+					offAt,
+					problem: `The responder was switched off from the command line at ${offAt}. Run firstline responder on to turn it back on.`
+				};
+				world.publish('settings.changed');
+				break;
+			}
 			case 'new-responder':
 				forgetResponder(world);
 				break;

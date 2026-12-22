@@ -5,7 +5,7 @@
 	import { plural } from '#lib/format.ts';
 	import { cantSave, fromFiles, saveSettings } from '#lib/people/settings.ts';
 	import SettingsLocked from '#lib/people/SettingsLocked.svelte';
-	import { Button, confirm, Glyph, Loadable, PageTitle, toast } from '#lib/ui/index.ts';
+	import { Button, confirm, Glyph, Loadable, PageTitle, Time, toast } from '#lib/ui/index.ts';
 	import Engine from './Engine.svelte';
 	import Mode from './Mode.svelte';
 	import Work from './Work.svelte';
@@ -60,12 +60,15 @@
 					<div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
 						<div class="min-w-0">
 							<p class="sign flex items-center gap-3 text-2xl">
-								{#if status.ready}<Glyph shape="ok" class="text-ok" />Ready for the next incident
+								{#if status.offAt}<Glyph shape="hold" class="text-idle" />Turned off from the command line
+								{:else if status.ready}<Glyph shape="ok" class="text-ok" />Ready for the next incident
 								{:else if !settings.enabled}<Glyph shape="hold" class="text-idle" />Turned off
 								{:else}<Glyph shape="warn" class="text-warn" />Not ready{/if}
 							</p>
 							<p class="mt-1.5 text-ink-2">
-								{#if status.ready && status.running}
+								{#if status.offAt}Switched off <Time at={status.offAt} />. Run <code>firstline responder on</code> in the server container
+									to clear the switch.
+								{:else if status.ready && status.running}
 									Working on <a class="link" href={resolve('incidents')}>
 										{plural(status.running, 'incident')}
 									</a> now.
@@ -76,7 +79,7 @@
 								{:else}{status.problem} Until then, incidents go straight to a person.{/if}
 							</p>
 						</div>
-						{#if !cantSave('responder')}
+						{#if !status.offAt && !cantSave('responder')}
 							{#if settings.enabled}<Button onclick={off}>Turn off</Button>
 							{:else}<Button look={isSet(status, settings) ? 'primary' : 'plain'} onclick={on}>Turn on</Button>{/if}
 						{/if}

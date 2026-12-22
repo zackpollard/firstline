@@ -13,6 +13,7 @@
 
 	const room = useRoom();
 	const limits = $derived(shared.settings.data?.responder);
+	const responder = $derived(shared.overview.data?.responder);
 	const run = $derived(room.run);
 	const past = $derived(
 		room.room.runs.filter((r) => r.id !== run?.id).toSorted((a, b) => compareTimes(b.createdAt, a.createdAt))
@@ -41,10 +42,11 @@
 {/snippet}
 
 <Section title="The responder">
+	{#if responder?.offAt}<p role="status">{responder.problem}</p>{/if}
 	{#snippet actions()}
 		{#if room.liveRun}
 			<Button size="small" needs="responder" onclick={() => room.stopResponder()}>Stop it</Button>
-		{:else if !room.resolved}
+		{:else if !room.resolved && !responder?.offAt}
 			<Button size="small" needs="responder" onclick={() => room.startResponder()}>
 				{run ? 'Put it back on' : 'Put it on this'}
 			</Button>

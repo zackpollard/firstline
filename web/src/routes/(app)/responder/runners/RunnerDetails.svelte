@@ -1,5 +1,6 @@
 <!-- One host: how it's doing, and what the responder can do there. -->
 <script lang="ts">
+	import { fieldsOf } from '../../incidents/[id]/toolform.ts';
 	import type { Runner, ToolSpec } from '#lib/api/index.ts';
 	import { plural, spokenDuration, visible } from '#lib/format.ts';
 	import RunnerState from '#lib/people/RunnerState.svelte';
@@ -54,6 +55,15 @@
 						<dt class="font-mono text-sm font-semibold">{visible(tool.name)}</dt>
 						<dd class="text-sm text-ink-2">
 							{visible(tool.description)}
+							{#if tool.name.startsWith('script_')}
+								{#each fieldsOf(tool) as field (field.name)}
+									<p class="wrap-anywhere">
+										<strong>{visible(field.name)}</strong>
+										{field.required ? '(required)' : '(optional)'} — {visible(field.help)}
+										{visible(field.choices.join(', '))}
+									</p>
+								{/each}
+							{/if}
 							{#if tool.scriptTimeoutMs}The runner stops it after {spoken(tool.scriptTimeoutMs)}.{/if}
 						</dd>
 					</div>

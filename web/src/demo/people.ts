@@ -427,6 +427,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 		},
 
 		getResponder: () => {
+			if (world.db.responder.offAt) return world.db.responder;
 			const { engine: name, enabled } = world.db.settings.responder;
 			const engine = world.db.responder.engines.find((e) => e.name === name)!;
 			const problem = !enabled

@@ -28,6 +28,7 @@
 				label: 'Start with an empty install',
 				run: () => post('setup').then(() => location.assign(`${resolve('setup')}?token=firstline-demo`))
 			},
+			{ label: 'Switch off the responder from the command line', run: () => post('responder-off').then(() => location.reload()) },
 			{ label: "Forget the responder's setup", run: () => post('new-responder').then(() => location.reload()) },
 			{ label: 'Start the story again', run: () => post('reset').then(() => location.reload()) },
 			'line',

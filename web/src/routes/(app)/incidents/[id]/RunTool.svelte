@@ -1,7 +1,7 @@
 <!-- Runs one of the responder's tools by hand, through the same rules and into the same story. -->
 <script lang="ts">
 	import { api, ApiError, call as request, type ToolCall, type ToolSpec } from '#lib/api/index.ts';
-	import { resource } from '#lib/data/index.ts';
+	import { resource, shared } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import {
 		Button,
@@ -24,61 +24,84 @@
 	import { aftermath, mayHaveRun, spoke } from '#lib/room/calls.ts';
 	import { word } from '#lib/words.ts';
 	import { named, useRoom } from './room.svelte.ts';
-	import { addedArguments, emptyValues, fieldsOf, hostsFor, needsReason, toArguments, type ToolValues } from './toolform.ts';
+	import { addedArguments, fieldsOf, hostsFor, needsReason, onHost, toArguments, valueOf, type ToolValues } from './toolform.ts';
 
 	let { onclose }: { onclose: () => void } = $props();
 	const room = useRoom();
 	const tools = resource((signal) => request(api.GET('/api/v1/tools', { signal })));
 
 	let result = $state.raw<ToolCall>();
-	const run = form({ tool: null as string | null, runner: '', reason: '', args: {} as ToolValues }, async (values) => {
-		const tool = tools.data?.find((t) => t.name === values.tool);
-		if (!tool) throw new ApiError(422, 'Choose a tool.', { tool: 'Choose a tool.' });
-		const { args, problems } = toArguments(fieldsOf(tool), values.args);
-		const added = addedArguments(tool);
-		const wrong = {
-			...Object.fromEntries(Object.entries(problems).map(([name, text]) => [`args.${name}`, text])),
-			...(hosts && !values.runner && { runner: 'Choose where it runs.' }),
-			...(needsReason(tool) && !values.reason.trim() && { reason: 'Say why, for whoever reads the story later.' })
-		};
-		const count = Object.keys(wrong).length;
-		if (count) throw new ApiError(422, count === 1 ? Object.values(wrong)[0]! : `${count} things need fixing first.`, wrong);
-		try {
-			result = await request(
-				api.POST('/api/v1/incidents/{id}/tools/{tool}', {
-					params: { path: { id: room.id, tool: tool.name } },
-					body: {
-						args: {
-							...args,
-							...(added.runner && { [added.runner]: values.runner }),
-							...(added.reason && values.reason.trim() && { [added.reason]: values.reason })
+	const run = form(
+		{ duringDeployment: false, tool: null as string | null, runner: '', reason: '', args: {} as ToolValues },
+		async (values) => {
+			const tool = find(values.tool, values.runner);
+			if (!tool) throw new ApiError(422, 'Choose a tool.', { tool: 'Choose a tool.' });
+			const { args, problems } = toArguments(fieldsOf(tool), values.args);
+			const added = addedArguments(tool);
+			const wrong = {
+				...Object.fromEntries(Object.entries(problems).map(([name, text]) => [`args.${name}`, text])),
+				...(hosts && !values.runner && { runner: 'Choose where it runs.' }),
+				...(needsReason(tool) && !values.reason.trim() && { reason: 'Say why, for whoever reads the story later.' })
+			};
+			const count = Object.keys(wrong).length;
+			if (count) throw new ApiError(422, count === 1 ? Object.values(wrong)[0]! : `${count} things need fixing first.`, wrong);
+			try {
+				result = await request(
+					api.POST('/api/v1/incidents/{id}/tools/{tool}', {
+						params: { path: { id: room.id, tool: tool.name } },
+						body: {
+							args: {
+								...args,
+								...(values.duringDeployment ? { duringDeployment: true } : {}),
+								...(added.runner && { [added.runner]: values.runner }),
+								...(added.reason && values.reason.trim() && { [added.reason]: values.reason })
+							}
 						}
-					}
-				})
-			);
-		} catch (error) {
-			if (error instanceof ApiError && !mayHaveRun(error)) throw onFields(error);
-			void room.refresh();
-			throw new ApiError(
-				error instanceof ApiError ? error.status : 0,
-				`No result came back, so ${tool.name} may have run. Look in the story before you run it again.`
-			);
+					})
+				);
+			} catch (error) {
+				if (error instanceof ApiError && !mayHaveRun(error)) throw onFields(error);
+				void room.refresh();
+				throw new ApiError(
+					error instanceof ApiError ? error.status : 0,
+					`No result came back, so ${tool.name} may have run. Look in the story before you run it again.`
+				);
+			}
+			await room.refresh();
 		}
-		await room.refresh();
-	});
+	);
 
-	const tool = $derived(tools.data?.find((t) => t.name === run.values.tool));
+	/** A tool as the chosen host has it. */
+	function find(name: string | null | undefined, host = ''): ToolSpec | undefined {
+		const listed = tools.data?.find((t) => t.name === name);
+		const own = shared.runners.data?.find((r) => r.online && r.name === host)?.tools.find((t) => t.name === name);
+		return listed && onHost(listed, own);
+	}
+
+	const tool = $derived(find(run.values.tool, run.values.runner));
 	const fields = $derived(tool ? fieldsOf(tool) : []);
 	const hosts = $derived(tool && hostsFor(tool));
+	const isScript = $derived(tool?.name.startsWith('script_'));
 
 	function choose(name: string | null | undefined) {
 		run.values.tool = name ?? null;
-		const next = tools.data?.find((t) => t.name === name);
-		const offered = next && hostsFor(next);
-		run.values.args = next ? emptyValues(fieldsOf(next)) : {};
+		const listed = find(name);
+		const offered = listed && hostsFor(listed);
+		run.values.duringDeployment = false;
 		run.values.runner = offered?.length === 1 ? offered[0]! : '';
+		run.values.args = {};
 		result = undefined;
 	}
+
+	/** Another host's script of the same name can take other arguments, so what was typed for this one goes. */
+	function move(host: string) {
+		const [before, after] = [tool, find(run.values.tool, host)];
+		run.values.runner = host;
+		if (isScript && after && JSON.stringify(before?.schema) !== JSON.stringify(after.schema)) run.values.args = {};
+	}
+
+	/** Spaces around a value, or nothing at all, wouldn't show. */
+	const shown = (choice: string) => (choice && choice === choice.trim() ? visible(choice) : `“${visible(choice)}”`);
 
 	/** The server names an argument by itself. In this form the arguments are together under `args`. */
 	function onFields(error: ApiError) {
@@ -121,11 +144,12 @@
 							<Status group="toolClass" value={tool.class} />
 							<span class="text-ink-2">{word('toolClass', tool.class).means}</span>
 						</p>
+						{#if isScript && run.values.runner}<p class="wrap-anywhere">{visible(tool.description)}</p>{/if}
 						{#if hosts}
 							{#if hosts.length}
 								<Field name="runner" label="On which host">
 									<Select
-										bind:value={run.values.runner}
+										bind:value={() => run.values.runner, move}
 										options={[
 											...(hosts.length > 1 ? [{ value: '', label: 'Choose one', disabled: true }] : []),
 											...hosts.map((name) => ({ value: name, label: name }))
@@ -136,16 +160,25 @@
 								<Notice tone="warn">No runner that has this tool is connected right now.</Notice>
 							{/if}
 						{/if}
-						{#each fields as field (field.name)}
+						{#if tool.name === 'docker_restart' || tool.name === 'docker_stop'}
+							<Notice tone="warn">
+								Interrupting a deployment or migration can damage data. Check the container and project logs first.
+							</Notice>
+							<Checkbox
+								label="Proceed even if health is starting or a deployment is in progress"
+								bind:checked={run.values.duringDeployment}
+							/>
+						{/if}
+						{#each isScript && !run.values.runner ? [] : fields as field (field.name)}
 							{#if field.type === 'boolean'}
 								<Checkbox
-									bind:checked={() => run.values.args[field.name] === true, (on) => (run.values.args[field.name] = on)}
+									bind:checked={() => valueOf(field, run.values.args) === true, (on) => (run.values.args[field.name] = on)}
 									label={visible(field.name)}
 									help={visible(field.help)}
 								/>
 							{:else}
 								{const value = {
-									get: () => String(run.values.args[field.name] ?? ''),
+									get: () => String(valueOf(field, run.values.args) ?? ''),
 									set: (text: string | number | null | undefined) => void (run.values.args[field.name] = String(text ?? ''))
 								}}
 								<Field
@@ -158,8 +191,11 @@
 								>
 									{#if field.type === 'choice'}
 										<Select
-											bind:value={value.get, value.set}
-											options={[{ value: '', label: 'Choose one' }, ...field.choices.map((c) => ({ value: c, label: c }))]}
+											bind:value={() => valueOf(field, run.values.args), (choice) => (run.values.args[field.name] = choice)}
+											options={[
+												{ value: null, label: 'Choose one' },
+												...field.choices.map((c) => ({ value: c, label: shown(c) }))
+											]}
 										/>
 									{:else if field.type === 'list' || field.type === 'json'}
 										<Textarea mono rows={2} bind:value={value.get, value.set} />

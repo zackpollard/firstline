@@ -487,7 +487,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			if ((runnerTools.includes(spec) || spec === runbackup) && !host)
 				throw refuse('runner', `is required; ${spec.name} is available on ${offers.map((r) => r.name).join(', ')}`);
 			if (acts && !reason) throw refuse('reason', 'is required');
-			const { required } = spec.schema as { required: string[] };
+			const own = host?.tools.find((t) => t.name === spec.name) ?? spec;
+			const { required } = own.schema as { required: string[] };
 			for (const name of required) if (!(name in args)) throw refuse(name, 'is required');
 
 			const verdict = judge(world, {

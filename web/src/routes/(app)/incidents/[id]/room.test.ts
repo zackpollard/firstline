@@ -180,6 +180,128 @@ describe('the incident room', () => {
 		await waitFor(() => expect(document.activeElement).toBe(document.getElementById('needs-title')));
 	});
 
+	it('shows the script fields and keeps a deployment override specific to one choice', async () => {
+		await enter();
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		const choose = async (name: RegExp) => {
+			(await dialog.findByLabelText('Tool')).click();
+			await fireEvent.pointerUp(await screen.findByRole('option', { name }));
+		};
+		await choose(/^docker_restart/);
+		const warning = /Proceed even if health is starting/;
+		(await dialog.findByRole('checkbox', { name: warning })).click();
+		await choose(/^script_rerun-backup/);
+		expect(await dialog.findByText(/Host owner's description/)).toBeTruthy();
+		expect(await dialog.findByRole('option', { name: 'photos' })).toBeTruthy();
+		expect(await dialog.findByLabelText(/^label/)).toBeTruthy();
+		expect(dialog.queryByRole('checkbox', { name: warning })).toBeNull();
+		await choose(/^docker_restart/);
+		expect((await dialog.findByRole<HTMLInputElement>('checkbox', { name: warning })).checked).toBe(false);
+	});
+
+	it('asks for what a script needs on the chosen host', async () => {
+		demo = await signInToDemo();
+		const { runners } = demo.world.db;
+		const script = runners.find((r) => r.name === 'atlas')!.tools.find((t) => t.name === 'script_rerun-backup')!;
+		runners
+			.find((r) => r.name === 'juno')!
+			.tools.push({
+				...script,
+				description: "Host owner's description: Send an archive to the garage.",
+				schema: {
+					type: 'object',
+					properties: {
+						archive: { type: 'string', description: 'Archive name' },
+						scope: { type: 'string', enum: ['', 'old'], description: 'Which half' }
+					},
+					required: ['archive', 'scope']
+				}
+			});
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		(await dialog.findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^script_rerun-backup/ }));
+		const pick = async (label: RegExp, option: string) => {
+			const select = await dialog.findByLabelText<HTMLSelectElement>(label);
+			const options = [...select.options];
+			select.selectedIndex = options.findIndex((o) => o.textContent === option);
+			await fireEvent.change(select);
+		};
+		await pick(/^On which host/, 'atlas');
+		expect(await dialog.findByText(/verify the archive/)).toBeTruthy();
+		await pick(/^scope/, 'photos');
+		await pick(/^On which host/, 'juno');
+		expect(await dialog.findByText(/Send an archive to the garage/)).toBeTruthy();
+		expect(dialog.queryByText(/verify the archive/)).toBeNull();
+		expect(dialog.queryByLabelText(/^label/)).toBeNull();
+		await fireEvent.input(await dialog.findByLabelText(/^archive/), { target: { value: 'nightly' } });
+		await fireEvent.input(dialog.getByLabelText(/^Why/), { target: { value: 'It failed.' } });
+		const add = vi.spyOn(demo.world, 'addCall');
+		(await dialog.findByRole('button', { name: 'Run script_rerun-backup' })).click();
+		expect(await dialog.findByText('Fill this in.')).toBeTruthy(); // photos meant nothing here
+		await pick(/^scope/, '“”');
+		(await dialog.findByRole('button', { name: 'Run script_rerun-backup' })).click();
+		await waitFor(() => expect(add).toHaveBeenCalled());
+		expect(add.mock.calls[0]!.slice(2, 5)).toEqual([
+			script.name,
+			runners.find((r) => r.name === 'juno')!.id,
+			{ archive: 'nightly', scope: '' }
+		]);
+		expect(await dialog.findByRole('button', { name: 'Done' }, { timeout: 3_000 })).toBeTruthy();
+	});
+
+	it("starts with the chosen host's defaults when its script arrives after the choice", async () => {
+		demo = await signInToDemo();
+		const { runners } = demo.world.db;
+		const script = runners.find((r) => r.name === 'atlas')!.tools.find((t) => t.name === 'script_rerun-backup')!;
+		const juno = runners.find((r) => r.name === 'juno')!;
+		const label = { type: 'string', enum: ['', 'nightly'], default: 'nightly' };
+		const scope = { type: 'string', enum: ['photos', 'old'] };
+		juno.tools.push({ ...script, schema: { type: 'object', properties: { scope, label }, required: ['scope'] } });
+		const answer = globalThis.fetch;
+		const loaded = Promise.withResolvers<void>();
+		vi.stubGlobal('fetch', async (request: Request) => {
+			if (request.url.endsWith('/api/v1/runners')) await loaded.promise;
+			return answer(request);
+		});
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		(await dialog.findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^script_rerun-backup/ }));
+		const host = await dialog.findByLabelText<HTMLSelectElement>(/^On which host/);
+		host.selectedIndex = [...host.options].findIndex((o) => o.textContent === 'juno');
+		await fireEvent.change(host);
+		const chosen = await dialog.findByLabelText<HTMLSelectElement>(/^scope/);
+		chosen.selectedIndex = [...chosen.options].findIndex((o) => o.textContent === 'photos');
+		await fireEvent.change(chosen);
+		await fireEvent.input(dialog.getByLabelText(/^Why/), { target: { value: 'It failed.' } });
+		loaded.resolve();
+		await waitFor(() => expect(dialog.getByLabelText(/^label/).tagName).toBe('SELECT'));
+		expect(dialog.getByLabelText<HTMLSelectElement>(/^label/).selectedOptions[0]!.textContent).toBe('nightly');
+		const add = vi.spyOn(demo.world, 'addCall');
+		(await dialog.findByRole('button', { name: 'Run script_rerun-backup' })).click();
+		await waitFor(() => expect(add).toHaveBeenCalled());
+		expect(add.mock.calls[0]!.slice(2, 5)).toEqual([script.name, juno.id, { scope: 'photos', label: 'nightly' }]);
+		expect(await dialog.findByRole('button', { name: 'Done' }, { timeout: 3_000 })).toBeTruthy();
+	});
+
+	it('keeps what was typed when the host is chosen after it', async () => {
+		await enter();
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		(await dialog.findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^docker_logs/ }));
+		const container = await dialog.findByLabelText<HTMLInputElement>(/^container/);
+		await fireEvent.input(container, { target: { value: 'photos' } });
+		await fireEvent.change(dialog.getByLabelText('On which host'), { target: { value: 'atlas' } });
+		expect(dialog.getByLabelText<HTMLInputElement>(/^container/).value).toBe('photos');
+	});
+
 	it('warns that a tool may have run when the server fails after it was asked to', async () => {
 		await enter();
 		const answer = globalThis.fetch;

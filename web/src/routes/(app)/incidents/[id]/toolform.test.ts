@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolSpec } from '#lib/api/index.ts';
-import { addedArguments, emptyValues, fieldsOf, hostsFor, needsReason, toArguments } from './toolform.ts';
+import { addedArguments, fieldsOf, hostsFor, needsReason, onHost, toArguments } from './toolform.ts';
 
 const spec = (properties: object, required: string[] = [], name = 'docker_logs') =>
 	({ name, class: 'read', description: '', schema: { type: 'object', properties, required } }) as ToolSpec;
@@ -86,7 +86,8 @@ describe('toArguments', () => {
 			args: { text: ' as typed ', number: 20, on: true, list: ['a', 'b'], json: { x: 1 } },
 			problems: {}
 		});
-		expect(toArguments(fields, { ...emptyValues(fields), text: 'x' }).args).toEqual({ text: 'x' });
+		expect(toArguments(fields, { text: 'x' }).args).toEqual({ text: 'x' });
+		expect(toArguments(fieldsOf(spec({ constructor: { type: 'string' } })), {}).args).toEqual({});
 	});
 
 	it('points at what has to change', () => {
@@ -96,6 +97,29 @@ describe('toArguments', () => {
 			json: 'This has to be JSON.'
 		});
 	});
+
+	it('sends exactly what a script lists, even when that is nothing or has spaces around it', () => {
+		const script = fieldsOf(
+			spec(
+				{
+					mode: { type: 'string', enum: ['', ' x ', 'x'] },
+					scope: { type: 'string', enum: ['', 'all'], default: 'all' },
+					label: { type: 'string', default: 'nightly' }
+				},
+				['mode'],
+				'script_copy'
+			)
+		);
+		expect(toArguments(script, {})).toEqual({
+			args: { scope: 'all', label: 'nightly' },
+			problems: { mode: 'Fill this in.' }
+		});
+		expect(toArguments(script, { mode: ' x ', scope: '', label: '' })).toEqual({
+			args: { mode: ' x ', scope: '', label: '' },
+			problems: {}
+		});
+		expect(toArguments(script, { mode: '', scope: null }).args).toEqual({ mode: '', label: 'nightly' });
+	});
 });
 
 it('offers the hosts that the schema lists', () => {
@@ -104,4 +128,32 @@ it('offers the hosts that the schema lists', () => {
 	expect(hostsFor(spec({ runner: {} }, [], 'script_x'))).toEqual([]);
 	const own = { runner: { type: 'string' }, firstline_runner: { enum: ['juno'] } };
 	expect(hostsFor(spec(own, [], 'script_x'))).toEqual(['juno']);
+});
+
+it('describes a script as the chosen host has it', () => {
+	const listed = {
+		...spec(
+			{
+				...{ scope: { type: 'string' }, archive: { type: 'string' }, runner: { type: 'string' } },
+				...{ firstline_runner: { enum: ['atlas', 'juno'] }, reason: { type: 'string' }, incident: { type: 'integer' } }
+			},
+			['firstline_runner', 'reason', 'incident'],
+			'script_backup'
+		),
+		class: 'operate' as const
+	};
+	const own = {
+		...spec({ archive: { type: 'string' }, runner: { type: 'string' } }, ['archive'], 'script_backup'),
+		description: 'Send it away'
+	};
+	const there = onHost(listed, own);
+	expect(there.description).toBe('Send it away');
+	expect(fieldsOf(there).map((f) => [f.name, f.required])).toEqual([
+		['archive', true],
+		['runner', false]
+	]);
+	expect(hostsFor(there)).toEqual(['atlas', 'juno']);
+	expect(needsReason(there)).toBe(false); // it only reads there
+	expect(needsReason(onHost(listed, { ...own, class: 'write' }))).toBe(true);
+	expect(onHost(listed, undefined)).toBe(listed);
 });
