@@ -55,7 +55,14 @@
 {/if}
 
 {#if room.wondering.length}
-	<div id="later" class="scroll-mt-24">
+	<!-- The router can reach the fragment before the room has loaded. -->
+	<div
+		id="later"
+		class="scroll-mt-24"
+		{@attach (node) => {
+			if (location.hash === '#later') node.scrollIntoView({ block: 'start' });
+		}}
+	>
 		<Section title="When you have time" help="Your answer helps the responder next time.">
 			<div class="space-y-6">
 				{#each room.wondering as question (question.id)}

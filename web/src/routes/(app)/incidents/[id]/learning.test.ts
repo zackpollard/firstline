@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { live } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
 import { signInToDemo } from '../../../../test-helpers.ts';
@@ -98,6 +98,18 @@ it('asks its quiet questions after the end', async () => {
 	await fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
 	await waitFor(() => expect(screen.queryByRole('heading', { name: 'When you have time' })).toBeNull());
 	expect(demo.world.db.questions.at(-1)).toMatchObject({ status: 'answered', answer: 'Only the network.' });
+});
+
+it.each(['', '#later'])('goes to its quiet questions once they have loaded, if the address is %o', async (hash) => {
+	const gone = vi.spyOn(Element.prototype, 'scrollIntoView');
+	location.hash = hash;
+	onTestFinished(() => {
+		gone.mockRestore();
+		location.hash = '';
+	});
+	await enter('141', undefined, () => ask('inc_141'));
+	await screen.findByRole('heading', { name: 'When you have time' });
+	expect(gone.mock.contexts.some((node) => (node as Element).id === 'later')).toBe(hash === '#later');
 });
 
 it("doesn't say that an open incident waits for a quiet question", async () => {
