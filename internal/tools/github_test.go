@@ -572,12 +572,12 @@ func TestAChangeWithoutItsCodeHostEnds(t *testing.T) {
 					f.hub.runs = nil
 					f.polls(1, "starting")
 				}
-				v, err := e.s.Repository(bg, f.change().RepositoryID)
+				// The settings are the ones that were approved, as when only Firstline changes.
+				id := f.change().RepositoryID
+				e.exec(`UPDATE repositories SET url = ? WHERE id = ?`, "http://code.example.invalid/app", id)
+				v, err := e.s.Repository(bg, id)
 				must(t, err)
-				// The version of the settings stays the same, as it does when only Firstline changes.
-				known := codehost.Providers
-				codehost.Providers = integration.Registry[codehost.Definition]{}
-				defer func() { codehost.Providers = known }()
+				e.exec(`UPDATE tool_calls SET server_version = ? WHERE id = ?`, store.RepositoryVersion(v), f.id)
 				if _, _, err := codehost.Resolve(v.URL); err == nil {
 					t.Fatal("the test needs an address that nobody takes")
 				}
