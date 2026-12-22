@@ -22,17 +22,17 @@ Under **Components**, add the things people depend on: Photos, Mail, Files. Mark
 
 Add the things *those* depend on as well, such as the host or the database, and leave them internal. Then say what depends on what. That's what turns forty alerts from one dead host into a single incident with the cause named.
 
-## 3. Connect your monitors
+## 3. Say what checks it
 
-Under **Signals**, connect what already watches your services: Uptime Kuma, Healthchecks, Alertmanager, Grafana, Netdata, or anything that can send a webhook. Firstline shows the address to paste and exactly where it goes.
+Under **Signals > Monitors**, add what Firstline should watch: web addresses, ports, machines that answer a ping, DNS names, and jobs that report when they've run. Say which component each belongs to. That's all the monitoring you need, and [Monitoring](monitoring.md) has the rest of it.
 
-Checks appear as they report in. Map them to components, or write rules that do it by name, so a check you add next year is mapped before it ever fires.
+Coming from Uptime Kuma or Healthchecks? [Bring everything over at once](monitoring.md#moving-from-another-tool). It runs beside the old tool until you've compared the two.
+
+Firstline takes alerts from other tools as well. Under **Signals**, connect Alertmanager, Grafana, Netdata, Uptime Kuma, Healthchecks, or anything that can send a webhook. It shows the address to paste and exactly where it goes. Checks appear as they report in. Map them to components, or write rules that do it by name, so a check you add next year is mapped before it ever fires.
 
 Each source can have 5,000 checks. At the limit, the checks it has keep working, and Firstline drops alerts for new ones and says so under **Signals**. A request gets HTTP 422 if every alert in it was dropped.
 
-A monitoring system that dies goes quiet, and quiet looks like good news. For each one, add a **heartbeat** under **Signals > Monitors**, have the monitoring system call it every minute or so, and map it to an internal component marked critical. In Uptime Kuma, that's an HTTP monitor pointed at the heartbeat's address. In Alertmanager, it's a webhook for an alert that always fires, such as `Watchdog`.
-
-No monitors yet? Firstline has simple ones of its own: web addresses, ports, DNS, and heartbeats for scheduled jobs.
+Another tool that dies goes quiet, and quiet looks like good news. For each one you connect, add a **heartbeat** under **Signals > Monitors**, have the tool call it every minute or so, and put it on an internal component marked critical. In Alertmanager, that's a webhook for an alert that always fires, such as `Watchdog`. In Uptime Kuma, it's an HTTP monitor pointed at the heartbeat's address.
 
 ## 4. Be reachable
 
@@ -52,7 +52,7 @@ Under **Responder**:
    For a busy installation use an API key. Subscription limits assume one person's ordinary use.
 3. **Test it**, then turn it on. It starts in observe mode, where it investigates and proposes, and every action waits for you.
 
-Then [add a runner](runners.md) to each host it should be able to look at.
+Then [add a runner](runners.md) to each host it should be able to look at. Monitors can check from there, too.
 
 ## 6. Break something
 
@@ -62,6 +62,6 @@ Do this again whenever you change the policy. It's the only test that counts.
 
 ## 7. Watch the watcher
 
-Firstline can't tell you that it's down itself. Run [the watchdog](../deploy/compose/watchdog.yaml) on another machine, or [on Cloudflare](../deploy/cloudflare) if you don't have one. The same place has a Worker that keeps your status page up when Firstline's own machine isn't.
+Firstline can't tell you that it's down itself, or that its own checks have stopped. Run [the watchdog](../deploy/compose/watchdog.yaml) on another machine, or [on Cloudflare](../deploy/cloudflare) if you don't have one. The same place has a Worker that keeps your status page up when Firstline's own machine isn't.
 
 To keep the status page up when Firstline isn't, publish a static copy of it to S3, Cloudflare R2, GitHub Pages or a folder, under **Settings > Publishing**, and point the public address at the copy.

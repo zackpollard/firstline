@@ -44,6 +44,19 @@ describe('resources', () => {
 		expect(it.data).toBe(2);
 	});
 
+	it('loads again once it is too old, for as long as somebody looks', async () => {
+		const load = vi.fn(() => Promise.resolve(1));
+		mount(() => resource(load, { maxAge: 30_000 }));
+		await settle();
+		await vi.advanceTimersByTimeAsync(29_000);
+		expect(load).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(31_000);
+		expect(load).toHaveBeenCalledTimes(3);
+		stop();
+		await vi.advanceTimersByTimeAsync(90_000);
+		expect(load).toHaveBeenCalledTimes(3);
+	});
+
 	it('applies a patch without loading', async () => {
 		const load = vi.fn(() => Promise.resolve(['a']));
 		const it = mount(() => resource(load, { on: ['message.added'], patch: (list, e) => [...list, String(e.data)] }));

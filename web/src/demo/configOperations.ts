@@ -2,9 +2,10 @@ import { glob } from '../lib/glob.ts';
 import { forbiddenPhrase } from '../lib/room/public.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
-import type { Check, Component, Maintenance, Monitor, MonitorConfig, Source, User } from './db.ts';
+import type { Check, Component, Maintenance, Monitor, MonitorBody, MonitorConfig, MonitorRun, Source, User } from './db.ts';
 import type { PingKey } from '../lib/api/index.ts';
 import { free, pause, refuse, secret } from './helpers.ts';
+import { configText, historyOf, lookedAt, proposalsFrom } from './monitors.ts';
 import type { Handlers } from './operations.ts';
 import { uptimeOf } from './uptime.ts';
 import { Refusal, type World } from './world.ts';
@@ -178,8 +179,17 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 	};
 
 	let pingKey: PingKey = { hint: '', createdAt: null, managed: false };
-	const checkMonitor = (m: { name: string; kind: Monitor['kind']; config: MonitorConfig; intervalSeconds?: number }) => {
+	const checkMonitor = (
+		m: { name: string; kind: Monitor['kind']; config: MonitorConfig; intervalSeconds?: number; slug?: string },
+		id?: string
+	) => {
 		const { config } = m;
+		const others = world.db.monitors.filter((other) => other.id !== id);
+		if (others.some((other) => other.name === m.name.trim())) throw refuse('name', 'is already used by another monitor');
+		if (m.slug && others.some((other) => other.slug === m.slug)) throw refuse('slug', 'is already used by another monitor');
+		if (config.schedule !== undefined && !/^(@\w+|(\S+\s+){4}\S+)$/.test(config.schedule.trim()))
+			throw refuse('config.schedule', 'has to be five fields, such as 0 3 * * *');
+		if (!config.schedule && !((m.intervalSeconds ?? 0) >= 10)) throw refuse('intervalSeconds', 'must be at least 10 seconds');
 		const address = (text = '') => /^[^\s:]+:\d{1,5}$/.test(text);
 		if (!m.name.trim()) throw refuse('name', 'is required');
 		if (m.kind === 'http') {
@@ -195,6 +205,64 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		if (m.kind === 'dns' && !config.hostname?.trim()) throw refuse('config.hostname', 'is required');
 		if (m.kind === 'ping' && !/^[^\s/]+$/.test(config.hostname ?? ''))
 			throw refuse('config.hostname', 'expected a name or an address without a port');
+	};
+
+	/** Adds a monitor and the check that goes with it. The extra settings are the check's, apart from the two for an import. */
+	const addMonitor = (
+		body: Omit<MonitorBody, 'check' | 'timeoutSeconds'> & { timeoutSeconds?: number },
+		{ comparing = false, address, ...placed }: Partial<Check> & { comparing?: boolean; address?: string } = {}
+	) => {
+		const heartbeat = body.kind === 'heartbeat';
+		const id = world.id('mon');
+		const on = body.enabled ?? true;
+		const looked = on && !heartbeat;
+		const check = newCheck({
+			...{ sourceId: 'src_builtin', externalKey: id, name: body.name, ...placed },
+			...(looked && { state: 'ok' as const, summary: 'OK' })
+		});
+		const value = address ?? secret('flhb');
+		const { runnerId, timeoutSeconds = 10, ...settings } = body;
+		const interval = body.intervalSeconds ?? 0;
+		const monitor: Monitor = {
+			...{
+				failuresToFire: heartbeat ? 1 : 2,
+				slug: '',
+				runnerId: runnerId || null,
+				intervalSeconds: 0,
+				timeoutSeconds,
+				...settings,
+				enabled: on
+			},
+			...{ id, checkId: check.id, failures: 0, managed: false, comparing, tokenHint: heartbeat ? `…${value.slice(-4)}` : '' },
+			...{ lastRunAt: looked ? world.now() : null, lastOkAt: looked ? world.now() : null, lastError: '' },
+			lastLatencyMs: looked ? 18 : null,
+			nextRunAt: new Date(Date.now() + ((interval || 86_400) + (body.config.heartbeatGraceSeconds ?? 0)) * 1000).toISOString(),
+			cutOffAt: null,
+			...stamp()
+		};
+		world.db.monitors.push(monitor);
+		world.publish('check.changed', null, check.id);
+		return heartbeat ? { monitor, url: `${ADDRESS}/${address ? 'ping' : 'hb'}/${value}` } : { monitor };
+	};
+	/** The job calls its new address a few seconds later, and once more when it's done. */
+	const reportFrom = (id: string) => {
+		const say = (delay: number, run: Partial<MonitorRun> & { state: MonitorRun['state'] }) => {
+			const timer = setTimeout(() => {
+				const monitor = world.db.monitors.find((m) => m.id === id);
+				if (!monitor?.enabled) return;
+				const [open] = world.db.monitorRuns[id] ?? [];
+				const now = world.now();
+				world.db.monitorRuns[id] = [
+					{ startedAt: open?.startedAt ?? now, endedAt: run.state === 'running' ? null : now, exitCode: null, ...run, id: 1 }
+				];
+				world.patch(world.db.monitors, id, { lastRunAt: now, ...(run.state === 'ok' && { lastOkAt: now }) });
+				if (run.state === 'ok') world.setCheck(monitor.checkId, 'ok', 'OK');
+				else world.publish('check.changed', null, monitor.checkId);
+			}, delay);
+			timer.unref?.();
+		};
+		say(FIRST_SIGNAL_MS, { state: 'running' });
+		say(FIRST_SIGNAL_MS + 5_000, { state: 'ok', exitCode: 0, output: 'Copied 214 files, 1.3 GB' });
 	};
 
 	// Maintenance ---------------------------------------------------------------
@@ -508,53 +576,24 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return world.db.checkRules;
 		},
 
-		listMonitors: () => world.db.monitors,
+		listMonitors: () => world.db.monitors.map((m) => lookedAt(m, Date.now())),
 		createMonitor: ({ body, user }) => {
 			checkMonitor(body);
-			const value = secret('flhb');
-			const heartbeat = body.kind === 'heartbeat';
-			const id = world.id('mon');
-			const check = newCheck({
-				sourceId: 'src_builtin',
-				externalKey: id,
-				name: body.name,
-				componentId: body.check?.componentId ?? null,
-				impact: body.check?.impact ?? null,
-				graceSeconds: body.check?.graceSeconds ?? null,
-				configured: Object.keys(body.check ?? {}).length > 0,
-				...(!heartbeat && { state: 'ok' as const, summary: 'OK' })
-			});
-			const { check: _, ...settings } = body;
-			const monitor: Monitor = {
-				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2, slug: '', runnerId: null, intervalSeconds: 0 },
-				...settings,
-				id,
-				checkId: check.id,
-				failures: 0,
-				managed: false,
-				comparing: false,
-				tokenHint: heartbeat ? value.slice(-4) : '',
-				lastRunAt: heartbeat ? null : world.now(),
-				lastOkAt: heartbeat ? null : world.now(),
-				lastError: '',
-				lastLatencyMs: heartbeat ? null : 18,
-				nextRunAt: new Date(
-					Date.now() + ((body.intervalSeconds ?? 0) + (body.config.heartbeatGraceSeconds ?? 0)) * 1000
-				).toISOString(),
-				cutOffAt: null,
-				...stamp()
-			};
-			world.db.monitors.push(monitor);
-			world.audit(me(user), 'monitor.create', 'monitor', id);
-			world.publish('check.changed', null, check.id);
-			return heartbeat ? { monitor, url: `${ADDRESS}/hb/${value}` } : { monitor };
+			const { check: placed = {}, ...settings } = body;
+			const made = addMonitor(settings, { ...placed, configured: Object.keys(placed).length > 0 });
+			world.audit(me(user), 'monitor.create', 'monitor', made.monitor.id);
+			if (made.url) reportFrom(made.monitor.id);
+			return made;
 		},
 		updateMonitor: ({ path, body, user }) => {
 			const monitor = world.editable(world.db.monitors, path.id);
 			if (body.kind !== monitor.kind) throw refuse('kind', 'cannot change the monitor type');
-			checkMonitor(body);
-			const { check: _, ...settings } = body;
-			const next = world.patch(world.db.monitors, path.id, { enabled: true, ...settings });
+			checkMonitor(body, path.id);
+			const { check: _, runnerId, ...settings } = body;
+			const next = world.patch(world.db.monitors, path.id, {
+				...{ enabled: true, intervalSeconds: 0, ...settings },
+				...(runnerId !== undefined && { runnerId: runnerId || null })
+			});
 			world.patch(world.db.checks, monitor.checkId, {
 				name: next.name,
 				...(!next.enabled && { state: 'unknown', stateSince: world.now() })
@@ -564,18 +603,89 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			world.recompute();
 			return next;
 		},
-		getMonitorHistory: () => ({
-			uptime: { day: null, month: null, year: null, since: null },
-			hours: [],
-			runs: [],
-			incidents: []
-		}),
-		previewImport: () => [],
-		previewImportFile: () => [],
-		importMonitors: () => [],
-		listComparisons: () => [],
-		useMonitors: () => [],
-		getMonitorConfig: () => ({ text: '' }),
+		getMonitorHistory: ({ path, query }) =>
+			historyOf(world.db, world.find(world.db.monitors, path.id), query.days ?? 30, Date.now()),
+		previewImport: async ({ path, body }) => {
+			if (path.kind !== 'healthchecks') throw refuse('settings', 'Uptime Kuma needs its file instead');
+			if (!body.settings?.['key']) throw refuse('settings.key', 'is required');
+			await pause(600);
+			return proposalsFrom(world.db, path.kind);
+		},
+		previewImportFile: async ({ path }) => {
+			await pause(600);
+			return proposalsFrom(world.db, path.kind);
+		},
+		importMonitors: ({ body, user }) =>
+			(body.monitors ?? []).map((m) => {
+				const { key, theirName, address, labels, ...settings } = m;
+				const from = proposalsFrom(world.db, body.kind).find((p) => p.theirName === theirName);
+				const old = world.db.checks.find((c) => c.sourceId === `src_${body.kind}` && c.externalKey === key);
+				const muted = old?.muted ?? false;
+				const made = addMonitor(settings, {
+					...{ ...from?.check, configured: true, muted: true, ...(labels && { labels }) },
+					...(!muted && { comparing: true }),
+					...(address && { address })
+				});
+				if (!muted) world.db.comparedWith[made.monitor.id] = { kind: body.kind, checkId: old?.id };
+				world.audit(me(user), 'monitor.import', 'monitor', made.monitor.id);
+				return made;
+			}),
+		listComparisons: () =>
+			world.db.monitors
+				.filter((m) => m.comparing)
+				.map((m) => {
+					const { state, stateSince } = world.find(world.db.checks, m.checkId);
+					const { kind, checkId } = world.db.comparedWith[m.id]!;
+					const old = world.db.checks.find((c) => c.id === checkId);
+					const since = old && old.stateSince > stateSince ? old.stateSince : stateSince;
+					const differ = old && state !== 'unknown' && old.state !== 'unknown' && old.state !== state;
+					return {
+						...{ monitorId: m.id, state, since: stateSince, kind, noReport: m.kind === 'heartbeat' && !m.lastRunAt },
+						...(old && {
+							other: {
+								...{ id: old.id, name: old.name, source: world.find(world.db.sources, old.sourceId).name, state: old.state },
+								...{ since: old.stateSince, muted: old.muted, inIncident: !!old.incidentId }
+							}
+						}),
+						differSince: differ && Date.now() - Date.parse(since) >= 120_000 ? since : null
+					};
+				}),
+		useMonitors: ({ body, user }) => {
+			const done = (body.ids ?? []).map((id) => {
+				const { name, comparing, managed, enabled, checkId } = world.find(world.db.monitors, id);
+				const says = (used: boolean, note?: string) => ({ id, name, used, ...(note && { note }) });
+				if (!comparing) return says(false, "It isn't compared with anything any more.");
+				if (managed) return says(false, 'It comes from your config files. Take muted: true out there.');
+				const { kind, checkId: oldId } = world.db.comparedWith[id]!;
+				const tool = kind === 'kuma' ? 'Uptime Kuma' : 'Healthchecks';
+				const old = world.db.checks.find((c) => c.id === oldId);
+				if (body.muteOld) {
+					const nobody = `so nothing would watch this without ${tool}.`;
+					if (!enabled) return says(false, `It's switched off, ${nobody}`);
+					if (world.find(world.db.checks, checkId).state === 'unknown')
+						return says(false, `Firstline doesn't know yet how it is, ${nobody}`);
+					if (old?.incidentId)
+						return says(
+							false,
+							`The check from ${tool} is part of an open incident, and switching it off would look like a recovery.`
+						);
+					if (old) world.patch(world.db.checks, old.id, { muted: true, configured: true });
+				}
+				world.patch(world.db.checks, checkId, { muted: false });
+				world.patch(world.db.monitors, id, { comparing: false });
+				world.audit(me(user), 'monitor.use', 'monitor', id);
+				return says(
+					true,
+					body.muteOld && !old
+						? `${tool} hasn't told Firstline about this yet, so there was nothing to mute. Stop it there, or both will alert.`
+						: ''
+				);
+			});
+			world.publish('check.changed');
+			world.recompute();
+			return done;
+		},
+		getMonitorConfig: ({ query }) => ({ text: configText(world.db, query.id ? [query.id].flat() : undefined) }),
 		getPingKey: () => pingKey,
 		setPingKey: ({ body, user }) => {
 			const key = body.key || secret('flpk');
@@ -587,7 +697,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			if (world.editable(world.db.monitors, path.id).kind !== 'heartbeat')
 				throw refuse('kind', 'only heartbeats have a ping URL');
 			const value = secret('flhb');
-			world.patch(world.db.monitors, path.id, { tokenHint: value.slice(-4) });
+			world.patch(world.db.monitors, path.id, { tokenHint: `…${value.slice(-4)}` });
 			world.audit(me(user), 'monitor.rotate', 'monitor', path.id);
 			return { url: `${ADDRESS}/hb/${value}` };
 		},
@@ -596,6 +706,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			if (kind === 'heartbeat') throw refuse('kind', 'a heartbeat waits for pings and has nothing to run');
 			if (!enabled) throw new Refusal(409, 'this monitor is turned off');
 			await pause(700);
+			if (world.db.monitors.find((m) => m.id === path.id)?.runnerId === 'run_vega')
+				throw new Refusal(409, "vega isn't connected, so nothing checks this");
 			const monitor = world.patch(world.db.monitors, path.id, {
 				lastRunAt: world.now(),
 				lastOkAt: world.now(),
@@ -609,7 +721,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		deleteMonitor: ({ path, user }) => {
 			const monitor = world.editable(world.db.monitors, path.id);
 			world.remove(world.db.monitors, path.id);
-			world.db.checks = world.db.checks.filter((c) => c.id !== monitor.checkId);
+			world.db.checks = world.db.checks.filter((c) => c.id !== monitor.checkId && !c.externalKey.startsWith(`${path.id}:`));
 			world.audit(me(user), 'monitor.delete', 'monitor', path.id);
 			world.publish('check.changed', null, monitor.checkId);
 			world.recompute();

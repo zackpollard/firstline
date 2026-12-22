@@ -12,6 +12,11 @@ export interface ResourceOptions<T> {
 	patch?: (data: T, event: LiveEvent) => T | undefined;
 	/** The shortest time between two loads caused by events. */
 	every?: number;
+	/**
+	 * Loads again once the data is this old. Only for what the server publishes no event about: a monitor that's fine
+	 * says so every minute, and an event each time would be a row in the database each time.
+	 */
+	maxAge?: number;
 }
 
 const SETTLE_MS = 150;
@@ -68,6 +73,7 @@ export class Resource<T> {
 		}
 		this.loading = false;
 		if (this.#outdated) this.#refreshIn(SETTLE_MS);
+		else if (this.#followed && this.#options.maxAge) this.#refreshIn(this.#options.maxAge);
 	}
 
 	/** No event says that a server got better, so it has to be asked. */

@@ -46,6 +46,8 @@
 	const source = $derived(sources.find((s) => s.id === check.sourceId));
 	const ignored = $derived(check.state === 'firing' ? whyIgnored(check) : undefined);
 	const likely = $derived(check.componentId ? undefined : likelyComponent(check, shared.components.data ?? []));
+	/** Firstline's own check says which monitor it's for, and so does the one of its certificate. */
+	const monitorId = $derived(source?.kind === 'builtin' ? /^mon_[^:]+/.exec(check.externalKey)?.[0] : undefined);
 	const usualGrace = $derived(shared.settings.data?.correlation.graceSeconds);
 
 	// Open on one check: the sheet is made anew for another.
@@ -107,6 +109,7 @@
 			.join('  ')}
 	</span>
 {/snippet}
+{#snippet monitor()}<a href={resolve(`signals/monitors/${monitorId}`)} class="link">Its runs and response times</a>{/snippet}
 {#snippet belongs()}
 	{#if check.componentId}<a href={resolve(`components/${check.componentId}`)} class="link">
 			{names.component(check.componentId)}
@@ -132,6 +135,7 @@
 					{ label: 'It said', value: said },
 					{ label: 'Source', value: from },
 					{ label: 'Last heard', value: heard },
+					!!monitorId && { label: 'Monitor', value: monitor },
 					Object.keys(check.labels).length > 0 && { label: 'Labels', value: labelList },
 					!admin && { label: 'Belongs to', value: belongs },
 					!admin && { label: 'Counts as', value: word('impact', effectiveImpact(check)).label },

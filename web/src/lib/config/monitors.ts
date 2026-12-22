@@ -1,4 +1,4 @@
-import type { CheckSettings, Monitor, MonitorBody, MonitorConfig } from '#lib/api/index.ts';
+import type { Check, CheckSettings, Monitor, MonitorBody, MonitorConfig } from '#lib/api/index.ts';
 import { plural, spokenDuration } from '#lib/format.ts';
 
 export type Kind = Monitor['kind'];
@@ -11,10 +11,17 @@ export interface MonitorValues {
 	timeoutSeconds: number | null;
 	failuresToFire: number | null;
 	enabled: boolean;
-	config: Required<Omit<MonitorConfig, 'certDaysLeft' | 'certWarnDays' | 'heartbeatGraceSeconds'>> & {
+	/** Whether a heartbeat goes by its interval or by its schedule. */
+	when: 'every' | 'schedule';
+	slug: string;
+	/** Empty for Firstline itself. */
+	runnerId: string;
+	config: Required<Omit<MonitorConfig, 'certDaysLeft' | 'certWarnDays' | 'heartbeatGraceSeconds' | 'ignoreUnfinished'>> & {
 		certDaysLeft: number | null;
 		certWarnDays: number | null;
 		heartbeatGraceSeconds: number | null;
+		/** Null when nobody has said, which only older heartbeats have. */
+		ignoreUnfinished: boolean | null;
 	};
 }
 
@@ -24,7 +31,7 @@ export const kinds: { value: Kind; label: string; help: string }[] = [
 		label: 'Heartbeat',
 		help: 'A job calls an address when it finishes. Silence means trouble. For backups and scripts.'
 	},
-	{ value: 'http', label: 'Website', help: 'Opens an address and checks the answer, and the certificate if you like.' },
+	{ value: 'http', label: 'Website', help: 'Opens an address and checks the answer and the certificate.' },
 	{ value: 'tcp', label: 'Port', help: 'Checks that something accepts connections, such as a database or SSH.' },
 	{ value: 'dns', label: 'DNS', help: 'Looks up a name and checks that it resolves.' },
 	{ value: 'ping', label: 'Ping', help: 'Checks that a machine answers at all.' }
@@ -42,6 +49,9 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 		timeoutSeconds: monitor?.timeoutSeconds ?? 10,
 		failuresToFire: monitor?.failuresToFire ?? null,
 		enabled: monitor?.enabled ?? true,
+		when: config.schedule ? 'schedule' : 'every',
+		slug: monitor?.slug ?? '',
+		runnerId: monitor?.runnerId ?? '',
 		config: {
 			url: config.url ?? '',
 			method: config.method ?? 'GET',
@@ -59,7 +69,7 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 			expectRecord: config.expectRecord ?? '',
 			schedule: config.schedule ?? '',
 			timezone: config.timezone ?? '',
-			ignoreUnfinished: config.ignoreUnfinished ?? false,
+			ignoreUnfinished: config.ignoreUnfinished ?? null,
 			heartbeatGraceSeconds: config.heartbeatGraceSeconds ?? (monitor ? 0 : 3600)
 		}
 	};
@@ -100,11 +110,14 @@ export function switched(monitor: Monitor, enabled: boolean): MonitorBody {
 
 /** The request body, with only the settings that this kind of monitor uses and that aren't empty. */
 export function monitorBody(values: MonitorValues, check?: CheckSettings): MonitorBody {
+	const heartbeat = values.kind === 'heartbeat';
+	const scheduled = heartbeat && values.when === 'schedule';
 	const config = Object.fromEntries(
 		used[values.kind].flatMap((name): [string, unknown][] => {
 			const value = values.config[name];
-			// No days at all is how somebody turns the warning off.
-			if (name === 'certWarnDays' && value === 0) return [[name, value]];
+			if (!scheduled && (name === 'schedule' || name === 'timezone')) return [];
+			// No days at all is how somebody turns the warning off. Left out, the other one stays as it's stored.
+			if ((name === 'certWarnDays' && value === 0) || (name === 'ignoreUnfinished' && value === false)) return [[name, value]];
 			const empty = !value || (Array.isArray(value) ? !value.length : typeof value === 'object' && !Object.keys(value).length);
 			return empty ? [] : [[name, typeof value === 'string' && !exact.has(name) ? value.trim() : value]];
 		})
@@ -114,9 +127,10 @@ export function monitorBody(values: MonitorValues, check?: CheckSettings): Monit
 		name: values.name.trim(),
 		enabled: values.enabled,
 		config,
-		intervalSeconds: values.intervalSeconds ?? 0,
+		intervalSeconds: scheduled ? 0 : (values.intervalSeconds ?? 0),
 		timeoutSeconds: values.timeoutSeconds ?? 0,
 		failuresToFire: values.failuresToFire ?? usualFailures(values.kind),
+		...(heartbeat ? { slug: values.slug.trim() } : { runnerId: values.runnerId }),
 		...(check && Object.keys(check).length && { check })
 	};
 }
@@ -126,7 +140,9 @@ export function target(monitor: Pick<Monitor, 'kind' | 'config' | 'intervalSecon
 	const { config } = monitor;
 	switch (monitor.kind) {
 		case 'heartbeat':
-			return config.schedule ? `A ping on the schedule ${config.schedule}` : `A ping every ${each(monitor.intervalSeconds)}`;
+			return config.schedule
+				? `A report on the schedule ${config.schedule}, ${config.timezone || 'UTC'}`
+				: `A report every ${each(monitor.intervalSeconds)}`;
 		case 'http':
 			return config.url ?? '';
 		case 'tcp':
@@ -145,15 +161,18 @@ export function each(seconds: number): string {
 }
 
 /** In one sentence, when this monitor says that something is wrong. */
-export function whenItFires(values: Pick<MonitorValues, 'kind' | 'intervalSeconds' | 'failuresToFire' | 'config'>): string {
+export function whenItFires(
+	values: Pick<MonitorValues, 'kind' | 'intervalSeconds' | 'failuresToFire' | 'when' | 'config'>
+): string {
 	const interval = values.intervalSeconds ?? 0;
-	const grace = values.config.heartbeatGraceSeconds ?? 0;
-	const { schedule } = values.config;
+	const schedule = values.kind === 'heartbeat' && values.when === 'schedule';
+	// What the server makes of none at all.
+	const grace = values.config.heartbeatGraceSeconds || (schedule ? 3600 : 0);
 	if (!interval && !schedule) return '';
 	const misses = values.failuresToFire ?? usualFailures(values.kind);
 	if (values.kind === 'heartbeat') {
 		const silence = !schedule
-			? `It fires when ${lengthOf(interval * misses + grace)} pass without a ping`
+			? `It fires when ${lengthOf(interval * misses + grace)} pass without a report`
 			: misses > 1
 				? `It fires when it misses ${misses} runs of its schedule in a row`
 				: `It fires when a run on its schedule is ${lengthOf(grace)} late`;
@@ -186,4 +205,57 @@ export function lengthOf(seconds: number): string {
 		if (said.length === 2) break;
 	}
 	return said.join(' and ') || '0 seconds';
+}
+
+/** A monitor with what the lists need to know about it. */
+export interface MonitorRow {
+	monitor: Monitor;
+	check: Check | undefined;
+	/** The name of its component, or empty. */
+	component: string;
+}
+
+export type MonitorState = '' | Check['state'] | 'off' | 'comparing';
+export interface MonitorFilter {
+	search: string;
+	state: MonitorState;
+	kind: '' | Kind;
+}
+
+/** The filter in the page's address, so it can be linked to and survives a reload. */
+export function readMonitorFilter(params: Pick<URLSearchParams, 'get'>): MonitorFilter {
+	const state = params.get('state') ?? '';
+	const kind = params.get('kind') ?? '';
+	return {
+		search: params.get('search') ?? '',
+		state: (['ok', 'firing', 'unknown', 'off', 'comparing'].includes(state) ? state : '') as MonitorState,
+		kind: kinds.find((k) => k.value === kind)?.value ?? ''
+	};
+}
+
+const stateOf = ({ monitor, check }: MonitorRow): MonitorState => (monitor.enabled ? (check?.state ?? 'unknown') : 'off');
+
+export function filterMonitors(rows: readonly MonitorRow[], filter: MonitorFilter): MonitorRow[] {
+	const words = filter.search.toLowerCase().split(/\s+/).filter(Boolean);
+	return rows.filter((row) => {
+		if (filter.kind && row.monitor.kind !== filter.kind) return false;
+		if (filter.state === 'comparing' ? !row.monitor.comparing : filter.state && stateOf(row) !== filter.state) return false;
+		const text = `${row.monitor.name} ${target(row.monitor)} ${row.monitor.slug} ${row.component}`.toLowerCase();
+		return words.every((word) => text.includes(word));
+	});
+}
+
+/** By component, with those in trouble first. Monitors without one come after the rest. */
+export function byComponent(rows: readonly MonitorRow[]): MonitorRow[] {
+	const rank = (row: MonitorRow) => ['firing', 'unknown', 'ok', 'off'].indexOf(stateOf(row)) + (row.monitor.comparing ? 0.5 : 0);
+	const firing = new Set(rows.filter((row) => rank(row) === 0).map((row) => row.component));
+	const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+	return rows.toSorted(
+		(a, b) =>
+			Number(firing.has(b.component)) - Number(firing.has(a.component)) ||
+			Number(!a.component) - Number(!b.component) ||
+			byName(a.component, b.component) ||
+			rank(a) - rank(b) ||
+			byName(a.monitor.name, b.monitor.name)
+	);
 }

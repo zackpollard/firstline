@@ -3,7 +3,7 @@ import { duration } from '#lib/format.ts';
 
 /** "99.98%". Rounded down, so it only says 100% when nothing was down at all. */
 export function percentText(percent: number | null): string {
-	if (percent === null) return 'No data yet';
+	if (percent === null) return 'No data';
 	if (percent >= 100) return '100%';
 	const digits = percent < 99 ? 1 : percent < 99.99 ? 2 : 3;
 	const scale = 10 ** digits;

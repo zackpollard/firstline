@@ -17,6 +17,10 @@ export interface Db {
 	checkRules: Api.CheckRule[];
 	alerts: Api.Alert[];
 	monitors: Api.Monitor[];
+	/** What the job of each heartbeat said, newest first. */
+	monitorRuns: Record<string, Api.MonitorRun[]>;
+	/** The tool that a monitor came from and its check there, until the monitor is used. */
+	comparedWith: Record<string, { kind: string; checkId?: string | undefined }>;
 	incidents: Api.Incident[];
 	checkLinks: Api.IncidentCheck[];
 	updates: Api.Update[];

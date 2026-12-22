@@ -32,11 +32,14 @@ read_only:
 # Files and folders that can be read. Links that lead outside are refused.
 paths: [/var/log, /etc/nginx]
 
-# Where http_check and tcp_check may connect.
+# Where http_check, tcp_check and monitors may connect.
 network: ["localhost:8080", "photos.example.com:443"]
 
 # Where named requests may be sent from here. Exact addresses only.
 requests: ["http://photos:2283", "https://status.internal"]
+
+# Let Firstline's monitors check those addresses from here.
+monitors: true
 
 # Compose projects that may be brought up again. In a container, mount each one at the
 # same path as on the host.
@@ -59,6 +62,16 @@ The executable must be installed where the runner runs, inside its container if 
 Each script gets five minutes by default. Set `timeout` to a duration such as `90s` or `8m30s`, in whole milliseconds from `1ms` to `15m`. The runner advertises this limit to Firstline, which allows that much execution time plus ten seconds for the result to arrive. The runner stops at the earlier of the signed deadline and its local limit. Built-in tools keep their own limits. Upgrade the server before using custom timeouts on runners.
 
 There's also a `shell` tool for running any command. It's off unless the file enables it, runs only commands that match a pattern you list, and the default policy refuses it as well.
+
+## Monitors
+
+With `monitors: true`, [monitors](monitoring.md#from-a-runner) can check web addresses, ports, pings and DNS names from this host. They reach only what's in `network`, also after a redirect, and nothing of theirs is written on the host. Upgrade the server first, then the runner before editing its file. Older runners refuse the key.
+
+- A ping is allowed when its host is listed with any port. If the system refuses pings, the monitor says so, and [Monitoring](monitoring.md#what-it-checks) says what to set.
+- A DNS name has to name the server to ask, listed as `10.0.0.1:53`.
+- Requests can only be GET or HEAD, without headers or a body.
+
+Once a monitor or the component of a heartbeat uses a runner, Firstline watches the connection to it. It fires when the runner has been away for a minute.
 
 ## Host storage and logs
 
@@ -125,7 +138,7 @@ It can list and describe workloads and read their logs, in the namespaces under 
 
 ## If a host is compromised
 
-Choose **Cut off** on the runner in the console. Its connection is cut at once and its key never works again. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.
+Choose **Cut off** on the runner in the console. Its connection is cut at once and its key never works again. Monitors that it checked become unknown, and don't move to another place by themselves. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.
 
 ## Commands that need approval every time
 

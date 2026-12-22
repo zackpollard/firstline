@@ -11,7 +11,7 @@ It runs as a single container with SQLite for a homelab, and scales out to Docke
 ### Goals
 
 1. One place for status: components, incidents, maintenance, public page, history.
-2. Detection is pluggable: it ingests from the monitors people already run (Uptime Kuma, Healthchecks, Alertmanager, Netdata, Grafana, generic webhooks) and has its own heartbeat endpoints.
+2. It watches by itself (web addresses, ports, pings, DNS names and scheduled jobs), so nobody needs another tool for that. It also takes alerts from the tools people already run: Uptime Kuma, Healthchecks, Alertmanager, Netdata, Grafana and generic webhooks.
 3. Outages post themselves: alerts map to components and change the public page without a human.
 4. The AI responder is the default incident commander, with guardrails, an audit log of every action, and a clear handover to humans.
 5. Paging is reliable and respects working hours: loud when it matters, silent when it doesn't.
@@ -20,7 +20,8 @@ It runs as a single container with SQLite for a homelab, and scales out to Docke
 
 ### Non-goals (for now)
 
-- Being a general monitoring system. It runs light checks (HTTP, TCP, heartbeat) so it can watch the watchers, but Kuma or Prometheus keep doing the bulk of monitoring.
+- Metrics. It checks whether things answer and whether jobs ran. Disk space, temperatures and trends are for Prometheus or Netdata, and their alerts come in.
+- A check for every protocol. Games, databases, MQTT and Docker are left out, because a port or a small job that reports covers them.
 - Multi-tenant SaaS. One organisation per install; teams and services within it.
 - Log or metrics storage. The agent reads those where they already live.
 
@@ -45,7 +46,7 @@ It runs as a single container with SQLite for a homelab, and scales out to Docke
 ## Architecture
 
 ```
-                 signal sources (Kuma, Healthchecks, Alertmanager, Netdata, webhooks, heartbeats)
+                 signal sources (own monitors, Kuma, Healthchecks, Alertmanager, Netdata, webhooks)
                                   │ HTTPS
 ┌─────────────────────────────────▼─────────────────────────────────┐
 │ core (one Go binary, one container)                                │
@@ -71,7 +72,10 @@ watchdog (same binary, firstline watchdog, on another machine or as a tiny edge 
 ### Core services, one process
 
 - **Ingest.** One endpoint per source with an adapter per type, plus a generic JSON adapter with a field mapping. Every alert keeps its raw payload, marked untrusted: its own entry, when a request carries several. Idempotency keys stop duplicate alerts.
-- **Heartbeats and light checks.** Push heartbeats (`/hb/<token>`, Healthchecks-style) and simple pull checks (HTTP, TCP, DNS). Their main job is watching the other monitors.
+- **Monitors.** Heartbeats for jobs, at `/hb/<token>` and at the addresses of Healthchecks, and checks of web addresses, ports, pings and DNS names.
+  - The server or a runner does the checking, with the same code. What a runner couldn't check is unknown, never down.
+  - A heartbeat knows the job's cron schedule and time zone, and keeps the last runs with how long they took and what they said.
+  - Monitors from Kuma and Healthchecks can be brought in. They run beside the old tool, muted, until somebody has compared the two.
 - **Correlation.** Turns alerts into incidents:
   - Grace periods per check, so a 60-second container recreate never opens an incident.
   - Grouping by time window, host, and dependency (one host down explains 40 monitors on that host).

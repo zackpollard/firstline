@@ -76,7 +76,7 @@ func (s *Service) Monitors(ctx context.Context, ids []string) (string, error) {
 		}
 		if m.Kind == domain.MonitorHeartbeat && m.Slug == "" {
 			v.Token = "${" + variableFor(m.Name, names) + "}"
-			notes[at+".token"] = "What the address of its job ends with. Firstline can't show that again, so set it in the environment."
+			notes[at+".token"] = "The end of its address. Firstline can't show that again, so set it in the environment."
 		}
 		out = append(out, v)
 	}

@@ -64,7 +64,7 @@ describe('isAnythingWrong', () => {
 	});
 
 	it('says that nothing is watched in a new install, and not that all is well', () => {
-		expect(answer([]).says).toBe('Nothing is watched yet.');
+		expect(answer([]).says).toBe('There are no components yet.');
 	});
 });
 
@@ -232,7 +232,8 @@ it('ticks off the first steps of a new install', () => {
 			channels: [{ enabled: true } as Channel],
 			runners: [{ revokedAt: null } as Runner]
 		})
-	).toEqual(['signals', 'me', 'responder/runners']);
+	).toEqual(['signals/monitors', 'me', 'responder/runners']);
+	expect(done({ sources: [{ kind: 'builtin', lastSeenAt: '2026-12-20T03:00:00Z' } as Source] })).toEqual(['signals/monitors']);
 });
 
 it('knows who can be paged', () => {

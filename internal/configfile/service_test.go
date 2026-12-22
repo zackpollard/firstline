@@ -106,7 +106,7 @@ func TestExample(t *testing.T) {
 		}
 		monitors, err := db.Monitors(ctx)
 		must(t, err)
-		if len(monitors) != 4 {
+		if len(monitors) != 6 {
 			t.Fatal(monitors)
 		}
 		_, err = db.SetComponentStatus(ctx, storage.ID, domain.StatusOutage, clk.Now())

@@ -70,7 +70,7 @@ See [runners](runners.md). Runners dial out, each has its own key, every call is
 
 - Passwords are hashed with Argon2id. Sign-in slows down after failures. With several replicas, each counts on its own.
 - Stored credentials are encrypted with `FIRSTLINE_SECRET_KEY`. Anyone with both the database and that key can read them, so keep them apart in backups if you can.
-- Session, API, runner and link tokens are stored only as hashes.
+- Session, API, runner and link tokens are stored only as hashes. So are the addresses that jobs report to, and the ping key.
 - People who aren't admins can't point their paging channels at private addresses unless you list them in `FIRSTLINE_OUTBOUND_ALLOW`. Admins can: monitors and tool servers are often on private networks.
 
 A token stops working if its creator is disabled, deleted or loses the admin role. The token list shows why. Restoring the account and its admin role restores an unexpired, unrevoked token.

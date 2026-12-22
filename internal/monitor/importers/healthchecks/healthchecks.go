@@ -108,7 +108,7 @@ func isCron(schedule string) bool {
 func Definition() importers.Definition {
 	return importers.Definition{
 		Info: integration.Info{
-			Kind: "healthchecks", Name: "Healthchecks", Description: "Every check of a project comes in. Its jobs keep the end of their address, so only the host changes.", Docs: "docs/integrations.md#importers",
+			Kind: "healthchecks", Name: "Healthchecks", Description: "Every check of a project comes in. Its jobs keep the end of their address, so only the host changes.", Docs: "docs/monitoring.md#moving-from-another-tool",
 			Fields: []integration.Field{
 				{Name: "address", Label: "Address", Help: "Where you open Healthchecks.", Type: "url", Default: "https://healthchecks.io", Pattern: `^[^?#]*$`},
 				{Name: "key", Label: "API key", Help: "One that can read and write. A read-only key doesn't show the addresses that jobs report to. Firstline uses it once and doesn't keep it.", Type: "secret", Secret: true, Required: true},

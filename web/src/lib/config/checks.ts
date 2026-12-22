@@ -44,8 +44,8 @@ export function readFilter(params: Pick<URLSearchParams, 'get'>): CheckFilter {
 	};
 }
 
-export function writeFilter(filter: CheckFilter): string {
-	const set = Object.entries(filter).filter(([, value]) => value);
+export function writeFilter(filter: object): string {
+	const set = Object.entries(filter).filter(([, value]) => value) as [string, string][];
 	return set.length ? `?${new URLSearchParams(set)}` : '';
 }
 
@@ -59,6 +59,10 @@ export function filterChecks(checks: readonly Check[], filter: CheckFilter): Che
 		return words.every((word) => text.includes(word));
 	});
 }
+
+/** Whether Firstline made it by itself, for a certificate or a runner's connection. The key of a monitor's check has no colon. */
+export const madeByUs = (check: Pick<Check, 'sourceId' | 'externalKey'>) =>
+	check.sourceId === 'src_builtin' && check.externalKey.includes(':');
 
 /** Trouble first, then by name, the way a person would look for something to fix. */
 export function byTrouble(checks: readonly Check[]): Check[] {

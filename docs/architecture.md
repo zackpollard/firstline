@@ -25,7 +25,8 @@ internal/
   integration/            what every provider shares: its description, checks, registry and runtime
   providers/              the one list of all providers. examples/ has one of each family for a copy
   ingest/                 receives alerts. sources/ holds one package per kind of source
-  monitor/                built-in heartbeats and HTTP, TCP, DNS checks
+  monitor/                heartbeats, probes and comparing. importers/ holds one package per tool people come from
+  probe/                  HTTP, TCP, DNS and ping, shared by the server and runners
   paging/                 hours, rotas, escalation, deliveries. channels/ holds one package per kind
   policy/                 rules -> allow, ask, deny; rate limits; grants
   words/                  what people read for a tool or a state, copied from the console's words.ts
@@ -290,7 +291,7 @@ The platform tools `recall`, `remember` and `update_memory` share the console st
 **Names and addressing.**
 
 - A runner tool is listed once under its bare name, such as `docker_restart`, however many runners offer it. A script is `script_<name>`. A tool of a connected MCP server is `<slug>__<tool>`.
-- The registry requires `runner` for runner tools and lists the connected runners that offer each one. Actions require a `reason`. A run always uses its own incident. Other callers see an `incident` number, required for actions and tools that work on a particular incident such as `get_checks`. `get_checks` returns up to 50 checks, firing first and newest joins first within each group. It applies an optional `state` filter before the zero-based `offset`. Other lookups, including `search_incidents` and read tools on runners or tool servers, can omit it. If a tool already has an argument with that name, the added one is prefixed `firstline_`.
+- The registry requires `runner` for runner tools and lists the connected runners that offer each one. Actions require a `reason`. A run always uses its own incident. Other callers see an `incident` number, required for actions and tools that work on a particular incident such as `get_checks`. `get_checks` returns up to 50 checks, firing first and newest joins first within each group. For Firstline's own monitors it adds uptime, response time and a heartbeat's last five runs, with up to 1,500 characters of what each said. It applies an optional `state` filter before the zero-based `offset`. Other lookups, including `search_incidents` and read tools on runners or tool servers, can omit it. If a tool already has an argument with that name, the added one is prefixed `firstline_`.
 - `Invoke` takes these out of the arguments and stores them in `runner_id`, `reason` and `incident_id`. `tool_calls.args`, policy patterns and grants see only the tool's own arguments.
 - A connected server's tool has to list every argument in its schema's own `properties`. One that names more behind a top-level `$ref`, `allOf`, `anyOf` or `oneOf` is left out, because the model wouldn't see them.
 - For a script offered by several runners, policy uses the class reported by the chosen runner. The listing shows the strictest. When their descriptions or arguments differ, it gives each runner's own in the description, with a schema that fits them all, and `Invoke` validates against the chosen runner's.
@@ -497,13 +498,13 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json`. Nothing under `/api/` may be stored by a cache |
 | `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID`. The first thing it sends has an ID too, so nothing is missed by a client that heard no event before it reconnects. Ends after 10 minutes, so a session or token that's gone stops seeing events |
 | `/ingest/{token}` | alert sources | token names the source |
-| `/hb/{token}[/start\|/fail]` | heartbeats | any method. `/start` arms a heartbeat that has never been heard from, and otherwise changes nothing |
+| `/hb/{token}`, `/ping/{uuid}`, `/ping/{ping key}/{slug}` | jobs | optionally `/start`, `/fail`, `/log` or an exit code from `/0` to `/255`, and `?rid=<UUID>`. With the ping key, `?create=1` makes a heartbeat that isn't there yet, up to 500 monitors. The answers are those of Healthchecks, except 404 for an unknown UUID. `/hb/` takes any method. 600 a minute for each client network, and 60 for each heartbeat |
 | `/ack/{token}` | paged people | signed link |
 | `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |
 | `/mcp` | agents | bearer token: a run's, or an API token with the `agent` or `admin` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
-| `/healthz`, `/readyz` | orchestrators | liveness; database reachable |
-| `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader; a loop that hasn't finished a round yet counts from when this replica began to lead), and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
+| `/healthz`, `/readyz` | orchestrators | liveness, which is 503 on a leader whose monitors have stopped for ten minutes; database reachable |
+| `/watch` | watchdog | bearer token; leader freshness, loop health (null from a replica that isn't the leader; a loop that hasn't finished a round yet counts from when this replica began to lead), `monitors: late` while probes are more than three intervals late, five minutes at least, and `paging: failing` while any active page has had nothing sent. The watchdog pages through its own channels when that lasts 5 minutes |
 | `/metrics` | Prometheus | bearer token unless `FIRSTLINE_METRICS_PUBLIC` |
 
 With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and every other host sends `/` to `/app/`.
@@ -550,6 +551,22 @@ Both read `events` after their row in `cursors`, so a new leader carries on wher
 **Signing up.** Email confirmations name all selected public components or say that the subscription covers everything. Signing up again with another selection sends a link of its own, and changes nothing until that link is confirmed: a subscription keeps its selection, and links sent earlier go on working. Confirming one replaces the selection. For all mail, SMTP acceptance of the message completes delivery even if QUIT fails.
 
 **A published copy.** `FIRSTLINE_STATUS_URL` is the address of the published copy that visitors use, if there is one. Links to pages lead there from the console, feeds, `status.json`, emails and webhooks. Links to confirm a subscription or end it always lead to Firstline itself, because a copy can't answer them.
+
+## Monitors
+
+**Who runs what.** The leader's tick runs the server's probes, late heartbeats and unfinished runs. Every replica probes through the runners connected to it. `ClaimMonitor` moves `next_run_at` only while it's still what the caller read, and a result is stored only while the claim stands. So two replicas never both store one, and a connection that breaks during a probe gives the claim back.
+
+**Deadlines.** `Monitor.DueAfter` is the only place that works one out: the first scheduled time later than one minute after the last report, or an interval after it, plus the grace. `domain/cron.go` has the schedules and their rules for clock changes. A start never moves a deadline, except the very first. After a leader takes over, a late heartbeat waits up to five minutes plus its grace.
+
+**Runs.** `monitor_runs` keeps the newest 50 of each heartbeat. An end closes the open run with the same `rid`, or without one the newest that's open. A run that's still open a grace after its start becomes `unfinished`, and the check fires. The output is masked before it's stored.
+
+**Unknown.** A probe that a runner couldn't do is `unknown`, with the reason. A check that was firing stays that way, because clearing it would announce a recovery that nobody saw. `last_seen_at` decides whether a runner is away. When one was away while a report was due, the heartbeat gets until its next deadline, at most seven days, once for each report (`cut_off_at`).
+
+**Derived checks.** A certificate and the connection to a runner have checks of their own in the built-in source, with the key `<monitor id>:certificate` or `<runner id>:connection`. They have no component, open internal incidents and aren't affected by check rules.
+
+**Comparing.** An imported monitor has a muted check and `compared_with`, which names it in the tool it came from. The old check is looked up when it's needed, because it may only turn up with its first alert. Unmuting ends the comparison, however it's done.
+
+**History.** `monitor_hours` has one row an hour for a year, with the number of probes, the failures and the lowest, highest and total time of those that answered. Uptime comes from `alerts`, which are kept for 400 days for the built-in source. The time a check was `unknown` is left out.
 
 ## Named requests
 

@@ -6,6 +6,7 @@ import type {
 	Incident,
 	IncidentComponent,
 	Maintenance,
+	MonitorRun,
 	Page,
 	PageDelivery,
 	PageReason,
@@ -222,6 +223,15 @@ export const words = {
 		firing: { label: 'Firing', tone: 'bad', shape: 'stop', means: 'The source says something is wrong.' },
 		unknown: { label: 'Unknown', tone: 'idle', shape: 'unknown', means: 'Nothing heard yet, or its state was cleared.' }
 	} satisfies Record<Check['state'], Word>,
+
+	jobState: {
+		running: { label: 'Running', tone: 'work', shape: 'live', means: 'It has started and not finished yet.' },
+		ok: { label: 'Finished', tone: 'ok', shape: 'ok', means: 'The job said that it worked.' },
+		failed: { label: 'Failed', tone: 'bad', shape: 'stop', means: 'The job said that it failed.' },
+		unfinished: { label: "Didn't finish", tone: 'bad', shape: 'cross', means: 'It started, and nothing came in time.' },
+		unknown: { label: 'Unknown', tone: 'idle', shape: 'unknown', means: 'It may have ended while nobody could hear it.' },
+		logged: { label: 'Note', tone: 'idle', shape: 'dash', means: 'The job only left a note.' }
+	} satisfies Record<MonitorRun['state'], Word>,
 
 	// The API says this with three fields.
 	runnerState: {

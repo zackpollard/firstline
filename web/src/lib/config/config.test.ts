@@ -1,9 +1,23 @@
 import { glob } from '#lib/glob.ts';
 import { describe, expect, it } from 'vitest';
-import type { Check, CheckRule, Component, Maintenance, Monitor } from '#lib/api/index.ts';
+import type { Check, CheckRule, Comparison, Component, Maintenance, Monitor, MonitorHour } from '#lib/api/index.ts';
 import { bulkEdit, byTrouble, checkEdit, filterChecks, likelyComponent, readFilter, whyIgnored, writeFilter } from './checks.ts';
 import { branches, outline, reach } from './graph.ts';
-import { each, lengthOf, monitorBody, monitorValues, switched, target, whenItFires, type Kind } from './monitors.ts';
+import {
+	byComponent,
+	each,
+	filterMonitors,
+	lengthOf,
+	monitorBody,
+	monitorValues,
+	readMonitorFilter,
+	switched,
+	target,
+	whenItFires,
+	type Kind,
+	type MonitorRow
+} from './monitors.ts';
+import { agreement, stepsOf, stepText, together, took, topOf } from './history.ts';
 import { lastPosition, moved } from './order.ts';
 import {
 	afterSaving,
@@ -340,13 +354,36 @@ describe('monitors', () => {
 		const config = { schedule: '0 3 * * *', timezone: 'Europe/London', heartbeatGraceSeconds: 1800, ignoreUnfinished: true };
 		const job = { kind: 'heartbeat', name: 'x', config, intervalSeconds: 0, failuresToFire: 1 } as Monitor;
 		expect(monitorBody(monitorValues(job))).toMatchObject({ config, intervalSeconds: 0 });
-		expect(target(job)).toBe('A ping on the schedule 0 3 * * *');
+		expect(target(job)).toBe('A report on the schedule 0 3 * * *, Europe/London');
 		expect(whenItFires(monitorValues(job))).toBe(
 			'It fires when a run on its schedule is 30 minutes late, or as soon as the job reports a failure.'
 		);
 		expect(whenItFires({ ...monitorValues(job), failuresToFire: 2 })).toBe(
 			'It fires when it misses 2 runs of its schedule in a row, or when the job reports 2 failures in a row.'
 		);
+	});
+
+	it('goes by a schedule or an interval, and never by both', () => {
+		const job = values('heartbeat');
+		Object.assign(job.config, { schedule: ' 0 3 * * * ', timezone: 'Europe/London' });
+		expect(monitorBody({ ...job, when: 'schedule', slug: ' nightly ' })).toMatchObject({
+			...{ intervalSeconds: 0, slug: 'nightly' },
+			config: { schedule: '0 3 * * *', timezone: 'Europe/London' }
+		});
+		const often = monitorBody(job);
+		expect(often.intervalSeconds).toBe(86_400);
+		expect(often.config).toEqual({ heartbeatGraceSeconds: 3600 });
+	});
+
+	it('says out loud what the server would otherwise keep as it was', () => {
+		const job = values('heartbeat');
+		job.config.ignoreUnfinished = false;
+		expect(monitorBody(job)).toMatchObject({ config: { ignoreUnfinished: false }, slug: '' });
+		expect(monitorBody(job)).not.toHaveProperty('runnerId');
+		const web = values('http');
+		web.config.certWarnDays = 0;
+		expect(monitorBody(web)).toMatchObject({ config: { certWarnDays: 0 }, runnerId: '' });
+		expect(monitorBody(web)).not.toHaveProperty('slug');
 	});
 
 	it('changes nothing else when it is turned off', () => {
@@ -362,7 +399,7 @@ describe('monitors', () => {
 		expect(switched(monitor, false)).toEqual({ ...monitor, enabled: false });
 		expect(monitorBody(monitorValues(monitor)).failuresToFire).toBe(3);
 		expect(whenItFires(monitorValues(monitor))).toBe(
-			'It fires when 3 minutes pass without a ping, or when the job reports 3 failures in a row.'
+			'It fires when 3 minutes pass without a report, or when the job reports 3 failures in a row.'
 		);
 	});
 
@@ -370,13 +407,97 @@ describe('monitors', () => {
 		const at = (kind: 'heartbeat' | 'tcp', intervalSeconds: number, failuresToFire: number | null = null) =>
 			whenItFires({ ...values(kind), intervalSeconds, failuresToFire });
 		expect(at('heartbeat', 86_400)).toBe(
-			'It fires when 1 day and 1 hour pass without a ping, or as soon as the job reports a failure.'
+			'It fires when 1 day and 1 hour pass without a report, or as soon as the job reports a failure.'
 		);
 		expect(at('tcp', 60, 3)).toBe('It looks every minute and fires after 3 failures in a row, so 40 seconds after the first.');
 		expect(at('tcp', 3600, 2)).toBe('It looks every hour and fires after 2 failures in a row, so 1 minute after the first.');
 		expect(at('tcp', 300, 1)).toBe('It looks every 5 minutes and fires the first time something is wrong.');
 		expect([each(86_400), each(7 * 86_400), each(90)]).toEqual(['day', '7 days', '90 seconds']);
 		expect([lengthOf(0), lengthOf(3725), lengthOf(90_000)]).toEqual(['0 seconds', '1 hour and 2 minutes', '1 day and 1 hour']);
+	});
+});
+
+describe('a long list of monitors', () => {
+	const row = (name: string, component: string, state: Check['state'], extra: Partial<Monitor> = {}): MonitorRow => ({
+		monitor: { name, kind: 'http', config: { url: `https://${name}.example` }, slug: '', enabled: true, ...extra } as Monitor,
+		check: { state } as Check,
+		component
+	});
+	const rows = [
+		row('wiki', '', 'ok', { enabled: false }),
+		row('shop', '', 'firing'),
+		row('mail', 'Mail', 'ok'),
+		row('mail 10', 'Mail', 'ok', { kind: 'heartbeat', config: {}, intervalSeconds: 60 }),
+		row('mail 9', 'Mail', 'unknown', { comparing: true }),
+		row('photos', 'Photos', 'firing'),
+		row('albums', 'Photos', 'ok')
+	];
+	const named = (filter: string) =>
+		filterMonitors(rows, readMonitorFilter(new URLSearchParams(filter))).map((r) => r.monitor.name);
+
+	it('is found by its state, its kind and any word about it', () => {
+		expect(named('state=firing')).toEqual(['shop', 'photos']);
+		expect(named('state=ok')).toEqual(['mail', 'mail 10', 'albums']);
+		expect(named('state=off')).toEqual(['wiki']);
+		expect(named('state=comparing')).toEqual(['mail 9']);
+		expect(named('kind=heartbeat')).toEqual(['mail 10']);
+		expect(named('search=photos')).toEqual(['photos', 'albums']);
+		expect(named('search=mail+every')).toEqual(['mail 10']);
+		expect(named('state=nonsense&kind=nonsense')).toHaveLength(7);
+	});
+
+	it('starts with the components that are in trouble, and keeps each together', () => {
+		expect(byComponent(rows).map((r) => r.monitor.name)).toEqual([
+			...['photos', 'albums', 'shop', 'wiki', 'mail 9', 'mail', 'mail 10']
+		]);
+	});
+});
+
+describe('the history of a monitor', () => {
+	const now = Date.parse('2026-12-22T14:20:00Z');
+	const hour = (ago: number, runs: number, failures: number, averageMs: number | null): MonitorHour => ({
+		...{ hour: new Date(Date.parse('2026-12-22T14:00:00Z') - ago * 3_600_000).toISOString(), runs, failures, averageMs },
+		...{ lowMs: averageMs && averageMs / 2, highMs: averageMs && averageMs * 2 }
+	});
+
+	it('joins hours into steps, weighed by how many checks worked', () => {
+		const steps = stepsOf([hour(30 * 24, 60, 0, 999), hour(1, 60, 30, 40), hour(0, 10, 0, 100)], '7', now);
+		expect(steps).toHaveLength(84);
+		expect(steps.at(-1)).toMatchObject({ runs: 70, failures: 30, low: 20, average: 55, high: 200 });
+		expect(new Date(steps.at(-1)!.to).toISOString()).toBe('2026-12-22T15:00:00.000Z');
+		expect(steps[0]).toMatchObject({ runs: 0, average: null });
+		expect(together(steps)).toEqual({ runs: 70, failures: 30, average: 55 });
+	});
+
+	it('claims nothing about hours when nothing worked or nothing was checked', () => {
+		const [down, idle] = [hour(1, 60, 60, null), hour(0, 0, 0, null)];
+		const steps = stepsOf([down], '1', now).slice(-2);
+		expect(steps.map(stepText)).toEqual(['None of 60 checks worked', 'Not checked']);
+		expect(together(stepsOf([down, idle], '1', now)).average).toBeNull();
+	});
+
+	it('is not pressed flat by one slow answer', () => {
+		const hours = Array.from({ length: 24 }, (_, i) => hour(i, 60, 0, 40));
+		hours[3]!.highMs = 9_000;
+		expect(topOf(stepsOf(hours, '1', now))).toBe(100);
+	});
+
+	it('says how long a run took only when both ends are known', () => {
+		const run = { startedAt: '2026-12-22T03:00:00Z', endedAt: '2026-12-22T03:12:04Z' };
+		expect(took(run)).toBe(724_000);
+		expect(took({ ...run, startedAt: null })).toBeUndefined();
+	});
+
+	it('compares with what the other tool said, and does not wait for one that only tells of trouble', () => {
+		const other = { id: 'chk_1', name: 'x', source: 'Kuma', state: 'ok', since: '', muted: false, inIncident: false } as const;
+		const c: Comparison = { monitorId: 'mon_1', kind: 'kuma', state: 'ok', since: '', noReport: false, differSince: null, other };
+		expect(agreement(c)).toBe('agree');
+		expect(agreement({ ...c, state: 'firing' })).toBe('unknown');
+		expect(agreement({ ...c, state: 'firing', differSince: '2026-12-22T14:00:00Z' })).toBe('differ');
+		expect(agreement({ ...c, noReport: true, state: 'unknown' })).toBe('unknown');
+		const { other: _, ...quiet } = c;
+		expect(agreement(quiet)).toBe('quiet');
+		expect(agreement({ ...quiet, state: 'firing' })).toBe('unknown');
 	});
 });
 
@@ -402,7 +523,8 @@ describe('setup instructions', () => {
 	it('quote the address for a shell', () => {
 		expect(shellQuoted("a'b")).toBe(`'a'\\''b'`);
 		expect(setupFor('netdata', address).steps[1]!.code!.text).toContain(`\n        '${address}'\n}`);
-		expect(heartbeatSetup(address)[2]!.code!.text).toContain(`'${address}/fail'`);
+		expect(heartbeatSetup(address)[2]!.code!.text).toContain(`url='${address}'\n`);
+		expect(heartbeatSetup(address, '0 3 * * *')[1]!.code!.text).toMatch(/^0 3 \* \* \* .*\/\$\?$/);
 	});
 
 	it('show a message that the mapping reads', () => {
@@ -584,7 +706,7 @@ describe('uptime', () => {
 
 	it('never rounds trouble away', () => {
 		expect([100, 99.9999, 99.987, 98.76, 0].map(percentText)).toEqual(['100%', '99.999%', '99.98%', '98.7%', '0.0%']);
-		expect(percentText(null)).toBe('No data yet');
+		expect(percentText(null)).toBe('No data');
 	});
 
 	it('says what happened on a day', () => {

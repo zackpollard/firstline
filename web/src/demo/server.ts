@@ -18,6 +18,7 @@ interface Route {
 	needs: keyof typeof ranks | undefined;
 	bodySchema: string | undefined;
 	bodyRequired: boolean;
+	takesFile: boolean;
 	empty: boolean;
 	needsVersion: boolean;
 }
@@ -31,12 +32,13 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 				operationId: string;
 				description?: string;
 				parameters?: { name: string; required?: boolean }[];
-				requestBody?: { required?: boolean };
+				requestBody?: { required?: boolean; content?: object };
 				responses: object;
 			}
 		>
 	).map(([method, operation]) => {
 		const params = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
+		const takesFile = 'application/octet-stream' in (operation.requestBody?.content ?? {});
 		const escaped = path.replaceAll('/', '~1').replaceAll('{', '%7B').replaceAll('}', '%7D');
 		return {
 			operation: operation.operationId as Operation,
@@ -44,8 +46,12 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			pattern: new RegExp(`^${path.replace(/\{\w+\}/g, '([^/]+)')}$`),
 			params,
 			needs: /Needs the (\w+) role/.exec(operation.description ?? '')?.[1] as Route['needs'],
-			bodySchema: operation.requestBody ? `/paths/${escaped}/${method}/requestBody/content/application~1json/schema` : undefined,
+			bodySchema:
+				operation.requestBody && !takesFile
+					? `/paths/${escaped}/${method}/requestBody/content/application~1json/schema`
+					: undefined,
 			bodyRequired: operation.requestBody?.required === true,
+			takesFile,
 			empty: '204' in operation.responses,
 			needsVersion: !!operation.parameters?.some((p) => p.name === 'If-Match' && p.required)
 		};
@@ -112,7 +118,8 @@ export function createDemo({ lively = false } = {}) {
 			if (ranks[user.role] < ranks[route.needs]) throw new Refusal(403, `this needs the ${route.needs} role`);
 		}
 
-		const text = await request.text();
+		// Whatever isn't JSON is a file, and what's in it doesn't matter here.
+		const text = route.takesFile ? '' : await request.text();
 		const body: unknown = text ? JSON.parse(text) : undefined;
 		if (route.bodySchema && (body !== undefined || route.bodyRequired)) {
 			const errors = problems(route.bodySchema, body).map(inServerWords);

@@ -35,7 +35,7 @@ type MonitorImport struct {
 
 // Proposal is what would come of a monitor in another tool.
 type Proposal struct {
-	Monitor    *MonitorImport `json:"monitor" doc:"Null when it can't come in"`
+	Monitor    *MonitorImport `json:"monitor,omitempty" doc:"Left out when it can't come in"`
 	TheirName  string         `json:"theirName"`
 	Check      CheckSettings  `json:"check" doc:"From the check that the other tool's source has for it, or else from the check rules"`
 	Muted      bool           `json:"muted" doc:"That check or rule is muted, so this one will be too, without a comparison"`
@@ -58,7 +58,7 @@ type Comparison struct {
 	Since       time.Time         `json:"since"`
 	NoReport    bool              `json:"noReport" doc:"Its job hasn't reported to Firstline yet"`
 	Kind        domain.SourceKind `json:"kind" doc:"The kind of tool that it came from"`
-	Other       *OtherCheck       `json:"other" doc:"Null when the tool hasn't told Firstline about it yet"`
+	Other       *OtherCheck       `json:"other,omitempty" doc:"Left out until the tool has told Firstline about it"`
 	DifferSince *time.Time        `json:"differSince" doc:"Since when they've said different things, once that's two minutes"`
 }
 

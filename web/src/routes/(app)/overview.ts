@@ -57,8 +57,8 @@ export function isAnythingWrong({
 	}
 	if (!components.length) {
 		return {
-			says: 'Nothing is watched yet.',
-			also: 'Add what you run, and connect what checks it.',
+			says: 'There are no components yet.',
+			also: 'Add what you run, and say what checks it.',
 			shape: 'unknown',
 			tone: 'idle'
 		};
@@ -232,7 +232,7 @@ export interface FirstStep {
 	title: string;
 	why: string;
 	go: string;
-	to: 'signals' | 'components' | 'me' | 'responder' | 'responder/runners';
+	to: 'signals/monitors' | 'components' | 'me' | 'responder' | 'responder/runners';
 	done: boolean;
 }
 
@@ -252,11 +252,12 @@ export function firstSteps({
 }): FirstStep[] {
 	return [
 		{
-			title: 'Connect what already checks things',
-			why: 'Such as Uptime Kuma, Healthchecks or Netdata. Everything it watches turns up here by itself.',
-			go: 'Connect a source',
-			to: 'signals',
-			done: !!sources?.some((s) => s.kind !== 'builtin') || overview.unmapped > 0
+			title: 'Say what to watch',
+			why: 'Websites, machines and jobs. Bring them in from Uptime Kuma or Healthchecks, or connect what else already checks things.',
+			go: 'Add monitors',
+			to: 'signals/monitors',
+			// Firstline is a source too, and is heard once it has a monitor.
+			done: !!sources?.some((s) => s.kind !== 'builtin' || s.lastSeenAt) || overview.unmapped > 0
 		},
 		{
 			title: 'Add what people use',

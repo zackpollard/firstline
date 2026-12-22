@@ -7,8 +7,10 @@
 	import { api, call, type Check, type Component } from '#lib/api/index.ts';
 	import CheckSheet from '#lib/config/CheckSheet.svelte';
 	import Chips from '#lib/config/Chips.svelte';
+	import ChosenBar from '#lib/config/ChosenBar.svelte';
 	import {
 		byTrouble,
+		madeByUs,
 		filterChecks,
 		likelyComponent,
 		readFilter,
@@ -20,7 +22,6 @@
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
 	import { names, shared } from '#lib/data/index.ts';
 	import { plural, visible } from '#lib/format.ts';
-	import { needs } from '#lib/needs/needs.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -65,7 +66,8 @@
 	const all = $derived(checks.data ?? []);
 	const withoutState = $derived(filterChecks(all, { ...filter, state: '' }));
 	const shown = $derived(byTrouble(filterChecks(all, filter)));
-	const loose = $derived(shown.filter((c) => !c.componentId));
+	const loose = $derived(shown.filter((c) => !c.componentId && !madeByUs(c)));
+	const own = $derived(shown.filter((c) => !c.componentId && madeByUs(c)));
 	const placed = $derived(shown.filter((c) => c.componentId));
 	// What's selected but filtered away stays selected, though nothing happens to what can't be seen.
 	const selected = $derived(shown.filter((c) => chosen.has(c.id)));
@@ -146,6 +148,9 @@
 		<span class="block text-sm text-ink-2">{whyIgnored(check)}</span>
 	{/if}
 {/snippet}
+{#snippet said(check: Check)}
+	{#if check.state !== 'firing'}<span class="text-ink-2">{visible(check.summary)}</span>{/if}
+{/snippet}
 {#snippet since(check: Check)}<Time at={check.stateSince} />{/snippet}
 {#snippet source(check: Check)}{sourceName(check.sourceId)}{/snippet}
 {#snippet component(check: Check)}
@@ -204,20 +209,12 @@
 			</div>
 
 			{#if selected.length}
-				<div
-					class={[
-						'sticky z-20 mb-6 flex items-center gap-x-2 rounded-md bg-surface py-2 pr-2 pl-4 shadow-over max-md:top-2',
-						needs.count ? 'md:top-[4.75rem]' : 'md:top-2'
-					]}
-					role="region"
-					aria-label="Selected checks"
-				>
-					<p class="mr-auto font-semibold" role="status">{plural(selected.length, 'check')} selected</p>
+				<ChosenBar label="Selected checks" text="{plural(selected.length, 'check')} selected">
 					<Button look="primary" blocked={selected.length > 500 && 'Select 500 at most'} onclick={() => void (changing = true)}>
 						Change {selected.length === 1 ? 'it' : 'them'}
 					</Button>
 					<IconButton icon={X} label="Select none" onclick={() => chosen.clear()} />
-				</div>
+				</ChosenBar>
 			{/if}
 
 			<div class="space-y-10">
@@ -271,8 +268,29 @@
 						/>
 					</Section>
 				{/if}
+
+				{#if own.length}
+					<Section
+						title="Certificates and connections"
+						count={own.length}
+						help="Firstline makes these for its monitors and runners. When one fires, only you hear about it."
+					>
+						<Table
+							rows={own.slice(0, limit)}
+							key={(c) => c.id}
+							label="Certificates and connections"
+							dimmed={(c) => c.muted}
+							columns={[
+								{ label: 'Check', cell: name, sort: (c) => c.name },
+								{ label: 'State', cell: state, sort: (c) => c.state, narrow: 'label', class: beside },
+								{ label: 'Since', cell: since, sort: (c) => c.stateSince, narrow: 'all' },
+								{ label: 'It said', cell: said, narrow: 'label', class: beside }
+							]}
+						/>
+					</Section>
+				{/if}
 			</div>
-			{#if Math.max(loose.length, placed.length) > limit}
+			{#if Math.max(loose.length, placed.length, own.length) > limit}
 				<Button class="mt-6" onclick={() => void (limit += PAGE)}>Show {PAGE} more</Button>
 			{/if}
 			{#if !shown.length}

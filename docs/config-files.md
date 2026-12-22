@@ -2,7 +2,7 @@
 
 Point `firstline apply` or the server's `FIRSTLINE_CONFIG_DIR` at one directory. Firstline reads top-level `.yaml` and `.yml` files in filename order and Markdown files in `runbooks/`. Lists concatenate. Define a settings section once. Earlier rules run first, ahead of console rules. Run `firstline apply --dry-run --dir ./config` to preview changes in `./config` and roll them back. A dry run doesn't try the login of a secret store. Press **Test login** in the console for that, once the files are applied. A dry run never migrates the database. If the schema is behind or ahead, use the same version as the running server. The server looks at the files every second and applies a change once they've stayed the same for a second. Every 30 seconds it also checks for changes made directly in the database. If it can't use the files, it logs the problem once, shows it to admins in the overview and changes nothing.
 
-Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, channel config, the GitHub App private key, store logins and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
+Use unique lowercase slugs, names for sources and monitors, and email addresses for users. Define referenced objects in the files. Enrol any named runner first. In this example the runner is named `edge`. Set `INGEST_TOKEN`, `HEARTBEAT_TOKEN`, `HEARTBEAT_PING_KEY`, `DEPLOY_READ_TOKEN` and `NTFY_TOKEN` in the process environment. Use long random URL-safe values for tokens, and a different one for each source and heartbeat. Firstline hashes URL tokens and seals channel configuration. Only tokens, the ping key, channel config, the GitHub App private key, store logins and repository credentials expand environment variables. Source config and monitor headers are stored as ordinary JSON, so keep secrets out of them.
 
 ## firstline.yaml
 
@@ -44,7 +44,7 @@ checkRules:
     impact: outage
     muted: false
 
-# The monitor owns its check. A heartbeat uses /hb/ followed by the token.
+# The monitor owns its check. A heartbeat's address is /hb/ followed by its token.
 monitors:
   - name: Front page
     kind: http
@@ -56,12 +56,16 @@ monitors:
       url: https://photos.example.org/
       method: GET
       expectStatus: ["200-299"]
+      certWarnDays: 21
   - name: Backup
     kind: heartbeat
-    intervalSeconds: 86400
     token: "${HEARTBEAT_TOKEN}"
     component: storage
-    config: {heartbeatGraceSeconds: 600}
+    config: {schedule: "30 2 * * *", timezone: Europe/London, heartbeatGraceSeconds: 1800}
+  - name: Certificate renewal
+    kind: heartbeat
+    intervalSeconds: 604800
+    slug: certificate-renewal
   - name: Storage port
     kind: tcp
     intervalSeconds: 60
@@ -72,6 +76,14 @@ monitors:
     intervalSeconds: 60
     component: photos
     config: {hostname: photos.example.org, recordType: A}
+  - name: Printer
+    kind: ping
+    intervalSeconds: 300
+    runner: edge
+    muted: true
+    config: {hostname: printer.lan}
+# Opens every heartbeat with a slug, at /ping/ followed by the key and the slug.
+pingKey: "${HEARTBEAT_PING_KEY}"
 
 repositories:
   - name: deploy
@@ -149,6 +161,16 @@ settings:
         path: /srv/status
         enabled: true
 ```
+
+## Monitors
+
+[Monitoring](monitoring.md) says what each kind does. The console writes any monitor, or all of them, as text for these files: choose **Show as a config file** in its menu. Loading that text changes nothing, so you can start in the console and move to files later.
+
+- Only heartbeats have a `slug` or a `token`, and each needs one of the two. A heartbeat from Healthchecks can keep its address: its `token` is the UUID at the end of it.
+- With `schedule`, leave out `intervalSeconds`. The `timezone` is UTC and the grace an hour unless you say otherwise.
+- `runner` is the name of an enrolled runner. Its own file [has to allow it](runners.md#monitors).
+- `muted: true` keeps a monitor out of incidents and off the status page. Monitors that are still compared with another tool are written like that. Take it out when they should count.
+- `certWarnDays: 0` switches off the warning about a certificate.
 
 ## Repository credentials
 
@@ -230,7 +252,7 @@ A matching console object keeps its ID and is adopted. Taking an adopted object 
 - a component with incident, maintenance or past status history stays, and the console can edit it. If its escalation policy leaves the files at the same time, it goes back to the default
 - a source or monitor that was part of an incident is disabled and stays, so the incident keeps its record
 
-To rename a source or heartbeat, change its name and keep its token. It stays the same object. Other monitors are told apart by name only.
+To rename a source or heartbeat, change its name and keep its token or slug. It stays the same object. Other monitors are told apart by name only.
 
 Files that define nothing are refused, because a failed mount looks the same. To remove everything the files created, leave one file that says `components: []`.
 

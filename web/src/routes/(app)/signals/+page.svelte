@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BookOpen from '@lucide/svelte/icons/book-open';
+	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -7,7 +8,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { resolve } from '$app/paths';
 	import { api, call, type Source } from '#lib/api/index.ts';
-	import { missing, nameOf } from '#lib/config/catalog.ts';
+	import { missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
 	import { plural, visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -120,6 +121,16 @@
 				run: () => (setup = { id: source.id })
 			},
 			{ label: 'Edit', icon: Pencil, needs: 'admin', blocked: managed, run: () => (editing = source) },
+			...(providerOf('importers', source.kind)
+				? [
+						{
+							label: 'Move its monitors here',
+							icon: FolderInput,
+							needs: 'admin' as const,
+							href: `${resolve('signals/monitors/import')}?kind=${source.kind}`
+						}
+					]
+				: []),
 			{ label: 'Replace the address', icon: KeyRound, needs: 'admin', blocked: managed, run: () => replaceAddress(source) },
 			{
 				label: source.enabled ? 'Turn off' : 'Turn on',
@@ -210,9 +221,10 @@
 				/>
 			{:else}
 				<Empty title="Nothing is connected yet">
-					If you already run Uptime Kuma, Healthchecks or Netdata, connect it: everything it watches turns up here by itself.
-					Firstline can also check a few things on its own, under
-					<a href={resolve('signals/monitors')} class="link">Monitors</a>.
+					If something like Netdata or Alertmanager already watches things, connect it: everything it reports turns up here by
+					itself. Firstline watches websites, machines and jobs on its own, under
+					<a href={resolve('signals/monitors')} class="link">Monitors</a>, and can take them over from Uptime Kuma and
+					Healthchecks.
 					{#snippet actions()}{@render connect()}{/snippet}
 				</Empty>
 			{/if}

@@ -36,7 +36,8 @@ describe('the demo API', () => {
 			users: 'usr_priya',
 			toolcalls: 'tcl_2',
 			repositories: 'repo_demo',
-			'mcp-servers': 'mcp_storage'
+			'mcp-servers': 'mcp_storage',
+			monitors: 'mon_photos-database'
 		};
 		const reads = routes.filter((route) => route.method === 'GET');
 		expect(reads.length).toBeGreaterThan(30);
@@ -80,7 +81,9 @@ describe('the demo API', () => {
 		const known = new Set([...everything.matchAll(/"(?:id|targetId)":"([a-z]{3}_[^"]+)"/g)].map((match) => match[1]!));
 		const mentioned = new Set(
 			[
-				...everything.matchAll(/"((?:mem|rbk|usr|cmp|grp|src|chk|inc|rsp|run|tcl|qst|pag|rot|esc|chn|pol|mnt|upd|mon)_[^"\\]+)"/g)
+				...everything.matchAll(
+					/"((?:mem|rbk|usr|cmp|grp|src|chk|inc|rsp|run|tcl|qst|pag|rot|esc|chn|pol|mnt|upd|mon)_[^"\\:]+)"/g
+				)
 			].map((match) => match[1]!)
 		);
 		expect([...mentioned].filter((id) => id !== 'run_command' && !known.has(id))).toEqual([]);

@@ -1,5 +1,6 @@
 import { outcomeOf } from '../lib/config/rules.ts';
-import type { Check, Db, Monitor } from './db.ts';
+import type { Check, Db } from './db.ts';
+import { addMonitors } from './monitors.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -68,75 +69,7 @@ export function addConfig(db: Db, now: number) {
 		createdAt: at(4 * DAY)
 	});
 
-	const monitor = (id: string, kind: Monitor['kind'], name: string, placed: Partial<Check>, values: Partial<Monitor>) => {
-		const { id: checkId } = check('builtin', name, { configured: true, externalKey: `mon_${id}`, ...placed });
-		db.monitors.push({
-			id: `mon_${id}`,
-			kind,
-			name,
-			checkId,
-			config: {},
-			slug: '',
-			runnerId: null,
-			intervalSeconds: 60,
-			timeoutSeconds: 10,
-			failuresToFire: kind === 'heartbeat' ? 1 : 2,
-			failures: 0,
-			enabled: true,
-			managed: false,
-			comparing: false,
-			tokenHint: kind === 'heartbeat' ? 'm2Wd' : '',
-			lastRunAt: at(25_000),
-			lastOkAt: at(25_000),
-			lastError: '',
-			lastLatencyMs: kind === 'heartbeat' ? null : 31,
-			nextRunAt: soon(35_000),
-			cutOffAt: null,
-			createdAt: old,
-			updatedAt: at(30 * DAY),
-			...values
-		});
-	};
-	monitor(
-		'offsite',
-		'heartbeat',
-		'Copy of the backups at Grandad’s',
-		{ componentId: 'cmp_backups', impact: 'degraded' },
-		{
-			intervalSeconds: 7 * 86_400,
-			config: { heartbeatGraceSeconds: 86_400 },
-			lastRunAt: at(3 * DAY),
-			lastOkAt: at(3 * DAY),
-			nextRunAt: soon(5 * DAY)
-		}
-	);
-	monitor(
-		'page',
-		'http',
-		'Status page from outside',
-		{ componentId: 'cmp_internet' },
-		{
-			config: { url: 'https://status.harbourlane.example/', method: 'GET', expectStatus: ['200-299'], certDaysLeft: 14 },
-			lastLatencyMs: 84,
-			managed: true
-		}
-	);
-	monitor(
-		'wiki',
-		'http',
-		'Wiki',
-		{ state: 'unknown', summary: 'Turned off' },
-		{
-			config: { url: 'https://wiki.harbourlane.example/', method: 'GET' },
-			enabled: false,
-			lastRunAt: at(38 * DAY),
-			lastOkAt: at(40 * DAY),
-			lastError: 'no such host',
-			lastLatencyMs: null
-		}
-	);
-	const page = db.checks.find((c) => c.externalKey === 'mon_page')!;
-	page.managed = true;
+	addMonitors(db, now, check);
 
 	db.maintenance.push(
 		{

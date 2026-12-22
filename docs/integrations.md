@@ -100,7 +100,7 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 
 ## Importers
 
-`Read` returns everything that another tool watches, as monitors of Firstline. It gets either settings, such as an address and a key, or with the capability `file` the path of an uploaded file. Both are used once and not kept, and it has 30 seconds. It changes nothing in the other tool. Firstline then finds names and slugs that are free, checks the settings, and takes the component, impact and grace from the check that the tool's source has. People see all of that before anything is added.
+`Read` returns everything that another tool watches, as monitors of Firstline. It gets either settings, such as an address and a key, or with the capability `file` the path of an uploaded file. Both are used once and not kept, and it has 30 seconds. It changes nothing in the other tool. Firstline then finds names and slugs that are free, checks the settings, and takes the component, impact and grace from the check that the tool's source has. People see all of that before anything is added. [Monitoring](monitoring.md#moving-from-another-tool) describes it from their side.
 
 - Use the source's `Kind` if there is one, and as the `Key` what the source uses for its `ExternalKey`. That's how the old check is found, and what the new monitor is compared with.
 - `Address` is for a job that can go on reporting to the UUID it has.

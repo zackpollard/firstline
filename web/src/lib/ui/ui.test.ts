@@ -173,4 +173,17 @@ describe('Table', () => {
 		screen.getByRole('button', { name: 'Size' }).click();
 		await waitFor(() => expect(names()).toEqual(['c', 'b', 'a']));
 	});
+
+	it('keeps rows under the heading of their group, also when they are sorted', async () => {
+		const rows = ['old b', 'new b', 'old a', 'new a'].map((name, size) => ({ name, size }));
+		render(UiTestTable, { rows, group: (row: { name: string }) => row.name.split(' ')[0]! });
+		const all = () =>
+			screen
+				.getAllByRole('row')
+				.slice(1)
+				.map((row) => row.firstElementChild!.textContent.replaceAll(/\s+/g, ' ').trim());
+		expect(all()).toEqual(['old 2', 'old b', 'old a', 'new 2', 'new b', 'new a']);
+		screen.getByRole('button', { name: 'Name' }).click();
+		await waitFor(() => expect(all()).toEqual(['old 2', 'old a', 'old b', 'new 2', 'new a', 'new b']));
+	});
 });

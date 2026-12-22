@@ -2,7 +2,7 @@
 
 AI-first incident response you can host yourself.
 
-Firstline listens to the monitoring you already have. When something breaks, it opens an incident, posts it on your public status page, and puts an AI agent on it. The agent looks around, says what it found, fixes what you've allowed it to fix, and pages you when it needs a decision. You can answer from your phone, join in, or take over at any time.
+Firstline watches what you run, by itself or through the monitoring you already have. When something breaks, it opens an incident, posts it on your public status page, and puts an AI agent on it. The agent looks around, says what it found, fixes what you've allowed it to fix, and pages you when it needs a decision. You can answer from your phone, join in, or take over at any time.
 
 > **This is a first release.** It's young, so start with the responder in **observe**, where it asks before every action, and keep the alerts you have until you trust it.
 
@@ -10,6 +10,7 @@ Firstline listens to the monitoring you already have. When something breaks, it 
 
 ## What it does
 
+- **Monitoring included.** Web addresses, ports, pings, DNS names, certificates and scheduled jobs, from the server or from another site. Bring your monitors over from Uptime Kuma and Healthchecks, or connect those and others such as Alertmanager and Grafana.
 - **One incident, not forty alerts.** Tell it what depends on what. When a host dies, you get one incident that names the host.
 - **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. Everything it does is in the incident's timeline.
 - **A status page that keeps itself honest.** It opens, updates and closes with your checks. It never shows alert text, hostnames or addresses. A copy can be published elsewhere, so it stays up when you don't.
@@ -36,6 +37,7 @@ Firstline isn't made or endorsed by Anthropic.
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
+- [Monitoring](docs/monitoring.md): what it checks, jobs that report, and moving from another tool
 - [The responder](docs/responder.md): modes, policy, approvals, runbooks
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)

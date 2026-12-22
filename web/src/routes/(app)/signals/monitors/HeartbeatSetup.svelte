@@ -2,17 +2,21 @@
 <script lang="ts">
 	import type { Monitor } from '#lib/api/index.ts';
 	import { whenItFires, monitorValues } from '#lib/config/monitors.ts';
-	import { heartbeatSetup, NO_ADDRESS } from '#lib/config/setup.ts';
+	import { heartbeatSetup, heartbeatWays, NO_ADDRESS } from '#lib/config/setup.ts';
 	import Steps from '#lib/config/Steps.svelte';
-	import { Button, Notice } from '#lib/ui/index.ts';
+	import { Button, Glyph, Notice, Time } from '#lib/ui/index.ts';
 
 	interface Props {
 		monitor: Monitor;
 		url?: string | undefined;
+		/** When it last reported before this address was made, because that went to an older one. */
+		before?: string | null | undefined;
+		refresh: () => Promise<unknown>;
 		onreplace: () => unknown;
 		onclose: () => void;
 	}
-	let { monitor, url, onreplace, onclose }: Props = $props();
+	let { monitor, url, before = null, refresh, onreplace, onclose }: Props = $props();
+	const heard = $derived(monitor.lastRunAt && (!url || monitor.lastRunAt !== before) ? monitor.lastRunAt : undefined);
 </script>
 
 <div class="space-y-7">
@@ -20,6 +24,10 @@
 		<Notice tone="warn" title="Copy the address before you close this">
 			It works like a password. Firstline keeps only a fingerprint, so it can't show it again. If it gets lost, you can replace
 			it.
+		</Notice>
+	{:else if monitor.managed}
+		<Notice title="Its address is in your config files">
+			Wherever it says {NO_ADDRESS}, use the one with the token from there.
 		</Notice>
 	{:else}
 		<Notice title="The address was only shown once">
@@ -29,7 +37,38 @@
 				</Button>{/snippet}
 		</Notice>
 	{/if}
-	<Steps steps={heartbeatSetup(url)} choice />
-	<p class="border-t border-line pt-4">{whenItFires(monitorValues(monitor))}</p>
+	<Steps steps={heartbeatSetup(url, monitor.config.schedule)} choice />
+
+	<section class="border-t-2 border-ink pt-3">
+		<h3 class="text-xl">What can go after the address</h3>
+		<dl class="mt-2 divide-y divide-line border-y border-line">
+			{#each heartbeatWays as { path, does } (path)}
+				<div class="grid gap-x-4 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+					<dt class="font-mono text-sm leading-[1.7]">{path}</dt>
+					<dd class="text-ink-2">{does}</dd>
+				</div>
+			{/each}
+		</dl>
+		{#if monitor.slug}
+			<p class="mt-3">
+				The job can also use the ping key: <code class="font-mono text-sm break-all">
+					{location.origin}/ping/YOUR-PING-KEY/{monitor.slug}
+				</code>
+			</p>
+		{/if}
+	</section>
+
+	<div role="status" class="flex flex-wrap items-center gap-x-4 gap-y-2 bg-surface px-4 py-3">
+		{#if heard}
+			<p class="flex items-center gap-2.5 font-semibold"><Glyph shape="ok" class="text-ok" />Heard from {monitor.name}</p>
+			<Time at={heard} />
+		{:else}
+			<p class="flex items-center gap-2.5 font-semibold">
+				<Glyph shape="live" class="text-work" />Waiting for the first report from {monitor.name}
+			</p>
+			<Button size="small" onclick={refresh}>Look again</Button>
+		{/if}
+	</div>
+	<p>{whenItFires(monitorValues(monitor))}</p>
 	<Button look="primary" onclick={onclose}>Done</Button>
 </div>

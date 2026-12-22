@@ -122,7 +122,7 @@ func (s *Service) use(ctx context.Context, by domain.Actor, find others, m domai
 			v.Note = fmt.Sprintf("Firstline doesn't know yet how it is, so nothing would watch this without %s.", name)
 			return v, nil
 		case old == nil:
-			v.Note = fmt.Sprintf("%s hasn't told Firstline about it yet, so there was nothing to switch off. Stop it there, or both will alert.", name)
+			v.Note = fmt.Sprintf("%s hasn't told Firstline about this yet, so there was nothing to mute. Stop it there, or both will alert.", name)
 		case old.IncidentID != nil:
 			v.Note = fmt.Sprintf("The check from %s is part of an open incident, and switching it off would look like a recovery.", name)
 			return v, nil

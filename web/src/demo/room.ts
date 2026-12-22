@@ -1,3 +1,4 @@
+import { madeByUs } from '../lib/config/checks.ts';
 import { argumentText, escapePattern } from '../lib/needs/collect.ts';
 import { patternProblem } from '../lib/room/grant.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
@@ -159,7 +160,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			unmapped:
 				world.db.settings.correlation.unmapped === 'ignore'
 					? 0
-					: world.db.checks.filter((c) => !c.componentId && !c.muted && (c.impact ?? c.reportedImpact) !== 'none').length,
+					: world.db.checks.filter((c) => !c.componentId && !c.muted && !madeByUs(c) && (c.impact ?? c.reportedImpact) !== 'none')
+							.length,
 			responder: world.db.responder
 		}),
 		getWaiting: waiting,

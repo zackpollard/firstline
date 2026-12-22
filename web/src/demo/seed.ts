@@ -1554,6 +1554,8 @@ export function seed(now: number): Db {
 		checkRules,
 		alerts,
 		monitors,
+		monitorRuns: {},
+		comparedWith: {},
 		incidents,
 		checkLinks,
 		updates,

@@ -61,6 +61,9 @@ const actions: Record<string, string> = {
 	'monitor.update': 'changed the monitor',
 	'monitor.rotate': 'replaced the address of the heartbeat',
 	'monitor.delete': 'deleted the monitor',
+	'monitor.import': 'brought in the monitor',
+	'monitor.use': 'put {a monitor} to use',
+	'ping_key.set': 'set the ping key',
 	'check.configure': 'changed the settings of {a check}',
 	'check.delete': 'deleted the check',
 	'checkrules.replace': 'changed the rules that sort checks',
@@ -96,7 +99,7 @@ const sections: Record<string, string> = {
 };
 
 /** What the sentence names already, in better words than its name. */
-const inTheWords = new Set(['settings', 'engine']);
+const inTheWords = new Set(['settings', 'engine', 'ping_key']);
 
 /**
  * The action in words, in pieces: what comes before the object's name, the name, and what comes after.

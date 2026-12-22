@@ -139,7 +139,7 @@ monitors:
     kind: heartbeat
     component: photos
     intervalSeconds: 86400
-    # What the address of its job ends with. Firstline can't show that again, so set it in the environment.
+    # The end of its address. Firstline can't show that again, so set it in the environment.
     token: "${PING_BACKUP}"
     config:
       heartbeatGraceSeconds: 600

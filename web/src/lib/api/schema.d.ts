@@ -3039,8 +3039,8 @@ export interface components {
             monitorId: string;
             /** @description Its job hasn't reported to Firstline yet */
             noReport: boolean;
-            /** @description Null when the tool hasn't told Firstline about it yet */
-            other: components["schemas"]["OtherCheck"];
+            /** @description Left out until the tool has told Firstline about it */
+            other?: components["schemas"]["OtherCheck"];
             /** Format: date-time */
             since: string;
             /** @enum {string} */
@@ -4171,8 +4171,8 @@ export interface components {
             changed: string[];
             /** @description From the check that the other tool's source has for it, or else from the check rules */
             check: components["schemas"]["CheckSettings"];
-            /** @description Null when it can't come in */
-            monitor: components["schemas"]["MonitorImport"];
+            /** @description Left out when it can't come in */
+            monitor?: components["schemas"]["MonitorImport"];
             /** @description That check or rule is muted, so this one will be too, without a comparison */
             muted: boolean;
             /** @description The check that the other tool's source has for it */

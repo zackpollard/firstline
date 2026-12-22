@@ -47,10 +47,20 @@
 			.filter((kind) => toolsOf(r).some((t) => t.class === kind))
 			.map((kind) => words.toolClass[kind].label.toLowerCase());
 
-	const cutOff = (r: Runner) =>
+	/** What nothing checks any more once a runner is gone. */
+	async function unchecked(r: Runner): Promise<string[]> {
+		const count = (await call(api.GET('/api/v1/monitors'))).filter((m) => m.runnerId === r.id).length;
+		if (!count) return [];
+		return [
+			`${plural(count, 'monitor')} ${count === 1 ? 'checks' : 'check'} from there. Nothing does that any more until you choose another place for ${count === 1 ? 'it' : 'them'}.`
+		];
+	}
+
+	const cutOff = async (r: Runner) =>
 		confirm({
 			title: `Cut off ${r.name} for good?`,
 			effects: [
+				...(await unchecked(r)),
 				"The responder can't look at anything or act there any more, also during an incident.",
 				"The runner can't come back with its old key. To use the host again, enrol it as new."
 			],
@@ -62,12 +72,14 @@
 				await shared.runners.refresh();
 			}
 		});
-	const remove = (r: Runner) =>
+	const remove = async (r: Runner) =>
 		confirm({
 			title: `Remove ${r.name} from the list?`,
-			body: r.revokedAt
-				? 'What it did stays in the log, without its name. The name is free to use again.'
-				: "It's cut off too, if it's still connected. What it did stays in the log, without its name.",
+			effects: [
+				...(await unchecked(r)),
+				...(r.revokedAt ? [] : ["It's cut off too, if it's still connected."]),
+				'What it did stays in the log, without its name. The name is free to use again.'
+			],
 			action: 'Remove host',
 			danger: true,
 			run: async () => {
@@ -141,7 +153,8 @@
 						class="mb-5"
 						title="{listed(offline.map((r) => r.name))} {offline.length === 1 ? 'is' : 'are'} offline"
 					>
-						The responder can't look at anything there. Check that the host is up and that its runner is running.
+						The responder can't look at anything there, and nothing checks the monitors that need it. Check that the host is up
+						and that its runner is running.
 					</Notice>
 				{/if}
 				{#if runners.length}

@@ -28,7 +28,7 @@ func noPing(m domain.Monitor) string {
 	if m.LastOKAt == nil {
 		return "the job has never reported success"
 	}
-	return "no successful ping since " + m.LastOKAt.In(m.Zone()).Format(timeShown)
+	return "the job hasn't reported success since " + m.LastOKAt.In(m.Zone()).Format(timeShown)
 }
 
 // report is what a job said. Its state is that of the run, or logged for a note.

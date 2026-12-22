@@ -9,6 +9,8 @@ export function fresh(db: Db): Db {
 			Object.entries(db).map(([name, value]) => [name, Array.isArray(value) ? [] : value])
 		) as unknown as Db),
 		setupNeeded: true,
+		monitorRuns: {},
+		comparedWith: {},
 		users: db.users.filter((u) => u.id === 'usr_priya').map((u) => ({ ...u, ssoLinked: false, hours: [] })),
 		sessions: db.sessions.filter((s) => s.userId === 'usr_priya').slice(0, 1),
 		sources: db.sources.filter((s) => s.kind === 'builtin').map((s) => ({ ...s, lastSeenAt: null })),

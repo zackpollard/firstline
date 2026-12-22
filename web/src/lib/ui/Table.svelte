@@ -6,6 +6,8 @@
         { label: 'Name', cell: name, sort: (r) => r.name },
         { label: 'Last seen', cell: seen, sort: (r) => r.lastSeenAt ?? '' }
       ]} />
+
+  With `group`, rows that share one get a heading above them. They're sorted within it.
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
@@ -37,14 +39,22 @@
 		actions?: Snippet<[T]>;
 		/** Dims rows that are off, revoked or muted. */
 		dimmed?: (row: T) => boolean;
+		/** The heading that a row goes under. They come in the order of the rows. */
+		group?: (row: T) => string;
 	}
-	let { rows, key, columns, label, actions, dimmed }: Props = $props();
+	let { rows, key, columns, label, actions, dimmed, group }: Props = $props();
 
 	const shown = $derived(columns.filter((c): c is Column<T> => !!c));
 	let sortedBy = $state<string>();
 	let descending = $state(false);
 
-	const sorted = $derived.by(() => {
+	const groups = $derived(
+		group
+			? [...Map.groupBy(rows, group)].map(([title, list]) => ({ title, rows: sorted(list) }))
+			: [{ title: '', rows: sorted(rows) }]
+	);
+
+	function sorted(rows: readonly T[]): readonly T[] {
 		const by = shown.find((c) => c.label === sortedBy)?.sort;
 		if (!by) return rows;
 		const direction = descending ? -1 : 1;
@@ -54,7 +64,7 @@
 				typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
 			return order * direction;
 		});
-	});
+	}
 
 	function sortBy(column: Column<T>) {
 		if (sortedBy === column.label) descending = !descending;
@@ -73,7 +83,10 @@
 						role="columnheader"
 						scope="col"
 						aria-sort={sortedBy === column.label ? (descending ? 'descending' : 'ascending') : undefined}
-						class={['py-2 pr-4 text-sm font-semibold text-ink-2 last:pr-0', column.align === 'end' && 'text-right']}
+						class={[
+							'py-2 pr-4 text-sm font-semibold whitespace-nowrap text-ink-2 last:pr-0',
+							column.align === 'end' && 'text-right'
+						]}
 					>
 						{#if column.sort}
 							<button type="button" class="inline-flex items-center gap-1 hover:text-ink" onclick={() => sortBy(column)}>
@@ -88,52 +101,66 @@
 				{#if actions}<th role="columnheader" scope="col" class="w-0"><span class="sr-only">Actions</span></th>{/if}
 			</tr>
 		</thead>
-		<tbody role="rowgroup" class="@max-xl:block">
-			{#each sorted as row (key(row))}
-				<tr
-					role="row"
-					class={[
-						'border-b border-line align-baseline hover:bg-hover/60 @max-xl:relative @max-xl:block @max-xl:py-3.5',
-						actions && '@max-xl:pr-12',
-						dimmed?.(row) && 'text-ink-3'
-					]}
-				>
-					{#each shown as column, i (column.label)}
-						<td
-							role="cell"
-							class={[
-								'py-2.5 pr-4 last:pr-0 @max-xl:block @max-xl:p-0',
-								column.align === 'end' && 'figures text-right @max-xl:text-left',
-								i === 0 && '@max-xl:mb-1 @max-xl:font-semibold',
-								i > 0 && '@max-xl:mt-0.5 @max-xl:flex @max-xl:gap-3',
-								column.narrow === 'all' && '@max-xl:hidden',
-								column.class
-							]}
+		{#each groups as { title, rows } (title)}
+			<tbody role="rowgroup" class="@max-xl:block">
+				{#if title}
+					<tr role="row" class="border-b border-line-strong @max-xl:block">
+						<th
+							role="rowheader"
+							scope="rowgroup"
+							colspan={shown.length + (actions ? 1 : 0)}
+							class="sign pt-7 pb-1.5 text-left text-lg @max-xl:block"
 						>
-							<!-- The headings are gone here, so this label is all that screen readers have too. -->
-							{#if i > 0}
-								<span
-									class={[
-										'hidden w-28 shrink-0 text-sm leading-[1.7] text-ink-2 @max-xl:inline',
-										column.narrow === 'label' && '@max-xl:sr-only'
-									]}
-								>
-									{column.label}
-								</span>
-							{/if}
-							<div class="contents @max-xl:block @max-xl:min-w-0">{@render column.cell(row)}</div>
-						</td>
-					{/each}
-					{#if actions}
-						<td
-							role="cell"
-							class="w-0 py-0.5 text-right align-top whitespace-nowrap @max-xl:absolute @max-xl:top-1 @max-xl:right-0 @max-xl:block @max-xl:w-auto @max-xl:p-0"
-						>
-							{@render actions(row)}
-						</td>
-					{/if}
-				</tr>
-			{/each}
-		</tbody>
+							{title} <span class="figures ml-1 text-ink-3">{rows.length}</span>
+						</th>
+					</tr>
+				{/if}
+				{#each rows as row (key(row))}
+					<tr
+						role="row"
+						class={[
+							'border-b border-line align-baseline hover:bg-hover/60 @max-xl:relative @max-xl:block @max-xl:py-3.5',
+							actions && '@max-xl:pr-12',
+							dimmed?.(row) && 'text-ink-3'
+						]}
+					>
+						{#each shown as column, i (column.label)}
+							<td
+								role="cell"
+								class={[
+									'py-2.5 pr-4 last:pr-0 @max-xl:block @max-xl:p-0',
+									column.align === 'end' && 'figures text-right @max-xl:text-left',
+									i === 0 && '@max-xl:mb-1 @max-xl:font-semibold',
+									i > 0 && '@max-xl:mt-0.5 @max-xl:flex @max-xl:gap-3',
+									column.narrow === 'all' && '@max-xl:hidden',
+									column.class
+								]}
+							>
+								<!-- The headings are gone here, so this label is all that screen readers have too. -->
+								{#if i > 0}
+									<span
+										class={[
+											'hidden w-28 shrink-0 text-sm leading-[1.7] text-ink-2 @max-xl:inline',
+											column.narrow === 'label' && '@max-xl:sr-only'
+										]}
+									>
+										{column.label}
+									</span>
+								{/if}
+								<div class="contents @max-xl:block @max-xl:min-w-0">{@render column.cell(row)}</div>
+							</td>
+						{/each}
+						{#if actions}
+							<td
+								role="cell"
+								class="w-0 py-0.5 text-right align-top whitespace-nowrap @max-xl:absolute @max-xl:top-1 @max-xl:right-0 @max-xl:block @max-xl:w-auto @max-xl:p-0"
+							>
+								{@render actions(row)}
+							</td>
+						{/if}
+					</tr>
+				{/each}
+			</tbody>
+		{/each}
 	</table>
 </div>

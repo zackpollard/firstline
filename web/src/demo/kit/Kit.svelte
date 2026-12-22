@@ -4,7 +4,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { ApiError, type Runner } from '#lib/api/index.ts';
+	import { ApiError, type Component, type Runner } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
 	import {
 		Button,
@@ -107,6 +107,8 @@
 {#snippet state(r: Runner)}{r.online ? 'Connected' : 'Offline'}{/snippet}
 {#snippet seen(r: Runner)}{#if r.lastSeenAt}<Time at={r.lastSeenAt} />{/if}{/snippet}
 {#snippet tools(r: Runner)}{r.tools.length}{/snippet}
+{#snippet componentName(c: Component)}{c.name}{/snippet}
+{#snippet componentState(c: Component)}<Status group="componentStatus" value={c.status} />{/snippet}
 {#snippet more(r: Runner)}
 	<Menu
 		label="More for {r.name}"
@@ -320,6 +322,23 @@
 						{ label: 'State', cell: state, sort: (r) => Number(r.online) },
 						{ label: 'Last seen', cell: seen, sort: (r) => r.lastSeenAt ?? '' },
 						{ label: 'Tools', cell: tools, sort: (r) => r.tools.length, align: 'end' }
+					]}
+				/>
+			{/snippet}
+		</Loadable>
+	</Section>
+
+	<Section title="A table with groups" class="xl:col-span-2">
+		<Loadable from={shared.components}>
+			{#snippet children(list)}
+				<Table
+					label="Components by weight"
+					rows={list.slice(0, 8).toSorted((a, b) => Number(b.critical) - Number(a.critical))}
+					key={(c) => c.id}
+					group={(c) => (c.critical ? 'Critical' : 'Not critical')}
+					columns={[
+						{ label: 'Name', cell: componentName, sort: (c) => c.name },
+						{ label: 'State', cell: componentState, sort: (c) => c.status }
 					]}
 				/>
 			{/snippet}

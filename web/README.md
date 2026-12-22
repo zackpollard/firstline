@@ -44,6 +44,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 | `/incidents`, `/incidents/new`, `/incidents/{number}`                                                                     | `incidents/`, `incidents/new/`, `incidents/[id]/` |
 | `/components`, `/components/dependencies`, `/components/{id}`                                                             | `components/(list)/…`, `components/[id]/`         |
 | `/signals`, then `checks`, `rules`, `monitors`, `changes`                                                                 | `signals/…`                                       |
+| `/signals/monitors/{id}`, `/signals/monitors/import`, `/signals/monitors/comparing`                                       | `signals/monitors/…`                              |
 | `/maintenance`, `/maintenance/{id}`                                                                                       | `maintenance/`, `maintenance/[id]/`               |
 | `/on-call`, then `rotas`, `escalation`, `channels`                                                                        | `on-call/…`                                       |
 | `/responder`, then `policy`, `runners`, `tools`, `activity`                                                               | `responder/…`                                     |
@@ -52,7 +53,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 | `/settings`, then `detection`, `paging`, `people`, `tokens`, `secrets`, `subscribers`, `publishing`, `retention`, `audit` | `settings/…`                                      |
 | `/me`                                                                                                                     | `me/`                                             |
 
-Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`.
+Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`, and so does a page below a section that has its own heading: its file is called `+page@(app).svelte`, which leaves the section's heading and tabs out.
 
 Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, with the words that nobody may publish, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run.
 
@@ -114,6 +115,8 @@ const room = resource((signal) => call(api.GET('/api/v1/incidents/{id}/room', { 
 ```
 
 Event types are in `src/lib/data/events.ts`; `incident.*` means the whole family. A burst of events causes one load. After a lost connection everything on screen loads again, so a missed event does no harm.
+
+A monitor that's fine publishes nothing: that would be an event a minute for each of them. Pages that show when one was last looked at pass `maxAge` as well, and load again once what they have is that old. Nothing else should need it.
 
 `patch(data, event)` applies an event without loading. Use it only where loading each time is too much, such as a long timeline, and return `undefined` when the event isn't enough. The API doesn't promise what `event.data` holds.
 
@@ -248,6 +251,6 @@ The service worker shows pages that arrive by Web Push, and opens the console wh
 - add a UI library, an icon set or a date library. Icons are `@lucide/svelte/icons/<name>`;
 - use `fetch`, `EventSource` or `localStorage` in a page;
 - link with a bare string. `resolve('incidents')` adds the base path and checks that the page exists;
-- poll. If an event is missing, ask for it;
+- poll. If an event is missing, ask for it. `maxAge` is for monitors only, see above;
 - edit `schema.d.ts`, or work around a wrong type with `as`. Fix `openapi.json` at its source;
 - change the kit for one page. Add to it when two pages need the same thing, and add that to the kit page.

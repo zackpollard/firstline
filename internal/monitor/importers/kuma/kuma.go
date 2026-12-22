@@ -240,7 +240,7 @@ func (m row) dns(p *importers.Proposal, change change) {
 func Definition() importers.Definition {
 	return importers.Definition{
 		Info: integration.Info{
-			Kind: "kuma", Name: "Uptime Kuma", Description: "Reads the monitors in its database file. Logins and keys in it stay there.", Docs: "docs/integrations.md#importers",
+			Kind: "kuma", Name: "Uptime Kuma", Description: "Reads the monitors in its database file. Logins and keys in it stay there.", Docs: "docs/monitoring.md#moving-from-another-tool",
 			Capabilities: []integration.Capability{{Name: importers.File}},
 			Display: integration.Display{Guide: &integration.Guide{
 				Steps: []integration.Step{
