@@ -16,7 +16,7 @@ import (
 )
 
 // Set at build time.
-var Image = "ghcr.io/zackpollard/firstline:0.8.1"
+var Image = "ghcr.io/zackpollard/firstline:0.9.0"
 
 type runbookBody struct {
 	Slug       string   `json:"slug" minLength:"1" maxLength:"64"`
