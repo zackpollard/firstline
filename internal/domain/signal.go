@@ -154,6 +154,8 @@ type Monitor struct {
 	TokenHint       string        `json:"tokenHint"`
 	Enabled         bool          `json:"enabled"`
 	Managed         bool          `json:"managed"`
+	Comparing       bool          `json:"comparing" doc:"It came from another tool and still runs beside it. Its check is muted, so it opens no incident and isn't on the status page"`
+	ComparedWith    *ComparedWith `json:"-"` // set while Comparing
 	LastOKAt        *time.Time    `json:"lastOkAt"`
 	LastRunAt       *time.Time    `json:"lastRunAt" doc:"The last probe, or a heartbeat's last report"`
 	NextRunAt       time.Time     `json:"nextRunAt"`

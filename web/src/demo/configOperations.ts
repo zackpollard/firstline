@@ -38,6 +38,12 @@ type Mine =
 	| 'updateMonitor'
 	| 'rotateMonitor'
 	| 'getMonitorHistory'
+	| 'previewImport'
+	| 'previewImportFile'
+	| 'importMonitors'
+	| 'listComparisons'
+	| 'useMonitors'
+	| 'getMonitorConfig'
 	| 'getPingKey'
 	| 'setPingKey'
 	| 'runMonitor'
@@ -526,6 +532,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				checkId: check.id,
 				failures: 0,
 				managed: false,
+				comparing: false,
 				tokenHint: heartbeat ? value.slice(-4) : '',
 				lastRunAt: heartbeat ? null : world.now(),
 				lastOkAt: heartbeat ? null : world.now(),
@@ -563,6 +570,12 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			runs: [],
 			incidents: []
 		}),
+		previewImport: () => [],
+		previewImportFile: () => [],
+		importMonitors: () => [],
+		listComparisons: () => [],
+		useMonitors: () => [],
+		getMonitorConfig: () => ({ text: '' }),
 		getPingKey: () => pingKey,
 		setPingKey: ({ body, user }) => {
 			const key = body.key || secret('flpk');

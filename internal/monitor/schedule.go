@@ -244,7 +244,9 @@ func (s *Service) certificate(ctx context.Context, m domain.Monitor, cert *domai
 	}
 	c, err := s.Store.CheckByKey(ctx, domain.BuiltinSourceID, sig.ExternalKey)
 	if errors.Is(err, domain.ErrNotFound) {
-		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, new(ownCheck(sig)))
+		made := ownCheck(sig)
+		made.Muted = m.Comparing
+		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, &made)
 	}
 	if err != nil || c.State == sig.State && c.Summary == sig.Summary {
 		return nil, err

@@ -4,8 +4,9 @@ CREATE UNIQUE INDEX monitors_slug_key ON monitors(slug);
 ALTER TABLE monitors ADD COLUMN runner_id TEXT;
 -- The deadline that was put off because the runner's connection was down.
 ALTER TABLE monitors ADD COLUMN cut_off_at BIGINT;
-ALTER TABLE monitors ADD COLUMN comparing BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE monitors ADD COLUMN compared_with TEXT REFERENCES checks(id) ON DELETE SET NULL;
+-- What it's called in the tool it came from, while it runs beside that. That tool's source has
+-- no check for it before its first alert, so this can't refer to one.
+ALTER TABLE monitors ADD COLUMN compared_with TEXT;
 -- A runner's last absence.
 ALTER TABLE runners ADD COLUMN gap_from BIGINT;
 ALTER TABLE runners ADD COLUMN gap_until BIGINT;

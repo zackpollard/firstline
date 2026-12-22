@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -73,6 +74,14 @@ type MonitorService interface {
 	PingKey(ctx context.Context) (domain.PingKey, error)
 	// SetPingKey makes a key when none is given, and returns it.
 	SetPingKey(ctx context.Context, key string) (string, error)
+	// PreviewImport and PreviewImportFile say what another tool's monitors would become. They
+	// keep neither the settings nor the file.
+	PreviewImport(ctx context.Context, kind string, settings map[string]string) ([]core.Proposal, error)
+	PreviewImportFile(ctx context.Context, kind string, file io.Reader) ([]core.Proposal, error)
+	// Import and Use need the lock for edits. Import adds all or none.
+	Import(ctx context.Context, by domain.Actor, kind string, list []core.MonitorImport) ([]core.ImportedMonitor, error)
+	Use(ctx context.Context, by domain.Actor, ids []string, muteOld bool) ([]core.UsedMonitor, error)
+	Comparisons(ctx context.Context) ([]core.Comparison, error)
 }
 
 // ChannelService is paging.Channels.

@@ -1162,6 +1162,56 @@
         ],
         "type": "object"
       },
+      "Comparison": {
+        "additionalProperties": false,
+        "properties": {
+          "differSince": {
+            "description": "Since when they've said different things, once that's two minutes",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "The kind of tool that it came from",
+            "type": "string"
+          },
+          "monitorId": {
+            "type": "string"
+          },
+          "noReport": {
+            "description": "Its job hasn't reported to Firstline yet",
+            "type": "boolean"
+          },
+          "other": {
+            "$ref": "#/components/schemas/OtherCheck",
+            "description": "Null when the tool hasn't told Firstline about it yet"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "ok",
+              "firing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "monitorId",
+          "state",
+          "since",
+          "noReport",
+          "kind",
+          "other",
+          "differSince"
+        ],
+        "type": "object"
+      },
       "Component": {
         "additionalProperties": false,
         "properties": {
@@ -1436,6 +1486,18 @@
         },
         "required": [
           "impact"
+        ],
+        "type": "object"
+      },
+      "ConfigText": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -2242,6 +2304,37 @@
         "required": [
           "componentId",
           "impact"
+        ],
+        "type": "object"
+      },
+      "ImportSettingsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The importer's fields. They're used once and not kept",
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
+      "ImportedMonitor": {
+        "additionalProperties": false,
+        "properties": {
+          "monitor": {
+            "$ref": "#/components/schemas/Monitor"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "monitor"
         ],
         "type": "object"
       },
@@ -3369,6 +3462,10 @@
           "checkId": {
             "type": "string"
           },
+          "comparing": {
+            "description": "It came from another tool and still runs beside it. Its check is muted, so it opens no incident and isn't on the status page",
+            "type": "boolean"
+          },
           "config": {
             "$ref": "#/components/schemas/MonitorConfig"
           },
@@ -3487,6 +3584,7 @@
           "tokenHint",
           "enabled",
           "managed",
+          "comparing",
           "lastOkAt",
           "lastRunAt",
           "nextRunAt",
@@ -3736,6 +3834,108 @@
         ],
         "type": "object"
       },
+      "MonitorImport": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "What a job's address ends with, which stays the same",
+            "format": "uuid",
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/MonitorConfig"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failuresToFire": {
+            "format": "int64",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "intervalSeconds": {
+            "format": "int64",
+            "maximum": 2678400,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "description": "What the other tool calls it in its alerts",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "heartbeat",
+              "http",
+              "tcp",
+              "dns",
+              "ping"
+            ],
+            "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its tags there. Check rules can match them",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "theirName": {
+            "description": "Its name in the other tool",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "format": "int64",
+            "maximum": 60,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "theirName",
+          "name",
+          "kind",
+          "config",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "MonitorImports": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "monitors": {
+            "description": "The chosen ones, as the preview has them",
+            "items": {
+              "$ref": "#/components/schemas/MonitorImport"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "monitors"
+        ],
+        "type": "object"
+      },
       "MonitorRun": {
         "additionalProperties": false,
         "properties": {
@@ -3834,6 +4034,27 @@
           "month",
           "year",
           "since"
+        ],
+        "type": "object"
+      },
+      "MonitorsUse": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "muteOld": {
+            "description": "Also mute the checks that they were compared with. What can't change places yet then stays as it is",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ids"
         ],
         "type": "object"
       },
@@ -3997,6 +4218,50 @@
         },
         "required": [
           "people"
+        ],
+        "type": "object"
+      },
+      "OtherCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "inIncident": {
+            "description": "It's part of an open incident",
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "description": "The name of the source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unknown",
+              "ok",
+              "firing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "state",
+          "since",
+          "muted",
+          "inIncident"
         ],
         "type": "object"
       },
@@ -4769,6 +5034,49 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "Proposal": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "description": "What will be different, a sentence each",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "check": {
+            "$ref": "#/components/schemas/CheckSettings",
+            "description": "From the check that the other tool's source has for it, or else from the check rules"
+          },
+          "monitor": {
+            "$ref": "#/components/schemas/MonitorImport",
+            "description": "Null when it can't come in"
+          },
+          "muted": {
+            "description": "That check or rule is muted, so this one will be too, without a comparison",
+            "type": "boolean"
+          },
+          "oldCheckId": {
+            "description": "The check that the other tool's source has for it",
+            "type": "string"
+          },
+          "refused": {
+            "description": "Why it can't come in",
+            "type": "string"
+          },
+          "theirName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "monitor",
+          "theirName",
+          "check",
+          "muted",
+          "changed"
+        ],
         "type": "object"
       },
       "PublishSettings": {
@@ -7134,6 +7442,30 @@
           "componentId",
           "percent",
           "days"
+        ],
+        "type": "object"
+      },
+      "UsedMonitor": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "description": "Why not, or what's left to do",
+            "type": "string"
+          },
+          "used": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "used"
         ],
         "type": "object"
       },
@@ -12021,6 +12353,136 @@
         ]
       }
     },
+    "/api/v1/monitor-imports/{kind}": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "previewImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Proposal"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "What another tool watches and how it would come in. Nothing is added",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitor-imports/{kind}/file": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "previewImportFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Proposal"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "The same for a tool whose file has the monitors. It can be up to 100 MB, and it's removed when the answer comes",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
     "/api/v1/monitors": {
       "get": {
         "description": "Needs the viewer role.",
@@ -12107,6 +12569,211 @@
           }
         ],
         "summary": "Add a built-in check",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitors/comparing": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listComparisons",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Comparison"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Monitors that still run beside the tool they came from",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitors/config": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "getMonitorConfig",
+        "parameters": [
+          {
+            "description": "Left out, it's all of them",
+            "explode": true,
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "description": "Left out, it's all of them",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigText"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Monitors the way a config file has them",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitors/import": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "importMonitors",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorImports"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImportedMonitor"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add monitors from another tool, all or none. They're compared with that tool until someone uses them",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitors/use": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "useMonitors",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorsUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UsedMonitor"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Have monitors count that were only compared",
         "tags": [
           "Signals"
         ]

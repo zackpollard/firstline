@@ -276,6 +276,7 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 		Name    string    `json:"name"`
 		State   string    `json:"state"`
 		Since   time.Time `json:"since"`
+		Muted   bool      `json:"muted,omitempty"`
 		Summary string    `json:"summary,omitempty"`
 	}
 	type intervalView struct {
@@ -305,7 +306,7 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 		v.Incidents = append(v.Incidents, i.Number)
 	}
 	for _, k := range checks[:min(len(checks), checksShown)] {
-		v.Checks = append(v.Checks, checkView{Name: k.Name, State: string(k.State), Since: k.StateSince, Summary: short(k.Summary, 300)})
+		v.Checks = append(v.Checks, checkView{Name: k.Name, State: string(k.State), Since: k.StateSince, Muted: k.Muted, Summary: short(k.Summary, 300)})
 	}
 	for _, h := range intervals[max(0, len(intervals)-historyShown):] {
 		v.History = append(v.History, intervalView{Status: string(h.Status), From: h.StartedAt, To: h.EndedAt})

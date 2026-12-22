@@ -344,6 +344,84 @@
       }
     }
   ],
+  "importers": [
+    {
+      "kind": "kuma",
+      "name": "Uptime Kuma",
+      "description": "Reads the monitors in its database file. Logins and keys in it stay there.",
+      "capabilities": ["file"],
+      "fields": [],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "Stop Uptime Kuma for a moment, or take the file from a backup. While it runs, its newest changes are in a second file."
+            },
+            {
+              "say": "Copy `kuma.db` from its data folder, which is `/app/data` in its container, and start it again."
+            },
+            {
+              "say": "Choose the copy here. It can be up to 100 MB. If it's larger, clear the statistics in a copy of Uptime Kuma, under **Settings** and **Monitor History**."
+            }
+          ],
+          "test": {
+            "say": "You see what would come in before anything is added. Firstline removes the file as soon as it's read."
+          },
+          "notes": [
+            {
+              "say": "Uptime Kuma 2 can also keep its data in MariaDB. There's no such file then, so its monitors can't come in this way."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "healthchecks",
+      "name": "Healthchecks",
+      "description": "Every check of a project comes in. Its jobs keep the end of their address, so only the host changes.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "address",
+          "label": "Address",
+          "help": "Where you open Healthchecks.",
+          "type": "url",
+          "default": "https://healthchecks.io",
+          "required": false
+        },
+        {
+          "name": "key",
+          "label": "API key",
+          "help": "One that can read and write. A read-only key doesn't show the addresses that jobs report to. Firstline uses it once and doesn't keep it.",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In Healthchecks, open the project and then its **Settings**."
+            },
+            {
+              "say": "Under **API access**, create an API key if there's none. Don't take the read-only one."
+            },
+            {
+              "say": "Enter the address and the key here. A key belongs to one project, so repeat this for each."
+            }
+          ],
+          "test": {
+            "say": "You see what would come in before anything is added."
+          },
+          "notes": [
+            {
+              "say": "If your jobs report with a ping key and a slug, set the same ping key in Firstline. It takes one, so jobs of a second project with slugs need Firstline's key."
+            }
+          ]
+        }
+      }
+    }
+  ],
   "sources": [
     {
       "kind": "kuma",

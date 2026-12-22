@@ -3,9 +3,7 @@
 package secretstores
 
 import (
-	"cmp"
 	"context"
-	"maps"
 
 	"github.com/zackpollard/firstline/internal/integration"
 )
@@ -69,18 +67,6 @@ func (d Definition) CheckKey(key string) error {
 		return integration.Invalid("key", "%s", why)
 	}
 	return nil
-}
-
-// Complete is a copy of settings without empty ones, and with the default of each that's left out.
-func (d Definition) Complete(settings map[string]string) map[string]string {
-	out := map[string]string{}
-	maps.Copy(out, settings)
-	for _, f := range d.Fields {
-		if out[f.Name] = cmp.Or(out[f.Name], f.Default); out[f.Name] == "" {
-			delete(out, f.Name)
-		}
-	}
-	return out
 }
 
 // Open makes a store from saved settings and its login, or says what's wrong with them.

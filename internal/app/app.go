@@ -173,7 +173,10 @@ func (a *App) build(c *Core) {
 
 	client := func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) }
 	a.sources = ingest.New(ingest.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
-	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Client: client})
+	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Client: client, DataDir: cfg.DataDir})
+	if err := monitors.RemoveUploads(); err != nil {
+		log.Error("Could not remove an uploaded file", "error", err)
+	}
 	correlator := correlate.New(correlate.Deps{Store: s, Incidents: incidents, Projector: projector, Settings: c.Vault, Publisher: c.Bus, Clock: clk, Log: log})
 
 	var agent *responder.Service
@@ -227,7 +230,7 @@ func (a *App) build(c *Core) {
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
 		Requests:      named,
-		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, Box: c.Box, TestRepository: repos.Test,
+		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, MonitorConfig: a.files.Monitors, Box: c.Box, TestRepository: repos.Test,
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
 		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,

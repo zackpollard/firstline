@@ -18,11 +18,15 @@ import (
 	"github.com/zackpollard/firstline/internal/ingest"
 	"github.com/zackpollard/firstline/internal/ingest/sources"
 	"github.com/zackpollard/firstline/internal/ingest/sources/sourcestest"
+	"github.com/zackpollard/firstline/internal/monitor"
+	"github.com/zackpollard/firstline/internal/monitor/importers"
+	"github.com/zackpollard/firstline/internal/monitor/importers/importerstest"
 	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/paging/channels/channelstest"
 	_ "github.com/zackpollard/firstline/internal/providers"
 	"github.com/zackpollard/firstline/internal/providers/examples/bell"
+	"github.com/zackpollard/firstline/internal/providers/examples/bookmarks"
 	"github.com/zackpollard/firstline/internal/providers/examples/doorbell"
 	"github.com/zackpollard/firstline/internal/providers/examples/localrunner"
 	"github.com/zackpollard/firstline/internal/providers/examples/locker"
@@ -47,6 +51,7 @@ func init() {
 	engines.Register(quiet.Definition())
 	codehost.Register(localrunner.Definition())
 	secretstores.Register(locker.Definition())
+	importers.Register(bookmarks.Definition())
 }
 
 func none(t *testing.T, problems []string) {
@@ -113,6 +118,20 @@ func TestLocalRunner(t *testing.T) {
 	v.Changes.Token, v.Changes.GitHubApp = "", true
 	if _, err := v.Apply(box, domain.Repository{}); err == nil || err.Error() != "changes.githubApp: Local runner can't use the GitHub App" {
 		t.Error(err)
+	}
+}
+
+// A list of bookmarks can be previewed like what any other tool has.
+func TestBookmarks(t *testing.T) {
+	none(t, importerstest.Problems(bookmarks.Definition(), t.TempDir()))
+	db, clk := storetest.New(t)
+	s := monitor.New(monitor.Deps{Store: db, Clock: clk, DataDir: t.TempDir()})
+	found, err := s.PreviewImportFile(t.Context(), "bookmarks", strings.NewReader("https://photos.example/ Photos\n\nhttps://mail.example/\n"))
+	if err != nil || len(found) != 2 || found[0].Monitor.Name != "Photos" || found[1].Monitor.Name != "https://mail.example/" {
+		t.Fatal(found, err)
+	}
+	if len(found[0].Changed) != 0 || len(found[1].Changed) != 1 {
+		t.Error(found)
 	}
 }
 

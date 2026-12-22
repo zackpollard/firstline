@@ -16,6 +16,70 @@ type CheckSettings struct {
 	GraceSeconds *int64         `json:"graceSeconds,omitempty" minimum:"0" maximum:"86400"`
 }
 
+// MonitorImport is a monitor that another tool has, the way it would come in. A preview has them,
+// and the chosen ones are sent back as they are.
+type MonitorImport struct {
+	Key             string               `json:"key" maxLength:"200" doc:"What the other tool calls it in its alerts"`
+	TheirName       string               `json:"theirName" maxLength:"1000" doc:"Its name in the other tool"`
+	Address         string               `json:"address,omitempty" format:"uuid" doc:"What a job's address ends with, which stays the same"`
+	Labels          map[string]string    `json:"labels,omitempty" doc:"Its tags there. Check rules can match them"`
+	Name            string               `json:"name" minLength:"1" maxLength:"100"`
+	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping"`
+	Config          domain.MonitorConfig `json:"config"`
+	Slug            string               `json:"slug,omitempty" maxLength:"100"`
+	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400"`
+	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60"`
+	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20"`
+	Enabled         bool                 `json:"enabled"`
+}
+
+// Proposal is what would come of a monitor in another tool.
+type Proposal struct {
+	Monitor    *MonitorImport `json:"monitor" doc:"Null when it can't come in"`
+	TheirName  string         `json:"theirName"`
+	Check      CheckSettings  `json:"check" doc:"From the check that the other tool's source has for it, or else from the check rules"`
+	Muted      bool           `json:"muted" doc:"That check or rule is muted, so this one will be too, without a comparison"`
+	OldCheckID string         `json:"oldCheckId,omitempty" doc:"The check that the other tool's source has for it"`
+	Changed    []string       `json:"changed" doc:"What will be different, a sentence each"`
+	Refused    string         `json:"refused,omitempty" doc:"Why it can't come in"`
+}
+
+// ImportedMonitor has the address of a job, which is shown once.
+type ImportedMonitor struct {
+	Monitor domain.Monitor `json:"monitor"`
+	URL     string         `json:"url,omitempty"`
+}
+
+// Comparison is a monitor that came from another tool, beside the check that the tool's source
+// has for it.
+type Comparison struct {
+	MonitorID   string            `json:"monitorId"`
+	State       domain.CheckState `json:"state" enum:"unknown,ok,firing"`
+	Since       time.Time         `json:"since"`
+	NoReport    bool              `json:"noReport" doc:"Its job hasn't reported to Firstline yet"`
+	Kind        domain.SourceKind `json:"kind" doc:"The kind of tool that it came from"`
+	Other       *OtherCheck       `json:"other" doc:"Null when the tool hasn't told Firstline about it yet"`
+	DifferSince *time.Time        `json:"differSince" doc:"Since when they've said different things, once that's two minutes"`
+}
+
+type OtherCheck struct {
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Source     string            `json:"source" doc:"The name of the source"`
+	State      domain.CheckState `json:"state" enum:"unknown,ok,firing"`
+	Since      time.Time         `json:"since"`
+	Muted      bool              `json:"muted"`
+	InIncident bool              `json:"inIncident" doc:"It's part of an open incident"`
+}
+
+// UsedMonitor says whether a monitor now counts instead of the one that it was compared with.
+type UsedMonitor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Used bool   `json:"used"`
+	Note string `json:"note,omitempty" doc:"Why not, or what's left to do"`
+}
+
 // ChannelKindInfo lets the console build a form for a channel.
 type ChannelKindInfo struct {
 	Kind        domain.ChannelKind `json:"kind"`

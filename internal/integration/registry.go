@@ -5,6 +5,7 @@ package integration
 import (
 	"cmp"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/mail"
@@ -192,6 +193,18 @@ var phone = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 func Endpoint(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
+}
+
+// Complete is a copy of settings without empty ones, and with the default of each that's left out.
+func (i Info) Complete(settings map[string]string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, settings)
+	for _, f := range i.Fields {
+		if out[f.Name] = cmp.Or(out[f.Name], f.Default); out[f.Name] == "" {
+			delete(out, f.Name)
+		}
+	}
+	return out
 }
 
 // Check returns only field names from the schema, never submitted keys or values. Patterns

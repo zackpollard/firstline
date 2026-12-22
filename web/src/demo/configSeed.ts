@@ -84,6 +84,7 @@ export function addConfig(db: Db, now: number) {
 			failures: 0,
 			enabled: true,
 			managed: false,
+			comparing: false,
 			tokenHint: kind === 'heartbeat' ? 'm2Wd' : '',
 			lastRunAt: at(25_000),
 			lastOkAt: at(25_000),

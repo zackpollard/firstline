@@ -26,7 +26,7 @@ var also = map[string][]string{
 // knowing the rest of Firstline, and could later run outside it.
 func TestProvidersImportOnlyTheirFamily(t *testing.T) {
 	listed := imports(t, "providers", false)
-	families := map[string]string{"ingest/sources": "sourcestest", "paging/channels": "channelstest", "publish/targets": "targetstest", "responder/engines": "enginestest", "codehost": "codehosttest", "requests/secretstores": "secretstorestest"}
+	families := map[string]string{"ingest/sources": "sourcestest", "paging/channels": "channelstest", "publish/targets": "targetstest", "responder/engines": "enginestest", "codehost": "codehosttest", "requests/secretstores": "secretstorestest", "monitor/importers": "importerstest"}
 	for family, contract := range families {
 		for _, dir := range folders(t, family) {
 			if dir == family+"/"+contract || dir == "responder/engines/internal" {

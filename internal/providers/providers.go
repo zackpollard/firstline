@@ -15,6 +15,9 @@ import (
 	"github.com/zackpollard/firstline/internal/ingest/sources/kuma"
 	"github.com/zackpollard/firstline/internal/ingest/sources/netdata"
 	sourcewebhook "github.com/zackpollard/firstline/internal/ingest/sources/webhook"
+	"github.com/zackpollard/firstline/internal/monitor/importers"
+	importhealthchecks "github.com/zackpollard/firstline/internal/monitor/importers/healthchecks"
+	importkuma "github.com/zackpollard/firstline/internal/monitor/importers/kuma"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/paging/channels/discord"
 	"github.com/zackpollard/firstline/internal/paging/channels/email"
@@ -65,4 +68,7 @@ func init() {
 	codehost.Register(codegithub.Definition())
 
 	secretstores.Register(infisical.Definition())
+
+	importers.Register(importkuma.Definition())
+	importers.Register(importhealthchecks.Definition())
 }

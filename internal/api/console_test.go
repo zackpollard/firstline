@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func newConsole(db *store.Store, clk *clock.Fake) console {
 	a := New(mux, Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log,
 		Incidents: incident.New(d), Maintenance: incident.NewMaintenance(d), Responder: overviewResponder{},
 		Signals:  signals,
-		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}}),
+		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}, DataDir: os.TempDir()}),
 	})
 	return console{a, mux}
 }

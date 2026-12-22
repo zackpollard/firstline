@@ -152,11 +152,17 @@ func (s *Store) CreateCheck(ctx context.Context, c *domain.Check) error {
 }
 
 // ConfigureCheck saves the fields people and rules decide: name, component, impact, grace and mute.
+// A monitor that's compared with another tool's is muted for as long as that lasts.
 func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		if err := s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, configured = ?, managed = ? WHERE id = ?`,
 			c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID); err != nil {
 			return err
+		}
+		if c.SourceID == domain.BuiltinSourceID && !c.Muted {
+			if err := s.stopComparing(ctx, c.ExternalKey); err != nil {
+				return err
+			}
 		}
 		return s.followRunners(ctx, c.ID)
 	})

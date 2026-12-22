@@ -28,6 +28,8 @@ type Deps struct {
 	PublicURL *url.URL
 	// Client names who sent a request, for the limit on pings.
 	Client func(*http.Request) string
+	// DataDir is where an uploaded file goes until it's read.
+	DataDir string
 }
 
 type Service struct {
@@ -59,32 +61,19 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 	if g := settings.GraceSeconds; g != nil && (*g < 0 || *g > 86400) {
 		return nil, "", domain.Invalid("graceSeconds", "must be between 0 and 86400")
 	}
-	now := s.Clock.Now()
-	m = domain.Monitor{
-		ID: id.New("mon"), Name: m.Name, Kind: m.Kind, Config: m.Config, Slug: m.Slug, RunnerID: m.RunnerID,
-		IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, FailuresToFire: m.FailuresToFire,
-		Enabled: m.Enabled, CreatedAt: now, UpdatedAt: now, NextRunAt: now,
-	}
-	var hash *string
-	var link string
+	var token, link string
 	if m.Kind == domain.MonitorHeartbeat {
-		token := id.Token("flhb_")
-		m.TokenHint = id.Hint(token)
-		hash = new(id.Hash(token))
+		token = id.Token("flhb_")
 		link = s.PublicURL.JoinPath("hb", token).String()
-		m.NextRunAt = m.DueAfter(now)
 	}
+	m = s.fresh(m)
 	// A name or slug that's taken waits for whoever holds that monitor, who may want what this has.
 	err := s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		if err := s.runnerExists(ctx, m.RunnerID); err != nil {
 			return err
 		}
-		c := domain.Check{
-			ExternalKey: m.ID, Name: m.Name, SourceID: domain.BuiltinSourceID,
-			ComponentID: settings.ComponentID, Impact: settings.Impact, GraceSeconds: settings.GraceSeconds,
-			Configured: settings != (core.CheckSettings{}),
-		}
-		if !c.Configured {
+		c := ownedBy(m, settings)
+		if c.Configured = settings != (core.CheckSettings{}); !c.Configured {
 			if _, err := s.Store.LockSource(ctx, c.SourceID); err != nil {
 				return err
 			}
@@ -99,19 +88,50 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 				}
 			}
 		}
-		if err := s.Store.CreateCheck(ctx, &c); err != nil {
-			return err
-		}
-		m.CheckID = c.ID
-		if err := s.Store.CreateMonitor(ctx, m, hash); err != nil {
-			return err
-		}
-		return s.audit(ctx, by, "create", m)
+		return s.add(ctx, by, "create", &m, c, token)
 	})
 	if err != nil {
 		return nil, "", err
 	}
 	return &m, link, nil
+}
+
+// fresh is a new monitor with the settings of m.
+func (s *Service) fresh(m domain.Monitor) domain.Monitor {
+	now := s.Clock.Now()
+	m = domain.Monitor{
+		ID: id.New("mon"), Name: m.Name, Kind: m.Kind, Config: m.Config, Slug: m.Slug, RunnerID: m.RunnerID,
+		IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, FailuresToFire: m.FailuresToFire,
+		Enabled: m.Enabled, CreatedAt: now, UpdatedAt: now, NextRunAt: now,
+	}
+	if m.Kind == domain.MonitorHeartbeat {
+		m.NextRunAt = m.DueAfter(now)
+	}
+	return m
+}
+
+// ownedBy is the check of a new monitor.
+func ownedBy(m domain.Monitor, settings core.CheckSettings) domain.Check {
+	return domain.Check{
+		ExternalKey: m.ID, Name: m.Name, SourceID: domain.BuiltinSourceID,
+		ComponentID: settings.ComponentID, Impact: settings.Impact, GraceSeconds: settings.GraceSeconds,
+	}
+}
+
+// add stores a new monitor with its check. token is what a job's address ends with.
+func (s *Service) add(ctx context.Context, by domain.Actor, action string, m *domain.Monitor, c domain.Check, token string) error {
+	if err := s.Store.CreateCheck(ctx, &c); err != nil {
+		return err
+	}
+	m.CheckID = c.ID
+	var hash *string
+	if token != "" {
+		m.TokenHint, hash = id.Hint(token), new(id.Hash(token))
+	}
+	if err := s.Store.CreateMonitor(ctx, *m, hash); err != nil {
+		return err
+	}
+	return s.audit(ctx, by, action, *m)
 }
 
 func (s *Service) audit(ctx context.Context, by domain.Actor, action string, m domain.Monitor) error {

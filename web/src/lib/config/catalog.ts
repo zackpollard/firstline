@@ -78,6 +78,7 @@ export const choices = <K extends string>(family: Family): { value: K; label: st
 const what: Record<Family, string> = {
 	channels: 'kind of channel',
 	engines: 'engine',
+	importers: 'kind of tool to move from',
 	sources: 'kind of source',
 	stores: 'kind of secret store',
 	targets: 'kind of place to publish to'

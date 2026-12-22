@@ -103,6 +103,14 @@ func (c MonitorConfig) Warning(cert Certificate) time.Duration {
 	return min(certWarnDays*24*time.Hour, cert.NotAfter.Sub(cert.NotBefore)/3)
 }
 
+// ComparedWith is a monitor in the tool that one of ours came from.
+type ComparedWith struct {
+	// Kind is both that of the importer and that of the source for the tool's alerts.
+	Kind string `json:"kind"`
+	Key  string `json:"key"` // the external key of its check
+	Name string `json:"name"`
+}
+
 // ProbeResult is what one look at an address found.
 type ProbeResult struct {
 	// NotChecked is why nobody looked, so nothing is known about the address.

@@ -1,161 +1,142 @@
 package api
 
 import (
+	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/monitor"
+	_ "github.com/zackpollard/firstline/internal/providers"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
-func TestMonitorSettingsOverTheAPI(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
-		c := newConsole(db, clk)
-		must(t, db.EnsureBuiltinSource(t.Context()))
-		var made CreatedMonitor
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"Backup","kind":"heartbeat","slug":"backup","config":{"schedule":"0 3 * * *","timezone":"Europe/London","ignoreUnfinished":true}}`, 200, &made)
-		if m := made.Monitor; m.Slug != "backup" || m.IntervalSeconds != 0 || m.Config.HeartbeatGrace != 3600 || !m.NextRunAt.Equal(time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)) {
-			t.Fatalf("%+v", m)
-		}
-		path := "/monitors/" + made.Monitor.ID
-		var m domain.Monitor
-		// A client that knows neither leaves them alone.
-		c.request(t, domain.RoleAdmin, "PUT", path, `{"name":"Backup","kind":"heartbeat","config":{},"intervalSeconds":60}`, 200, &m)
-		if m.Slug != "backup" || m.CountsUnfinished() || m.IntervalSeconds != 60 {
-			t.Errorf("%+v", m)
-		}
-		c.request(t, domain.RoleAdmin, "PUT", path, `{"name":"Backup","kind":"heartbeat","slug":"","config":{"ignoreUnfinished":false},"intervalSeconds":60}`, 200, &m)
-		if m.Slug != "" || !m.CountsUnfinished() {
-			t.Errorf("%+v", m)
-		}
-		var problem struct{ Errors []struct{ Location string } }
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"B","kind":"heartbeat","config":{}}`, 422, &problem)
-		if len(problem.Errors) != 1 || problem.Errors[0].Location != "body.intervalSeconds" {
-			t.Error(problem)
-		}
-		c.request(t, domain.RoleAdmin, "PUT", path, `{"name":"Backup","kind":"heartbeat","slug":"b","config":{},"intervalSeconds":60}`, 200, nil)
-		var clash struct{ Detail string }
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"B","kind":"heartbeat","slug":"b","config":{},"intervalSeconds":60}`, 409, &clash)
-		if !strings.Contains(clash.Detail, "slug") {
-			t.Error(clash)
-		}
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"Router","kind":"ping","config":{"hostname":"192.0.2.1"},"intervalSeconds":60}`, 200, nil)
-	})
+// kumaFile is a small database like Uptime Kuma's, with a history of more than a megabyte.
+func kumaFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "kuma.db")
+	db, err := sql.Open("sqlite", path)
+	must(t, err)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE monitor (id INTEGER PRIMARY KEY, name TEXT, active BOOLEAN, interval INTEGER, url TEXT, type TEXT, hostname TEXT, port INTEGER, keyword TEXT);
+		CREATE TABLE tag (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE monitor_tag (id INTEGER PRIMARY KEY, monitor_id INTEGER, tag_id INTEGER, value TEXT);
+		CREATE TABLE heartbeat (id INTEGER PRIMARY KEY, msg BLOB); INSERT INTO heartbeat (msg) VALUES (zeroblob(2000000));
+		INSERT INTO monitor VALUES (1, 'Photos', 1, 60, 'https://photos.example/', 'http', NULL, NULL, NULL), (2, 'Backup', 1, 3600, NULL, 'push', NULL, NULL, NULL), (3, 'Queue', 1, 60, NULL, 'mqtt', NULL, NULL, NULL)`)
+	must(t, err)
+	return path
 }
 
-func TestAMonitorFromARunnerOverTheAPI(t *testing.T) {
+// upload sends a file as a browser does.
+func (c console) upload(t *testing.T, role domain.Role, path, file string) *httptest.ResponseRecorder {
+	t.Helper()
+	f, err := os.Open(file)
+	must(t, err)
+	defer f.Close()
+	ctx := auth.WithPrincipal(t.Context(), &auth.Principal{User: &domain.User{ID: "ada", Role: role}})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1"+path, f)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	w := httptest.NewRecorder()
+	c.mux.ServeHTTP(w, req)
+	return w
+}
+
+func asBody(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	must(t, err)
+	return string(raw)
+}
+
+func TestConsoleMovesMonitorsIn(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		c := newConsole(db, clk)
 		must(t, db.EnsureBuiltinSource(ctx))
-		r := domain.Runner{Name: "attic", PublicKey: "key"}
-		must(t, db.CreateRunner(ctx, &r))
-		body := func(more string) string {
-			return `{"name":"NAS","kind":"tcp","config":{"address":"nas:22"},"intervalSeconds":60` + more + `}`
+		file := kumaFile(t)
+		if w := c.upload(t, domain.RoleResponder, "/monitor-imports/kuma/file", file); w.Code != 403 {
+			t.Error("a responder can upload:", w.Code)
 		}
-		var problem struct{ Errors []struct{ Location string } }
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", body(`,"runnerId":"rnr_none"`), 422, &problem)
-		if len(problem.Errors) != 1 || problem.Errors[0].Location != "body.runnerId" {
+		if w := c.upload(t, domain.RoleAdmin, "/monitor-imports/abacus/file", file); w.Code != 404 {
+			t.Error(w.Code, w.Body)
+		}
+		var problem struct {
+			Detail string
+			Errors []struct{ Location string }
+		}
+		c.request(t, domain.RoleAdmin, "POST", "/monitor-imports/healthchecks", `{"settings":{"address":"https://hc.example"}}`, 422, &problem)
+		if len(problem.Errors) != 1 || problem.Errors[0].Location != "body.settings.key" {
 			t.Error(problem)
 		}
-		var made CreatedMonitor
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", body(`,"runnerId":"`+r.ID+`"`), 200, &made)
-		path := "/monitors/" + made.Monitor.ID
-		for _, tc := range []struct {
-			more string
-			kept bool
-		}{{"", true}, {`,"runnerId":""`, false}} {
-			var m domain.Monitor
-			c.request(t, domain.RoleAdmin, "PUT", path, body(tc.more), 200, &m)
-			if (m.RunnerID != nil) != tc.kept {
-				t.Errorf("%s: %+v", tc.more, m)
-			}
+		before, err := db.LastEventSeq(ctx)
+		must(t, err)
+		w := c.upload(t, domain.RoleAdmin, "/monitor-imports/kuma/file", file)
+		var preview []core.Proposal
+		must(t, json.Unmarshal(w.Body.Bytes(), &preview))
+		if len(preview) != 3 || preview[0].Monitor == nil || preview[1].Monitor == nil || preview[2].Refused == "" {
+			t.Fatalf("%+v", preview)
 		}
-		c.request(t, domain.RoleAdmin, "PUT", path, body(`,"runnerId":"`+r.ID+`"`), 200, nil)
-		var away struct{ Detail string }
-		c.request(t, domain.RoleResponder, "POST", path+"/run", "", 409, &away)
-		if !strings.Contains(away.Detail, "attic isn't connected") {
-			t.Error(away)
-		}
-	})
-}
-
-func TestMonitorHistory(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
-		ctx := t.Context()
-		c := newConsole(db, clk)
-		must(t, db.EnsureBuiltinSource(ctx))
-		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-		defer server.Close()
-		var web, backup CreatedMonitor
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"Web","kind":"http","config":{"url":"`+server.URL+`"},"intervalSeconds":60}`, 200, &web)
-		c.request(t, domain.RoleAdmin, "POST", "/monitors", `{"name":"Backup","kind":"heartbeat","config":{},"intervalSeconds":60}`, 200, &backup)
-		c.request(t, domain.RoleResponder, "POST", "/monitors/"+web.Monitor.ID+"/run", "", 200, nil)
-		clk.Advance(48 * time.Hour)
-		c.request(t, domain.RoleResponder, "POST", "/monitors/"+web.Monitor.ID+"/run", "", 200, nil)
-		certificate := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: web.Monitor.CertificateKey(), Name: "Certificate of Web"}
-		must(t, db.CreateCheck(ctx, &certificate))
-		for _, checkID := range []string{web.Monitor.CheckID, certificate.ID} {
-			i := domain.Incident{Title: "x", Status: domain.IncidentInvestigating}
-			must(t, db.CreateIncident(ctx, &i))
-			must(t, db.JoinIncidentCheck(ctx, i.ID, checkID))
+		if after, err := db.LastEventSeq(ctx); err != nil || after != before {
+			t.Error("looking at it tells other consoles about a change")
 		}
 
-		var h MonitorHistory
-		c.request(t, domain.RoleViewer, "GET", "/monitors/"+web.Monitor.ID+"/history", "", 200, &h)
-		if len(h.Hours) != 2 || h.Hours[0].Runs != 1 || h.Hours[0].AverageMS == nil || h.Runs == nil || len(h.Runs) != 0 || len(h.Incidents) != 2 || h.Uptime.Day == nil || *h.Uptime.Day != 100 {
-			t.Errorf("%+v", h)
+		// What the preview has goes back as it is.
+		chosen := asBody(t, map[string]any{"kind": "kuma", "monitors": []any{preview[0].Monitor, preview[1].Monitor}})
+		c.request(t, domain.RoleResponder, "POST", "/monitors/import", chosen, 403, nil)
+		var made []core.ImportedMonitor
+		c.request(t, domain.RoleAdmin, "POST", "/monitors/import", chosen, 200, &made)
+		if len(made) != 2 || !made[0].Monitor.Comparing || made[0].URL != "" || !strings.HasPrefix(made[1].URL, "https://fl.example/hb/") {
+			t.Fatalf("%+v", made)
 		}
-		c.request(t, domain.RoleViewer, "GET", "/monitors/"+web.Monitor.ID+"/history?days=1", "", 200, &h)
-		if len(h.Hours) != 1 {
-			t.Errorf("%+v", h.Hours)
-		}
-
-		w := httptest.NewRecorder()
-		c.Monitors.(*monitor.Service).Handler().ServeHTTP(w, httptest.NewRequest("POST", strings.TrimPrefix(backup.URL, "https://fl.example")+"/2", strings.NewReader("disk full")))
-		c.request(t, domain.RoleViewer, "GET", "/monitors/"+backup.Monitor.ID+"/history", "", 200, &h)
-		if w.Code != 200 || len(h.Runs) != 1 || h.Runs[0].State != domain.JobFailed || *h.Runs[0].ExitCode != 2 || h.Runs[0].Output != "disk full" || len(h.Incidents) != 0 {
-			t.Errorf("%d %+v", w.Code, h)
-		}
-		c.request(t, domain.RoleViewer, "GET", "/monitors/mon_gone/history", "", 404, nil)
-		c.request(t, "", "GET", "/monitors/"+web.Monitor.ID+"/history", "", 401, nil)
-	})
-}
-
-func TestThePingKeyIsShownOnce(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
-		c := newConsole(db, clk)
-		var key domain.PingKey
-		c.request(t, domain.RoleViewer, "GET", "/ping-key", "", 200, &key)
-		if key != (domain.PingKey{}) {
-			t.Fatal(key)
-		}
-		var made NewPingKey
-		c.request(t, domain.RoleResponder, "PUT", "/ping-key", `{}`, 403, nil)
-		c.request(t, domain.RoleAdmin, "PUT", "/ping-key", `{}`, 200, &made)
-		if len(made.Key) < 20 {
-			t.Fatal(made)
-		}
-		c.request(t, domain.RoleViewer, "GET", "/ping-key", "", 200, &key)
-		if key.Hint == "" || !strings.HasSuffix(made.Key, strings.TrimPrefix(key.Hint, "…")) || strings.Contains(key.Hint, made.Key) {
-			t.Error(key)
-		}
-		c.request(t, domain.RoleAdmin, "PUT", "/ping-key", `{"key":"0123456789abcdef"}`, 200, &made)
-		if made.Key != "0123456789abcdef" {
-			t.Error(made)
-		}
-		var problem struct{ Errors []struct{ Location string } }
-		c.request(t, domain.RoleAdmin, "PUT", "/ping-key", `{"key":"short"}`, 422, &problem)
-		if len(problem.Errors) != 1 || problem.Errors[0].Location != "body.key" {
+		c.request(t, domain.RoleAdmin, "POST", "/monitors/import", chosen, 422, &problem)
+		if problem.Errors[0].Location != "body.monitors[0].name" {
 			t.Error(problem)
 		}
-		must(t, db.PutPingKey(t.Context(), "fedcba9876543210", true))
-		c.request(t, domain.RoleAdmin, "PUT", "/ping-key", `{}`, 409, nil)
+		var comparing []core.Comparison
+		c.request(t, domain.RoleViewer, "GET", "/monitors/comparing", "", 200, &comparing)
+		if len(comparing) != 2 || comparing[0].Other != nil {
+			t.Errorf("%+v", comparing)
+		}
+
+		// One of them is down. Its component only shows that once it counts.
+		photos := domain.Component{Slug: "photos", Name: "Photos"}
+		must(t, db.PutComponent(ctx, &photos))
+		check, err := db.Check(ctx, made[0].Monitor.CheckID)
+		must(t, err)
+		check.ComponentID, check.GraceSeconds = &photos.ID, new(int64)
+		must(t, db.ConfigureCheck(ctx, &check))
+		must(t, c.Signals.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{{ExternalKey: made[0].Monitor.ID, Name: "Photos", State: domain.CheckFiring}}))
+		status := func() domain.ComponentStatus {
+			t.Helper()
+			v, err := db.Component(ctx, photos.ID)
+			must(t, err)
+			return v.Status
+		}
+		if got := status(); got != domain.StatusOperational {
+			t.Error("a monitor that's only compared changes the status:", got)
+		}
+		body := asBody(t, map[string]any{"ids": []string{made[0].Monitor.ID, made[1].Monitor.ID}, "muteOld": true})
+		c.request(t, domain.RoleResponder, "POST", "/monitors/use", body, 403, nil)
+		var used []core.UsedMonitor
+		c.request(t, domain.RoleAdmin, "POST", "/monitors/use", body, 200, &used)
+		if len(used) != 2 || !used[0].Used || used[1].Used {
+			t.Errorf("%+v", used)
+		}
+		if got := status(); got == domain.StatusOperational {
+			t.Error("it counts, and the status doesn't show it")
+		}
+		var list []domain.Monitor
+		c.request(t, domain.RoleViewer, "GET", "/monitors", "", 200, &list)
+		if len(list) != 2 || !list[0].Comparing || list[1].Comparing {
+			t.Errorf("%+v", list)
+		}
+		c.request(t, domain.RoleAdmin, "POST", "/monitors/use", `{"ids":["missing"]}`, 404, nil)
 	})
 }

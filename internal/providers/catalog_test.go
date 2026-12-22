@@ -12,6 +12,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/ingest/sources"
 	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/monitor/importers"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
@@ -54,7 +55,7 @@ func TestIntegrationCatalog(t *testing.T) {
 	}
 	catalogFile(t, "../domain/integrations_gen.go", formatted)
 	data, err := json.MarshalIndent(map[string][]entry{
-		"engines": catalog(&engines.Providers), "channels": catalog(&channels.Providers), "sources": catalog(&sources.Providers), "targets": catalog(&targets.Providers), "stores": catalog(&secretstores.Providers),
+		"engines": catalog(&engines.Providers), "channels": catalog(&channels.Providers), "sources": catalog(&sources.Providers), "targets": catalog(&targets.Providers), "stores": catalog(&secretstores.Providers), "importers": catalog(&importers.Providers),
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -118,11 +119,12 @@ func TestPickerOrder(t *testing.T) {
 		entries []entry
 		want    string
 	}{
-		"sources":  {catalog(&sources.Providers), "kuma healthchecks netdata alertmanager grafana webhook"},
-		"channels": {catalog(&channels.Providers), "pushover ntfy telegram email webpush twilio_sms twilio_voice discord slack webhook"},
-		"targets":  {catalog(&targets.Providers), "s3 github directory"},
-		"engines":  {catalog(&engines.Providers), "claude-code anthropic"},
-		"stores":   {catalog(&secretstores.Providers), "infisical"},
+		"sources":   {catalog(&sources.Providers), "kuma healthchecks netdata alertmanager grafana webhook"},
+		"channels":  {catalog(&channels.Providers), "pushover ntfy telegram email webpush twilio_sms twilio_voice discord slack webhook"},
+		"targets":   {catalog(&targets.Providers), "s3 github directory"},
+		"engines":   {catalog(&engines.Providers), "claude-code anthropic"},
+		"stores":    {catalog(&secretstores.Providers), "infisical"},
+		"importers": {catalog(&importers.Providers), "kuma healthchecks"},
 	} {
 		var kinds []string
 		for _, e := range tc.entries {

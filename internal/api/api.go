@@ -33,13 +33,15 @@ type Deps struct {
 	TestRepository func(context.Context, domain.Repository) error
 	ConfigProblem  func() string
 	ConfigSkipped  func() string
-	Config         *config.Config
-	Clock          clock.Clock
-	Log            *slog.Logger
-	Store          *store.Store
-	Publisher      core.Publisher
-	Signals        core.SignalSink
-	Settings       core.SettingsReader
+	// MonitorConfig writes monitors as text for a config file, or all without any IDs.
+	MonitorConfig func(ctx context.Context, ids []string) (string, error)
+	Config        *config.Config
+	Clock         clock.Clock
+	Log           *slog.Logger
+	Store         *store.Store
+	Publisher     core.Publisher
+	Signals       core.SignalSink
+	Settings      core.SettingsReader
 
 	Incidents    core.Incidents
 	Projector    core.Projector
@@ -96,6 +98,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerAuth()
 	a.registerComponents()
 	a.registerSignals()
+	a.registerMonitorImports()
 	a.registerIncidents()
 	a.registerRoom()
 	a.registerPaging()

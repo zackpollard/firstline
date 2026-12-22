@@ -1357,6 +1357,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitor-imports/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What another tool watches and how it would come in. Nothing is added
+         * @description Needs the admin role.
+         */
+        post: operations["previewImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitor-imports/{kind}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The same for a tool whose file has the monitors. It can be up to 100 MB, and it's removed when the answer comes
+         * @description Needs the admin role.
+         */
+        post: operations["previewImportFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/monitors": {
         parameters: {
             query?: never;
@@ -1375,6 +1415,86 @@ export interface paths {
          * @description Needs the admin role.
          */
         post: operations["createMonitor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/comparing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Monitors that still run beside the tool they came from
+         * @description Needs the viewer role.
+         */
+        get: operations["listComparisons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Monitors the way a config file has them
+         * @description Needs the viewer role.
+         */
+        get: operations["getMonitorConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add monitors from another tool, all or none. They're compared with that tool until someone uses them
+         * @description Needs the admin role.
+         */
+        post: operations["importMonitors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Have monitors count that were only compared
+         * @description Needs the admin role.
+         */
+        post: operations["useMonitors"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2908,6 +3028,24 @@ export interface components {
             edit: components["schemas"]["CheckEdit"];
             ids: string[];
         };
+        Comparison: {
+            /**
+             * Format: date-time
+             * @description Since when they've said different things, once that's two minutes
+             */
+            differSince: string | null;
+            /** @description The kind of tool that it came from */
+            kind: string;
+            monitorId: string;
+            /** @description Its job hasn't reported to Firstline yet */
+            noReport: boolean;
+            /** @description Null when the tool hasn't told Firstline about it yet */
+            other: components["schemas"]["OtherCheck"];
+            /** Format: date-time */
+            since: string;
+            /** @enum {string} */
+            state: "unknown" | "ok" | "firing";
+        };
         Component: {
             /** @description Pages about this component ignore working hours */
             alwaysPage: boolean;
@@ -2979,6 +3117,9 @@ export interface components {
         ComponentImpactInputBody: {
             /** @enum {string} */
             impact: "none" | "degraded" | "outage";
+        };
+        ConfigText: {
+            text: string;
         };
         Contradiction: {
             id: string;
@@ -3226,6 +3367,16 @@ export interface components {
             componentId: string;
             /** @enum {string} */
             impact: "none" | "degraded" | "outage";
+        };
+        ImportSettingsBody: {
+            /** @description The importer's fields. They're used once and not kept */
+            settings: {
+                [key: string]: string;
+            };
+        };
+        ImportedMonitor: {
+            monitor: components["schemas"]["Monitor"];
+            url?: string;
         };
         Incident: {
             /** Format: date-time */
@@ -3522,6 +3673,8 @@ export interface components {
         };
         Monitor: {
             checkId: string;
+            /** @description It came from another tool and still runs beside it. Its check is muted, so it opens no incident and isn't on the status page */
+            comparing: boolean;
             config: components["schemas"]["MonitorConfig"];
             /** Format: date-time */
             createdAt: string;
@@ -3670,6 +3823,38 @@ export interface components {
             /** Format: int64 */
             runs: number;
         };
+        MonitorImport: {
+            /**
+             * Format: uuid
+             * @description What a job's address ends with, which stays the same
+             */
+            address?: string;
+            config: components["schemas"]["MonitorConfig"];
+            enabled: boolean;
+            /** Format: int64 */
+            failuresToFire?: number;
+            /** Format: int64 */
+            intervalSeconds?: number;
+            /** @description What the other tool calls it in its alerts */
+            key: string;
+            /** @enum {string} */
+            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
+            /** @description Its tags there. Check rules can match them */
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            slug?: string;
+            /** @description Its name in the other tool */
+            theirName: string;
+            /** Format: int64 */
+            timeoutSeconds?: number;
+        };
+        MonitorImports: {
+            kind: string;
+            /** @description The chosen ones, as the preview has them */
+            monitors: components["schemas"]["MonitorImport"][];
+        };
         MonitorRun: {
             /** Format: date-time */
             endedAt: string | null;
@@ -3707,6 +3892,11 @@ export interface components {
             since: string | null;
             /** Format: double */
             year: number | null;
+        };
+        MonitorsUse: {
+            ids: string[];
+            /** @description Also mute the checks that they were compared with. What can't change places yet then stays as it is */
+            muteOld?: boolean;
         };
         NewMemoryLink: {
             /** @enum {string} */
@@ -3753,6 +3943,19 @@ export interface components {
         };
         OnCallStep: {
             people: components["schemas"]["OnCallPerson"][];
+        };
+        OtherCheck: {
+            id: string;
+            /** @description It's part of an open incident */
+            inIncident: boolean;
+            muted: boolean;
+            name: string;
+            /** Format: date-time */
+            since: string;
+            /** @description The name of the source */
+            source: string;
+            /** @enum {string} */
+            state: "unknown" | "ok" | "firing";
         };
         OutcomeBody: {
             /** @enum {string} */
@@ -3962,6 +4165,21 @@ export interface components {
             hours?: components["schemas"]["HoursWindow"][];
             name?: string;
             timezone?: string;
+        };
+        Proposal: {
+            /** @description What will be different, a sentence each */
+            changed: string[];
+            /** @description From the check that the other tool's source has for it, or else from the check rules */
+            check: components["schemas"]["CheckSettings"];
+            /** @description Null when it can't come in */
+            monitor: components["schemas"]["MonitorImport"];
+            /** @description That check or rule is muted, so this one will be too, without a comparison */
+            muted: boolean;
+            /** @description The check that the other tool's source has for it */
+            oldCheckId?: string;
+            /** @description Why it can't come in */
+            refused?: string;
+            theirName: string;
         };
         PublishSettings: {
             targets: components["schemas"]["PublishTarget"][];
@@ -4633,6 +4851,13 @@ export interface components {
              */
             percent: number | null;
         };
+        UsedMonitor: {
+            id: string;
+            name: string;
+            /** @description Why not, or what's left to do */
+            note?: string;
+            used: boolean;
+        };
         User: {
             /** Format: date-time */
             createdAt: string;
@@ -4727,11 +4952,13 @@ export type CheckRule = components['schemas']['CheckRule'];
 export type CheckRuleBody = components['schemas']['CheckRuleBody'];
 export type CheckSettings = components['schemas']['CheckSettings'];
 export type ChecksEdit = components['schemas']['ChecksEdit'];
+export type Comparison = components['schemas']['Comparison'];
 export type Component = components['schemas']['Component'];
 export type ComponentBody = components['schemas']['ComponentBody'];
 export type ComponentDetail = components['schemas']['ComponentDetail'];
 export type ComponentGroup = components['schemas']['ComponentGroup'];
 export type ComponentImpactInputBody = components['schemas']['ComponentImpactInputBody'];
+export type ConfigText = components['schemas']['ConfigText'];
 export type Contradiction = components['schemas']['Contradiction'];
 export type CorrelationSettings = components['schemas']['CorrelationSettings'];
 export type CreatedMonitor = components['schemas']['CreatedMonitor'];
@@ -4761,6 +4988,8 @@ export type Grant = components['schemas']['Grant'];
 export type GroupBody = components['schemas']['GroupBody'];
 export type HoursWindow = components['schemas']['HoursWindow'];
 export type ImpactBody = components['schemas']['ImpactBody'];
+export type ImportSettingsBody = components['schemas']['ImportSettingsBody'];
+export type ImportedMonitor = components['schemas']['ImportedMonitor'];
 export type Incident = components['schemas']['Incident'];
 export type IncidentCheck = components['schemas']['IncidentCheck'];
 export type IncidentComponent = components['schemas']['IncidentComponent'];
@@ -4791,14 +5020,18 @@ export type MonitorBody = components['schemas']['MonitorBody'];
 export type MonitorConfig = components['schemas']['MonitorConfig'];
 export type MonitorHistory = components['schemas']['MonitorHistory'];
 export type MonitorHour = components['schemas']['MonitorHour'];
+export type MonitorImport = components['schemas']['MonitorImport'];
+export type MonitorImports = components['schemas']['MonitorImports'];
 export type MonitorRun = components['schemas']['MonitorRun'];
 export type MonitorUptime = components['schemas']['MonitorUptime'];
+export type MonitorsUse = components['schemas']['MonitorsUse'];
 export type NewMemoryLink = components['schemas']['NewMemoryLink'];
 export type NewPingKey = components['schemas']['NewPingKey'];
 export type OnCall = components['schemas']['OnCall'];
 export type OnCallNow = components['schemas']['OnCallNow'];
 export type OnCallPerson = components['schemas']['OnCallPerson'];
 export type OnCallStep = components['schemas']['OnCallStep'];
+export type OtherCheck = components['schemas']['OtherCheck'];
 export type OutcomeBody = components['schemas']['OutcomeBody'];
 export type OverrideBody = components['schemas']['OverrideBody'];
 export type Overview = components['schemas']['Overview'];
@@ -4817,6 +5050,7 @@ export type PolicyRule = components['schemas']['PolicyRule'];
 export type PolicyTest = components['schemas']['PolicyTest'];
 export type PostmortemBody = components['schemas']['PostmortemBody'];
 export type ProfileEdit = components['schemas']['ProfileEdit'];
+export type Proposal = components['schemas']['Proposal'];
 export type PublishSettings = components['schemas']['PublishSettings'];
 export type PublishTarget = components['schemas']['PublishTarget'];
 export type PublishTargetStatus = components['schemas']['PublishTargetStatus'];
@@ -4867,6 +5101,7 @@ export type ToolSpec = components['schemas']['ToolSpec'];
 export type TryRequestBody = components['schemas']['TryRequestBody'];
 export type Update = components['schemas']['Update'];
 export type Uptime = components['schemas']['Uptime'];
+export type UsedMonitor = components['schemas']['UsedMonitor'];
 export type User = components['schemas']['User'];
 export type UserCreate = components['schemas']['UserCreate'];
 export type UserEdit = components['schemas']['UserEdit'];
@@ -7671,6 +7906,76 @@ export interface operations {
             };
         };
     };
+    previewImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    previewImportFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     listMonitors: {
         parameters: {
             query?: never;
@@ -7720,6 +8025,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatedMonitor"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listComparisons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getMonitorConfig: {
+        parameters: {
+            query?: {
+                /** @description Left out, it's all of them */
+                id?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigText"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    importMonitors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitorImports"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedMonitor"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    useMonitors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitorsUse"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsedMonitor"][];
                 };
             };
             /** @description Error */

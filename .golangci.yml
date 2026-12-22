@@ -26,9 +26,9 @@ linters:
           deny:
             - {pkg: github.com/zackpollard/firstline, desc: domain imports nothing else from this module}
         only-store-speaks-sql:
-          files: ["$all", "!**/internal/store/**", "!$test"]
+          files: ["$all", "!**/internal/store/**", "!**/internal/monitor/importers/kuma/file.go", "!$test"]
           deny:
-            - {pkg: database/sql, desc: SQL belongs in internal/store}
+            - {pkg: database/sql, desc: "SQL belongs in internal/store. Another tool's file is the exception"}
     gosec:
       excludes: [G101, G104, G115, G304]
     staticcheck:

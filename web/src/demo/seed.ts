@@ -286,6 +286,7 @@ export function seed(now: number): Db {
 		failures: 0,
 		enabled: true,
 		managed: false,
+		comparing: false,
 		tokenHint: kind === 'heartbeat' ? 'x4R' : '',
 		lastRunAt: at(20_000),
 		lastOkAt: at(20_000),

@@ -54,21 +54,22 @@ type checkRule struct {
 	Muted        bool              `json:"muted"`
 }
 
+// monitor is written too, in this order.
 type monitor struct {
 	Name         string               `json:"name"`
 	Kind         domain.MonitorKind   `json:"kind"`
+	Component    string               `json:"component,omitempty"`
+	Runner       string               `json:"runner,omitempty"`
+	Enabled      *bool                `json:"enabled,omitempty"`
+	Muted        bool                 `json:"muted,omitempty"`
+	Impact       *domain.Impact       `json:"impact,omitempty"`
+	GraceSeconds *int64               `json:"graceSeconds,omitempty"`
+	Interval     int64                `json:"intervalSeconds,omitempty"`
+	Timeout      int64                `json:"timeoutSeconds,omitempty"`
+	Failures     int                  `json:"failuresToFire,omitempty"`
+	Slug         string               `json:"slug,omitempty"`
+	Token        string               `json:"token,omitempty"`
 	Config       domain.MonitorConfig `json:"config"`
-	Component    string               `json:"component"`
-	Runner       string               `json:"runner"`
-	Impact       *domain.Impact       `json:"impact"`
-	GraceSeconds *int64               `json:"graceSeconds"`
-	Muted        bool                 `json:"muted"`
-	Interval     int64                `json:"intervalSeconds"`
-	Timeout      int64                `json:"timeoutSeconds"`
-	Failures     int                  `json:"failuresToFire"`
-	Slug         string               `json:"slug"`
-	Token        string               `json:"token"`
-	Enabled      *bool                `json:"enabled"`
 }
 
 func (v monitor) monitor() domain.Monitor {

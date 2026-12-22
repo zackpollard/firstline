@@ -15,6 +15,7 @@ Every provider is a package of its own. To add one:
 | [Code hosts](#code-hosts) | `internal/codehost` | `codehosttest` | [localrunner](../internal/providers/examples/localrunner/localrunner.go) |
 | [Engines](#engines) | `internal/responder/engines` | `enginestest` | [quiet](../internal/providers/examples/quiet/quiet.go) |
 | [Secret stores](#secret-stores) | `internal/requests/secretstores` | `secretstorestest` | [locker](../internal/providers/examples/locker/locker.go) |
+| [Importers](#importers) | `internal/monitor/importers` | `importerstest` | [bookmarks](../internal/providers/examples/bookmarks/bookmarks.go) |
 
 The examples are complete. Only their own test registers them, so they never turn up in the console. Start with a copy of one.
 
@@ -96,6 +97,17 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 - Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.
 - The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. A store without a login has no such field.
 - Return `integration.Invalid` from `Build` for what the fields can't say, such as two ways to sign in at once.
+
+## Importers
+
+`Read` returns everything that another tool watches, as monitors of Firstline. It gets either settings, such as an address and a key, or with the capability `file` the path of an uploaded file. Both are used once and not kept, and it has 30 seconds. It changes nothing in the other tool. Firstline then finds names and slugs that are free, checks the settings, and takes the component, impact and grace from the check that the tool's source has. People see all of that before anything is added.
+
+- Use the source's `Kind` if there is one, and as the `Key` what the source uses for its `ExternalKey`. That's how the old check is found, and what the new monitor is compared with.
+- `Address` is for a job that can go on reporting to the UUID it has.
+- Say in `Changed` what will be different, and in `Refused` why something can't come in. Return those too, so that nobody misses one.
+- Name a login, a key or a header that stays behind, and never show it.
+- A file can come from anywhere. Read only what's needed, with a limit on how much, and leave nothing beside it.
+- Return `integration.Invalid` with the setting or `file`, and say in fixed words what's wrong with it.
 
 ## When a provider is gone
 

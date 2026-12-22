@@ -10,12 +10,13 @@ import (
 )
 
 const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
-	token_hint, enabled, managed, last_ok_at, last_run_at, next_run_at, cut_off_at, last_error, last_latency_ms, created_at, updated_at`
+	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, last_error, last_latency_ms, created_at, updated_at`
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
 	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.RunnerID, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
-		&m.TokenHint, &m.Enabled, &m.Managed, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
+		&m.TokenHint, &m.Enabled, &m.Managed, jsonCol{&m.ComparedWith}, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
 		&m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
+	m.Comparing = m.ComparedWith != nil
 	return
 }
 
@@ -58,10 +59,27 @@ func (s *Store) HeartbeatBySlug(ctx context.Context, slug string) (domain.Monito
 }
 
 func (s *Store) CreateMonitor(ctx context.Context, m domain.Monitor, hash *string) error {
+	var comparedWith *string
+	if m.ComparedWith != nil {
+		comparedWith = new(asJSON(*m.ComparedWith))
+	}
 	_, err := s.exec(ctx, `INSERT INTO monitors (id, kind, name, check_id, config, slug, runner_id, interval_seconds, timeout_seconds, failures_to_fire,
-		token_hash, token_hint, enabled, managed, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		token_hash, token_hint, enabled, managed, compared_with, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Kind, m.Name, m.CheckID, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire,
-		hash, m.TokenHint, m.Enabled, m.Managed, ms(m.NextRunAt), ms(m.CreatedAt), ms(m.UpdatedAt))
+		hash, m.TokenHint, m.Enabled, m.Managed, comparedWith, ms(m.NextRunAt), ms(m.CreatedAt), ms(m.UpdatedAt))
+	return err
+}
+
+// stopComparing has a monitor whose check is back count like any other, with its certificate's.
+// A probe that's under way doesn't count any more, because it could still make that one muted.
+func (s *Store) stopComparing(ctx context.Context, monitorID string) error {
+	now := ms(s.clock.Now())
+	n, err := s.exec(ctx, `UPDATE monitors SET compared_with = NULL, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END
+		WHERE id = ? AND compared_with IS NOT NULL`, now, now, monitorID)
+	if err != nil || n == 0 {
+		return err
+	}
+	_, err = s.exec(ctx, `UPDATE checks SET muted = FALSE WHERE source_id = ? AND external_key = ?`, domain.BuiltinSourceID, domain.Monitor{ID: monitorID}.CertificateKey())
 	return err
 }
 
