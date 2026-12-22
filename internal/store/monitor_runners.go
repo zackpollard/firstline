@@ -63,10 +63,10 @@ func (s *Store) StrandedMonitors(ctx context.Context, since time.Time) ([]domain
 		AND runner_id NOT IN (SELECT id FROM runners WHERE revoked_at IS NULL AND last_seen_at > ?) ORDER BY id`, ms(since))
 }
 
-// UncheckedMonitors returns those that nobody has been able to look at since then, or for longer. A
-// muted one is left out, because nobody wants to hear about it.
+// UncheckedMonitors returns those that nobody has been able to look at since then, or for longer, as
+// UncheckedFor counts it. A muted one is left out, because nobody wants to hear about it.
 func (s *Store) UncheckedMonitors(ctx context.Context, since time.Time) ([]domain.Monitor, error) {
-	return all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE enabled AND unchecked_since <= ?
+	return all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE enabled AND unchecked_since + away_ms <= ?
 		AND check_id IN (SELECT id FROM checks WHERE NOT muted) ORDER BY name`, ms(since))
 }
 

@@ -86,34 +86,21 @@ func (r runnersInUse) unreachable(runnerID string, now time.Time) string {
 	case link.Revoked:
 		return fmt.Sprintf("The access of %s was revoked, so nothing checks this", link.Name)
 	case link.Away(now):
-		return notConnected(link)
+		return fmt.Sprintf("%s isn't connected, so nothing checks this", link.Name)
 	}
 	return ""
 }
 
-func notConnected(link domain.RunnerLink) string {
-	return fmt.Sprintf("%s isn't connected, so nothing checks this", link.Name)
-}
-
-// covered reports whether nobody looks at a monitor only because its runner is away, or has just
-// come back and hasn't got to it yet. The check for its connection says that. What nobody could look
-// at for long before the runner went isn't covered, or coming and going would start the count again.
+// covered reports whether nobody looks at a monitor only because its runner is away. The check for
+// its connection says that. What nobody could look at for long before the runner went isn't covered,
+// or coming and going would start the count again.
 func (r runnersInUse) covered(m domain.Monitor, now time.Time) bool {
 	link := r.of(m)
-	if m.RunnerID == nil || link == nil || link.Revoked {
+	if m.RunnerID == nil || link == nil || link.Revoked || !link.Away(now) {
 		return false
 	}
-	var left *time.Time
-	switch {
-	case link.Away(now):
-		r.waitedFor[link.ID] = true
-		left = link.LastSeenAt
-	case m.LastError == notConnected(*link) && link.GapUntil != nil && now.Sub(*link.GapUntil) < longUnchecked:
-		left = link.GapFrom
-	default:
-		return false
-	}
-	return left == nil || left.Sub(*m.UncheckedSince) < longUnchecked
+	r.waitedFor[link.ID] = true
+	return link.LastSeenAt == nil || m.UncheckedFor(link.LastSeenAt.Add(domain.RunnerAway)) < longUnchecked
 }
 
 // askRunner makes a monitor due now. The replica that has its runner takes it within a second.
@@ -177,9 +164,12 @@ func (s *Service) watchRunners(ctx context.Context, on runnersInUse, now time.Ti
 		if why == "" || why == m.LastError && m.UncheckedSince != nil || known && !link.Revoked && !settled {
 			continue
 		}
-		// It stays due, for when the runner is back.
 		m.UncheckedSince = cmp.Or(m.UncheckedSince, &now)
-		if err := s.notChecked(ctx, m, m.NextRunAt, why); err != nil {
+		claimed := m.NextRunAt
+		if claimed.After(now) { // whatever its interval, it's looked at once the runner is back
+			m.NextRunAt = now
+		}
+		if err := s.notChecked(ctx, m, claimed, why); err != nil {
 			errs = append(errs, fmt.Errorf("monitor %s: %w", m.ID, err))
 		}
 	}

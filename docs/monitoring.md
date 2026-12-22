@@ -30,7 +30,7 @@ Redirects are followed, unless the monitor says not to. One from `https` to `htt
 
 A monitor can end up unable to check: its [runner](#from-a-runner) is away or doesn't allow the address, or the system refuses pings. Its state is then **unknown** and its page says why. That isn't an outage, so the monitor itself opens no incident. What was already down stays down until it has been seen working again, but the time in between doesn't count against it.
 
-You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. It counts from when the monitor was last really checked, even if the runner or Firstline restarts in between, and stays until it's checked again. When a runner is away, the check for its connection fires instead, after a minute. Both open a minor incident that only you see.
+You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. It counts from when the monitor was last really checked, even if the runner or Firstline restarts in between, and stays until it's checked again. When a runner is away, the check for its connection fires instead, after a minute, and the time from then on doesn't count. Both open a minor incident that only you see.
 
 ## Jobs
 
@@ -111,7 +111,7 @@ network: ["printer.home.example:80", "10.0.0.1:53"]
 - A DNS name needs the server to ask, and that has to be listed.
 - Requests can only be GET or HEAD, without headers and without a login in the address.
 
-Each runner in use has a check of its own that fires when the runner has been away for a minute. Until it's back, everything behind it is [unknown](#when-nobody-can-look). Maintenance for every component that needs the runner covers this check as well.
+Each runner in use has a check of its own that fires when the runner has been away for a minute. Until it's back, everything behind it is [unknown](#when-nobody-can-look). Then all of it is checked right away, whatever the interval. Maintenance for every component that needs the runner covers this check as well.
 
 ## A site that's cut off
 

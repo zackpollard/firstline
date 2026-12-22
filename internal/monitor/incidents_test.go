@@ -3,7 +3,9 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,23 +143,30 @@ const cannotCheck = "Monitors that can't be checked"
 // A runner that crashes over every check is never away for long, and one whose answers are late
 // looks connected. Nothing is checked in either case, and coming back mustn't start the count again.
 func TestAConnectionThatKeepsBreakingIsReported(t *testing.T) {
+	crashes := func(w *watch) (domain.ProbeResult, error) {
+		w.here.Store(false)
+		return domain.ProbeResult{}, core.ErrRunnerGone
+	}
 	for name, tc := range map[string]struct {
-		answer func(w *watch) (domain.ProbeResult, error)
-		cycle  func(w *watch)
+		answer    func(w *watch) (domain.ProbeResult, error)
+		cycle     func(w *watch)
+		incidents int
 	}{
-		"it crashes over each check": {func(w *watch) (domain.ProbeResult, error) {
-			w.here.Store(false)
-			return domain.ProbeResult{}, core.ErrRunnerGone
-		}, func(w *watch) {
+		"it crashes over each check": {crashes, func(w *watch) {
 			w.passes(50 * time.Second)
 			w.connect()
-		}},
+		}, 1},
+		// The check for its connection fires too then, but it can't say what makes the runner crash.
+		"it crashes over each check, and takes a while to come back": {crashes, func(w *watch) {
+			w.passes(80 * time.Second)
+			w.connect()
+		}, 2},
 		"its answers are late, and it comes and goes": {func(*watch) (domain.ProbeResult, error) {
 			return domain.ProbeResult{NotChecked: "attic didn't answer in time"}, nil
 		}, func(w *watch) {
 			w.passes(210 * time.Second)
 			w.away(75 * time.Second)
-		}},
+		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
@@ -167,10 +176,19 @@ func TestAConnectionThatKeepsBreakingIsReported(t *testing.T) {
 				checkState(t, db, m.CheckID, domain.CheckOK)
 				began := clk.Now()
 				w.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) { return tc.answer(w) }
+				found := func() domain.Incident {
+					t.Helper()
+					list := w.incidents()
+					i := slices.IndexFunc(list, func(v domain.Incident) bool { return v.Title == cannotCheck })
+					if i < 0 || len(list) != tc.incidents {
+						t.Fatalf("%+v", list)
+					}
+					return list[i]
+				}
 				for clk.Now().Sub(began) < 40*time.Minute {
 					tc.cycle(w)
 				}
-				inc := w.only(cannotCheck)
+				inc := found()
 				if waited := inc.OpenedAt.Sub(began); waited < 5*time.Minute || waited > 9*time.Minute || !inc.Status.Open() {
 					t.Errorf("opened after %s: %+v", waited, inc)
 				}
@@ -183,7 +201,7 @@ func TestAConnectionThatKeepsBreakingIsReported(t *testing.T) {
 				w.connect()
 				w.passes(10 * time.Minute)
 				checkState(t, db, m.CheckID, domain.CheckOK)
-				if inc := w.only(cannotCheck); inc.Status != domain.IncidentResolved {
+				if inc := found(); inc.Status != domain.IncidentResolved {
 					t.Errorf("%+v", inc)
 				}
 			})
@@ -231,6 +249,80 @@ func TestARunnerThatIsAwayIsOneIncident(t *testing.T) {
 	})
 }
 
+// Coming back can take more than one try. The time away says nothing about what can be checked, so
+// a single check that goes wrong on the way isn't worth a second incident.
+func TestARunnerThatHasTroubleComingBackIsOneIncident(t *testing.T) {
+	late := func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+		return domain.ProbeResult{NotChecked: "attic didn't answer in time"}, nil
+	}
+	for name, again := range map[string][]time.Duration{
+		"its first answer is late":       nil,
+		"the connection breaks again":    {6 * time.Minute},
+		"it breaks again and again":      {6 * time.Minute, 90 * time.Second, 10 * time.Minute},
+		"it breaks for a moment at last": {20 * time.Minute, 20 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				w := newWatch(t, db, clk)
+				for _, every := range []int64{60, 300, 900} {
+					h := w.monitor()
+					h.Name, h.IntervalSeconds = fmt.Sprint("Every ", every), every
+					add(t, w.s, h)
+				}
+				w.passes(4 * time.Minute)
+				quiet := func() {
+					t.Helper()
+					if c, err := db.CheckByKey(t.Context(), domain.BuiltinSourceID, domain.UncheckedKey); !errors.Is(err, domain.ErrNotFound) {
+						t.Fatalf("at %s: %+v, %v", clk.Now().Format(time.TimeOnly), c, err)
+					}
+				}
+				w.away(20*time.Minute, quiet)
+				for i, d := range again {
+					w.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+						w.here.Store(false)
+						return domain.ProbeResult{}, core.ErrRunnerGone
+					}
+					w.passes(w.step, quiet)
+					list, err := db.Monitors(t.Context())
+					must(t, err)
+					for _, m := range list {
+						if i == 0 && strings.Contains(m.LastError, "whenever") {
+							t.Errorf("it broke only once: %+v", m)
+						}
+					}
+					w.away(d, quiet)
+				}
+				w.answer = late
+				w.passes(w.step, quiet)
+				w.answer = fine
+				w.passes(20*time.Minute, quiet)
+				w.only("Connection to attic")
+			})
+		})
+	}
+}
+
+// Its next check can be a day away when the runner goes, and that's no reason to wait for it.
+func TestARunnerThatIsBackChecksEverything(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		w := newWatch(t, db, clk)
+		h := w.monitor()
+		h.IntervalSeconds = 24 * 60 * 60
+		m, _ := add(t, w.s, h)
+		w.passes(5 * time.Minute)
+		asked := w.asked.Load()
+		w.away(3 * time.Minute)
+		checkState(t, db, m.CheckID, domain.CheckUnknown)
+		w.passes(20 * time.Second)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		w.passes(15 * time.Minute)
+		w.only("Connection to attic")
+		if n := w.asked.Load() - asked; n != 1 {
+			t.Error("asked", n, "times")
+		}
+	})
+}
+
 // Whoever puts the runner right shouldn't have to wait for tomorrow's check to see that it worked.
 func TestARunnerThatWasPutRightIsAskedSoon(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
@@ -259,17 +351,22 @@ func TestARunnerThatWasPutRightIsAskedSoon(t *testing.T) {
 // An action can work and take the runner's connection with it, such as a reboot.
 func TestAnActionWhoseChecksNobodyCouldLookAt(t *testing.T) {
 	for name, tc := range map[string]struct {
-		away    time.Duration
-		works   bool
-		outcome string
+		before, away time.Duration
+		works        bool
+		outcome      string
 	}{
-		"connected all the time":        {0, true, "helped"},
-		"back in time":                  {5 * time.Minute, true, "helped"},
-		"away for all of it":            {12 * time.Minute, true, "unclear"},
-		"back in time, and still down":  {5 * time.Minute, false, "didn't help"},
-		"connected, and still down":     {0, false, "didn't help"},
-		"away for all, and still down":  {12 * time.Minute, false, "unclear"},
-		"away again after it was fixed": {-5 * time.Minute, true, "helped"},
+		"connected all the time":        {0, 0, true, "helped"},
+		"back in time":                  {0, 5 * time.Minute, true, "helped"},
+		"away for all of it":            {0, 12 * time.Minute, true, "unclear"},
+		"back in time, and still down":  {0, 5 * time.Minute, false, "didn't help"},
+		"connected, and still down":     {0, 0, false, "didn't help"},
+		"away for all, and still down":  {0, 12 * time.Minute, false, "unclear"},
+		"away again after it was fixed": {0, -5 * time.Minute, true, "helped"},
+		// It was down when it was last checked, and that's all anybody knew when the action started.
+		"away already":                         {3 * time.Minute, 2 * time.Minute, true, "helped"},
+		"away already, and still down":         {3 * time.Minute, 2 * time.Minute, false, "didn't help"},
+		"away already for all of it":           {3 * time.Minute, 12 * time.Minute, true, "unclear"},
+		"away already for all, and still down": {3 * time.Minute, 12 * time.Minute, false, "unclear"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
@@ -283,6 +380,10 @@ func TestAnActionWhoseChecksNobodyCouldLookAt(t *testing.T) {
 				w.answer = failing
 				w.passes(5 * time.Minute)
 				inc := w.only("Photos is down")
+				if tc.before > 0 {
+					w.here.Store(false)
+					w.passes(tc.before)
+				}
 				now := clk.Now()
 				call := domain.ToolCall{IncidentID: &inc.ID, Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte(`{"container":"photos"}`), RunnerID: &w.runner.ID,
 					Actor: domain.AgentActor("run"), StartedAt: &now, FinishedAt: &now, Status: domain.CallSucceeded}
@@ -311,7 +412,7 @@ func TestAnActionWhoseChecksNobodyCouldLookAt(t *testing.T) {
 				}
 				w.passes(15 * time.Minute)
 				a := attempt()
-				if a.Outcome != tc.outcome || a.Undecided {
+				if a.Outcome != tc.outcome || a.Undecided || len(a.Checks) != 1 {
 					t.Errorf("%+v", a)
 				}
 				failed, err := db.JustFailed(ctx, inc, call)

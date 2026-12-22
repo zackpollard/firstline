@@ -144,7 +144,7 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 	}
 	if errors.Is(err, core.ErrRunnerGone) { // whoever has the runner next can start at once
 		m.NextRunAt, m.UncheckedSince = now, cmp.Or(m.UncheckedSince, &end)
-		if end.Sub(*m.UncheckedSince) < domain.RunnerAway {
+		if m.UncheckedFor(end) < domain.RunnerAway {
 			_, err := s.Store.FinishMonitor(ctx, m, claimed)
 			return &m, err
 		}
@@ -193,7 +193,7 @@ func nextProbe(m domain.Monitor, began, ended time.Time) time.Time {
 	next, wait := began.Add(interval(m)), m.RetryAfter()
 	soon := m.Failures == 1 || m.Failures >= m.FailuresToFire && m.Failures < m.FailuresToFire+int(5*time.Minute/wait)
 	if m.UncheckedSince != nil {
-		soon = ended.Sub(*m.UncheckedSince) < longUnchecked
+		soon = m.UncheckedFor(ended) < longUnchecked
 		if latest := ended.Add(longUnchecked); latest.Before(next) {
 			next = latest
 		}

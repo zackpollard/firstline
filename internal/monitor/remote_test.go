@@ -468,8 +468,8 @@ func TestMonitorsThatNobodyCanCheck(t *testing.T) {
 			t.Errorf("%+v", c)
 		}
 
-		// While the runner is away, the check for its connection says so. Back again, it first has
-		// to get to it. Once it has, nobody has looked for all that time.
+		// While the runner is away, the check for its connection says so. That time doesn't count
+		// when it's back and still can't check anything.
 		x.here.Store(false)
 		passes(20 * time.Minute)
 		if c = says(); c.State != domain.CheckOK {
@@ -481,7 +481,11 @@ func TestMonitorsThatNobodyCanCheck(t *testing.T) {
 		if c = says(); c.State != domain.CheckOK {
 			t.Errorf("%+v", c)
 		}
-		passes(10 * time.Second)
+		passes(4 * time.Minute)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("too early: %+v", c)
+		}
+		passes(2 * time.Minute)
 		if c = says(); c.State != domain.CheckFiring {
 			t.Errorf("%+v", c)
 		}

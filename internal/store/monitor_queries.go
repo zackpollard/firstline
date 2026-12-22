@@ -10,12 +10,12 @@ import (
 )
 
 const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
-	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, unchecked_since, last_error, last_latency_ms, created_at, updated_at`
+	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, unchecked_since, away_ms, last_error, last_latency_ms, created_at, updated_at`
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
 	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.RunnerID, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
 		&m.TokenHint, &m.Enabled, &m.Managed, jsonCol{&m.ComparedWith}, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
-		timePtrCol{&m.UncheckedSince}, &m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
+		timePtrCol{&m.UncheckedSince}, &m.AwayMS, &m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
 	m.Comparing = m.ComparedWith != nil
 	return
 }
@@ -88,8 +88,8 @@ func (s *Store) monitorMuted(ctx context.Context, monitorID string, muted bool) 
 func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), runner_id = ?, interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
 		enabled = ?, failures = ?, next_run_at = ?, cut_off_at = CASE WHEN ? THEN cut_off_at END,
-		unchecked_since = CASE WHEN ? THEN unchecked_since END, updated_at = ? WHERE id = ?`,
-		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
+		unchecked_since = CASE WHEN ? THEN unchecked_since END, away_ms = CASE WHEN ? THEN away_ms ELSE 0 END, updated_at = ? WHERE id = ?`,
+		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, m.Enabled, m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
 		return err
 	}
 	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
@@ -176,9 +176,11 @@ func (s *Store) ClaimMonitor(ctx context.Context, m domain.Monitor, next time.Ti
 
 // FinishMonitor discards a result superseded by a ping, another claim or an edit.
 func (s *Store) FinishMonitor(ctx context.Context, m domain.Monitor, claimed time.Time) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, cut_off_at = ?, unchecked_since = ?, failures = ?, last_error = ?, last_latency_ms = ?
+	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, cut_off_at = ?, unchecked_since = ?, away_ms = CASE WHEN ? THEN away_ms ELSE 0 END,
+		failures = ?, last_error = ?, last_latency_ms = ?
 		WHERE id = ? AND enabled AND next_run_at = ? AND updated_at = ?`,
-		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), msPtr(m.CutOffAt), msPtr(m.UncheckedSince), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
+		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), msPtr(m.CutOffAt), msPtr(m.UncheckedSince), m.UncheckedSince != nil,
+		m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
 	return n == 1, err
 }
 

@@ -250,14 +250,14 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		if next < 0 {
 			next = len(states)
 		}
-		if next == 0 || states[next-1].state != domain.CheckFiring {
+		if next == 0 || states[next-1].state != domain.CheckFiring && states[next-1].state != unseen {
 			continue // it didn't count when the action started, or was fine already
 		}
 		if on := states[next-1].runnerID; c.runnerID != "" && on != "" && on != c.runnerID {
 			continue
 		}
 		a.Checks = append(a.Checks, states[0].checkID)
-		state, fixed := domain.CheckFiring, false
+		state, fixed := states[next-1].state, false
 		for _, v := range states[next:] {
 			if v.at.After(c.end()) {
 				break

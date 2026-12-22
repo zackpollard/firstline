@@ -4,8 +4,10 @@ CREATE UNIQUE INDEX monitors_slug_key ON monitors(slug);
 ALTER TABLE monitors ADD COLUMN runner_id TEXT;
 -- The deadline that was put off because the runner's connection was down.
 ALTER TABLE monitors ADD COLUMN cut_off_at BIGINT;
--- Since when nobody could look at its address.
+-- Since when nobody could look at its address, and how much of that its runner was away. The first
+-- minute of each absence isn't in there.
 ALTER TABLE monitors ADD COLUMN unchecked_since BIGINT;
+ALTER TABLE monitors ADD COLUMN away_ms BIGINT NOT NULL DEFAULT 0;
 -- What it's called in the tool it came from, while it runs beside that. That tool's source has
 -- no check for it before its first alert, so this can't refer to one.
 ALTER TABLE monitors ADD COLUMN compared_with TEXT;

@@ -572,6 +572,54 @@ func TestOneHungRunIsOneFailure(t *testing.T) {
 	})
 }
 
+// Without a grace, a run can start before the deadline that waits for it, and has as long as the
+// interval.
+func TestAHungRunWithoutAGraceIsOneFailure(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		tick(t, s)
+		clk.Advance(time.Hour)
+		h := heartbeat()
+		h.IntervalSeconds, h.Config.HeartbeatGrace, h.FailuresToFire = 600, 0, 2
+		m, link := add(t, s, h)
+		passes := func(d time.Duration) {
+			t.Helper()
+			for end := clk.Now().Add(d); clk.Now().Before(end); {
+				clk.Advance(10 * time.Second)
+				tick(t, s)
+			}
+		}
+		failures := func(want int) {
+			t.Helper()
+			if saved := reload(t, db, m); saved.Failures != want {
+				t.Errorf("at %s want %d failures: %+v", clk.Now().Format(time.TimeOnly), want, saved)
+			}
+		}
+		ping(t, s, "GET", link+"/start", 200) // the very first one hangs
+		passes(599 * time.Second)
+		failures(1)
+		for range 2 {
+			ping(t, s, "GET", link+"/start", 200)
+			passes(time.Minute)
+			ping(t, s, "GET", link, 200)
+			passes(9 * time.Minute)
+			failures(0)
+		}
+		ping(t, s, "GET", link+"/start", 200) // and hangs
+		passes(9*time.Minute + 50*time.Second)
+		failures(1)
+		if saved := reload(t, db, m); !strings.HasPrefix(saved.LastError, "Started ") {
+			t.Errorf("%+v", saved)
+		}
+		passes(10 * time.Second) // its time is up now
+		failures(1)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		passes(time.Minute) // and the next one doesn't even start
+		failures(2)
+		checkState(t, db, m.CheckID, domain.CheckFiring)
+	})
+}
+
 // Each start replaces the run before it, which then never runs out of time by itself.
 func TestStartsAloneAreStillMissed(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

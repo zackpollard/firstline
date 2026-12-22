@@ -66,6 +66,16 @@ func (m Monitor) ExpectedFrom() time.Time {
 	return from
 }
 
+// WaitsFor reports whether the deadline waits for the run that started then. Without a grace, a run
+// that ends as the next report is due may have begun right after the last one.
+func (m Monitor) WaitsFor(started time.Time) bool {
+	from := m.ExpectedFrom()
+	if m.Config.HeartbeatGrace == 0 {
+		from = from.Add(-m.RunLimit())
+	}
+	return !started.Before(from)
+}
+
 // RunLimit is how long a run may take.
 func (m Monitor) RunLimit() time.Duration {
 	if m.Config.HeartbeatGrace > 0 {
@@ -92,6 +102,12 @@ func (m Monitor) FiresAfter() time.Duration {
 		return 0
 	}
 	return m.RetryAfter() + time.Duration(int64(m.FailuresToFire-2)*m.IntervalSeconds)*time.Second
+}
+
+// UncheckedFor is how long nobody has been able to look at it and nothing else said so. While its
+// runner is away, the check for the connection does, but that takes a minute each time.
+func (m Monitor) UncheckedFor(now time.Time) time.Duration {
+	return now.Sub(*m.UncheckedSince) - time.Duration(m.AwayMS)*time.Millisecond
 }
 
 // CertificateKey is the external key of the check for the monitor's certificate.

@@ -63,6 +63,68 @@ func TestTheLastAbsenceOfARunner(t *testing.T) {
 	})
 }
 
+// The check for its connection needs a minute to fire. From then on it says why nobody looks.
+func TestTheTimeThatARunnerIsAwayIsLeftOut(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		r := host(t, s, "attic")
+		m := monitored(t, s, "photos", domain.MonitorHTTP)
+		m.RunnerID = &r.ID
+		must(t, s.UpdateMonitor(ctx, m))
+		connect := func() {
+			t.Helper()
+			_, err := s.ConnectRunner(ctx, "rep_1", r)
+			must(t, err)
+		}
+		unchecked := func(since *time.Time) {
+			t.Helper()
+			m.UncheckedSince = since
+			if ok, err := s.FinishMonitor(ctx, m, m.NextRunAt); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}
+		counts := func(want time.Duration) {
+			t.Helper()
+			saved, err := s.Monitor(ctx, m.ID)
+			must(t, err)
+			if got := saved.UncheckedFor(clk.Now()); got != want {
+				t.Errorf("counts %s, want %s", got, want)
+			}
+			for since, listed := range map[time.Duration]int{want: 1, want + time.Second: 0} {
+				if list, err := s.UncheckedMonitors(ctx, clk.Now().Add(-since)); err != nil || len(list) != listed {
+					t.Errorf("%d are unchecked for %s: %v", len(list), since, err)
+				}
+			}
+		}
+		unchecked(new(clk.Now()))
+		clk.Advance(time.Hour)
+		connect() // for the first time
+		counts(0)
+		clk.Advance(2 * time.Minute)
+		connect() // which it was missed for from the first minute on
+		counts(time.Minute)
+		connect()
+		counts(time.Minute)
+		clk.Advance(59 * time.Second)
+		connect()
+		clk.Advance(time.Hour)
+		connect()
+		counts(2*time.Minute + 59*time.Second)
+
+		unchecked(nil) // somebody looked
+		clk.Advance(time.Hour)
+		unchecked(new(clk.Now())) // and only noticed now that it's away
+		clk.Advance(time.Hour)
+		connect()
+		counts(0)
+		m.Enabled = false
+		must(t, s.UpdateMonitor(ctx, m))
+		m.Enabled = true
+		must(t, s.UpdateMonitor(ctx, m))
+		unchecked(new(clk.Now()))
+		counts(0)
+	})
+}
+
 func TestTheRunnerThatAMonitorNeeds(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		r, other := host(t, s, "attic"), host(t, s, "cellar")

@@ -138,7 +138,7 @@ func (s *Service) whyMissed(ctx context.Context, m domain.Monitor) (string, erro
 	case errors.Is(err, domain.ErrNotFound):
 	case err != nil:
 		return "", err
-	case m.CountsUnfinished() && run.State == domain.JobRunning && !run.StartedAt.Before(m.ExpectedFrom()):
+	case m.CountsUnfinished() && run.State == domain.JobRunning && m.WaitsFor(*run.StartedAt):
 		_, err := s.Store.GiveUpMonitorRun(ctx, run.ID, domain.JobUnfinished)
 		return unfinishedSince(m, *run.StartedAt), err
 	}
@@ -206,7 +206,7 @@ func (s *Service) giveUp(ctx context.Context, run store.GoingRun, as domain.JobS
 			return err
 		}
 		before := m.NextRunAt
-		if !run.StartedAt.Before(m.ExpectedFrom()) {
+		if m.WaitsFor(run.StartedAt) {
 			m.NextRunAt = m.DueAfterMiss(before)
 		}
 		tally(&m, now, unfinishedSince(m, run.StartedAt))

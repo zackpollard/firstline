@@ -165,6 +165,7 @@ type Monitor struct {
 	NextRunAt       time.Time     `json:"nextRunAt"`
 	CutOffAt        *time.Time    `json:"cutOffAt" doc:"The deadline that a heartbeat was given more time for, because the connection to its component's runner was down. Null again after its next report"`
 	UncheckedSince  *time.Time    `json:"uncheckedSince" doc:"Since when nobody could look at it. lastError says why, or still what was wrong before if a runner's connection broke less than a minute ago. Null while it's being checked"`
+	AwayMS          int64         `json:"-"` // see UncheckedFor
 	LastError       string        `json:"lastError" doc:"What went wrong last, or why it isn't being checked"`
 	LastLatencyMS   *int64        `json:"lastLatencyMs"`
 	CreatedAt       time.Time     `json:"createdAt"`

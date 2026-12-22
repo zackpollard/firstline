@@ -144,7 +144,7 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 	r.OS, r.Arch, r.Version = m.Host.OS, m.Host.Arch, m.Host.Version
 	c.probes.allowed = slices.Contains(m.Host.Tools, runnerproto.Monitors)
 	c.runner = r
-	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+	return h.d.Store.RetryTx(ctx, func(ctx context.Context) error {
 		at, err := h.d.Store.ConnectRunner(ctx, h.d.ReplicaID, r)
 		if err != nil {
 			return err
