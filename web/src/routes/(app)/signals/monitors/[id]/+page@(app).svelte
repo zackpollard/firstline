@@ -52,7 +52,8 @@
 			{const heartbeat = $derived(monitor.kind === 'heartbeat')}
 			{const waiting = $derived(monitor.enabled && !monitor.lastRunAt)}
 			{const firing = $derived(check?.state === 'firing')}
-			{const blind = $derived(firing && !!monitor.uncheckedSince)}
+			<!-- Right after its runner's connection broke, the last error is still what the check says. -->
+			{const blind = $derived(firing && !!monitor.uncheckedSince && monitor.lastError !== check?.summary)}
 			{const heading = $derived(
 				blind
 					? 'It was down when it was last checked'

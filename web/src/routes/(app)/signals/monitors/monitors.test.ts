@@ -345,6 +345,13 @@ describe('monitors', () => {
 		expect(screen.queryByText('The last check failed')).toBeNull();
 	});
 
+	it("say what failed once while a runner's connection has only just broken", async () => {
+		monitor('Printer').uncheckedSince = demo.world.now();
+		open('Printer');
+		const notice = (await screen.findByText('The last check failed')).closest<HTMLElement>('.border-bad')!;
+		expect(said(notice).match(/no answer to a ping/g)).toHaveLength(1);
+	});
+
 	it('do not claim to fire when one failure is not enough', async () => {
 		Object.assign(monitor('Search index of Files'), { failures: 1, failuresToFire: 2, lastError: 'job reported a failure' });
 		open('Search index of Files');

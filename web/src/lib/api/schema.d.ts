@@ -3720,7 +3720,7 @@ export interface components {
             tokenHint: string;
             /**
              * Format: date-time
-             * @description Since when nobody could look at it, which lastError explains. Null while it's being checked
+             * @description Since when nobody could look at it. lastError says why, or still what was wrong before if a runner's connection broke less than a minute ago. Null while it's being checked
              */
             uncheckedSince: string | null;
             /** Format: date-time */

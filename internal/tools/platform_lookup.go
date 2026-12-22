@@ -382,7 +382,8 @@ type monitorView struct {
 	// From is the runner that checks it. Without one, that's Firstline.
 	From     string     `json:"checkedFrom,omitempty"`
 	CutOffAt *time.Time `json:"cutOffAt,omitempty"`
-	// While nobody can look at it, LastError says why, and not what's wrong with the address.
+	// While nobody can look at it, LastError says why, and not what's wrong with the address. That
+	// takes a minute when a runner's connection has just broken.
 	UncheckedSince *time.Time `json:"notCheckedSince,omitempty"`
 	LastError      string     `json:"lastError,omitempty"`
 	// Response times are left out for a job.

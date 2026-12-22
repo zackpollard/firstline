@@ -3564,7 +3564,7 @@
             "type": "string"
           },
           "uncheckedSince": {
-            "description": "Since when nobody could look at it, which lastError explains. Null while it's being checked",
+            "description": "Since when nobody could look at it. lastError says why, or still what was wrong before if a runner's connection broke less than a minute ago. Null while it's being checked",
             "format": "date-time",
             "type": [
               "string",
