@@ -17,6 +17,8 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -61,7 +63,7 @@ func TestStoreAndRequest(t *testing.T) {
 		defer fake.Close()
 		box, _ := secretbox.New(strings.Repeat("x", 32))
 		s := Service{DB: db, Box: box}
-		cfg := Catalog{Stores: []SecretStore{{Name: "keys", Kind: "infisical", Config: map[string]string{"address": fake.URL, "projectId": "sample", "environment": "test", "folder": "jobs", "clientId": "id", "clientSecret": login}}}, Secrets: []RequestSecret{{Name: "queue", Store: "keys", Key: "QUEUE", Hosts: []string{fake.Listener.Addr().String()}}, {Name: "tenant", Store: "keys", Key: "TENANT", Hosts: []string{fake.Listener.Addr().String()}}}, Requests: []Request{{Name: "jobs", Method: "POST", Class: domain.ClassRead, Description: "Queue length", URL: fake.URL + "/jobs/{job}?q={job}", Args: map[string]Argument{"job": {Description: "Job", Pattern: "a/b"}}, Headers: map[string]string{"X-Key": "{{secret.queue}}", "X-Tenant": "{{secret.tenant}}"}, Body: `{"key":"{{secret.queue}}","job":"{job}","id":9007199254740993}`, Answer: Answer{Limit: 1, Fields: []AnswerField{{"count", "items.*.size"}, {"nested", "echo"}, {"missing", "other"}}}}}}
+		cfg := Catalog{Stores: []SecretStore{{Name: "keys", Kind: "infisical", Config: map[string]string{"address": fake.URL, "projectId": "sample", "environment": "test", "folder": "jobs", "clientId": "id", "clientSecret": login}}}, Secrets: []RequestSecret{{Name: "queue", Store: "keys", Key: "QUEUE", Hosts: []string{fake.Listener.Addr().String()}}, {Name: "tenant", Store: "keys", Key: "TENANT", Hosts: []string{fake.Listener.Addr().String()}}}, Requests: []Request{{Name: "jobs", Method: "POST", Class: domain.ClassRead, Description: "Queue length", URL: fake.URL + "/jobs/{job}?q={job}", Args: map[string]Argument{"job": {Description: "Job", Pattern: "a/b"}}, Headers: map[string]string{"X-Key": "{{secret.queue}}", "X-Tenant": "{{secret.tenant}}"}, Body: `{"key":"{{secret.queue}}","job":"{job}","id":9007199254740993}`, Answer: Answer{Limit: 1, Fields: []AnswerField{{Name: "count", Path: "items.*.size"}, {Name: "nested", Path: "echo"}, {Name: "missing", Path: "other"}}}}}}
 		saved, err := s.Save(ctx, domain.System, Settings{}, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +149,7 @@ func TestMaskedBeforeShortening(t *testing.T) {
 	defer app.Close()
 	v := Settings{}
 	r := Request{Name: "text", Description: "Read", Class: "read", Method: "GET", URL: app.URL, Answer: Answer{Text: true}}
-	out, err := v.send(t.Context(), r, nil, map[string]string{"secret": key})
+	out, err := send(t, v, r, nil, map[string]string{"secret": key})
 	if err != nil || strings.Contains(out.Output, "pencil") || !strings.Contains(out.Output, "[red") {
 		t.Fatal("cut through a credential", err)
 	}
@@ -172,7 +174,7 @@ func TestBasicAndUntrustedResponse(t *testing.T) {
 	defer app.Close()
 	v := Settings{Catalog: Catalog{Secrets: []RequestSecret{{Name: "login", Hosts: []string{app.Listener.Addr().String()}}}}}
 	r := Request{Name: "basic", Class: "read", Description: "Check login", Method: "GET", URL: app.URL, Headers: map[string]string{"Authorization": "Basic {{secret.login}}"}}
-	out, err := v.send(t.Context(), r, nil, map[string]string{"login": raw})
+	out, err := send(t, v, r, nil, map[string]string{"login": raw})
 	if err != nil || !strings.HasPrefix(out.Output, "HTTP 302 in ") || strings.Contains(out.Output, "long-") {
 		t.Fatal(out, err)
 	}
@@ -252,6 +254,16 @@ func TestTrialOfChangedSettings(t *testing.T) {
 	}
 }
 
+// send sends a request the way run does, with these values for its secrets.
+func send(t *testing.T, v Settings, r Request, args, values map[string]string) (exchange.Result, error) {
+	t.Helper()
+	out, _, err := v.plan(r, args)
+	if err != nil {
+		return exchange.Result{}, err
+	}
+	return out.Send(t.Context(), values, outbound.Options{})
+}
+
 func serve(t *testing.T, answer http.HandlerFunc) (address, host string) {
 	t.Helper()
 	app := httptest.NewServer(answer)
@@ -268,7 +280,7 @@ func TestHeaderIsTrimmed(t *testing.T) {
 	})
 	v := Settings{Catalog: Catalog{Secrets: []RequestSecret{{Name: "key", Hosts: []string{host}}}}}
 	r := Request{Name: "text", Description: "Read", Class: "read", Method: "GET", URL: address, Headers: map[string]string{"X-Key": "{{secret.key}}"}, Answer: Answer{Text: true}}
-	out, err := v.send(t.Context(), r, nil, map[string]string{"key": "\tpencil-cactus-934 \t"})
+	out, err := send(t, v, r, nil, map[string]string{"key": "\tpencil-cactus-934 \t"})
 	if err != nil || !strings.HasSuffix(out.Output, "refused [redacted]") {
 		t.Fatal(out, err)
 	}
@@ -291,7 +303,7 @@ func TestProtocolSwitch(t *testing.T) {
 	go func() {
 		defer close(done)
 		r := Request{Name: "text", Description: "Read", Class: "read", Method: "GET", URL: address, Answer: Answer{Text: true}}
-		out, err := Settings{}.send(t.Context(), r, nil, nil)
+		out, err := send(t, Settings{}, r, nil, nil)
 		if err != nil || !out.Failed || !strings.HasPrefix(out.Output, "HTTP 101 in ") {
 			t.Error(out, err)
 		}
@@ -328,7 +340,7 @@ func TestShownAddressIsSent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := (Settings{}).send(t.Context(), r, args, nil); err != nil {
+		if _, err := send(t, Settings{}, r, args, nil); err != nil {
 			t.Fatal(err)
 		}
 		if line, _, _ := strings.Cut(shown, "\n"); line != "GET "+address+want || sent != want {
@@ -349,14 +361,6 @@ Body: {"as":"[secret key]"}
 Return status and duration.`
 	if err != nil || got != want {
 		t.Fatal(got, err)
-	}
-}
-
-func TestLimitCountsWholeMatches(t *testing.T) {
-	a := Answer{Limit: 2, Fields: []AnswerField{{"state", "workers.*.state"}, {"deep", "queues.*.jobs.*.id"}, {"none", "workers.*.age"}, {"second", "workers.1.state"}}}
-	out, missing := a.selectFields(`{"workers":[{},{"state":"up"},{"state":"down"},{"state":"late"}],"queues":[{"jobs":[]},{"jobs":[{},{"id":1}]},{"jobs":[{"id":2},{"id":3}]}]}`, nil)
-	if !strings.HasPrefix(out, `{"deep":[1,2],"second":"up","state":["up","down"]}`) || strings.Join(missing, ",") != "none" {
-		t.Fatal(out, missing)
 	}
 }
 
@@ -392,7 +396,7 @@ func TestVersions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v.Versions["jobs"]
+		return v.Version("jobs")
 	}
 	before := version(func(*Catalog) {})
 	for name, edit := range map[string]func(*Catalog){

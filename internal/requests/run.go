@@ -5,100 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
-	"net/http"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
-	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 )
-
-func (a Answer) limit() int {
-	if a.Limit > 0 {
-		return a.Limit
-	}
-	return 20
-}
-
-// Clean decoded strings as well as the resulting JSON. Quoting a string again
-// can otherwise disguise an already escaped credential.
-func (a Answer) clean(value any, exact redact.Exact) any {
-	switch v := value.(type) {
-	case string:
-		return exact.Mask(v)
-	case []any:
-		items := make([]any, min(a.limit(), len(v)))
-		for i := range items {
-			items[i] = a.clean(v[i], exact)
-		}
-		return items
-	case map[string]any:
-		fields := make(map[string]any, len(v))
-		for k, x := range v {
-			fields[exact.Mask(k)] = a.clean(x, exact)
-		}
-		return fields
-	}
-	return value
-}
-
-func (a Answer) selectFields(body string, exact redact.Exact) (string, []string) {
-	var root any
-	d := json.NewDecoder(strings.NewReader(body))
-	d.UseNumber()
-	if !json.Valid([]byte(body)) || d.Decode(&root) != nil {
-		return "The answer wasn't valid JSON.", nil
-	}
-	missing := []string{}
-	result := map[string]any{}
-	for _, field := range a.Fields {
-		items := matches(nil, root, strings.Split(field.Path, "."), a.limit())
-		if len(items) == 0 {
-			missing = append(missing, field.Name)
-		} else if strings.Contains("."+field.Path+".", ".*.") {
-			result[field.Name] = a.clean(items, exact)
-		} else {
-			result[field.Name] = a.clean(items[0], exact)
-		}
-	}
-	b, _ := json.Marshal(result)
-	return string(b) + "\nOther fields left out.", missing
-}
-
-// matches adds what a path leads to, up to a limit. Only whole matches count towards it, because
-// an item may lack the rest of the path.
-func matches(found []any, value any, path []string, limit int) []any {
-	if len(path) == 0 {
-		return append(found, value)
-	}
-	switch v := value.(type) {
-	case map[string]any:
-		if x, ok := v[path[0]]; ok && path[0] != "*" {
-			return matches(found, x, path[1:], limit)
-		}
-	case []any:
-		if path[0] != "*" {
-			if i, err := strconv.Atoi(path[0]); err == nil && i >= 0 && i < len(v) {
-				return matches(found, v[i], path[1:], limit)
-			}
-			return found
-		}
-		for _, x := range v {
-			if len(found) >= limit {
-				break
-			}
-			found = matches(found, x, path[1:], limit)
-		}
-	}
-	return found
-}
 
 type RequestResult struct {
 	Output  string   `json:"output"`
@@ -106,8 +21,14 @@ type RequestResult struct {
 	Failed  bool     `json:"failed,omitempty"`
 }
 
-// ErrChanged means that nothing was sent.
-var ErrChanged = errors.New("the request's settings changed. Try again")
+// Stopped is why a request wasn't sent although nothing is wrong with the request itself.
+type Stopped string
+
+func (e Stopped) Error() string { return string(e) }
+
+const ErrChanged = Stopped("the request's settings changed")
+
+var ErrLost = exchange.ErrLost
 
 // Try runs a saved request once for an admin, who has to have seen the latest settings.
 func (s Service) Try(ctx context.Context, by domain.Actor, call, name, revision string, args map[string]string) (RequestResult, error) {
@@ -118,147 +39,126 @@ func (s Service) Try(ctx context.Context, by domain.Actor, call, name, revision 
 	if revision != v.Revision {
 		return RequestResult{}, errors.New("the settings changed. Reload before trying it")
 	}
-	return s.run(ctx, by, call, name, v.Versions[name], args, nil)
+	res, err := s.run(ctx, Order{By: by, Name: name, Version: v.Version(name), Args: args}, call, nil)
+	if dropErr := s.DB.DropToolCallRunnerOutput(context.WithoutCancel(ctx), call); dropErr != nil {
+		s.Log.Warn("Could not clear a runner's answer", "call", call, "error", dropErr)
+	}
+	return res, err
 }
 
-// run sends a request as it was at a version. ready is asked once more right before it's sent.
-func (s Service) run(ctx context.Context, by domain.Actor, call, name, version string, args map[string]string, ready func(context.Context) error) (RequestResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+// Order asks for a request as it was at a version. It's what waits in the database for a runner,
+// so it holds no secret and nothing of where they go.
+type Order struct {
+	By      domain.Actor      `json:"by"`
+	Name    string            `json:"name"`
+	Version string            `json:"version"`
+	Args    map[string]string `json:"args"`
+}
+
+// at is the request an order asks for, unless that has changed since.
+func (v Settings) at(o Order) (Request, error) {
+	i := slices.IndexFunc(v.Requests, func(r Request) bool { return r.Name == o.Name })
+	if i < 0 || o.Version == "" || o.Version != v.Version(o.Name) {
+		return Request{}, ErrChanged
+	}
+	return v.Requests[i], nil
+}
+
+// Unchanged fails once the request an order asks for isn't what it was.
+func (s Service) Unchanged(ctx context.Context, o Order) error {
+	v, err := s.Load(ctx)
+	if err != nil {
+		return errors.New("could not load the request")
+	}
+	_, err = v.at(o)
+	return err
+}
+
+// run carries out an order. ready is asked once more right before it's sent.
+func (s Service) run(ctx context.Context, o Order, call string, ready func(context.Context) error) (RequestResult, error) {
 	var res RequestResult
 	v, err := s.Load(ctx)
 	if err != nil {
 		return res, errors.New("could not load the request")
 	}
-	if version == "" || version != v.Versions[name] {
-		return res, ErrChanged
-	}
-	for _, r := range v.Requests {
-		if r.Name != name {
-			continue
-		}
-		if args == nil {
-			args = map[string]string{}
-		}
-		p, err := v.plan(r, args, nil)
-		if err != nil {
-			return res, err
-		}
-		values := map[string]string{}
-		opened := map[string]*openStore{}
-		for _, n := range p.names {
-			if err := s.DB.AppendAudit(ctx, by, "secret.use", "secret", n, n, map[string]string{"call": call, "request": name}); err != nil {
-				return res, errors.New("could not record secret use")
-			}
-			sec, _ := v.secret(n)
-			var value string
-			if sec.Store != "" {
-				if value, err = s.fetch(ctx, v, opened, sec.Store, sec.Key); err != nil {
-					return res, err
-				}
-			} else if value, err = s.Secrets.Secret(ctx, n); err != nil || value == "" {
-				return res, fmt.Errorf("could not read secret %s", n)
-			}
-			if utf8.RuneCountInString(strings.TrimSpace(value)) < 8 {
-				return res, fmt.Errorf("secret %s needs at least 8 characters because masking a shorter value would hide ordinary text", n)
-			}
-			values[n] = value
-		}
-		// Reading a store can take seconds, and somebody may have stepped in meanwhile.
-		now, err := s.Load(ctx)
-		if err != nil {
-			return res, errors.New("could not load the request")
-		}
-		if now.Versions[name] != version {
-			return res, ErrChanged
-		}
-		if ready != nil {
-			if err := ready(ctx); err != nil {
-				return res, err
-			}
-		}
-		return v.send(ctx, r, args, values)
-	}
-	return res, domain.ErrNotFound
-}
-
-var ErrLost = errors.New("the answer was lost. The request may have run. Check before repeating it")
-
-func (v Settings) send(ctx context.Context, r Request, args, values map[string]string) (RequestResult, error) {
-	var res RequestResult
-	p, err := v.plan(r, args, values)
+	r, err := v.at(o)
 	if err != nil {
 		return res, err
 	}
-	exact := redact.Spellings(slices.Collect(maps.Values(values))...)
-	req, err := http.NewRequestWithContext(ctx, r.Method, p.address, strings.NewReader(p.body))
+	if o.Args == nil {
+		o.Args = map[string]string{}
+	}
+	out, _, err := v.plan(r, o.Args)
 	if err != nil {
-		return res, errors.New("could not prepare the request")
+		return res, err
 	}
-	req.GetBody = nil
-	if p.body != "" {
-		req.Header.Set("Content-Type", "application/json")
+	if r.Runner != "" {
+		return s.through(ctx, v, r, o, call, ready)
 	}
-	for k, h := range p.headers {
-		req.Header.Set(k, h)
-	}
-	client := outbound.Client(outbound.Options{Timeout: 20 * time.Second, NoRedirects: true, Once: true})
-	defer client.CloseIdleConnections()
-	start := time.Now()
-	// RoundTrip returns even a malformed redirect without parsing its Location.
-	resp, err := client.Transport.RoundTrip(req)
+	ctx, cancel := context.WithTimeout(ctx, exchange.Limit)
+	defer cancel()
+	values, err := s.values(ctx, o.By, v, out.Secrets, map[string]string{"call": call, "request": r.Name})
 	if err != nil {
-		return res, ErrLost
+		return res, err
 	}
-	defer resp.Body.Close()
-	var text string
-	if resp.StatusCode == http.StatusSwitchingProtocols {
-		// The connection is ours from here on, and no deadline ends a read from it.
-		text = "The app switched to another protocol, so there's no answer to read."
-		res.Failed = true
-	} else if r.Answer.Text || len(r.Answer.Fields) > 0 {
-		const limit = 1 << 20
-		data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
-		switch {
-		case err != nil:
-			text = "The answer was lost. Check before repeating the request."
-			res.Failed = true
-		case len(data) == limit && resp.ContentLength != limit:
-			text = "The answer was too large to show."
-		case r.Answer.Text:
-			text = redact.StoredText(exact.Mask(string(data)))
-			if exact.Contains(text) {
-				text = "The answer was dropped because it still contained a secret."
-			}
-			if len(text) > 4096 {
-				text = strings.ToValidUTF8(text[:4096], "")
-			}
-		default:
-			text, res.Missing = r.Answer.selectFields(string(data), exact)
+	// Reading a store can take seconds, and somebody may have stepped in meanwhile.
+	if err := s.Unchanged(ctx, o); err != nil {
+		return res, err
+	}
+	if ready != nil {
+		if err := ready(ctx); err != nil {
+			return res, err
 		}
 	}
-	res.Failed = res.Failed || resp.StatusCode >= 400
-	res.Output = strings.TrimSpace(fmt.Sprintf("HTTP %d in %d ms\n%s", resp.StatusCode, time.Since(start).Milliseconds(), text))
-	res.Output = redact.StoredText(exact.Mask(res.Output))
-	for i, name := range res.Missing {
-		res.Missing[i] = exact.Mask(name)
+	sent, err := out.Send(ctx, values, outbound.Options{})
+	return RequestResult(sent), err
+}
+
+// values reads secrets, and records before each that it was used for something.
+func (s Service) values(ctx context.Context, by domain.Actor, v Settings, names []string, what map[string]string) (map[string]string, error) {
+	values := map[string]string{}
+	opened := map[string]*openStore{}
+	for _, n := range names {
+		if err := s.DB.AppendAudit(ctx, by, "secret.use", "secret", n, n, what); err != nil {
+			return nil, errors.New("could not record secret use")
+		}
+		sec, _ := v.secret(n)
+		var value string
+		var err error
+		if sec.Store != "" {
+			if value, err = s.fetch(ctx, v, opened, sec.Store, sec.Key); err != nil {
+				return nil, err
+			}
+		} else if value, err = s.Secrets.Secret(ctx, n); err != nil || value == "" {
+			return nil, fmt.Errorf("could not read secret %s", n)
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(value)) < 8 {
+			return nil, fmt.Errorf("secret %s needs at least 8 characters because masking a shorter value would hide ordinary text", n)
+		}
+		values[n] = value
 	}
-	if exact.Contains(res.Output) {
-		res.Output = "The answer was dropped because it still contained a secret."
-		res.Missing = nil
-	}
-	return res, nil
+	return values, nil
 }
 
 // Call runs a recorded call, unless ready has an error right before it's sent.
 func (s Service) Call(ctx context.Context, c domain.ToolCall, ready func(context.Context) error) (core.RunnerResult, error) {
+	o, err := OrderOf(c)
+	if err != nil {
+		return core.RunnerResult{NotSent: true}, err
+	}
+	res, err := s.run(ctx, o, c.ID, ready)
+	return core.RunnerResult{Output: res.Output, IsError: res.Failed, NotSent: err != nil && !errors.Is(err, ErrLost)}, err
+}
+
+// OrderOf is what a recorded call asks for.
+func OrderOf(c domain.ToolCall) (Order, error) {
 	var args map[string]string
-	if err := json.Unmarshal(c.Args, &args); err != nil {
-		return core.RunnerResult{NotSent: true}, errors.New("could not read the arguments")
+	name, ok := strings.CutPrefix(c.Tool, "request_")
+	if err := json.Unmarshal(c.Args, &args); err != nil || !ok {
+		return Order{}, errors.New("could not read the arguments")
 	}
 	version := args["_version"]
 	delete(args, "_version")
 	delete(args, "_request")
-	res, err := s.run(ctx, c.Actor, c.ID, strings.TrimPrefix(c.Tool, "request_"), version, args, ready)
-	return core.RunnerResult{Output: res.Output, IsError: res.Failed, NotSent: err != nil && !errors.Is(err, ErrLost)}, err
+	return Order{By: c.Actor, Name: name, Version: version, Args: args}, nil
 }

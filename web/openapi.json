@@ -4861,6 +4861,10 @@
           "name": {
             "type": "string"
           },
+          "runner": {
+            "description": "The runner to send it from. Without one, the server sends it.",
+            "type": "string"
+          },
           "url": {
             "type": "string"
           }
@@ -6707,6 +6711,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "requests": {
+            "description": "The addresses this runner sends named requests to",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "schema": {},
           "scriptRevision": {

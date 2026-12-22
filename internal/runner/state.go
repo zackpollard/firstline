@@ -123,12 +123,12 @@ func (s *state) claim(c runnerproto.Call, now time.Time) (bool, error) {
 		s.Pending[c.ID] = runnerproto.Result{ID: c.ID, IsError: true, Output: reason}
 	}
 	if !c.Deadline.After(now) {
-		refuse(fmt.Sprintf("The call arrived after its deadline, so it did not run. The deadline was %s and this host's clock says %s.",
-			c.Deadline.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339)))
+		refuse(runnerproto.NotRun(fmt.Sprintf("the call arrived after its deadline. The deadline was %s and this host's clock says %s",
+			c.Deadline.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))))
 		return false, s.save()
 	}
 	if err := s.save(); err != nil {
-		refuse("The runner could not save its state, so the call did not run: " + err.Error())
+		refuse(runnerproto.NotRun("the runner could not save its state: " + err.Error()))
 		return false, err
 	}
 	return true, nil

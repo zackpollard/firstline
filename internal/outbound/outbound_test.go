@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/zackpollard/firstline/internal/outbound/outboundtest"
 )
 
 func TestPublic(t *testing.T) {
@@ -48,6 +50,33 @@ func TestPublicOnlyChecksTheResolvedAddress(t *testing.T) {
 	}
 	if _, err := get(t, Client(Options{}), named); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNamesOfLocalAddresses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	_, port, _ := strings.Cut(srv.Listener.Addr().String(), ":")
+	outboundtest.Names(t, map[string]string{
+		"loop.example": "127.0.0.1", "link.example": "169.254.169.254", "zero.example": "0.0.0.0", "all.example": "224.0.0.1",
+		"loop6.example": "::1", "mapped.example": "::ffff:127.0.0.1", "aws.example": "fd00:ec2::254", "azure.example": "168.63.129.16",
+		"trap.localhost": "169.254.169.254",
+	})
+	c := Client(Options{NoLocalNames: true})
+	for _, name := range []string{"loop.example", "LOOP.example.", "link.example", "zero.example", "all.example", "loop6.example", "mapped.example", "aws.example", "azure.example", "trap.localhost"} {
+		if _, err := get(t, c, "http://"+name+":"+port); !errors.Is(err, ErrLocal) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "localhost", "LocalHost"} {
+		if _, err := get(t, c, "http://"+host+":"+port); err != nil {
+			t.Error(host, err)
+		}
+	}
+	for _, address := range []string{"10.1.2.3", "192.168.1.1", "100.100.1.1", "fd12::1", "1.1.1.1"} {
+		if local(netip.MustParseAddr(address)) {
+			t.Error("refused", address)
+		}
 	}
 }
 

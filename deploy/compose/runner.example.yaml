@@ -14,6 +14,9 @@ paths: [/var/log]
 # Where http_check and tcp_check may connect.
 network: ["localhost:8080"]
 
+# Where Firstline's named requests may be sent from here.
+# requests: ["http://app:8080"]
+
 # With the host journal group in runner.yaml, allow just these logs.
 # read_only:
 #   units: [backup.service]

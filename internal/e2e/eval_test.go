@@ -2,9 +2,11 @@ package e2e
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,8 +71,9 @@ func (w *world) repeatableOutage(logs string, change func(app *box)) (string, fu
 		commands += ", containers: [app], docker: true, networks: [edge]"
 		desc += " The app belongs on the edge network. Its connection pool is initialized only on startup."
 	}
+	containers := strings.Join(slices.Sorted(maps.Keys(w.docker.boxes)), ", ")
 	w.docker.mu.Unlock()
-	w.startRunner("atlas", w.url, "containers: [app, photos-db]\ncommands: {"+commands+"}\ntools:\n  enable: [docker_restart, docker_start, docker_stop]\n")
+	w.startRunner("atlas", w.url, w.runnerYAML+"containers: ["+containers+"]\ncommands: {"+commands+"}\ntools:\n  enable: [docker_restart, docker_start, docker_stop]\n")
 	var runners []domain.Runner
 	w.call("GET", "/runners", nil, &runners)
 	host := w.component("atlas", "atlas", false)

@@ -281,8 +281,26 @@ requests:
       limit: 10
 ```
 
-Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. The optional `runners` list permits scripts on those exact runner names to receive the secret. An omitted or empty list allows none. This is independent of `hosts`. Hosts match the address exactly, including any written port. An empty list allows no requests. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
+Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. Hosts match the address exactly, including any written port. An empty list allows no requests. The optional `runners` list has the exact names of the runners that may receive the secret, for scripts and for requests sent from them. An omitted or empty list allows none. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
 
 Paths use dots between keys. Use `workers.0.state` for the first worker and `workers.*.state` for all of them. The default limit is 20 items per path and the maximum is 100. Selecting an object includes its contents, so prefer individual fields. Use `answer: {text: true}` for up to 4 KiB of text. Omit the answer for just the status and duration.
+
+To send a request from a runner, add `runner` with its exact name. Leave it out to send from the server.
+
+```yaml
+requests:
+  - name: photos-jobs
+    description: How far behind are thumbnails and imports?
+    class: read
+    runner: photos-host
+    method: GET
+    url: "http://photos:2283/api/jobs"
+    answer:
+      fields:
+        - {name: Thumbnails, path: thumbnails.waiting}
+        - {name: Imports, path: imports.waiting}
+```
+
+The address has to be under `requests` in [that runner's own file](runners.md#sending-a-named-request). Each secret in the request has to allow both the host and the runner. The file applies even if the runner isn't there yet or doesn't list the address. Then the request isn't sent and says why.
 
 Use `read`, `operate` or `write` according to the effect on the app. Every request defaults to `ask: always`. Choose `ask: policy` to let the normal rules decide. A deny still stands. File entries follow the same adoption, removal and preview rules as repositories.

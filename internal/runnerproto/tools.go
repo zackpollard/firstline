@@ -104,7 +104,8 @@ func builtins() map[string]Tool {
 		tool("systemd_restart", operate, 60, "Restart one listed systemd unit to recover a service. Returns command output and may interrupt requests. Read-only units are refused.", "unit", units),
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started. Read-only containers are refused.", "container", containers),
 		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
-		tool("run_command", domain.ClassDangerous, 120, "Run a script with /bin/sh. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
+		// A script may take 120 seconds, and stopping it in a container another ten.
+		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
 		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
@@ -139,6 +140,9 @@ func Script(name string, class domain.ToolClass) (Tool, bool) {
 }
 
 func Timeout(name string) time.Duration {
+	if name == RequestTool {
+		return 25 * time.Second // the request itself stops at 20
+	}
 	if strings.HasPrefix(name, "script_") {
 		return MaxScriptTimeout
 	}

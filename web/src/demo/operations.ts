@@ -259,7 +259,10 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		testSecretStore: () => [{ key: 'DEPLOY_READ' }, { key: 'QUEUE_READ' }],
 		tryRequest: ({ path }) => ({
-			output: 'HTTP 200 in 38 ms\n' + (path.name === 'queue-length' ? 'Waiting: 127' : 'Status: complete')
+			output:
+				'HTTP 200 in 38 ms\n' +
+				({ 'queue-length': 'Waiting: 127', 'photos-jobs': '{"Imports":4,"Thumbnails":127}\nOther fields left out.' }[path.name] ??
+					'Status: complete')
 		}),
 		getGitHubApp: () => world.db.githubApp,
 		checkGitHubApp: () => ({

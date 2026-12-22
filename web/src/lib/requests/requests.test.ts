@@ -5,6 +5,7 @@ import { clearShared } from '#lib/data/shared.svelte.ts';
 import { toast } from '#lib/ui/index.ts';
 import { signInToDemo } from '../../test-helpers.ts';
 import Named from './Named.svelte';
+import { whyNotFrom } from './runners.ts';
 
 let demo: Awaited<ReturnType<typeof signInToDemo>>;
 afterEach(() => {
@@ -226,4 +227,69 @@ it("shows what's wrong with a store beside the field, and keeps the login of one
 	await press('Save store');
 	await waitFor(() => expect(screen.getByLabelText(/^Client secret/).getAttribute('aria-invalid')).toBe('true'));
 	expect(sent).toEqual([{ ...config, clientId: '', clientSecret: '' }]);
+});
+
+it('says where a request is sent from, and what is wrong with that runner', async () => {
+	demo = await signInToDemo();
+	render(Named);
+	await screen.findByText('Sent from atlas');
+	await press('Edit', 2);
+	const from = await screen.findByLabelText<HTMLSelectElement>('Sent from');
+	await waitFor(() => expect([...from.options].map((o) => o.textContent)).toEqual(['This server', 'atlas', 'juno', 'vega']));
+	expect(from.value).toBe('atlas');
+	const problem = () => screen.queryByRole('alert')?.textContent?.trim();
+	expect(problem()).toBeUndefined();
+	const address = screen.getByLabelText('Fixed address');
+	for (const [typed, said] of [
+		['http://photos:2284/api/jobs', "atlas doesn't list http://photos:2284. Add it under requests in runner.yaml on that host."],
+		[
+			'https://photos:2283/api/jobs',
+			"atlas doesn't list https://photos:2283. Add it under requests in runner.yaml on that host."
+		],
+		['http://PHOTOS:2283/{queue}?a={b}', undefined],
+		['http://', undefined]
+	] as const) {
+		await fireEvent.input(address, { target: { value: typed } });
+		await waitFor(() => expect(problem()).toBe(said));
+	}
+	await fireEvent.input(address, { target: { value: 'http://photos:2283/api/jobs' } });
+	await pick(/^Sent from/, 'vega');
+	await waitFor(() => expect(problem()).toBe("vega is offline. This request can't be sent until it's back."));
+	const vega = demo.world.db.runners.find((r) => r.name === 'vega')!;
+	vega.online = true;
+	demo.world.publish('runner.changed', null, vega.id);
+	await waitFor(() => expect(problem()).toBe('The runner on vega is too old to send requests. Update it.'));
+	await press('Save request');
+	await closed('Save request');
+	expect(catalog().requests[2]).toMatchObject({ name: 'photos-jobs', runner: 'vega' });
+
+	await screen.findByText('Sent from vega');
+	await press('Edit', 2);
+	await pick(/^Sent from/, '');
+	expect(problem()).toBeUndefined();
+	await press('Save request');
+	await closed('Save request');
+	expect(JSON.stringify(catalog().requests[2])).not.toContain('runner');
+});
+
+it('warns about a secret that a runner cannot be given', () => {
+	const tools = (commandSecrets: boolean) => [
+		{
+			name: 'http_request',
+			class: 'platform' as const,
+			description: '',
+			schema: {},
+			requests: ['http://app:8080'],
+			commandSecrets
+		}
+	];
+	const host = { name: 'web-1', online: true, revokedAt: null };
+	expect(whyNotFrom('web-1', 'http://app:8080/x', true, [{ ...host, tools: tools(true) }])).toBeUndefined();
+	expect(whyNotFrom('web-1', 'http://app:8080/x', false, [{ ...host, tools: tools(false) }])).toBeUndefined();
+	expect(whyNotFrom('web-1', 'http://app:8080/x', true, [{ ...host, tools: tools(false) }])).toMatch(
+		/isn't connected over HTTPS/
+	);
+	expect(whyNotFrom('web-1', 'http://app:8080/x', false, [{ ...host, revokedAt: '2026-01-01', tools: [] }])).toBe(
+		"There's no runner named web-1."
+	);
 });

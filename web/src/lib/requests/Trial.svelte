@@ -18,6 +18,7 @@
 
 <div class="grid gap-4">
 	<p class="break-all">{row.method} {row.url}</p>
+	{#if row.runner}<p>Sent from {row.runner}</p>{/if}
 	{#each Object.entries(row.args ?? {}) as [name, arg] (name)}
 		<Field label="{name} · {arg.description}">
 			{#if arg.values}

@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { api, call, type CreatedRunnerToken } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
+	import { toolsOf } from '#lib/requests/runners.ts';
 	import { Button, CodeBlock, Dialog, Field, Form, form, Glyph, Input, Notice, PairsInput, Select, Time } from '#lib/ui/index.ts';
 
 	let { open = $bindable(), onchanged }: { open: boolean; onchanged: () => Promise<unknown> } = $props();
@@ -36,8 +37,8 @@
 			<div aria-live="polite">
 				{#if arrived}
 					<Notice tone="ok" title="{arrived.name} is connected">
-						It offers {arrived.tools.length} tools. A new runner only looks at things. What else it may do is set in its own file on
-						that host.
+						It offers {toolsOf(arrived).length} tools. A new runner only looks at things. What else it may do is set in its own file
+						on that host.
 					</Notice>
 				{:else}
 					<p class="flex items-center gap-2.5 text-ink-2">

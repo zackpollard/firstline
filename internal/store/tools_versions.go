@@ -19,6 +19,9 @@ func ServerVersion(m domain.MCPServer) string {
 	return id.Hash(asJSON([]any{m.ID, m.Slug, m.URL, m.HeadersEnc, m.Class, m.ReadTools}))
 }
 
+// ThroughRunner starts the key of a request's version when a runner sends it.
+const ThroughRunner = "runner:"
+
 func namedRequest(tool string) bool {
 	return strings.HasPrefix(tool, "request_") && !strings.Contains(tool, "__")
 }
@@ -196,7 +199,8 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 				return "", err
 			}
 		}
-		if now := v.Versions[strings.TrimPrefix(g.Tool, "request_")]; now == "" || now != g.Version {
+		name := strings.TrimPrefix(g.Tool, "request_")
+		if now := cmp.Or(v.Versions[name], v.Versions[ThroughRunner+name]); now == "" || now != g.Version {
 			return "the request's settings changed", nil
 		}
 		return "", nil

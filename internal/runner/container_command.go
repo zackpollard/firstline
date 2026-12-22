@@ -114,10 +114,14 @@ type commandFailure string
 
 func (e commandFailure) Error() string { return string(e) }
 
+// stopLimit is how long stopping a script in a container may take. Creating and starting the
+// kill are requests of their own, which a busy Docker can take seconds to answer.
+const stopLimit = 10 * time.Second
+
 const groupNotice = "Processes that started a new session or process group may still be running."
 
 func (h host) stopExec(endpoint, id string, pid int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
 	uncertain := commandFailure(runnerproto.ExecRunning + id + ". " + groupNotice)
 	if pid <= 1 {

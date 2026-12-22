@@ -40,6 +40,7 @@ requests:
       X-Key: "{{secret.queue}}"
     body: {name: "jobs", account: 9007199254740993}
     class: read
+    runner: worker
     answer:
       fields: [{name: Count, path: count}]
 `
@@ -64,10 +65,11 @@ requests:
 		if _, err := v.CommandVersion("worker", "TOKEN=queue"); err != nil {
 			t.Fatal(err)
 		}
-		if len(v.Managed) != 3 || v.Requests[0].Description != "Read ${JOBS}" || v.Stores[0].Config["clientSecret"] != "" || v.Requests[0].Body != `{"account":9007199254740993,"name":"jobs"}` {
+		if len(v.Managed) != 3 || v.Requests[0].Description != "Read ${JOBS}" || v.Stores[0].Config["clientSecret"] != "" || v.Requests[0].Body != `{"account":9007199254740993,"name":"jobs"}` || v.Requests[0].Runner != "worker" {
 			t.Fatal("wrong settings")
 		}
 		f.refuse(strings.Replace(file, "[app.example]", "[]", 1), "isn't allowed")
+		f.refuse(strings.Replace(file, "runner: worker", "runner: other", 1), "isn't allowed on the runner other")
 		f.refuse(strings.Replace(file, "kind: infisical", "kind: cupboard", 1), `firstline.yaml:3: Secret store "keys": this version of Firstline has no secret store called "cupboard"`)
 		f.refuse(strings.Replace(file, "      clientId: ${CLIENT}\n", "", 1), `firstline.yaml:4: Secret store "keys": clientId: `)
 		f.refuse(strings.Replace(file, "- name: keys\n    kind: infisical", "- kind: cupboard", 1), "firstline.yaml:2: secret store name is required")

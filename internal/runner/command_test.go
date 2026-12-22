@@ -399,6 +399,67 @@ func TestContainerPolicyAndOutput(t *testing.T) {
 	}
 }
 
+// A busy Docker takes its time over each step of a stop. The answer still has to say what became
+// of the script, and come as soon as that's known.
+func TestStopOnABusyServer(t *testing.T) {
+	id, image, script, kill := strings.Repeat("a", 64), "sha256:"+strings.Repeat("c", 64), strings.Repeat("b", 64), strings.Repeat("d", 64)
+	const slow = 600 * time.Millisecond
+	started := make(chan struct{})
+	var killed atomic.Bool
+	h := engineHost(t, "commands: {containers: [web]}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/web/json":
+			fmt.Fprintf(w, `{"Name":"/web","Id":%q,"Image":%q,"Config":{"User":"worker"}}`, id, image)
+		case "/containers/" + id + "/exec":
+			var b struct{ Cmd []string }
+			if json.NewDecoder(r.Body).Decode(&b) != nil || b.Cmd[0] != "kill" {
+				fmt.Fprintf(w, `{"Id":%q}`, script)
+				return
+			}
+			if !slices.Equal(b.Cmd, []string{"kill", "-KILL", "--", "-42"}) {
+				t.Error("killed something else", b.Cmd)
+			}
+			time.Sleep(slow)
+			fmt.Fprintf(w, `{"Id":%q}`, kill)
+		case "/exec/" + script + "/start":
+			_ = binary.Write(w, binary.BigEndian, []uint32{1 << 24, 3})
+			_, _ = io.WriteString(w, "42\n")
+			w.(http.Flusher).Flush()
+			close(started)
+			<-r.Context().Done()
+		case "/exec/" + kill + "/start":
+			time.Sleep(slow)
+			killed.Store(true)
+		case "/exec/" + script + "/json":
+			time.Sleep(slow)
+			fmt.Fprintf(w, `{"Running":%t,"ExitCode":137}`, !killed.Load())
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	})
+	e := enrolledClient(t)
+	e.host = h
+	ctx, call := commandCall(t, h, "run_command", map[string]any{"container": "web", "containerId": id, "image": image, "user": "worker", "command": "sleep 60", "expected": "done", "seconds": 60})
+	call.ID, call.Deadline = "busy", e.clk.Now().Add(time.Minute)
+	call.Sign(e.core, e.state.ID)
+	e.start(ctx, call)
+	<-started
+	time.Sleep(slow) // until the runner has read the process ID
+	stop, _ := e.commands.Load("busy")
+	begin := time.Now()
+	stop.(context.CancelFunc)()
+	e.workers.Wait()
+	if got := e.state.Pending["busy"]; !strings.Contains(got.Output, "Killed the command") {
+		t.Fatal("lost track of a script that was killed: ", got.Output)
+	}
+	if took := time.Since(begin); took > stopLimit/2 {
+		t.Fatal("waited longer than it had to:", took)
+	}
+	if runnerproto.Timeout("run_command") < 120*time.Second+stopLimit {
+		t.Fatal("the longest script leaves no time to stop it")
+	}
+}
+
 func TestRealNoShell(t *testing.T) {
 	name := os.Getenv("FIRSTLINE_TEST_NO_SHELL")
 	if name == "" {

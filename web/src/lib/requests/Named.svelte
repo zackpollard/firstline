@@ -121,7 +121,7 @@
 			</Section>
 			<Section
 				title="Secret access"
-				help="Choose a stored name or a reference. List addresses for requests and runner names for scripts separately. Include the port if the address has one."
+				help="Choose a stored name or a reference, then where it may go: addresses for requests, with the port if there is one, and runners for scripts. A request sent from a runner needs both."
 			>
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secrets')}>Allow a secret</Button>{/snippet}
 				{#each list.secrets as s, i}
@@ -151,6 +151,7 @@
 							<strong>{r.name}</strong> · {r.class} · {r.ask === 'policy' ? 'Follow policy' : 'Ask every time'}
 							<p>{r.description}</p>
 							<p class="font-mono text-sm break-words text-ink-2">{r.method} {r.url}</p>
+							{#if r.runner}<p class="text-sm text-ink-2">Sent from {r.runner}</p>{/if}
 						</div>
 						<div class="flex flex-wrap gap-2">
 							<Button

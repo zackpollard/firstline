@@ -20,6 +20,9 @@ import (
 // ErrPrivate means the address isn't one this caller may reach.
 var ErrPrivate = errors.New("that address is on a private network, which only admins can point Firstline at")
 
+// ErrLocal means that a name leads back to this host, or to something only its network has.
+var ErrLocal = errors.New("the name leads to a loopback, link-local or cloud metadata address")
+
 // Options shapes a client or dialer.
 type Options struct {
 	Timeout time.Duration
@@ -28,6 +31,10 @@ type Options struct {
 	PublicOnly bool
 	// Allow lists host names that PublicOnly lets through.
 	Allow []string
+	// NoLocalNames refuses a name that resolves to an address of this host or one that only its
+	// network has, at the moment of dialling. An address in numbers is what it says, and
+	// localhost may lead to loopback.
+	NoLocalNames bool
 	// Redirects follows redirects to other hosts too, without Headers once the host changes.
 	Redirects bool
 	// NoRedirects returns redirect responses as they are.
@@ -61,6 +68,22 @@ func Dialer(o Options) func(ctx context.Context, network, address string) (net.C
 				return nil
 			}
 		}
+		if _, err := netip.ParseAddr(host); err != nil && o.NoLocalNames {
+			name := "." + strings.ToLower(strings.TrimSuffix(host, "."))
+			d.ControlContext = func(_ context.Context, _, resolved string, _ syscall.RawConn) error {
+				ap, err := netip.ParseAddrPort(resolved)
+				if err != nil {
+					return ErrLocal
+				}
+				if ap.Addr().Unmap().IsLoopback() && strings.HasSuffix(name, ".localhost") {
+					return nil
+				}
+				if local(ap.Addr()) {
+					return ErrLocal
+				}
+				return nil
+			}
+		}
 		return d.DialContext(ctx, network, address)
 	}
 }
@@ -88,6 +111,21 @@ var reserved = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can wrap a private IPv4 address
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2002::/16"), // so can 6to4
+}
+
+func local(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsMulticast() ||
+		slices.ContainsFunc(metadata, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// metadata is where clouds hand out credentials, besides 169.254.169.254.
+var metadata = []netip.Prefix{
+	netip.MustParsePrefix("fd00:ec2::/32"),      // AWS
+	netip.MustParsePrefix("fd20:ce::254/128"),   // Google
+	netip.MustParsePrefix("168.63.129.16/32"),   // Azure
+	netip.MustParsePrefix("192.0.0.192/32"),     // Oracle
+	netip.MustParsePrefix("100.100.100.200/32"), // Alibaba
 }
 
 // Client returns an HTTP client that follows the options. It ignores proxy

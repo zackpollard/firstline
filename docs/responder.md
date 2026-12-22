@@ -246,7 +246,9 @@ Use **Test login** to check which keys the login sees. Firstline shows the list 
 
 Under **Responder → Connected tools → Requests**, give the request a name, a question it answers and a fixed address. For a header, pick a secret and what goes before it, such as Bearer. Paste a sample JSON answer to choose the fields to return. The sample stays in your browser. Save and use **Try it** to send a real request with the saved settings. Check any fields that matched nothing. This action can change the app even if you usually require approval.
 
-An approval shows the method, address, headers, secret names, destination, body, answer selection and each argument. The caller's reason is separate. Changing a request, or the hosts, key or store of a secret it uses, ends its outstanding approvals and standing grants. Other edits don't, and neither does a new login for the store. See [the file example](config-files.md#named-requests) and [security limits](security.md#named-requests).
+**Sent from** is this server unless you pick a runner, for an app that only its own network can reach. The runner's owner has to [list the address](runners.md#sending-a-named-request) first. The form warns when the runner is offline, too old or doesn't list it, and until that's fixed the request isn't sent and says why. If the connection to the runner drops after the request was handed over, the outcome is unknown. Check the app before repeating it.
+
+An approval shows the runner it’s sent from, if any, then the method, address, headers, secret names, destination, body, answer selection and each argument. The caller's reason is separate. Changing a request, or the hosts, key or store of a secret it uses, ends its outstanding approvals and standing grants. Other edits don't, and neither does a new login for the store. See [the file example](config-files.md#named-requests) and [security limits](security.md#named-requests).
 
 ## Work an incident in chat
 

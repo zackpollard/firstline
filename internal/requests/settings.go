@@ -2,6 +2,7 @@
 package requests
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/secretbox"
@@ -25,6 +27,7 @@ type Service struct {
 	DB      *store.Store
 	Box     *secretbox.Box
 	Secrets core.Secrets
+	Runners core.Runners // sends the requests that name a runner
 	Clock   clock.Clock
 	Log     *slog.Logger
 }
@@ -63,20 +66,9 @@ type Request struct {
 	Answer      Answer              `json:"answer,omitempty"`
 	Class       domain.ToolClass    `json:"class"`
 	Ask         string              `json:"ask,omitempty"`
-}
-
-// Body is JSON text. The console sends every request back when it saves one, and a browser
-// that took the text apart would round long numbers.
-type Body string
-
-// UnmarshalJSON also takes the value itself, which is how files write it.
-func (b *Body) UnmarshalJSON(raw []byte) error {
-	var text string
-	if json.Unmarshal(raw, &text) != nil {
-		text = string(raw)
-	}
-	*b = Body(text)
-	return nil
+	// Runner stays out of the saved form while it's empty, so what was approved before there was
+	// one stays approved.
+	Runner string `json:"runner,omitempty" doc:"The runner to send it from. Without one, the server sends it."`
 }
 
 type Argument struct {
@@ -85,16 +77,11 @@ type Argument struct {
 	Pattern     string   `json:"pattern,omitempty"`
 }
 
-type Answer struct {
-	Text   bool          `json:"text,omitempty"`
-	Fields []AnswerField `json:"fields,omitempty"`
-	Limit  int           `json:"limit,omitempty"`
-}
-
-type AnswerField struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-}
+type (
+	Body        = exchange.Body
+	Answer      = exchange.Answer
+	AnswerField = exchange.AnswerField
+)
 
 type Settings struct {
 	Catalog
@@ -102,6 +89,12 @@ type Settings struct {
 	// Versions has a hash for each request of what an approval of it rests on, and when that
 	// last changed.
 	Versions map[string]string
+}
+
+// Version is what an approval of a request rests on. One for a runner is saved under another
+// key, because a server from before that would send it itself. It finds no version and refuses.
+func (v Settings) Version(name string) string {
+	return cmp.Or(v.Versions[name], v.Versions[store.ThroughRunner+name])
 }
 
 const setting = "namedRequests"
@@ -178,21 +171,25 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			return Catalog{}, domain.Invalid("requests", "each name must be unique")
 		}
 		seen[r.Name] = true
-		p, err := v.plan(*r, nil, nil)
+		_, p, err := v.plan(*r, nil)
 		if err != nil {
 			return Catalog{}, domain.Invalid("requests", "%s: %s", r.Name, err)
 		}
 		if r.Ask == "" {
 			r.Ask = "always"
 		}
-		hash, err := v.hash(*r, p.names)
+		hash, err := v.hash(*r, p.Secrets)
 		if err != nil {
 			return Catalog{}, err
 		}
 		// Settings that were changed and put back are new ones. The approvals before that have ended.
-		v.Versions[r.Name] = old.Versions[r.Name]
-		if !strings.HasPrefix(v.Versions[r.Name], hash) {
-			v.Versions[r.Name] = id.New(hash)
+		key := r.Name
+		if r.Runner != "" {
+			key = store.ThroughRunner + r.Name
+		}
+		v.Versions[key] = old.Versions[key]
+		if !strings.HasPrefix(v.Versions[key], hash) {
+			v.Versions[key] = id.New(hash)
 		}
 	}
 	v.Revision = id.New("req")

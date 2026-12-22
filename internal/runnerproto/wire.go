@@ -24,14 +24,23 @@ const (
 	ExecRunning      = "The command may still be running. Docker exec ID: "
 	ContainerChanged = "It didn't run. The container or image changed since approval."
 	NoShell          = "It didn't run. This image has no shell."
-	Version          = 1
-	MaxArgs          = 64 << 10
-	MaxOutput        = 48 << 10
-	MaxScripts       = 128
-	MaxFrame         = 320 << 10
+	// DidNotRun starts what's said about a call that certainly had no effect.
+	DidNotRun = "It didn't run"
+	// RequestTool sends one of Firstline's named requests from the runner's host. It isn't among
+	// the Builtins, so neither a person nor the responder can call it by name.
+	RequestTool = "http_request"
+	MaxRequests = 100
+	Version     = 1
+	MaxArgs     = 64 << 10
+	MaxOutput   = 48 << 10
+	MaxScripts  = 128
+	MaxFrame    = 320 << 10
 	// MaxScriptDetails leaves room in a frame for everything else a runner says about itself.
 	MaxScriptDetails = 256 << 10
 )
+
+// NotRun is the result of a call that somebody stopped before it had an effect.
+func NotRun(why string) string { return DidNotRun + ", because " + why + "." }
 
 type Enrollment struct {
 	Version   int    `json:"version"`
@@ -59,6 +68,9 @@ type Capabilities struct {
 	Scripts           map[string]domain.ToolClass `json:"scripts"`
 	ScriptDetails     map[string]ScriptDetails    `json:"scriptDetails,omitempty"`
 	ScriptTimeoutsMS  map[string]int64            `json:"scriptTimeoutsMs,omitempty"`
+	// Requests are the addresses it sends requests to. It's missing from a runner that can't
+	// send any, and empty from one that lists none.
+	Requests []string `json:"requests,omitzero"`
 }
 
 type Message struct {

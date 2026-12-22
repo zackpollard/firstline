@@ -382,6 +382,9 @@ func (s *Service) listRunners(ctx context.Context, _ platformCall, _ none) (answ
 		}
 		v := view{Name: r.Name, Connected: r.Online, LastSeen: r.LastSeenAt, OS: r.OS, Labels: r.Labels, Tools: []string{}}
 		for _, spec := range r.Tools {
+			if spec.Class == domain.ClassPlatform {
+				continue // how named requests get there, which nobody calls by itself
+			}
 			v.Tools = append(v.Tools, spec.Name)
 		}
 		views = append(views, v)

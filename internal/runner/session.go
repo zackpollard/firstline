@@ -59,6 +59,7 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 			v.CommandUID = strconv.Itoa(os.Geteuid())
 		}
 	}
+	v.Requests = append([]string{}, c.requests()...) // an empty list says that it could
 	return v, nil
 }
 
@@ -105,10 +106,14 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(runnerproto.MaxFrame)
 	ctx, advertised := commandOffer(ctx, host, response.Header.Get("Firstline-Commands") == "1")
+	if response.Header.Get("Firstline-Requests") != "1" {
+		advertised.Requests = nil // an older core turns away a runner that says more than it knows
+	}
 	_, exposed, urlErr := serverURL(c.url, true)
-	if response.Header.Get("Firstline-Secrets") == "1" && !exposed && urlErr == nil && slices.Contains(advertised.Tools, "run_command") {
+	if response.Header.Get("Firstline-Secrets") == "1" && !exposed && urlErr == nil && (slices.Contains(advertised.Tools, "run_command") || len(advertised.Requests) > 0) {
 		advertised.CommandSecrets = true
 		ctx = context.WithValue(ctx, secureSession{}, true)
+		parent = context.WithValue(parent, secureSession{}, true)
 	}
 	if response.Header.Get("Firstline-Containers") != "1" {
 		advertised.CommandNetworks = nil
@@ -168,7 +173,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 			return true, context.Cause(ctx)
 		case <-reload.C:
 			next, err := c.host.capabilities()
-			if err != nil || next.CommandRevision != host.CommandRevision || !slices.Equal(next.Tools, host.Tools) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
+			if err != nil || next.CommandRevision != host.CommandRevision || !slices.Equal(next.Tools, host.Tools) || !slices.Equal(next.Requests, host.Requests) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
 				return true, errConfigChanged
 			}
 		case <-c.ready:
@@ -219,7 +224,7 @@ func (c *client) start(parent context.Context, call runnerproto.Call) {
 		wait := min(call.Deadline.Sub(c.clock.Now()), runnerproto.Timeout(call.Tool))
 		ctx, cancel := context.WithTimeout(parent, wait)
 		defer cancel()
-		result := runnerproto.Result{ID: call.ID, IsError: true, Output: "The host was busy with other calls until the deadline, so the call did not run."}
+		result := runnerproto.Result{ID: call.ID, IsError: true, Output: runnerproto.NotRun("the host was busy with other calls until the deadline")}
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
@@ -243,7 +248,7 @@ const maxHung = 64
 // a disk or mount that no longer answers can't be stopped, and would keep its slot forever.
 func (c *client) execute(ctx context.Context, call runnerproto.Call) runnerproto.Result {
 	if c.hung.Load() >= maxHung {
-		return runnerproto.Result{ID: call.ID, IsError: true, Output: fmt.Sprintf("%d earlier calls on this host are still hanging, so this one did not run. Look for a disk or mount that stopped answering, then restart the runner", maxHung)}
+		return runnerproto.Result{ID: call.ID, IsError: true, Output: runnerproto.NotRun(fmt.Sprintf("%d earlier calls on this host are still hanging. Look for a disk or mount that stopped answering, then restart the runner", maxHung))}
 	}
 	done := make(chan runnerproto.Result, 1)
 	go func() { done <- c.host.execute(ctx, call, c.clock.Now()) }()
@@ -252,10 +257,14 @@ func (c *client) execute(ctx context.Context, call runnerproto.Call) runnerproto
 		return r
 	case <-ctx.Done():
 	}
+	delay := stopDelay
+	if call.Tool == "run_command" {
+		delay = stopLimit
+	}
 	select {
 	case r := <-done:
 		return r
-	case <-time.After(stopDelay + 500*time.Millisecond):
+	case <-time.After(delay + 500*time.Millisecond):
 		c.hung.Add(1)
 		go func() { <-done; c.hung.Add(-1) }()
 		return runnerproto.Result{ID: call.ID, IsError: true, Output: interrupted(ctx).Error()}

@@ -3,7 +3,7 @@ import { argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
-import { proposalTool, runbackup, runnerTools, tool } from './tools.ts';
+import { proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -1358,8 +1358,10 @@ export function seed(now: number): Db {
 		...extra
 	});
 	const runners: Db['runners'] = [
-		runner('atlas', true, 8_000, { tools: [...runnerTools, runbackup] }),
-		runner('juno', true, 3_000, { tools: runnerTools.filter((t) => t.name !== 'zfs_status') }),
+		runner('atlas', true, 8_000, {
+			tools: [...runnerTools, runbackup, sendsTo('http://photos:2283', 'http://photos-worker:9100')]
+		}),
+		runner('juno', true, 3_000, { tools: [...runnerTools.filter((t) => t.name !== 'zfs_status'), sendsTo()] }),
 		runner('vega', false, 2 * DAY + 3 * HOUR, {
 			arch: 'arm64',
 			version: '0.3.2',
@@ -1609,6 +1611,21 @@ export function seed(now: number): Db {
 					answer: { fields: [{ name: 'Status', path: 'status' }] },
 					class: 'read',
 					ask: 'policy'
+				},
+				{
+					name: 'photos-jobs',
+					description: 'How far behind are thumbnails and imports in Photos?',
+					method: 'GET',
+					url: 'http://photos:2283/api/jobs',
+					answer: {
+						fields: [
+							{ name: 'Thumbnails', path: 'thumbnails.waiting' },
+							{ name: 'Imports', path: 'imports.waiting' }
+						]
+					},
+					class: 'read',
+					ask: 'policy',
+					runner: 'atlas'
 				}
 			]
 		},

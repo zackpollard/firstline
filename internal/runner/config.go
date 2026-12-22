@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -56,6 +58,7 @@ type config struct {
 	Paths      []string          `yaml:"paths"`
 	Network    []string          `yaml:"network"`
 	Projects   []string          `yaml:"projects"`
+	Requests   []string          `yaml:"requests"`
 	Scripts    map[string]script `yaml:"scripts"`
 	Shell      struct {
 		Allow []string `yaml:"allow"`
@@ -113,6 +116,17 @@ func (c *config) check() error {
 			return fmt.Errorf("network: %q must be a host and a port number, such as db.internal:5432", target)
 		}
 	}
+	if len(c.Requests) > runnerproto.MaxRequests {
+		return fmt.Errorf("requests: there are %d, and %d is the most", len(c.Requests), runnerproto.MaxRequests)
+	}
+	for i, address := range c.Requests {
+		origin, err := exchange.Origin(address)
+		u, _ := url.Parse(address)
+		if err != nil || u.Path+u.RawQuery+u.Fragment != "" {
+			return fmt.Errorf("requests: %q must be http:// or https:// with an exact host and maybe a port, such as http://app:8080", address)
+		}
+		c.Requests[i] = origin
+	}
 	for setting, list := range map[string][]string{"paths": c.Paths, "projects": c.Projects} {
 		for _, dir := range list {
 			if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
@@ -163,6 +177,14 @@ func (c *config) check() error {
 		return fmt.Errorf("scripts: their descriptions and arguments take %d KiB together, and %d is the most", len(data)>>10, runnerproto.MaxScriptDetails>>10)
 	}
 	return nil
+}
+
+// requests are the addresses that named requests may go to.
+func (c config) requests() []string {
+	if matches(c.Tools.Disable, runnerproto.RequestTool) {
+		return nil
+	}
+	return c.Requests
 }
 
 func validPattern(p string) bool {

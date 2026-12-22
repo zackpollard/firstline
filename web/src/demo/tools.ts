@@ -49,6 +49,16 @@ export const platformTools: ToolSpec[] = [
 	}
 ];
 
+/** What a runner says about the addresses it sends named requests to. */
+export const sendsTo = (...requests: string[]): ToolSpec => ({
+	name: 'http_request',
+	class: 'platform',
+	description: 'Send named requests from this host.',
+	schema: { type: 'object' },
+	commandSecrets: true,
+	requests
+});
+
 export const runnerTools: ToolSpec[] = [
 	{
 		name: 'run_command',

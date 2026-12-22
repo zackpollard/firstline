@@ -15,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -201,6 +202,15 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 		return err
 	}
 	for _, row := range rows {
+		if row.Tool == runnerproto.RequestTool {
+			if _, busy := c.fetching.LoadOrStore(row.ID, true); !busy {
+				go func() {
+					defer c.fetching.Delete(row.ID)
+					h.sendRequest(ctx, c, key, row)
+				}()
+			}
+			continue
+		}
 		call := runnerproto.Call{ID: row.ID, Tool: row.Tool, Args: row.Args, Deadline: row.DeadlineAt}
 		for _, spec := range c.runner.Tools {
 			if spec.Name == row.Tool {
@@ -300,12 +310,7 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 		return
 	}
 	call.Values = values
-	call.Sign(key, c.runner.ID)
-	claimed := false
-	err = h.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := h.d.Store.HoldSecretAccess(ctx); err != nil {
-			return err
-		}
+	sent, err := h.deliver(ctx, c, key, call, func(ctx context.Context) error {
 		settings, err := h.d.Requests.Load(ctx)
 		if err != nil {
 			return err
@@ -318,24 +323,93 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 		if err != nil || latest.RunnerVersion(call.Revision) != audit.RunnerVersion(call.Revision) {
 			return errors.New("command changed")
 		}
-		claimed, err = h.d.Store.ClaimRunnerCall(ctx, call.ID, h.d.ReplicaID, c.at)
-		return err
+		return nil
 	})
 	if err != nil {
 		refuse("The approval could not be confirmed.")
-		return
-	}
-	if !claimed {
-		return
-	}
-	h.masks.Store(call.ID, redact.Spellings(slices.Collect(maps.Values(values))...))
-	id := call.ID
-	time.AfterFunc(call.Deadline.Sub(h.d.Clock.Now()), func() { h.masks.Delete(id) })
-	if runnerproto.Write(ctx, c.socket, runnerproto.Message{Type: "call", Call: &call}) != nil {
-		c.cancel()
-	} else {
+	} else if sent {
 		go h.watchCommand(parent, c, audit, call.Deadline)
 	}
+}
+
+// sendRequest sends a request as it's saved now. What waited in the queue only names it.
+func (h *Hub) sendRequest(parent context.Context, c *connection, key ed25519.PrivateKey, row domain.RunnerCall) {
+	ctx, cancel := context.WithTimeout(parent, row.DeadlineAt.Sub(h.d.Clock.Now()))
+	defer cancel()
+	refuse := func(err error) {
+		_ = h.d.Store.RefuseRunnerCall(parent, row.ID, h.d.ReplicaID, c.at, requests.Refusal(err))
+	}
+	defer func() {
+		if recover() != nil {
+			refuse(errors.New("the request could not be prepared"))
+		}
+	}()
+	ok, err := h.d.Store.BeforeSecretRead(ctx, row.ID, h.d.ReplicaID, c.at)
+	if err != nil || !ok {
+		return
+	}
+	var order requests.Order
+	err = json.Unmarshal(row.Args, &order)
+	audit, lookup := h.d.Store.ToolCall(ctx, row.ID)
+	trial := errors.Is(lookup, domain.ErrNotFound) // an admin's, from the settings
+	if lookup == nil {
+		order, err = requests.OrderOf(audit)
+	} else if !trial {
+		return
+	}
+	if err != nil {
+		refuse(err)
+		return
+	}
+	call := runnerproto.Call{ID: row.ID, Tool: row.Tool, Class: domain.ClassPlatform, Deadline: row.DeadlineAt}
+	if call.Args, call.Values, err = h.d.Requests.ForRunner(ctx, order, row.ID, c.runner.Name); err != nil {
+		refuse(err)
+		return
+	}
+	if _, err := h.deliver(ctx, c, key, call, func(ctx context.Context) error {
+		if err := h.d.Requests.Unchanged(ctx, order); err != nil || trial {
+			return err
+		}
+		latest, err := h.d.Store.ToolCall(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		return h.d.Ready(ctx, latest)
+	}); err != nil {
+		refuse(err)
+	}
+}
+
+// deliver claims a call and sends it, unless confirm has an error. Settings can't change between
+// the two. Only the connection that wins the claim keeps what it takes to mask the answer.
+func (h *Hub) deliver(ctx context.Context, c *connection, key ed25519.PrivateKey, call runnerproto.Call, confirm func(context.Context) error) (sent bool, err error) {
+	call.Sign(key, c.runner.ID)
+	message := runnerproto.Message{Version: runnerproto.Version, Type: "call", Call: &call}
+	if raw, err := json.Marshal(message); err != nil || len(raw) > runnerproto.MaxFrame {
+		return false, errors.New("the call and its secrets are too long to send together")
+	}
+	err = h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := h.d.Store.HoldSecretAccess(ctx); err != nil {
+			return err
+		}
+		if err := confirm(ctx); err != nil {
+			return err
+		}
+		sent, err = h.d.Store.ClaimRunnerCall(ctx, call.ID, h.d.ReplicaID, c.at)
+		return err
+	})
+	if err != nil || !sent {
+		return false, err
+	}
+	if len(call.Values) > 0 {
+		h.masks.Store(call.ID, redact.Spellings(slices.Collect(maps.Values(call.Values))...))
+		time.AfterFunc(call.Deadline.Sub(h.d.Clock.Now()), func() { h.masks.Delete(call.ID) })
+	}
+	if runnerproto.Write(ctx, c.socket, message) != nil {
+		c.cancel()
+		return false, nil
+	}
+	return true, nil
 }
 
 // A command already delivered cannot be withdrawn. Ask this session to stop

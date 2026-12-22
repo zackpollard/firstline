@@ -264,6 +264,7 @@ type ToolSpec struct {
 	CommandUID        string   `json:"commandUid,omitempty" doc:"Effective user ID for commands on this runner"`
 	ScriptRevision    string   `json:"scriptRevision,omitempty"`
 	ScriptTimeoutMS   int64    `json:"scriptTimeoutMs,omitempty"`
+	Requests          []string `json:"requests,omitempty" doc:"The addresses this runner sends named requests to"`
 }
 
 type Runner struct {

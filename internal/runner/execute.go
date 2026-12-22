@@ -24,7 +24,13 @@ func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time)
 			result = runnerproto.Result{ID: call.ID, IsError: true, Output: "The runner stopped unexpectedly. The outcome is unknown."}
 		}
 	}()
-	output, err := h.run(ctx, call, now)
+	var output string
+	var err error
+	if call.Tool == runnerproto.RequestTool {
+		output, result.IsError = h.request(ctx, call)
+	} else {
+		output, err = h.run(ctx, call, now)
+	}
 	if err != nil {
 		result.IsError = true
 		var failure commandFailure

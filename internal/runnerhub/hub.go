@@ -22,7 +22,9 @@ import (
 )
 
 type Deps struct {
-	Requests   *requests.Service
+	Requests *requests.Service
+	// Ready says whether a tool call may still go ahead, right before its request is sent.
+	Ready      func(context.Context, domain.ToolCall) error
 	Store      *store.Store
 	Publisher  core.Publisher
 	Subscriber core.Subscriber

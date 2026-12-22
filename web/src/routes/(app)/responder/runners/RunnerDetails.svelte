@@ -4,6 +4,7 @@
 	import type { Runner, ToolSpec } from '#lib/api/index.ts';
 	import { plural, spokenDuration, visible } from '#lib/format.ts';
 	import RunnerState from '#lib/people/RunnerState.svelte';
+	import { addressesOf, toolsOf } from '#lib/requests/runners.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { Empty, Facts, Status, Time } from '#lib/ui/index.ts';
 	import { words } from '#lib/words.ts';
@@ -24,10 +25,11 @@
 	const kinds = Object.keys(words.toolClass) as ToolSpec['class'][];
 	const groups = $derived(
 		kinds.flatMap((kind) => {
-			const tools = runner.tools.filter((t) => t.class === kind);
+			const tools = toolsOf(runner).filter((t) => t.class === kind);
 			return tools.length ? [{ kind, tools }] : [];
 		})
 	);
+	const addresses = $derived(addressesOf(runner));
 	const spoken = (ms: number) => (ms % 1000 ? plural(ms, 'millisecond') : spokenDuration(ms / 1000));
 	const labels = $derived(Object.entries(runner.labels).map(([name, value]) => `${name}: ${value}`));
 </script>
@@ -91,4 +93,17 @@
 	</p>
 {:else}
 	<Empty title="Nothing">Its own file on the host has every tool switched off, or it was cut off.</Empty>
+{/if}
+<h3 class="mt-8 text-lg">Where it sends requests</h3>
+{#if addresses?.length}
+	<ul class="mt-2 space-y-1 font-mono text-sm wrap-anywhere">
+		{#each addresses as address (address)}<li>{visible(address)}</li>{/each}
+	</ul>
+	<p class="mt-2 text-sm text-ink-2">
+		Only the requests under Connected tools can use these. The file on the host decides what's listed.
+	</p>
+{:else}
+	<p class="mt-2 text-sm text-ink-2">
+		{addresses ? 'Its file on the host lists no address under requests.' : 'This runner is too old to send requests.'}
+	</p>
 {/if}

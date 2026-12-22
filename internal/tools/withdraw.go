@@ -18,11 +18,11 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 	if isExternal(call.Tool) {
 		return s.sameServer(ctx, call)
 	}
+	if isRequest(call.Tool) {
+		_, err := s.recall(ctx, call)
+		return err
+	}
 	if call.RunnerID == nil {
-		if isRequest(call.Tool) {
-			_, err := s.recall(ctx, call)
-			return err
-		}
 		if isRepository(call.Tool) {
 			return s.sameRepository(ctx, call)
 		}

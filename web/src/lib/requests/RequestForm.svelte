@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { examples } from './examples.ts';
-	import { readHeader, wayInWords, wayOf, waysOf, writeHeader, type HeaderDraft, type Way } from './template.ts';
+	import { whyNotFrom } from './runners.ts';
+	import { readHeader, secretsIn, wayInWords, wayOf, waysOf, writeHeader, type HeaderDraft, type Way } from './template.ts';
 	import { untrack } from 'svelte';
+	import { shared } from '#lib/data/index.ts';
 	import X from '@lucide/svelte/icons/x';
-	import { Button, IconButton, invalid } from '#lib/ui/index.ts';
+	import { Button, IconButton, Notice, invalid } from '#lib/ui/index.ts';
 	import type { Request as NamedRequest, RequestSecret, AnswerField } from '#lib/api/index.ts';
 	let { row, secrets, save }: { row?: NamedRequest; secrets: RequestSecret[]; save: (r: NamedRequest) => Promise<void> } =
 		$props();
@@ -28,6 +30,15 @@
 	let limit = $state<number | null>(initial?.answer?.limit ?? null);
 	let sample = $state('');
 	const paths = $derived(examples(sample));
+	const runners = $derived(shared.runners.data);
+	const senders = $derived(
+		new Set([...(runners ?? []).filter((r) => !r.revokedAt).map((r) => r.name), ...(draft.runner ? [draft.runner] : [])])
+	);
+	const problem = $derived(
+		draft.runner &&
+			runners &&
+			whyNotFrom(draft.runner, draft.url, headers.some((h) => h.secret) || secretsIn(body).size > 0, runners)
+	);
 	function choose(h: HeaderDraft, way: Way) {
 		// A whole value may be a key somebody typed, so it doesn't stay as what goes before a secret.
 		if (h.way === 'text') h.text = '';
@@ -70,6 +81,16 @@
 		</select>
 	</label>
 	<label>Fixed address<input bind:value={draft.url} placeholder="https://app.example/queues/{'{queue}'}" /></label>
+	<label>
+		Sent from<select bind:value={() => draft.runner ?? '', (name) => (draft.runner = name || undefined)}>
+			<option value="">This server</option>
+			{#each senders as name (name)}<option value={name}>{name}</option>{/each}
+		</select>
+	</label>
+	{#if draft.runner}
+		<p>The runner on that host sends it, to an address its own file lists. A secret needs that host among its runners too.</p>
+		{#if problem}<Notice tone="warn" live>{problem}</Notice>{/if}
+	{/if}
 	<fieldset>
 		<legend>Headers</legend>
 		<p>Pick secrets by name. Keep credentials out of plain text.</p>

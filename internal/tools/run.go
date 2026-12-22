@@ -11,7 +11,6 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
-	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -134,9 +133,7 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 				// The transaction keeps the responder's switch as it is until all of this is checked.
 				return s.Store.Tx(ctx, func(ctx context.Context) error { _, err := s.stillAllowed(ctx, call); return err })
 			})
-			if errors.Is(err, requests.ErrChanged) {
-				err = settingsChanged
-			}
+			err = asRefused(err)
 		} else if t.repository {
 			out, err = s.readRepository(ctx, call)
 		} else {
@@ -154,12 +151,17 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		defer cancel()
 		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, limit)
 	}
+	return ended(out, err)
+}
+
+// ended turns what came back for a call into its result.
+func ended(out core.RunnerResult, err error) result {
 	if out.NotSent {
 		var no refused
 		if errors.As(err, &no) {
 			return notRun(no)
 		}
-		res = failed(out.Output, true)
+		res := failed(out.Output, true)
 		res.ran = domain.RanNo
 		if err != nil {
 			res.output = res.ran.FailureNotice() + " " + err.Error()
@@ -167,7 +169,7 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		return res
 	}
 	if err != nil {
-		res = failed("The call didn't complete: "+err.Error()+"\n"+domain.RanUnknown.FailureNotice(), true)
+		res := failed("The call didn't complete: "+err.Error()+"\n"+domain.RanUnknown.FailureNotice(), true)
 		res.ran = domain.RanUnknown
 		return res
 	}
@@ -287,7 +289,9 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	if err != nil {
 		return call, err
 	}
-	if left && res.ran == domain.RanUnknown {
+	if left && res.ran == domain.RanUnknown && isRequest(call.Tool) {
+		*res = requestResult(output, outputIsError)
+	} else if left && res.ran == domain.RanUnknown {
 		*res = answered(output, outputIsError)
 		if outputIsError {
 			row, err := s.Store.RunnerDispatch(ctx, call.ID)

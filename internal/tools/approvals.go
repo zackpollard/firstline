@@ -14,6 +14,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -228,6 +229,11 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 	if err != nil {
 		return prepared{}, err
 	}
+	if n := p.tool.request; n != nil {
+		if _, err := n.reach(ctx, s.Requests); err != nil {
+			return prepared{}, err
+		}
+	}
 	incident, err := s.incident(ctx, p.incidentID)
 	if err != nil {
 		return prepared{}, err
@@ -275,8 +281,11 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 		return prepared{}, err
 	}
 	if n := p.tool.request; n != nil {
-		if args["_version"] != n.settings.Versions[n.request.Name] {
-			return prepared{}, settingsChanged
+		if args["_version"] != n.settings.Version(n.request.Name) {
+			return prepared{}, refused(requests.ErrChanged)
+		}
+		if p.runner, err = s.requestRunner(ctx, call, n.request); err != nil {
+			return prepared{}, err
 		}
 		delete(args, "_version")
 		delete(args, "_request")
@@ -332,6 +341,19 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 	p.runner = &t.runners[i]
 	p.spec, _, _ = t.on(p.runner.Name)
 	return nil
+}
+
+// requestRunner is the runner a request was meant for when somebody asked. It may be offline.
+// Another host can have been enrolled under its name since.
+func (s *Service) requestRunner(ctx context.Context, call domain.ToolCall, r requests.Request) (*domain.Runner, error) {
+	if r.Runner == "" {
+		return nil, nil
+	}
+	runner, err := s.Store.Runner(ctx, deref(call.RunnerID))
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, refused("the runner " + r.Runner + " was deleted")
+	}
+	return &runner, err
 }
 
 // sameServer refuses a call to a connected server that was edited since, because it

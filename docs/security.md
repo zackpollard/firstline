@@ -95,6 +95,8 @@ Firstline seals the store login. It fetches a referenced value for each call and
 
 Firstline drops unselected fields and masks the key before shortening an answer, however it's escaped for JSON, a URL or a web page, and in base64 and hexadecimal. Keys shorter than eight characters are refused because masking them could hide ordinary text. Masking cannot detect arbitrary transformations, fragments, other private data in a selected field or information conveyed by status or timing. The receiving app can log or forward what it gets. Prefer status alone or a few scalar fields from a trusted endpoint.
 
+A request can be [sent from a runner](runners.md#sending-a-named-request) instead. The host's owner decides which addresses it may go to, whatever the server asks for. Whoever breaks into the server can send those apps any method, header and body, so list only apps for which that's acceptable. The runner's owner can read the secrets that such a request uses. A secret's entry has to allow both the address and the runner. The runner masks the answer before it's kept or sent back, and the server masks it again. A listed name is trusted to resolve to the right place, except that it can't lead to a loopback, link-local or cloud metadata address.
+
 ## Chat accounts and approvals
 
 A private chat ID identifies the account allowed to act as the channel owner. Check it before saving a manually entered number. Treat a Start link like a sign-in link. It works once, for ten minutes, with the bot and Firstline user that requested it. After Start there’s an hour to save the channel. The console makes the QR code locally. Only a digest of the code is kept. The bot credential is sealed while setup is pending.

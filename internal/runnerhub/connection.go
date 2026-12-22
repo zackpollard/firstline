@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -75,6 +77,17 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 			specs = append(specs, t.ToolSpec)
 			seen[name] = true
 		}
+	}
+	if v.Requests != nil {
+		if len(v.Requests) > runnerproto.MaxRequests || slices.ContainsFunc(v.Requests, func(address string) bool {
+			origin, err := exchange.Origin(address)
+			return err != nil || origin != address
+		}) {
+			return nil, errors.New("invalid addresses for requests")
+		}
+		// The class keeps it out of everything that offers tools, here and in an older core.
+		specs = append(specs, domain.ToolSpec{Name: runnerproto.RequestTool, Class: domain.ClassPlatform, Description: "Send named requests from this host.",
+			Schema: json.RawMessage(`{"type":"object"}`), Requests: v.Requests, CommandSecrets: v.CommandSecrets})
 	}
 	for name, class := range v.Scripts {
 		if t, ok := runnerproto.Script(name, class); ok {
@@ -146,6 +159,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Firstline-Containers", "1")
 	w.Header().Set("Firstline-Secrets", "1")
 	w.Header().Set("Firstline-Script-Revisions", "1")
+	w.Header().Set("Firstline-Requests", "1")
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return

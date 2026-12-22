@@ -35,6 +35,9 @@ paths: [/var/log, /etc/nginx]
 # Where http_check and tcp_check may connect.
 network: ["localhost:8080", "photos.example.com:443"]
 
+# Where named requests may be sent from here. Exact addresses only.
+requests: ["http://photos:2283", "https://status.internal"]
+
 # Compose projects that may be brought up again. In a container, mount each one at the
 # same path as on the host.
 projects: [/srv/photos]
@@ -64,6 +67,22 @@ The Compose example mounts `/:/host:ro,rslave` so the runner sees the host mount
 For journal access, uncomment the journal group in Compose and set `JOURNAL_GID` to the number from `getent group systemd-journal | cut -d: -f3` on the host. Recreate the runner. No privileged mode or system bus is needed. For just the journal, mount the host's `/etc/machine-id` and `/var/log/journal` at the same paths under `/host`, read-only. For volatile logs use `/run/log/journal` instead. Keep `FIRSTLINE_RUNNER_HOST_ROOT=/host`.
 
 `journal` accepts a unit in `units` or `read_only.units`. Set `kernel: true` at the top level to also allow `unit: kernel`. Use `boot: -1` for the previous boot, or `unit: boots` for the last five boot records. A shutdown request doesn't prove shutdown completed. An unknown ending can mean missing logs. A journal without any files the runner can see is an error, not an empty result. When nothing matches, the answer says when the journal starts, because older entries are gone.
+
+## Sending a named request
+
+Some apps can only be reached from their own network. A [named request](responder.md#ask-an-app-a-question) can be sent from the runner there instead of from the server. Upgrade every replica of the server and the runner first. Then list the address in the runner's file and pick the runner under **Sent from** in the request's settings.
+
+```yaml
+requests: ["http://photos:2283", "https://status.internal"]
+```
+
+Give the scheme, the host and any port that isn't the usual one, without a path. There are no patterns, and nothing is listed by default. The runner refuses every other address, whatever the server asks for, so `http://photos:2283` allows neither `https://photos:2283` nor another port. The list holds up to 100 addresses and is separate from `network`. A runner in a container finds another container by name only on a network they share.
+
+A private address works once it's listed. So do loopback, link-local and cloud metadata addresses, but only written out as numbers, or as `localhost` for loopback. A listed name that turns out to lead to one of those is refused when the runner connects. Otherwise the runner trusts a listed name to resolve to the right place. Whoever controls its DNS decides where the request and its secrets go, so prefer HTTPS, where the certificate is checked as well.
+
+The runner sends the request once, without a proxy, and follows no redirect. It has the same 20 seconds and 1 MiB as the server. It picks out the answer and masks the secrets itself, so nothing else of the answer leaves the host.
+
+A request with a secret needs an entry under **Secret access** that allows both the address and this runner, and a runner connected over HTTPS or loopback. The runner's page shows which addresses it lists. `tools.disable: [http_request]` turns them all off. Only the request's own settings can send one: there is no tool for it that the responder or a person could call with an address of their own.
 
 ## Script arguments
 
@@ -129,11 +148,11 @@ If an app lost its network, first check which network it belongs to. Approve the
 
 Set `commands.host: true` to allow `run_command` without a container. The default dangerous action rule still denies it. To use it, put an ask rule for this tool before that deny. A person must approve each script, even if a rule would allow it. Without a container the runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. In a container it runs inside the runner container. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
 
-On the host the runner kills the process group when the script ends or times out. Inside a container the runner reads the shell’s process ID and uses a second Docker exec to kill the group on cancellation. The image needs a working `kill` command. If the runner cannot confirm the kill, use the reported Docker exec ID to investigate. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands. Named requests still run on the server.
+On the host the runner kills the process group when the script ends or times out. Inside a container the runner reads the shell’s process ID and uses a second Docker exec to kill the group on cancellation. The image needs a working `kill` command. If the runner cannot confirm the kill within ten seconds, use the reported Docker exec ID to investigate. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands.
 
 
 ### Secrets for scripts
 
-In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Allowed request addresses are separate. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
+In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Hosts are for [named requests](#sending-a-named-request), and one sent from a runner needs both. A runner allowed for a request can also be given the secret for a script that a person approves. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
 
 Use `secrets: "TOKEN=metrics-key, FIRSTLINE_SECRET_OTHER=other-key"`. Give up to five different variables. Use `TOKEN`, `PASSWORD`, `API_KEY`, `SECRET` or `FIRSTLINE_SECRET_` followed by uppercase letters, digits or underscores, up to 64 characters in total. Each value needs at least eight non-padding characters and must be valid UTF-8 text without NUL, up to 8192 bytes. Standard input stays closed. Prefer programs that read their own environment. Expanding a variable into another program’s arguments may expose it in a process listing.

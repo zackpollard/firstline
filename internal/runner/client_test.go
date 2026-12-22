@@ -99,7 +99,7 @@ func TestFullDiskIsReported(t *testing.T) {
 		t.Fatal("ran a call it could not remember")
 	}
 	results := e.state.pending()
-	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Output, "did not run") {
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Output, "It didn't run, because") {
 		t.Fatal(results)
 	}
 	if !strings.Contains(e.log.String(), "no such file") {
@@ -116,7 +116,7 @@ func TestLateCallIsAnsweredOnce(t *testing.T) {
 		e.start(t.Context(), late)
 	}
 	results := e.state.pending()
-	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Output, "did not run") || !strings.Contains(results[0].Output, "clock") {
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Output, "It didn't run, because") || !strings.Contains(results[0].Output, "clock") {
 		t.Fatal(results)
 	}
 	done := e.call("done", time.Minute)
@@ -253,7 +253,7 @@ func TestHungToolGivesBackItsSlot(t *testing.T) {
 	e.hung.Store(maxHung)
 	e.start(t.Context(), e.call("refused", time.Minute))
 	e.workers.Wait()
-	if e.runs() != 1 || !strings.Contains(e.state.Pending["refused"].Output, "did not run") {
+	if e.runs() != 1 || !strings.Contains(e.state.Pending["refused"].Output, "It didn't run, because") {
 		t.Fatal("kept piling up hung tools", e.state.Pending)
 	}
 }

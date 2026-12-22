@@ -3907,6 +3907,8 @@ export interface components {
             };
             method: string;
             name: string;
+            /** @description The runner to send it from. Without one, the server sends it. */
+            runner?: string;
             url: string;
         };
         RequestResult: {
@@ -4430,6 +4432,8 @@ export interface components {
             commandUid?: string;
             description: string;
             name: string;
+            /** @description The addresses this runner sends named requests to */
+            requests?: string[];
             schema: unknown;
             scriptRevision?: string;
             /** Format: int64 */

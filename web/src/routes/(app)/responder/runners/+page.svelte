@@ -5,6 +5,7 @@
 	import { resource, shared } from '#lib/data/index.ts';
 	import { listed, plural } from '#lib/format.ts';
 	import RunnerState from '#lib/people/RunnerState.svelte';
+	import { toolsOf } from '#lib/requests/runners.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -43,7 +44,7 @@
 
 	const kinds = (r: Runner) =>
 		(['operate', 'write', 'dangerous'] as const)
-			.filter((kind) => r.tools.some((t) => t.class === kind))
+			.filter((kind) => toolsOf(r).some((t) => t.class === kind))
 			.map((kind) => words.toolClass[kind].label.toLowerCase());
 
 	const cutOff = (r: Runner) =>
@@ -95,7 +96,7 @@
 {/snippet}
 {#snippet state(r: Runner)}<RunnerState runner={r} seen />{/snippet}
 {#snippet can(r: Runner)}
-	{#if r.tools.length}{plural(r.tools.length, 'tool')}<span class="text-ink-2">
+	{#if toolsOf(r).length}{plural(toolsOf(r).length, 'tool')}<span class="text-ink-2">
 			, {kinds(r).length ? `some ${listed(kinds(r))}` : 'all only read'}
 		</span>{:else}<span class="text-ink-2">None</span>{/if}
 {/snippet}
@@ -153,7 +154,7 @@
 						columns={[
 							{ label: 'Host', cell: name, sort: (r) => r.name },
 							{ label: 'State', cell: state, sort: (r) => (r.revokedAt ? 2 : Number(!r.online)) },
-							{ label: 'Tools', cell: can, sort: (r) => r.tools.length },
+							{ label: 'Tools', cell: can, sort: (r) => toolsOf(r).length },
 							{ label: 'Runner', cell: system, sort: (r) => r.version }
 						]}
 					/>

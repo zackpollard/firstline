@@ -117,7 +117,14 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		if err != nil {
 			return prepared{}, err
 		}
-		args["_request"], args["_version"] = summary, n.settings.Versions[n.request.Name]
+		if p.runner, err = n.reach(ctx, s.Requests); err != nil {
+			var no refused
+			if errors.As(err, &no) {
+				err = domain.Invalid("", "This can't be sent, because %s.", no)
+			}
+			return prepared{}, err
+		}
+		args["_request"], args["_version"] = summary, n.settings.Version(n.request.Name)
 	}
 	if name == "run_command" {
 		if text, _ := args["secrets"].(string); text != "" {

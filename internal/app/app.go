@@ -185,13 +185,13 @@ func (a *App) build(c *Core) {
 	a.policy = policy.New(policy.Deps{Store: s, Clock: clk, Log: log})
 	external := mcp.NewClient(mcp.ClientDeps{Store: s, Publisher: c.Bus, Box: c.Box, Clock: clk, Log: log})
 	repos := repository.New(s, c.Box, clk, cfg.DataDir)
-	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Clock: clk, Log: log}
+	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Runners: runners, Clock: clk, Log: log}
 	toolbox := tools.New(tools.Deps{
 		Requests: named,
 		Store:    s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
-	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
+	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Ready: toolbox.Ready, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
 	runners.Runners = a.hub
 
 	agent = responder.New(responder.Deps{

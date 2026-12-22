@@ -56,6 +56,7 @@ func TestMain(m *testing.M) {
 // world is one installation and everything around it.
 type world struct {
 	runnerDirs []string
+	runnerYAML string // what outage adds to its runner's configuration
 	logs       testLog
 	t          *testing.T
 	url        string
