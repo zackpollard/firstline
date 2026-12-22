@@ -10,8 +10,8 @@ import (
 
 const switchKey = "responder_command"
 
-// ResponderSwitch is what was last said on the command line. Stopping keeps the runs that
-// were stopped, because what they left behind stays stopped when it's switched on again.
+// ResponderSwitch is what was last said on the command line. Stopping keeps the runs and reviews
+// that were stopped, because what they left behind stays stopped when it's switched on again.
 type ResponderSwitch struct {
 	OffAt    *time.Time
 	Stopping map[string]bool
@@ -60,7 +60,8 @@ func (s *Store) SwitchResponder(ctx context.Context, off bool) error {
 			}
 			// A run that has ended can still have calls that wait for a person or a runner.
 			runs, err := all(ctx, s, scanString, `SELECT id FROM responder_runs WHERE ended_at IS NULL
-				UNION SELECT run_id FROM tool_calls WHERE run_id IS NOT NULL AND status IN ('pending_approval', 'approved', 'running')`)
+				UNION SELECT run_id FROM tool_calls WHERE run_id IS NOT NULL AND status IN ('pending_approval', 'approved', 'running')
+				UNION SELECT claim FROM lessons WHERE claimed_until IS NOT NULL`)
 			if err != nil {
 				return err
 			}

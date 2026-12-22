@@ -337,6 +337,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/components/{id}/experience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit the responder's runbook
+         * @description Needs the responder role.
+         */
+        put: operations["editExperience"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/components/{id}/experience/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a line of the responder's runbook to one of yours
+         * @description Needs the responder role.
+         */
+        post: operations["acceptExperience"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/components/{id}/override": {
         parameters: {
             query?: never;
@@ -2261,6 +2301,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/toolcalls/{id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Correct an action's outcome
+         * @description Needs the responder role.
+         */
+        put: operations["correctOutcome"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tools": {
         parameters: {
             query?: never;
@@ -2473,6 +2533,11 @@ export interface components {
             /** @enum {string} */
             scope: "read" | "changes" | "agent" | "admin";
         };
+        AcceptBody: {
+            /** @description Exactly as it is in the responder's runbook now */
+            line: string;
+            runbookId: string;
+        };
         Actor: {
             id?: string;
             /** @enum {string} */
@@ -2509,6 +2574,19 @@ export interface components {
             description: string;
             pattern?: string;
             values?: string[];
+        };
+        Attempt: {
+            action: string;
+            /** Format: date-time */
+            at: string;
+            callId: string;
+            checks: string[];
+            components: string[];
+            incidentId: string;
+            /** Format: int64 */
+            number: number;
+            outcome: string;
+            reason: string;
         };
         AuditEntry: {
             /** @example component.update */
@@ -2793,6 +2871,7 @@ export interface components {
         ComponentDetail: {
             checks: components["schemas"]["Check"][];
             component: components["schemas"]["Component"];
+            experience?: components["schemas"]["Experience"][];
             incidents: components["schemas"]["Incident"][];
             runbooks: components["schemas"]["Runbook"][];
             uptime: components["schemas"]["Uptime"];
@@ -2963,6 +3042,31 @@ export interface components {
              * @description How long to wait for an acknowledgement before the next step
              */
             waitMinutes: number;
+        };
+        Experience: {
+            /** Format: date-time */
+            at: string;
+            by: components["schemas"]["Actor"];
+            lines: components["schemas"]["ExperienceLine"][];
+            reason: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ExperienceEdit: {
+            lines: components["schemas"]["LineEdit"][];
+            /** @description Required to change or remove a line. The responder reads it. */
+            reason?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ExperienceLine: {
+            /** Format: date-time */
+            added: string;
+            incidentId: string;
+            /** Format: int64 */
+            number: number;
+            pinned: boolean;
+            text: string;
         };
         GitHubApp: {
             account: string;
@@ -3139,6 +3243,12 @@ export interface components {
         };
         InvokeInputBody: {
             args: unknown;
+        };
+        LineEdit: {
+            pinned: boolean;
+            text: string;
+            /** @description The line as it is in this version */
+            was: string;
         };
         LoginInputBody: {
             email: string;
@@ -3451,6 +3561,10 @@ export interface components {
         OnCallStep: {
             people: components["schemas"]["OnCallPerson"][];
         };
+        OutcomeBody: {
+            /** @enum {string} */
+            outcome: "helped" | "didn't help" | "unclear";
+        };
         OverrideBody: {
             reason?: string;
             /**
@@ -3468,6 +3582,7 @@ export interface components {
             groups: components["schemas"]["ComponentGroup"][];
             /** @description Open ones */
             incidents: components["schemas"]["Incident"][];
+            learned?: components["schemas"]["ExperienceLine"][];
             liveRuns: components["schemas"]["Run"][];
             /** @description Active and the next ones, earliest first */
             maintenance: components["schemas"]["Maintenance"][];
@@ -3680,6 +3795,8 @@ export interface components {
             incidentId: string;
             /** @description Suggested answers; any text is accepted */
             options: string[];
+            /** @description It waits without a page, and the incident can resolve without an answer. */
+            quiet: boolean;
             runId: string | null;
             /** @enum {string} */
             status: "open" | "answered" | "withdrawn";
@@ -3810,8 +3927,10 @@ export interface components {
             outputDays: number;
         };
         Room: {
+            attempts?: components["schemas"]["Attempt"][];
             changes?: components["schemas"]["RepositoryChange"][];
             grants: components["schemas"]["Grant"][];
+            lesson?: string;
             /** @description The first 1,000. The rest come from listMessages, after the last one's sequence number. */
             messages: components["schemas"]["Message"][];
             pages: components["schemas"]["Page"][];
@@ -3993,6 +4112,11 @@ export interface components {
             components?: string[];
             slug: string;
             title: string;
+            /**
+             * Format: date-time
+             * @description updatedAt of the runbook as you read it. If somebody saved it since, the answer is 409. Without it, you replace whatever is there.
+             */
+            updatedAt?: string;
         };
         Runner: {
             arch: string;
@@ -4355,12 +4479,14 @@ export interface components {
     pathItems: never;
 }
 export type ApiToken = components['schemas']['APIToken'];
+export type AcceptBody = components['schemas']['AcceptBody'];
 export type Actor = components['schemas']['Actor'];
 export type Alert = components['schemas']['Alert'];
 export type Answer = components['schemas']['Answer'];
 export type AnswerBody = components['schemas']['AnswerBody'];
 export type AnswerField = components['schemas']['AnswerField'];
 export type Argument = components['schemas']['Argument'];
+export type Attempt = components['schemas']['Attempt'];
 export type AuditEntry = components['schemas']['AuditEntry'];
 export type Catalog = components['schemas']['Catalog'];
 export type Change = components['schemas']['Change'];
@@ -4398,6 +4524,9 @@ export type ErrorModel = components['schemas']['ErrorModel'];
 export type EscalationBody = components['schemas']['EscalationBody'];
 export type EscalationPolicy = components['schemas']['EscalationPolicy'];
 export type EscalationStep = components['schemas']['EscalationStep'];
+export type Experience = components['schemas']['Experience'];
+export type ExperienceEdit = components['schemas']['ExperienceEdit'];
+export type ExperienceLine = components['schemas']['ExperienceLine'];
 export type GitHubApp = components['schemas']['GitHubApp'];
 export type GithubAccess = components['schemas']['GithubAccess'];
 export type GithubEditBody = components['schemas']['GithubEditBody'];
@@ -4415,6 +4544,7 @@ export type IncidentDetail = components['schemas']['IncidentDetail'];
 export type IncidentEdit = components['schemas']['IncidentEdit'];
 export type IncidentOpen = components['schemas']['IncidentOpen'];
 export type InvokeInputBody = components['schemas']['InvokeInputBody'];
+export type LineEdit = components['schemas']['LineEdit'];
 export type LoginInputBody = components['schemas']['LoginInputBody'];
 export type McpServer = components['schemas']['MCPServer'];
 export type Maintenance = components['schemas']['Maintenance'];
@@ -4440,6 +4570,7 @@ export type OnCall = components['schemas']['OnCall'];
 export type OnCallNow = components['schemas']['OnCallNow'];
 export type OnCallPerson = components['schemas']['OnCallPerson'];
 export type OnCallStep = components['schemas']['OnCallStep'];
+export type OutcomeBody = components['schemas']['OutcomeBody'];
 export type OverrideBody = components['schemas']['OverrideBody'];
 export type Overview = components['schemas']['Overview'];
 export type OwnerBody = components['schemas']['OwnerBody'];
@@ -5227,6 +5358,76 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    editExperience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperienceEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Experience"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    acceptExperience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runbook"];
+                };
             };
             /** @description Error */
             default: {
@@ -9100,6 +9301,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ToolCall"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    correctOutcome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutcomeBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

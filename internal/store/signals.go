@@ -63,7 +63,12 @@ func (s *Store) TouchSource(ctx context.Context, sourceID string, at time.Time) 
 }
 
 func (s *Store) DeleteSource(ctx context.Context, sourceID string) error {
-	return s.execOne(ctx, `DELETE FROM sources WHERE id = ?`, sourceID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.leaveIncidents(ctx, `source_id = ?`, sourceID); err != nil {
+			return err
+		}
+		return s.execOne(ctx, `DELETE FROM sources WHERE id = ?`, sourceID)
+	})
 }
 
 // Checks ----------------------------------------------------------------------
@@ -147,12 +152,27 @@ func (s *Store) CreateCheck(ctx context.Context, c *domain.Check) error {
 
 // ConfigureCheck saves the fields people and rules decide: name, component, impact, grace and mute.
 func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
-	return s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, configured = ?, managed = ? WHERE id = ?`,
-		c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, configured = ?, managed = ? WHERE id = ?`,
+			c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID); err != nil {
+			return err
+		}
+		return s.followRunners(ctx, c.ID)
+	})
 }
 
 // ObserveCheck saves what a source reported: name, state, times, summary, labels, URL and reported impact.
 func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
+	// What a muted check reports doesn't count for its incident until it's back.
+	if c.IncidentID != nil && !c.Muted && c.EffectiveImpact() != domain.ImpactNone {
+		was, err := one(ctx, s, scanString, `SELECT state FROM checks WHERE id = ?`, c.ID)
+		if err == nil && was != string(c.State) {
+			err = s.addCheckState(ctx, *c.IncidentID, c.ID, c.StateSince, c.State)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	c.LastSeenAt = s.clock.Now()
 	return s.execOne(ctx, `UPDATE checks SET name = ?, state = ?, state_since = ?, bad_since = ?, reported_impact = ?, summary = ?, url = ?, labels = ?, last_seen_at = ? WHERE id = ?`,
 		c.Name, string(c.State), ms(c.StateSince), msPtr(c.BadSince), string(c.ReportedImpact), c.Summary, c.URL, asJSON(c.Labels), ms(c.LastSeenAt), c.ID)
@@ -177,10 +197,16 @@ func (s *Store) LinkCheck(ctx context.Context, checkID, incidentID string) error
 
 // UnlinkChecks detaches every check of an incident that's being resolved.
 func (s *Store) UnlinkChecks(ctx context.Context, incidentID string) error {
-	if _, err := s.exec(ctx, `UPDATE incident_checks SET cleared_at = ? WHERE incident_id = ? AND cleared_at IS NULL`, ms(s.clock.Now()), incidentID); err != nil {
+	checks, err := all(ctx, s, scanString, `SELECT check_id FROM incident_checks WHERE incident_id = ? AND cleared_at IS NULL ORDER BY check_id`, incidentID)
+	if err != nil {
 		return err
 	}
-	_, err := s.exec(ctx, `UPDATE checks SET incident_id = NULL WHERE incident_id = ?`, incidentID)
+	for _, checkID := range checks {
+		if err := s.ClearIncidentCheck(ctx, incidentID, checkID); err != nil {
+			return err
+		}
+	}
+	_, err = s.exec(ctx, `UPDATE checks SET incident_id = NULL WHERE incident_id = ?`, incidentID)
 	return err
 }
 
@@ -190,9 +216,33 @@ func (s *Store) SuppressCheck(ctx context.Context, checkID string, maintenanceID
 	return s.execOne(ctx, `UPDATE checks SET suppressed_by = ?, suppressed_until = ? WHERE id = ?`, maintenanceID, msPtr(until), checkID)
 }
 
+// leaveIncidents takes note that checks are about to go, because their incidents only have their
+// own record of them after that.
+func (s *Store) leaveIncidents(ctx context.Context, which, id string) error {
+	if s.Replicated() { // everyone takes a check before its place in an incident
+		if _, err := s.exec(ctx, `SELECT id FROM checks WHERE `+which+` ORDER BY id FOR UPDATE`, id); err != nil {
+			return err
+		}
+	}
+	checks, err := all(ctx, s, scanPair, `SELECT i.incident_id, i.check_id FROM incident_checks i JOIN checks c ON c.id = i.check_id AND c.incident_id = i.incident_id
+		WHERE i.cleared_at IS NULL AND c.`+which+` ORDER BY i.check_id`, id)
+	if err != nil {
+		return err
+	}
+	for _, v := range checks {
+		if err := s.ClearIncidentCheck(ctx, v[0], v[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DeleteCheck also makes room for another, so a source that was full no longer is.
 func (s *Store) DeleteCheck(ctx context.Context, checkID string) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.leaveIncidents(ctx, `id = ?`, checkID); err != nil {
+			return err
+		}
 		if _, err := s.exec(ctx, `UPDATE sources SET last_error = '' WHERE last_error <> '' AND id = (SELECT source_id FROM checks WHERE id = ?)`, checkID); err != nil {
 			return err
 		}

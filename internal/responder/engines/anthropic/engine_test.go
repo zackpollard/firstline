@@ -16,11 +16,14 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/anthropics/anthropic-sdk-go/v2"
+
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/responder/engines"
+	"github.com/zackpollard/firstline/internal/responder/engines/internal/models"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -40,6 +43,7 @@ type request struct {
 	} `json:"context_management"`
 	Fallbacks any
 	Thinking  map[string]any
+	MaxTokens int64 `json:"max_tokens"`
 }
 
 // last returns the newest message's blocks as text.
@@ -581,13 +585,21 @@ func TestWithoutAKey(t *testing.T) {
 
 func TestATestHasNoToolsAndLeavesNothing(t *testing.T) {
 	each(t, func(t *testing.T, f *fixture) {
-		f.session = engines.Session{SessionID: "s1", Model: "haiku", SystemPrompt: "Be calm."}
-		f.api.replies = []string{message("end_turn", text("I'm ready."))}
-		f.send("test", "Say something.")
-		_, err := f.turn()
-		must(t, err)
-		if req := f.api.requests[0]; len(req.Tools) != 0 || req.Model != "claude-haiku-5-5" || req.Thinking != nil {
-			t.Errorf("got %+v", req)
+		// Only the answer may come back, so it asks for no updates along the way.
+		for i, model := range []string{"haiku", "sonnet"} {
+			f.session = engines.Session{SessionID: "s1", Model: model, SystemPrompt: "Be calm."}
+			f.api.replies = append(f.api.replies, message("end_turn", text("I'm ready.")))
+			f.send("test", "Say something.")
+			_, err := f.turn()
+			must(t, err)
+			if req := f.api.requests[i]; len(req.Tools) != 0 || req.Model != "claude-"+model+"-5-5" || req.Thinking != nil {
+				t.Errorf("got %+v", req)
+			}
+			// Fable took 5,059 to rewrite a full runbook, and a review may cost $0.25.
+			most := f.api.requests[i].MaxTokens
+			if cost := models.Cost("fable", sdk.BetaUsage{OutputTokens: most}); most <= 5059 || cost > 0.25 {
+				t.Errorf("a reply may have %d tokens, for $%.2f", most, cost)
+			}
 		}
 		if raw, err := f.store.Transcript(context.Background(), f.run.ID); err != nil || raw != "" {
 			t.Errorf("saved %q, %v", raw, err)

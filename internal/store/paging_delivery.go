@@ -27,8 +27,9 @@ func (s *Store) StopPageDeliveries(ctx context.Context, p domain.Page) error {
 			return err
 		}
 	}
-	// A sender already on the wire can still record its receipt.
-	_, err := s.exec(ctx, `UPDATE page_deliveries SET status='dropped',next_attempt_at=NULL WHERE page_id=? AND status IN ('pending','sending')`, p.ID)
+	// A sender already on the wire can still record its receipt, until the time it was given is up.
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status='dropped',next_attempt_at=CASE status WHEN 'sending' THEN next_attempt_at END
+ WHERE page_id=? AND status IN ('pending','sending')`, p.ID)
 	return err
 }
 

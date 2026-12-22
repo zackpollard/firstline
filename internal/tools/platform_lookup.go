@@ -35,7 +35,7 @@ func (s *Service) lookupTools() []platformTool {
 			"Every component Firstline knows, with its slug, status, and what it depends on. Use it to find slugs for other tools and to see what else is broken.",
 			noArgs, s.listComponents),
 		define("get_component",
-			"One component in detail: what it depends on and what depends on it, its checks, the open incidents it's in, and how its status changed over the last 7 days. Use it to judge whether the cause is upstream.",
+			"One component in detail: what it depends on and what depends on it, its checks, the open incidents it's in, how its status changed over the last 7 days, and your own runbook for it. Use it to judge whether the cause is upstream.",
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
@@ -267,6 +267,10 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 	if err != nil {
 		return answer{}, err
 	}
+	books, err := s.Store.Experience(ctx, c.ID, 1)
+	if err != nil {
+		return answer{}, err
+	}
 	type checkView struct {
 		Name    string    `json:"name"`
 		State   string    `json:"state"`
@@ -291,6 +295,7 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 		Incidents   []int64        `json:"openIncidents"`
 		Checks      []checkView    `json:"checks"`
 		History     []intervalView `json:"history"`
+		Experience  string         `json:"yourRunbook,omitempty"`
 	}{
 		Slug: c.Slug, Name: c.Name, Description: c.Description, Status: string(c.Status), Since: c.StatusSince, Public: c.Public, Critical: c.Critical,
 		Needs: slugs(domain.Upstream(deps, c.ID), byID), NeededBy: slugs(downstream, byID), Incidents: []int64{}, Checks: []checkView{}, History: []intervalView{},
@@ -303,6 +308,9 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 	}
 	for _, h := range intervals[max(0, len(intervals)-historyShown):] {
 		v.History = append(v.History, intervalView{Status: string(h.Status), From: h.StartedAt, To: h.EndedAt})
+	}
+	if len(books) > 0 {
+		v.Experience = store.ExperienceText(c.Slug, books[0])
 	}
 	return data(v)
 }

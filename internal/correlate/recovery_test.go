@@ -173,7 +173,7 @@ func TestResolutionGuards(t *testing.T) {
 		block bool
 	}{
 		{"human-owned", true}, {"hold", true}, {"working", true}, {"open question", true},
-		{"answered question", false}, {"waiting", false}, {"queued", false}, {"agent-owned", false},
+		{"answered question", false}, {"quiet question", false}, {"waiting", false}, {"queued", false}, {"agent-owned", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			each(t, func(f *fixture) {
@@ -185,11 +185,14 @@ func TestResolutionGuards(t *testing.T) {
 					inc.OwnerKind = domain.OwnerAgent
 				case "hold":
 					inc.HoldResolve = true
-				case "open question", "answered question":
+				case "open question", "answered question", "quiet question":
 					q := domain.Question{IncidentID: inc.ID, Body: "Continue?"}
 					f.must(f.db.InsertQuestion(f.ctx, &q))
 					if tc.name == "answered question" {
 						f.must(f.db.AnswerQuestion(f.ctx, q.ID, "yes", "user"))
+					}
+					if tc.name == "quiet question" {
+						f.must(f.db.QuietQuestion(f.ctx, q.ID))
 					}
 				default:
 					f.must(f.db.CreateRun(f.ctx, &domain.Run{IncidentID: inc.ID, Status: domain.RunStatus(tc.name)}))

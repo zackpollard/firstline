@@ -52,7 +52,7 @@ func (s *Store) ResponderCoverage(ctx context.Context, inc domain.Incident, cfg 
 
 // RunWaitingForReply includes scheduled follow-ups for this run only.
 func (s *Store) RunWaitingForReply(ctx context.Context, run domain.Run) (bool, error) {
-	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open')
+	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open' AND NOT quiet)
  OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval')
  OR EXISTS (SELECT 1 FROM responder_messages WHERE run_id = ? AND kind = 'followup' AND delivered_at IS NULL)`, run.IncidentID, run.IncidentID, run.ID)
 }

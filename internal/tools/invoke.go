@@ -240,9 +240,15 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 	if err != nil {
 		return core.PolicyDecision{}, err
 	}
+	failed := false
+	if machine && p.spec.Class.Acts() {
+		if failed, err = s.Store.JustFailed(ctx, *incident, domain.ToolCall{Tool: p.spec.Name, Args: p.args, RunnerID: optional(p.runnerID())}); err != nil {
+			return core.PolicyDecision{}, err
+		}
+	}
 	d, err := s.Policy.Evaluate(ctx, core.PolicyRequest{
 		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
-		Incident: incident, Components: components, Mode: mode, CallID: p.callID,
+		Incident: incident, Components: components, Mode: mode, CallID: p.callID, JustFailed: failed,
 	})
 	if n := p.tool.request; err == nil && n != nil && n.request.Ask != "policy" && d.Effect != domain.EffectDeny {
 		if !open {

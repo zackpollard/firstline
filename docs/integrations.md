@@ -56,6 +56,7 @@ The settings are stored encrypted as a whole. Leaving them out of an edit keeps 
 
 - `receipt` asks about one page until somebody acknowledges it, `updates` reads an inbox that several pages share, and `callback` takes a signed form from the provider.
 - `repeat` is for a provider that repeats a page by itself. Set how long, and `Cancel`. Firstline keeps what's needed to cancel until it worked, even when the channel is deleted. That doesn't take a `receipt`.
+- `title` is for a channel that only passes on the title, like a phone call. What can wait for the next message then waits for one that shows it.
 - `Watch` lets the watchdog use the channel too.
 
 ## Publish targets

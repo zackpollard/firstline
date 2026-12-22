@@ -218,6 +218,7 @@ type PolicyRequest struct {
 	Components []domain.Component
 	Mode       domain.Mode
 	CallID     string // set for a call that's recorded already, so that it isn't counted against itself
+	JustFailed bool   // exactly this was the last thing tried, and it didn't help
 }
 
 type PolicyDecision struct {

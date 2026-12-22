@@ -11,6 +11,8 @@ import { Refusal, type World } from './world.ts';
 type Mine =
 	| 'listComponents'
 	| 'createComponent'
+	| 'editExperience'
+	| 'acceptExperience'
 	| 'getComponent'
 	| 'updateComponent'
 	| 'deleteComponent'
@@ -271,6 +273,40 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			changed(user, 'component.save', 'component', made.id);
 			return made;
 		},
+		editExperience: ({ path, body, user }) => {
+			if (path.id !== 'cmp_internet') throw new Refusal(404, 'No experience for this component.');
+			const old = world.db.experience[0]!;
+			if (body.version !== old.version) throw new Refusal(409, 'Read the latest version before editing.');
+			const lines = body.lines.map(({ was, text, pinned }, i) => {
+				const line = old.lines.find((l) => l.text === was);
+				if (!line) throw refuse(`lines[${i}].was`, "isn't a line of this version");
+				if (!text.trim() || text.includes('\n')) throw refuse(`lines[${i}].text`, 'write one line');
+				return { ...line, text: text.trim(), pinned };
+			});
+			if (old.lines.some((l) => !lines.some((kept) => kept.text === l.text)) && !body.reason?.trim())
+				throw refuse('reason', 'explain the change');
+			const next = {
+				version: old.version + 1,
+				by: { kind: 'user' as const, id: user.id },
+				at: world.now(),
+				reason: body.reason?.trim() || old.reason,
+				lines
+			};
+			world.db.experience.unshift(next);
+			changed(user, 'experience.update', 'component', path.id);
+			return next;
+		},
+		acceptExperience: ({ path, body, user }) => {
+			const lines = path.id === 'cmp_internet' ? world.db.experience[0]!.lines : [];
+			if (!lines.some((l) => l.text === body.line))
+				throw new Refusal(409, "The responder's runbook changed, and no longer has this line.");
+			world.editable(world.db.runbooks, body.runbookId);
+			const runbook = world.find(world.db.runbooks, body.runbookId);
+			if (runbook.body.includes(body.line)) return runbook;
+			const next = world.patch(world.db.runbooks, runbook.id, { body: `${runbook.body}\n\n${body.line}`.trim() });
+			changed(user, 'runbook.save', 'runbook', runbook.id);
+			return next;
+		},
 		getComponent: ({ path }) => {
 			const component = world.find(world.db.components, path.id);
 			const checks = world.db.checks.filter((c) => c.componentId === component.id);
@@ -278,6 +314,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				component,
 				checks,
 				incidents: world.db.incidents.filter((i) => i.components.some((c) => c.componentId === component.id)).slice(0, 20),
+				experience: component.slug === 'internet' ? world.db.experience : [],
 				runbooks: world.db.runbooks.filter(
 					(r) => r.components.includes(component.slug) || r.checks.some((pattern) => checks.some((c) => glob(pattern, c.name)))
 				),
@@ -645,7 +682,9 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return made;
 		},
 		updateRunbook: ({ path, body, user }) => {
-			world.editable(world.db.runbooks, path.id);
+			const old = world.editable(world.db.runbooks, path.id);
+			if (body.updatedAt && body.updatedAt !== old.updatedAt)
+				throw new Refusal(409, `${old.title} was saved since you opened it. Open it again, so that what was added isn't lost.`);
 			slugFor(world.db.runbooks, body.slug, path.id);
 			const next = world.patch(world.db.runbooks, path.id, { components: [], checks: [], ...body });
 			changed(user, 'runbook.save', 'runbook', path.id);

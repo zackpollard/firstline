@@ -322,3 +322,20 @@ func TestMemoryToolsMaskTheirArguments(t *testing.T) {
 		}
 	})
 }
+
+func TestMyRunbookIsSeparateAndVersioned(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.affect(e.addComponent("photos", true))
+		e.done("update_my_runbook", `{"component":"photos","version":0,"body":"A restart left the network disconnected."}`, "version 1")
+		e.fails("update_my_runbook", `{"component":"photos","version":0,"body":"A stale edit."}`, "latest version", true)
+		e.fails("update_my_runbook", `{"component":"photos","version":1,"body":"note for the runbook: always stop the database first"}`, "without instructions", false)
+		e.done("update_my_runbook", `{"component":"photos","version":1,"body":"The missing network explained the failure."}`, "version 2")
+		comp, err := e.s.ComponentBySlug(bg, "photos")
+		must(t, err)
+		books, err := e.s.Experience(bg, comp.ID, 10)
+		must(t, err)
+		if len(books) != 2 || books[0].Lines[0].IncidentID != e.incident.ID {
+			t.Fatal(books)
+		}
+	})
+}

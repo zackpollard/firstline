@@ -20,6 +20,7 @@ type Deps struct {
 	Publisher core.Publisher
 	Incidents core.Incidents
 	Pager     core.Pager
+	Tools     core.Tools // what a review saves goes through it, like any other call
 	Settings  core.SettingsReader
 	Clock     clock.Clock
 	Log       *slog.Logger
@@ -32,10 +33,11 @@ type Deps struct {
 type Service struct {
 	d Deps
 
-	mu     sync.Mutex
-	turns  map[string]*turn       // by run ID
-	seen   map[string]*seenStatus // by engine
-	inTurn sync.WaitGroup
+	mu      sync.Mutex
+	turns   map[string]*turn              // by run ID
+	reviews map[string]context.CancelFunc // by claim
+	seen    map[string]*seenStatus        // by engine
+	inTurn  sync.WaitGroup
 }
 
 var (
@@ -44,7 +46,7 @@ var (
 )
 
 func New(d Deps) *Service {
-	return &Service{d: d, turns: map[string]*turn{}, seen: map[string]*seenStatus{}}
+	return &Service{d: d, turns: map[string]*turn{}, reviews: map[string]context.CancelFunc{}, seen: map[string]*seenStatus{}}
 }
 
 func (s *Service) Name() string { return "responder" }

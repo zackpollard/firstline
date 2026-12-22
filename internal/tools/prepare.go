@@ -102,7 +102,7 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		args["duringDeployment"] = true
 	}
 	switch name {
-	case "recall", "remember", "update_memory", "record_change":
+	case "recall", "remember", "update_my_runbook", "update_memory", "record_change":
 		maskTexts(args)
 	}
 	if n := t.request; n != nil {

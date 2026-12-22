@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Experience from './Experience.svelte';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Pin from '@lucide/svelte/icons/pin';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -110,7 +111,7 @@
 	<PageHeader title="Component" back={{ href: resolve('components'), label: 'Components' }} />
 {/if}
 <Loadable from={detail} rows={8}>
-	{#snippet children({ component, checks, incidents, runbooks, uptime })}
+	{#snippet children({ component, checks, incidents, runbooks, uptime, experience })}
 		{const needs = $derived(branches(all, component.id, 'needs'))}
 		{const breaks = $derived(branches(all, component.id, 'breaks'))}
 		{const down = $derived(reach(all, component.id, 'breaks'))}
@@ -297,6 +298,8 @@
 					</Button>
 				</Section>
 				{const memories = $derived(shared.memories.data?.filter((m) => m.components.includes(component.slug)) ?? [])}
+				<Experience versions={experience ?? []} {id} {runbooks} refresh={() => detail.refresh()} />
+
 				<Section title="Memories" count={memories.length || undefined}>
 					{#if memories.length}<ul class="space-y-2 wrap-anywhere">
 							{#each memories as m (m.id)}<li>

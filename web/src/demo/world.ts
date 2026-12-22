@@ -237,7 +237,7 @@ export class World {
 			if (call.incidentId === incident.id && call.status === 'pending_approval')
 				this.setCall(call.id, { status: 'cancelled', finishedAt: now });
 		for (const question of this.db.questions) {
-			if (question.incidentId !== incident.id || question.status !== 'open') continue;
+			if (question.incidentId !== incident.id || question.status !== 'open' || question.quiet) continue;
 			this.patch(this.db.questions, question.id, { status: 'withdrawn' });
 			this.publish('question.changed', incident.id, question.id);
 		}

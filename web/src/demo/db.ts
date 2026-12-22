@@ -40,6 +40,8 @@ export interface Db {
 	catalog: Api.Catalog;
 	repositories: Api.Repository[];
 	mcpServers: Api.McpServer[];
+	experience: Api.Experience[];
+	attempt: Api.Attempt;
 	memories: Api.Memory[];
 	memoryLinks: Api.MemoryLink[];
 	runbooks: Api.Runbook[];

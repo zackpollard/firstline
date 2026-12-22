@@ -6,6 +6,16 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
+// ChecksRecovered reports whether every check that an incident has had is fine now. A muted check
+// may still be failing, and nobody knows about one that's no longer watched, or that was deleted
+// before it recovered.
+func (s *Store) ChecksRecovered(ctx context.Context, incidentID string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT COUNT(*) > 0 AND COUNT(CASE WHEN c.state <> 'ok' THEN 1 END) = 0 AND NOT EXISTS (
+			SELECT 1 FROM incident_check_states v WHERE v.incident_id = ? AND v.state <> 'ok' AND NOT EXISTS (SELECT 1 FROM checks WHERE id = v.check_id)
+			AND v.at = (SELECT MAX(at) FROM incident_check_states WHERE incident_id = v.incident_id AND check_id = v.check_id))
+		FROM incident_checks ic JOIN checks c ON c.id = ic.check_id WHERE ic.incident_id = ?`, incidentID, incidentID)
+}
+
 func (s *Store) IncidentCheckPage(ctx context.Context, incidentID string, state domain.CheckState, offset, limit int) ([]domain.IncidentCheck, error) {
 	return all(ctx, s, func(r scanner) (v domain.IncidentCheck, err error) {
 		err = r.Scan(&v.CheckID, timePtrCol{&v.ClearedAt})

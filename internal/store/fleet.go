@@ -37,7 +37,12 @@ func (s *Store) CreateRunner(ctx context.Context, v *domain.Runner) error {
 }
 
 func (s *Store) DeleteRunner(ctx context.Context, runnerID string) error {
-	return s.execOne(ctx, `DELETE FROM runners WHERE id = ?`, runnerID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if err := s.execOne(ctx, `DELETE FROM runners WHERE id = ?`, runnerID); err != nil {
+			return err
+		}
+		return s.followRunners(ctx, runnerID)
+	})
 }
 
 // RunnerTokens returns enrolment tokens, newest first.

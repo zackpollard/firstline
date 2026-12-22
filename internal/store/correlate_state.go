@@ -75,7 +75,7 @@ func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool
 		err = r.Scan(&blocked)
 		return blocked, err
 	}, `SELECT EXISTS (SELECT 1 FROM responder_runs WHERE incident_id = ? AND ended_at IS NULL AND status = 'working')
-		OR EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open')
+		OR EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open' AND NOT quiet)
 		OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval')`,
 		incidentID, incidentID, incidentID)
 }

@@ -24,13 +24,14 @@ type recallArgs struct {
 }
 
 type recalled struct {
+	Attempts string              `json:"attempts,omitempty"`
 	Memories []domain.Memory     `json:"memories"`
 	Links    []domain.MemoryLink `json:"links,omitempty"`
 	Targets  map[string]string   `json:"targets,omitempty"`
 	More     bool                `json:"more"`
 }
 
-func (s *Service) recallMemories(ctx context.Context, _ platformCall, a recallArgs) (answer, error) {
+func (s *Service) recallMemories(ctx context.Context, c platformCall, a recallArgs) (answer, error) {
 	find := s.searchMemories
 	if a.ID != "" {
 		find = s.followLinks
@@ -38,6 +39,15 @@ func (s *Service) recallMemories(ctx context.Context, _ platformCall, a recallAr
 	found, err := find(ctx, a)
 	if err != nil {
 		return answer{}, err
+	}
+	if c.incident != nil {
+		history, err := s.Store.PreviousAttempts(ctx, *c.incident)
+		if err != nil {
+			return answer{}, err
+		}
+		if history != "" {
+			found.first = append(found.first, func(r *recalled) { r.Attempts = history })
+		}
 	}
 	out, r, err := found.fit()
 	if err != nil {

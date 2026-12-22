@@ -88,10 +88,10 @@ func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
 
 // Questions -------------------------------------------------------------------
 
-const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at`
+const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at, quiet`
 
 func scanQuestion(r scanner) (q domain.Question, err error) {
-	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt})
+	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt}, &q.Quiet)
 	return q, err
 }
 
@@ -130,7 +130,7 @@ func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID s
 // WithdrawStaleQuestions closes the open questions asked before their incident last
 // resolved, whether or not it reopened since. It returns the incident of each.
 func (s *Store) WithdrawStaleQuestions(ctx context.Context) ([]string, error) {
-	return all(ctx, s, scanString, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE status = 'open' AND EXISTS (
+	return all(ctx, s, scanString, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE status = 'open' AND NOT quiet AND EXISTS (
 		SELECT 1 FROM incidents i WHERE i.id = questions.incident_id AND (i.status = 'resolved' OR i.active_since > questions.created_at)) RETURNING incident_id`, ms(s.clock.Now()))
 }
 

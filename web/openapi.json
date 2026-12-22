@@ -63,6 +63,25 @@
         ],
         "type": "object"
       },
+      "AcceptBody": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "description": "Exactly as it is in the responder's runbook now",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "runbookId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "runbookId",
+          "line"
+        ],
+        "type": "object"
+      },
       "Actor": {
         "additionalProperties": false,
         "properties": {
@@ -202,6 +221,58 @@
         },
         "required": [
           "description"
+        ],
+        "type": "object"
+      },
+      "Attempt": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "callId": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "incidentId": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "callId",
+          "incidentId",
+          "number",
+          "action",
+          "at",
+          "checks",
+          "components",
+          "outcome",
+          "reason"
         ],
         "type": "object"
       },
@@ -1212,6 +1283,12 @@
           "component": {
             "$ref": "#/components/schemas/Component"
           },
+          "experience": {
+            "items": {
+              "$ref": "#/components/schemas/Experience"
+            },
+            "type": "array"
+          },
           "incidents": {
             "items": {
               "$ref": "#/components/schemas/Incident"
@@ -1745,6 +1822,94 @@
         "required": [
           "targets",
           "waitMinutes"
+        ],
+        "type": "object"
+      },
+      "Experience": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ExperienceLine"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "lines",
+          "reason",
+          "by",
+          "at"
+        ],
+        "type": "object"
+      },
+      "ExperienceEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineEdit"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "Required to change or remove a line. The responder reads it.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "ExperienceLine": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "incidentId": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "incidentId",
+          "number",
+          "added",
+          "pinned"
         ],
         "type": "object"
       },
@@ -2385,6 +2550,29 @@
         },
         "required": [
           "args"
+        ],
+        "type": "object"
+      },
+      "LineEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "type": "boolean"
+          },
+          "text": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "was": {
+            "description": "The line as it is in this version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "was",
+          "text",
+          "pinned"
         ],
         "type": "object"
       },
@@ -3490,6 +3678,23 @@
         ],
         "type": "object"
       },
+      "OutcomeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              "helped",
+              "didn't help",
+              "unclear"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
       "OverrideBody": {
         "additionalProperties": false,
         "properties": {
@@ -3544,6 +3749,12 @@
             "description": "Open ones",
             "items": {
               "$ref": "#/components/schemas/Incident"
+            },
+            "type": "array"
+          },
+          "learned": {
+            "items": {
+              "$ref": "#/components/schemas/ExperienceLine"
             },
             "type": "array"
           },
@@ -4333,6 +4544,10 @@
             },
             "type": "array"
           },
+          "quiet": {
+            "description": "It waits without a page, and the incident can resolve without an answer.",
+            "type": "boolean"
+          },
           "runId": {
             "type": [
               "string",
@@ -4358,7 +4573,8 @@
           "answer",
           "answeredBy",
           "createdAt",
-          "answeredAt"
+          "answeredAt",
+          "quiet"
         ],
         "type": "object"
       },
@@ -4767,6 +4983,12 @@
       "Room": {
         "additionalProperties": false,
         "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "type": "array"
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/RepositoryChange"
@@ -4778,6 +5000,9 @@
               "$ref": "#/components/schemas/Grant"
             },
             "type": "array"
+          },
+          "lesson": {
+            "type": "string"
           },
           "messages": {
             "description": "The first 1,000. The rest come from listMessages, after the last one's sequence number.",
@@ -5438,6 +5663,11 @@
           "title": {
             "maxLength": 200,
             "minLength": 1,
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "updatedAt of the runbook as you read it. If somebody saved it since, the answer is 409. Without it, you replace whatever is there.",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -7880,6 +8110,128 @@
         "summary": "Change a component",
         "tags": [
           "Components"
+        ]
+      }
+    },
+    "/api/v1/components/{id}/experience": {
+      "put": {
+        "description": "Needs the responder role.",
+        "operationId": "editExperience",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperienceEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Experience"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Edit the responder's runbook",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/components/{id}/experience/accept": {
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "acceptExperience",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runbook"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add a line of the responder's runbook to one of yours",
+        "tags": [
+          "Knowledge"
         ]
       }
     },
@@ -14200,6 +14552,60 @@
           }
         ],
         "summary": "Approve or reject an action",
+        "tags": [
+          "Incident room"
+        ]
+      }
+    },
+    "/api/v1/toolcalls/{id}/outcome": {
+      "put": {
+        "description": "Needs the responder role.",
+        "operationId": "correctOutcome",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Correct an action's outcome",
         "tags": [
           "Incident room"
         ]

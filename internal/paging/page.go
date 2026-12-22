@@ -85,6 +85,13 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			}
 			title += ": approval for " + call.ActionName(runner)
 			reason.Text = call.ApprovalText(runner)
+			history, err := s.d.Store.PreviousAttempts(ctx, i, &call)
+			if err != nil {
+				return err
+			}
+			if history != "" {
+				reason.Text += "\nPrevious attempts\n" + history
+			}
 			if call.Tool == "propose_change" {
 				reason.Text += "\n" + s.room(i.Number)
 			}

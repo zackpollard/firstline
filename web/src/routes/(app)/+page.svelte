@@ -235,6 +235,13 @@
 					</Section>
 				{/if}
 
+				{#if overview.learned?.length}
+					<Section title="What the responder learned this week">
+						{#each overview.learned as line, i (i)}<p class="mb-2 wrap-anywhere">
+								{line.text} <a class="link" href={resolve(`incidents/${line.number}`)}>#{line.number}</a>
+							</p>{/each}
+					</Section>
+				{/if}
 				<Section title="Planned work" class={starting && !work.length ? 'hidden' : ''}>
 					{#if work.length}
 						<ul class="divide-y divide-line border-y border-line">

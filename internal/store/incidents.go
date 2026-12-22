@@ -213,14 +213,83 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 // JoinIncidentCheck records a check in an incident. A cleared check that joins
 // again counts as joining now.
 func (s *Store) JoinIncidentCheck(ctx context.Context, incidentID, checkID string) error {
-	_, err := s.exec(ctx, `INSERT INTO incident_checks (incident_id, check_id, joined_at) VALUES (?, ?, ?)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		c, err := s.Check(ctx, checkID)
+		if err != nil {
+			return err
+		}
+		last, err := one(ctx, s, scanString, `SELECT COALESCE((SELECT state FROM incident_check_states WHERE incident_id = ? AND check_id = ? ORDER BY at DESC LIMIT 1), 'unknown')`, incidentID, checkID)
+		if err != nil {
+			return err
+		}
+		now := s.clock.Now()
+		at := now // while it was muted it didn't count, even if it failed all along
+		if last != string(domain.CheckUnknown) {
+			at = c.StateSince // it may have failed again well before anything looked
+		}
+		if err := s.addCheckState(ctx, incidentID, checkID, at, c.State); err != nil {
+			return err
+		}
+		_, err = s.exec(ctx, `INSERT INTO incident_checks (incident_id, check_id, joined_at) VALUES (?, ?, ?)
 		ON CONFLICT (incident_id, check_id) DO UPDATE SET
-			joined_at = CASE WHEN incident_checks.cleared_at IS NULL THEN incident_checks.joined_at ELSE excluded.joined_at END, cleared_at = NULL`, incidentID, checkID, ms(s.clock.Now()))
+			joined_at = CASE WHEN incident_checks.cleared_at IS NULL THEN incident_checks.joined_at ELSE excluded.joined_at END, cleared_at = NULL`, incidentID, checkID, ms(now))
+		return err
+	})
+}
+
+// addCheckState keeps what a check of an incident reports. A source's clock may be behind ours,
+// so nothing goes before what came earlier.
+func (s *Store) addCheckState(ctx context.Context, incidentID, checkID string, at time.Time, state domain.CheckState) error {
+	_, err := s.exec(ctx, `INSERT INTO incident_check_states (incident_id, check_id, state, runner_id, at)
+		SELECT ?, ?, ?, COALESCE((SELECT p.runner_id FROM checks c JOIN components p ON p.id = c.component_id WHERE c.id = ?), ''), MAX(at)
+		FROM (SELECT CAST(? AS BIGINT) AS at UNION ALL SELECT (SELECT MAX(at) FROM incident_check_states WHERE incident_id = ? AND check_id = ?)) v WHERE TRUE
+		ON CONFLICT (incident_id, check_id, at) DO UPDATE SET state = excluded.state, runner_id = excluded.runner_id`,
+		incidentID, checkID, string(state), checkID, ms(at), incidentID, checkID)
 	return err
 }
 
+// followRunners takes note of the runner that open incidents' checks are about from here on, after
+// a check, a component or a runner has changed. What ran before stays with the one it was about then.
+func (s *Store) followRunners(ctx context.Context, changedID string) error {
+	type moved struct {
+		incidentID, checkID string
+		state               domain.CheckState
+	}
+	list, err := all(ctx, s, func(r scanner) (v moved, err error) {
+		err = r.Scan(&v.incidentID, &v.checkID, &v.state)
+		return v, err
+	}, `SELECT v.incident_id, v.check_id, v.state FROM checks c LEFT JOIN components p ON p.id = c.component_id
+		JOIN incident_check_states v ON v.incident_id = c.incident_id AND v.check_id = c.id
+			AND v.at = (SELECT MAX(at) FROM incident_check_states WHERE incident_id = c.incident_id AND check_id = c.id)
+		WHERE (c.id = ? OR c.component_id = ? OR v.runner_id = ?) AND v.runner_id <> COALESCE(p.runner_id, '')`, changedID, changedID, changedID)
+	if err != nil {
+		return err
+	}
+	for _, v := range list {
+		if err := s.addCheckState(ctx, v.incidentID, v.checkID, s.clock.Now(), v.state); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClearIncidentCheck takes note that a check no longer counts. Unless it recovered, nobody knows
+// how it is from here on.
 func (s *Store) ClearIncidentCheck(ctx context.Context, incidentID, checkID string) error {
-	return s.execOne(ctx, `UPDATE incident_checks SET cleared_at = COALESCE(cleared_at, ?) WHERE incident_id = ? AND check_id = ?`, ms(s.clock.Now()), incidentID, checkID)
+	return s.Tx(ctx, func(ctx context.Context) error {
+		c, err := s.Check(ctx, checkID)
+		if err != nil {
+			return err
+		}
+		now := s.clock.Now()
+		if c.State != domain.CheckOK {
+			c.State, c.StateSince = domain.CheckUnknown, now
+		}
+		if err := s.addCheckState(ctx, incidentID, checkID, c.StateSince, c.State); err != nil {
+			return err
+		}
+		return s.execOne(ctx, `UPDATE incident_checks SET cleared_at = COALESCE(cleared_at, ?) WHERE incident_id = ? AND check_id = ?`, ms(now), incidentID, checkID)
+	})
 }
 
 func (s *Store) IncidentChecks(ctx context.Context, incidentID string) ([]domain.IncidentCheck, error) {

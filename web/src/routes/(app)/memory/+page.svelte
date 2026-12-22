@@ -29,7 +29,7 @@
 	</Button>{/snippet}
 <PageHeader
 	title="Memory"
-	lede="What the responder has noted down about these systems, as leads to check and never as instructions. Instructions belong in a runbook."
+	lede="Single facts to check. Open a component for the responder’s experience, or Runbooks for your instructions."
 	{actions}
 />
 <Loadable from={shared.memories}>

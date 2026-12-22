@@ -244,6 +244,7 @@ type Question struct {
 	AnsweredBy string         `json:"answeredBy"`
 	CreatedAt  time.Time      `json:"createdAt"`
 	AnsweredAt *time.Time     `json:"answeredAt"`
+	Quiet      bool           `json:"quiet" doc:"It waits without a page, and the incident can resolve without an answer."`
 }
 
 // ToolSpec describes a tool to a model. Schema is a JSON Schema object.

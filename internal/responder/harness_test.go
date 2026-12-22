@@ -21,9 +21,11 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/policy"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
+	"github.com/zackpollard/firstline/internal/tools"
 )
 
 var _ api.ResponderAdmin = (*Service)(nil)
@@ -105,8 +107,13 @@ func (h *harness) restart() {
 	h.events = &fakePublisher{Publisher: bus.New(h.store, log)}
 	var registry integration.Registry[engines.Engine]
 	registry.Register(fakeInfo("claude-code", "Claude Code"), h.engine)
+	incidents := &fakeIncidents{store: h.store}
 	h.service = New(Deps{
-		Store: h.store, Publisher: h.events, Incidents: &fakeIncidents{store: h.store}, Pager: h.pager,
+		Store: h.store, Publisher: h.events, Incidents: incidents, Pager: h.pager,
+		Tools: tools.New(tools.Deps{
+			Store: h.store, Publisher: h.events, Policy: policy.New(policy.Deps{Store: h.store, Clock: h.clock, Log: log}),
+			Incidents: incidents, Pager: h.pager, Settings: h.settings, Clock: h.clock, Log: log,
+		}),
 		Settings: h.settings, Clock: h.clock, Log: log, Engines: registry, MCPURL: "http://127.0.0.1/mcp", Host: "host-a",
 	})
 }
@@ -152,6 +159,8 @@ func (h *harness) incident(change ...func(*domain.Incident)) domain.Incident {
 }
 
 func (h *harness) join(inc domain.Incident, c domain.Check) {
+	c.State, c.StateSince = domain.CheckFiring, h.clock.Now()
+	must(h.t, h.store.ObserveCheck(h.ctx, &c))
 	must(h.t, h.store.JoinIncidentCheck(h.ctx, inc.ID, c.ID))
 }
 

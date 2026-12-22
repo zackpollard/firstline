@@ -25,7 +25,9 @@
 		slug: runbook?.slug ?? slugify(about?.name ?? ''),
 		body: runbook?.body ?? startingText,
 		components: runbook?.components ?? (about ? [about.slug] : []),
-		checks: runbook?.checks ?? []
+		checks: runbook?.checks ?? [],
+		// What's being changed. If somebody saves it first, this isn't saved over that.
+		updatedAt: runbook?.updatedAt
 	}));
 	let saved: Runbook | undefined;
 	const it = form(start, async (body) => {

@@ -2,6 +2,7 @@ package paging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -190,10 +191,17 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	token := s.token(d.ID)
 	provider, err := s.provider(ctx, ch, token)
 	var result channels.Result
+	message := channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent}
+	if e, _ := channels.Providers.Lookup(string(ch.Kind)); err == nil && !message.Urgent && !e.Has("title") {
+		// The page matters more than what can wait.
+		if e := s.mentionQuiet(ctx, d.ID, &message); e != nil {
+			s.d.Log.Warn("Could not mention what waits without a page", "error", e)
+		}
+	}
 	if err == nil {
 		send, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		result, err = provider.Send(send, channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent})
+		result, err = provider.Send(send, message)
 		// The owner may remove the channel between acknowledgement and cancellation.
 		if e, _ := channels.Providers.Lookup(string(ch.Kind)); e.Has("repeat") && result.Ref != "" {
 			d.CancelTokenEnc = s.d.Box.Seal("cancel/"+d.ID, result.CancelToken)
@@ -203,6 +211,35 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 		return ctx.Err()
 	}
 	return s.record(ctx, p, d, ch, result, err)
+}
+
+// roomForQuiet is how long a message may be with all it mentions. No channel shortens one like that.
+const roomForQuiet = 1000
+
+// mentionQuiet adds the questions and notes that wait without a page to a message that goes out
+// anyway. Each goes with one delivery, and with another only if that one never arrives.
+func (s *Service) mentionQuiet(ctx context.Context, deliveryID string, m *channels.Message) error {
+	items, err := s.d.Store.QuietItems(ctx, deliveryID)
+	for _, item := range items {
+		with := *m
+		with.Body += "\nWaiting without a page · " + item.Text
+		raw, e := json.Marshal(with) // counts what some channels have to escape
+		if e != nil {
+			return e
+		}
+		fits, to := len(raw) <= roomForQuiet, deliveryID
+		if !fits {
+			to = ""
+		}
+		taken, e := s.d.Store.MentionIn(ctx, item, to)
+		if e != nil {
+			return e
+		}
+		if fits && taken {
+			*m = with
+		}
+	}
+	return err
 }
 
 var errDisabled = errors.New("the user or channel is no longer available")

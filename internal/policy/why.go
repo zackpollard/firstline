@@ -9,7 +9,10 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-const whyGrant = "A person already allowed calls like this for the rest of the incident."
+const (
+	whyGrant  = "A person already allowed calls like this for the rest of the incident."
+	whyFailed = "This just ran and didn't help, so a person has to approve doing it again."
+)
 
 // plainTarget is a value that's safe to repeat in a sentence. The model chose it, and
 // people read the sentence, so anything unusual is left out.

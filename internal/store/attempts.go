@@ -1,0 +1,476 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+)
+
+// Attempt is an action that ran in an incident, with what came of it.
+type Attempt struct {
+	CallID     string    `json:"callId"`
+	IncidentID string    `json:"incidentId"`
+	Number     int64     `json:"number"`
+	Action     string    `json:"action"`
+	At         time.Time `json:"at"`
+	Checks     []string  `json:"checks"`
+	Components []string  `json:"components"`
+	Outcome    string    `json:"outcome"`
+	Reason     string    `json:"reason"`
+
+	call         attemptCall
+	componentIDs []string
+}
+
+const (
+	helped     = "helped"
+	didntHelp  = "didn't help"
+	unclear    = "unclear"
+	attemptFor = 10 * time.Minute // how long an action has to bring its checks back
+)
+
+// attemptCall is a call that ran, or one that says how an earlier one went.
+type attemptCall struct {
+	id, incidentID, tool, args, runnerID, runner, outcome string
+
+	class              domain.ToolClass
+	status             domain.ToolCallStatus
+	ran                domain.ToolRan
+	isError            bool
+	requested          time.Time
+	started, finished  *time.Time
+	needed             map[string]bool // what it acts on and all that those need
+	affects            []string        // the components it acts on
+	reportsItDidntHelp bool
+}
+
+// same reports whether a call is this one again: the exact arguments, before any masking. A named
+// request is the same one after its settings changed.
+func (c attemptCall) same(v *domain.ToolCall) bool {
+	runner := ""
+	if v.RunnerID != nil {
+		runner = *v.RunnerID
+	}
+	return c.tool == v.Tool && c.runnerID == runner && ownArgs(c.tool, c.args) == ownArgs(v.Tool, string(v.Args))
+}
+
+func ownArgs(tool, args string) string {
+	v := domain.ToolCall{Tool: tool, Args: json.RawMessage(args)}
+	v.ShowRequest()
+	return string(v.Args)
+}
+
+func (c attemptCall) end() time.Time {
+	if c.finished != nil {
+		return c.finished.Add(attemptFor)
+	}
+	return c.started.Add(attemptFor)
+}
+
+// checkState is what a check of an incident reported, and the runner it was about by then.
+type checkState struct {
+	incidentID, checkID, runnerID string
+
+	state domain.CheckState
+	at    time.Time
+}
+
+// between is something that happened after an action.
+type between struct {
+	at   time.Time
+	what string
+	acts bool // it could have fixed or broken something itself
+}
+
+// attemptFacts is what the outcomes of some incidents' actions rest on. It's all records, never
+// the text of a log or an alert.
+type attemptFacts struct {
+	calls   map[string][]attemptCall
+	checks  map[string][][]checkState // each check of an incident, oldest state first
+	people  map[string][]between
+	changes []domain.Change
+	slugs   map[string]string // of a component
+	ids     map[string]string // of a slug
+	runners map[string]string // that a component is on
+	needs   map[string][]string
+}
+
+func (s *Store) Attempts(ctx context.Context, inc domain.Incident) ([]Attempt, error) {
+	return s.attempts(ctx, []domain.Incident{inc})
+}
+
+// attempts asks the database the same few questions for any number of incidents.
+func (s *Store) attempts(ctx context.Context, incidents []domain.Incident) ([]Attempt, error) {
+	f, err := s.attemptFacts(ctx, incidents)
+	if err != nil {
+		return nil, err
+	}
+	var out []Attempt
+	for _, inc := range incidents {
+		calls := f.calls[inc.ID]
+		for i := range calls {
+			f.scope(inc, &calls[i])
+		}
+		for _, c := range calls {
+			// What a running call will do isn't known yet.
+			if !c.class.Acts() || c.started == nil || c.ran == domain.RanNo || c.status == domain.CallRunning {
+				continue
+			}
+			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, call: c, componentIDs: c.affects}
+			v := domain.ToolCall{Tool: c.tool, Args: json.RawMessage(c.args), RunnerID: &c.runnerID}
+			if c.runnerID == "" {
+				v.RunnerID = nil
+			}
+			v.ShowRequest()
+			a.Action = redact.Secrets(v.ActionName(c.runner) + " " + v.ArgumentLines())
+			for _, id := range c.affects {
+				a.Components = append(a.Components, f.slugs[id])
+			}
+			a.Outcome, a.Reason = f.judge(&a, s.clock.Now())
+			if c.outcome != "" {
+				a.Outcome, a.Reason = c.outcome, "Corrected by a person"
+			}
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// scope says what a call acts on: the affected components, unless they're on another runner.
+func (f attemptFacts) scope(inc domain.Incident, c *attemptCall) {
+	at := c.requested // until it starts
+	if c.started != nil {
+		at = *c.started
+	}
+	for _, v := range inc.Components {
+		if v.AddedAt.After(at) || v.RecoveredAt != nil && !v.RecoveredAt.After(at) {
+			continue
+		}
+		if on := f.runners[v.ComponentID]; c.runnerID == "" || on == "" || on == c.runnerID {
+			c.affects = append(c.affects, v.ComponentID)
+		}
+	}
+	c.needed = map[string]bool{}
+	for next := slices.Clone(c.affects); len(next) > 0; next = next[1:] {
+		if !c.needed[next[0]] {
+			c.needed[next[0]] = true
+			next = append(next, f.needs[next[0]]...)
+		}
+	}
+}
+
+// touches reports whether what another call did could matter to this one. Without components to
+// compare, it could.
+func (c attemptCall) touches(other attemptCall) bool {
+	return len(c.affects) == 0 || len(other.affects) == 0 || slices.ContainsFunc(other.affects, func(id string) bool { return c.needed[id] })
+}
+
+// judge works out what came of an action. It only gets the credit for a recovery when nothing
+// else could have brought it. Without one, it didn't help, whatever else happened.
+func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) {
+	c := a.call
+	var recovered, again time.Time
+	waiting, left := false, false
+	for _, states := range f.checks[a.IncidentID] {
+		next := slices.IndexFunc(states, func(v checkState) bool { return v.at.After(a.At) })
+		if next < 0 {
+			next = len(states)
+		}
+		if next == 0 || states[next-1].state != domain.CheckFiring {
+			continue // it didn't count when the action started, or was fine already
+		}
+		if on := states[next-1].runnerID; c.runnerID != "" && on != "" && on != c.runnerID {
+			continue
+		}
+		a.Checks = append(a.Checks, states[0].checkID)
+		state, fixed := domain.CheckFiring, false
+		for _, v := range states[next:] {
+			if v.at.After(c.end()) {
+				break
+			}
+			state = v.state
+			switch {
+			case !fixed && state == domain.CheckOK:
+				fixed, recovered = true, latest(recovered, v.at)
+			case fixed && state == domain.CheckFiring && (again.IsZero() || v.at.Before(again)):
+				again = v.at
+			}
+		}
+		waiting = waiting || !fixed && state == domain.CheckFiring
+		left = left || !fixed && state != domain.CheckFiring
+	}
+	slices.Sort(a.Checks)
+	others, said := f.since(*a)
+	switch {
+	case said:
+		return didntHelp, "Firstline saw that it didn't work"
+	case c.ran == domain.RanUnknown:
+		return unclear, "Its result was lost, so it may not have run"
+	case len(a.Checks) == 0:
+		return unclear, "No active checks"
+	}
+	// first finds the earliest thing that could explain what happened at a time.
+	first := func(by time.Time, only func(between) bool) string {
+		for _, o := range others {
+			if !o.at.After(by) && only(o) {
+				return o.what
+			}
+		}
+		return ""
+	}
+	switch {
+	case !again.IsZero():
+		if what := first(again, func(o between) bool { return o.acts }); what != "" {
+			return unclear, what
+		}
+		return didntHelp, "A check failed again"
+	case waiting && !now.Before(c.end()):
+		return didntHelp, "Checks did not clear within ten minutes"
+	case left:
+		return unclear, "A check left the incident without recovering"
+	case waiting:
+		return unclear, "No recovery confirmed"
+	}
+	if what := first(recovered, func(between) bool { return true }); what != "" {
+		return unclear, what
+	}
+	if c.isError {
+		return unclear, "It returned an error"
+	}
+	return helped, "All checks recovered within ten minutes"
+}
+
+// since lists what happened after an action started, oldest first. said is true once Firstline
+// recorded that this action didn't help.
+func (f attemptFacts) since(a Attempt) (list []between, said bool) {
+	for _, v := range f.people[a.IncidentID] {
+		if v.at.After(a.At) { // approving the action itself doesn't count
+			list = append(list, v)
+		}
+	}
+	for _, o := range f.calls[a.IncidentID] {
+		if o.id == a.call.id {
+			continue
+		}
+		ran := o.class.Acts() && o.started != nil && o.ran != domain.RanNo
+		if ran && a.call.touches(o) && (o.finished == nil || o.finished.After(a.At)) {
+			list = append(list, between{latest(a.At, *o.started), "Another action ran", true})
+		}
+		switch {
+		case o.reportsItDidntHelp:
+			said = said || f.lastBefore(o) == a.call.id
+		case o.requested.Equal(a.At): // asked for together with this action
+		case o.tool == "propose_fix" || o.class.Acts() && (o.started == nil || o.started.After(a.At)) && a.call.touches(o):
+			list = append(list, between{o.requested, "Firstline wanted another fix", false})
+		}
+	}
+	for _, v := range f.changes {
+		if len(v.Components) == 0 || len(a.call.needed) == 0 || slices.ContainsFunc(v.Components, func(slug string) bool { return a.call.needed[f.ids[slug]] }) {
+			list = append(list, between{v.OccurredAt, "A change intervened", true})
+		}
+	}
+	list = slices.DeleteFunc(list, func(o between) bool { return o.at.Before(a.At) })
+	slices.SortStableFunc(list, func(x, y between) int {
+		return cmp.Or(x.at.Compare(y.at), strings.Compare(x.what, y.what))
+	})
+	return list, said
+}
+
+// lastBefore is the action that a report is about: the last one that ran before it.
+func (f attemptFacts) lastBefore(report attemptCall) (id string) {
+	var at time.Time
+	for _, c := range f.calls[report.incidentID] {
+		if c.class.Acts() && c.started != nil && c.ran != domain.RanNo && !c.started.After(report.requested) && !c.started.Before(at) {
+			id, at = c.id, *c.started
+		}
+	}
+	return id
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (f attemptFacts, err error) {
+	ids := make([]string, len(incidents))
+	for i, v := range incidents {
+		ids[i] = v.ID
+	}
+	marks, args := in(ids)
+
+	calls, err := all(ctx, s, func(r scanner) (c attemptCall, err error) {
+		err = r.Scan(&c.id, &c.incidentID, &c.tool, &c.class, &c.args, &c.runnerID, &c.runner, &c.status, &c.ran, &c.isError, &c.outcome,
+			timeCol{&c.requested}, timePtrCol{&c.started}, timePtrCol{&c.finished})
+		if c.tool == "add_note" {
+			var note struct {
+				ActionFailed bool `json:"action_failed"`
+			}
+			_ = json.Unmarshal([]byte(c.args), &note) // the tool checked it
+			c.reportsItDidntHelp = note.ActionFailed
+		}
+		return c, err
+	}, `SELECT c.id, c.incident_id, c.tool, c.class, c.args, COALESCE(c.runner_id, ''), COALESCE(r.name, ''), c.status, c.ran, c.is_error, c.outcome,
+			c.requested_at, c.started_at, c.finished_at
+		FROM tool_calls c LEFT JOIN runners r ON r.id = c.runner_id
+		WHERE c.incident_id IN `+marks+` AND (c.class IN ('operate', 'write', 'dangerous')
+			OR c.status = 'succeeded' AND c.tool IN ('propose_fix', 'add_note'))
+		ORDER BY c.requested_at, c.id`, args...)
+	if err != nil {
+		return f, err
+	}
+	f.calls = map[string][]attemptCall{}
+	acted := false
+	for _, c := range calls {
+		f.calls[c.incidentID] = append(f.calls[c.incidentID], c)
+		acted = acted || c.class.Acts() && c.started != nil
+	}
+	if !acted {
+		return f, nil
+	}
+
+	states, err := all(ctx, s, func(r scanner) (v checkState, err error) {
+		err = r.Scan(&v.incidentID, &v.checkID, &v.runnerID, &v.state, timeCol{&v.at})
+		return v, err
+	}, `SELECT incident_id, check_id, runner_id, state, at FROM incident_check_states
+		WHERE incident_id IN `+marks+` ORDER BY incident_id, check_id, at`, args...)
+	if err != nil {
+		return f, err
+	}
+	f.checks = map[string][][]checkState{}
+	for _, v := range states {
+		list := f.checks[v.incidentID]
+		if n := len(list); n > 0 && list[n-1][0].checkID == v.checkID {
+			list[n-1] = append(list[n-1], v)
+		} else {
+			list = append(list, []checkState{v})
+		}
+		f.checks[v.incidentID] = list
+	}
+
+	f.people = map[string][]between{}
+	type entry struct {
+		incidentID string
+		owner      domain.OwnerKind
+		between
+	}
+	people, err := all(ctx, s, func(r scanner) (v entry, err error) {
+		data := struct {
+			To *domain.OwnerKind `json:"to"`
+		}{&v.owner}
+		err = r.Scan(&v.incidentID, jsonCol{&data}, timeCol{&v.at})
+		return v, err
+	}, `SELECT incident_id, data, created_at FROM timeline WHERE incident_id IN `+marks+` AND actor_kind = 'user'
+		AND kind IN ('answer', 'message', 'note', 'page', 'owner') ORDER BY seq`, args...)
+	if err != nil {
+		return f, err
+	}
+	for _, v := range people {
+		if v.owner == "" || v.owner == domain.OwnerUser { // not when they hand it back
+			f.people[v.incidentID] = append(f.people[v.incidentID], between{v.at, "A person was working on it", true})
+		}
+	}
+
+	type paged struct {
+		incidentID string
+		reasons    []domain.PageReason
+	}
+	pages, err := all(ctx, s, func(r scanner) (v paged, err error) {
+		err = r.Scan(&v.incidentID, jsonCol{&v.reasons})
+		return v, err
+	}, `SELECT incident_id, reasons FROM pages WHERE incident_id IN `+marks+` ORDER BY created_at, id`, args...)
+	if err != nil {
+		return f, err
+	}
+	for _, v := range pages {
+		for _, reason := range v.reasons {
+			if reason.Kind != domain.ReasonApproval { // the call it's for says more
+				f.people[v.incidentID] = append(f.people[v.incidentID], between{reason.At, "A person was paged", false})
+			}
+		}
+	}
+
+	f.changes, err = all(ctx, s, func(r scanner) (v domain.Change, err error) {
+		err = r.Scan(&v.ID, jsonCol{&v.Components}, timeCol{&v.OccurredAt})
+		return v, err
+	}, `SELECT DISTINCT v.id, v.components, v.occurred_at FROM tool_calls c
+		JOIN changes v ON v.occurred_at BETWEEN c.started_at AND COALESCE(c.finished_at, c.started_at) + ?
+		WHERE c.incident_id IN `+marks+` AND c.class IN ('operate', 'write', 'dangerous') ORDER BY v.occurred_at, v.id`,
+		slices.Concat([]any{attemptFor.Milliseconds()}, args)...)
+	if err != nil {
+		return f, err
+	}
+
+	components, err := s.Components(ctx)
+	if err != nil {
+		return f, err
+	}
+	f.slugs, f.ids, f.runners, f.needs = map[string]string{}, map[string]string{}, map[string]string{}, map[string][]string{}
+	for _, v := range components {
+		f.slugs[v.ID], f.ids[v.Slug], f.needs[v.ID] = v.Slug, v.ID, v.DependsOn
+		if v.RunnerID != nil {
+			f.runners[v.ID] = *v.RunnerID
+		}
+	}
+	return f, nil
+}
+
+// JustFailed reports whether the last action of an incident was exactly this one and didn't help.
+// Once anything else ran, trying it again can make sense.
+func (s *Store) JustFailed(ctx context.Context, inc domain.Incident, v domain.ToolCall) (bool, error) {
+	list, err := s.Attempts(ctx, inc)
+	if err != nil || len(list) == 0 {
+		return false, err
+	}
+	last := list[0]
+	for _, a := range list {
+		if !a.At.Before(last.At) { // of two that started at once, the same one as in lastBefore
+			last = a
+		}
+	}
+	return last.Outcome == didntHelp && last.call.same(&v), nil
+}
+
+// PreviousAttempts lists what was tried on the same components before, most useful first. With a
+// call, it only lists what ran exactly that.
+func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident, target ...*domain.ToolCall) (string, error) {
+	past, err := s.SimilarIncidents(ctx, inc.ID, 10)
+	if err != nil {
+		return "", err
+	}
+	affected := map[string]bool{}
+	for _, c := range inc.Components {
+		affected[c.ComponentID] = true
+	}
+	past = slices.DeleteFunc(past, func(p domain.Incident) bool {
+		return !slices.ContainsFunc(p.Components, func(c domain.IncidentComponent) bool { return affected[c.ComponentID] })
+	})
+	list, err := s.attempts(ctx, past)
+	if err != nil {
+		return "", err
+	}
+	slices.SortStableFunc(list, func(x, y Attempt) int { return cmp.Or(cmp.Compare(y.Number, x.Number), y.At.Compare(x.At)) })
+	var lines, uncertain []string
+	for _, a := range list {
+		if len(target) > 0 && !a.call.same(target[0]) || !slices.ContainsFunc(a.componentIDs, func(id string) bool { return affected[id] }) {
+			continue
+		}
+		line := fmt.Sprintf("%.500s: %s on %s (#%d)", a.Action, a.Outcome, a.At.Format("2 Jan 2006"), a.Number)
+		if a.Outcome == unclear {
+			uncertain = append(uncertain, line)
+		} else {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, uncertain...)
+	return strings.Join(lines[:min(len(lines), 8)], "\n"), nil
+}

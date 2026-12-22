@@ -423,6 +423,7 @@ type box struct {
 	id, state, logs string
 	exitCode        int
 	restarts        int
+	startedAt       time.Time
 	// onRestart runs after the container is restarted or started.
 	onRestart func()
 }
@@ -436,7 +437,7 @@ func newDocker(t *testing.T) *docker {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &docker{socket: filepath.Join(dir, "d.sock"), boxes: map[string]*box{"app": {id: "c0ffee00c0ffee00", state: "running", logs: appLogs, restarts: 4}}}
+	d := &docker{socket: filepath.Join(dir, "d.sock"), boxes: map[string]*box{"app": {id: "c0ffee00c0ffee00", state: "running", logs: appLogs, restarts: 4, startedAt: time.Now().Add(-2 * time.Hour)}}}
 	listener, err := net.Listen("unix", d.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -486,9 +487,13 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "json":
+		started := ""
+		if !b.startedAt.IsZero() {
+			started = b.startedAt.UTC().Format(time.RFC3339Nano)
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"Id": b.id, "Name": "/" + full, "RestartCount": b.restarts,
-			"State":      map[string]any{"Status": b.state, "Running": b.state == "running", "Restarting": b.state == "restarting", "ExitCode": b.exitCode},
+			"State":      map[string]any{"Status": b.state, "Running": b.state == "running", "Restarting": b.state == "restarting", "ExitCode": b.exitCode, "StartedAt": started},
 			"Config":     map[string]any{"Image": "example/" + full + ":1", "Env": []string{"DB_PASSWORD=hunter2hunter2", "PORT=80"}, "Labels": b.labels, "Tty": false},
 			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": map[string]any{}},
 		})
@@ -499,6 +504,7 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case "restart", "start":
 		b.restarts++
+		b.startedAt = time.Now()
 		if b.onRestart != nil {
 			go b.onRestart()
 		}
@@ -515,6 +521,9 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 func (b *box) status() string {
 	switch b.state {
 	case "running":
+		if up := time.Since(b.startedAt); up < 2*time.Hour {
+			return "Up " + up.Round(time.Second).String()
+		}
 		return "Up 2 hours"
 	case "restarting":
 		return fmt.Sprintf("Restarting (%d) 5 seconds ago", b.exitCode)

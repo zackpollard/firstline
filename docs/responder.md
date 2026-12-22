@@ -28,6 +28,7 @@ Out of the box:
 
 - looking is allowed;
 - restarts are allowed three times per incident for each thing, then it has to ask;
+- repeating an action that just didn't help asks, unless you allowed it for the rest of the incident;
 - anything that changes data or settings asks;
 - running arbitrary commands is refused.
 
@@ -50,6 +51,30 @@ You can approve once, or approve the same kind of call for the rest of the incid
 A runbook is a page of Markdown tied to components or checks. The agent gets the matching ones in full at the start, and treats them as instructions from you. Good ones are short: what usually goes wrong, how to tell, what's safe to do, what never to touch, and who to ask.
 
 `Responder > Standing instructions` is for what applies everywhere.
+
+### The responder’s runbook
+
+Use a memory for a single fact worth checking again. Use the responder’s runbook for a component’s recurring symptoms, how to tell them apart, and which fixes helped or failed.
+
+Open the component to read the book, compare versions, pin a line, or change or remove one with a reason. Each observation links to its incident. The overview lists new lines for seven days. **Add to** puts a line at the end of a matching runbook you can edit. Files never manage the responder’s book.
+
+Your runbooks come first in the brief and take priority. The responder can rewrite its own book with `update_my_runbook`. It has 4,096 bytes per component, so it must condense older observations and preserve pinned lines. A removed line needs evidence from a later incident.
+
+### What happened after an action
+
+**What was tried** shows the checks’ response to each action:
+
+- **helped**: all affected checks recovered within ten minutes, and nothing else explains it.
+- **didn't help**: they didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
+- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+
+These are clues about timing, not proof of cause. Correct an outcome in the incident room. Future briefs, `recall` and approval requests use the correction.
+
+Once every check has recovered, `ask_human` and responder notes wait in **Needs you** without paging, and don't stop the incident from resolving. Ordinary notifications can carry these items. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
+
+**What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
+
+If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part. It reads your answer the next time something is wrong with the same component.
 
 ## What Firstline remembers
 

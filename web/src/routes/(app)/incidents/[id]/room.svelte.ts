@@ -28,7 +28,8 @@ export class RoomState {
 		this.#detail = detail;
 		const when = (event: { incidentId?: string }) => event.incidentId === id;
 		this.#room = resource((signal) => loadRoom(id, signal), {
-			on: ['message.added', 'toolcall.changed', 'question.changed', 'page.changed', 'run.changed', 'incident.resolved'],
+			// What the review learned comes with `incident.updated`.
+			on: ['message.added', 'toolcall.changed', 'question.changed', 'page.changed', 'run.changed', 'incident.*'],
 			when,
 			every: 700
 		});
@@ -86,7 +87,9 @@ export class RoomState {
 	readonly run = $derived(this.room.runs.toSorted((a, b) => compareTimes(b.createdAt, a.createdAt))[0]);
 	readonly liveRun = $derived(this.room.runs.find((r) => !r.endedAt));
 	readonly pending = $derived(this.room.toolCalls.filter((c) => c.status === 'pending_approval'));
-	readonly asking = $derived(this.room.questions.filter((q) => q.status === 'open'));
+	readonly asking = $derived(this.room.questions.filter((q) => q.status === 'open' && !q.quiet));
+	/** What it would still like to know after everything recovered. Nothing waits for these. */
+	readonly wondering = $derived(this.room.questions.filter((q) => q.status === 'open' && q.quiet));
 	readonly page = $derived.by(() => unansweredPage(this.room.pages, this.incident));
 	readonly doing = $derived.by(() => {
 		const busy = this.room.toolCalls.findLast((c) => c.status === 'running' && c.runId === this.liveRun?.id);

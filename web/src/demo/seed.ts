@@ -401,7 +401,8 @@ export function seed(now: number): Db {
 		}),
 		incident(141, 'Internet is degraded', 2 * DAY, 48 * MIN, [['internet', 'degraded']], {
 			severity: 'major',
-			summary: 'The provider had packet loss in the area. It recovered by itself.'
+			summary:
+				'The gateway container lost its network. An approved restart failed. A person ran docker network connect edge gateway and connectivity returned.'
 		}),
 		incident(140, 'Music is down', 3 * DAY, 9 * MIN, [['music', 'outage']], {
 			severity: 'major',
@@ -786,8 +787,35 @@ export function seed(now: number): Db {
 	);
 	entry(backup, 4 * HOUR, 'status', agent(backupRun), 'Status: monitoring', '', { from: 'investigating', to: 'monitoring' });
 
+	const gatewayCall = call(
+		'inc_141',
+		'rsp_141',
+		2 * DAY - 5 * MIN,
+		'docker_restart',
+		null,
+		{ container: 'gateway' },
+		'Restart completed.',
+		{ decision: 'ask', decisionWhy: 'A person must approve a restart.', decidedBy: 'usr_priya', decidedAt: at(2 * DAY - 5 * MIN) }
+	);
+	message(
+		'inc_141',
+		'rsp_141',
+		2 * DAY - 17 * MIN,
+		'out',
+		'text',
+		'The restart did not restore connectivity. The gateway is missing its network. A person can reconnect it with docker network connect edge gateway.'
+	);
+	message(
+		'inc_141',
+		'rsp_141',
+		2 * DAY - 40 * MIN,
+		'in',
+		'human',
+		'I ran docker network connect edge gateway. The checks passed again.',
+		'usr_priya'
+	);
 	const simple: [number, number, string][] = [
-		[141, 48, 'Connections are stable again. The problem was with our internet provider.'],
+		[141, 48, 'Connections are stable again.'],
 		[140, 9, 'Music is working again.'],
 		[139, 71, 'Everything is back. A power supply failed and has been replaced.'],
 		[138, 35, 'Recipes is back to its usual speed.'],
@@ -974,7 +1002,8 @@ export function seed(now: number): Db {
 			answer: '',
 			answeredBy: '',
 			createdAt: at(2 * MIN),
-			answeredAt: null
+			answeredAt: null,
+			quiet: false
 		}
 	];
 
@@ -1399,6 +1428,12 @@ export function seed(now: number): Db {
 			['Nightly backup*']
 		),
 		book(
+			'internet',
+			'The way out',
+			'Everything leaves through the `gateway` container on atlas. If the router itself is off, look at the breaker first.',
+			['internet']
+		),
+		book(
 			'power',
 			'Power and the server cupboard',
 			'The breaker for the cupboard is the third from the left. The spare power supply is on the shelf above.',
@@ -1586,6 +1621,29 @@ export function seed(now: number): Db {
 		],
 		mcpServers,
 		runbooks,
+		experience: [2, 1].map((version) => ({
+			version,
+			at: at(2 * DAY - (45 + version) * MIN),
+			by: { kind: 'agent', id: 'rsp_141' },
+			reason: '',
+			lines: [
+				'Restarting the gateway did not restore its missing network.',
+				'When the edge network was missing, docker network connect edge gateway restored connectivity.'
+			]
+				.slice(0, version)
+				.map((text) => ({ text, incidentId: 'inc_141', number: 141, added: at(2 * DAY), pinned: false }))
+		})),
+		attempt: {
+			callId: gatewayCall,
+			incidentId: 'inc_141',
+			number: 141,
+			action: 'Restart gateway · approved',
+			at: at(2 * DAY - 5 * MIN),
+			checks: ['gateway'],
+			components: ['internet'],
+			outcome: "didn't help",
+			reason: 'Checks did not clear within ten minutes.'
+		},
 		memories,
 		memoryLinks: [
 			{ fromId: 'mem_1', targetId: 'mem_3', relation: 'contradicts' },

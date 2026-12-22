@@ -137,7 +137,7 @@ func (s *Store) PutComponent(ctx context.Context, c *domain.Component) error {
 			}
 		}
 		if !created {
-			return nil
+			return s.followRunners(ctx, c.ID)
 		}
 		_, err = s.exec(ctx, `INSERT INTO status_intervals (id, component_id, status, started_at) VALUES (?, ?, ?, ?)`,
 			id.New("siv"), c.ID, string(c.Status), ms(now))

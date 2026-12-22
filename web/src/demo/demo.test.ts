@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Waiting, MemoryDetail } from './db.ts';
+import type { Waiting, MemoryDetail, ComponentDetail, Room } from './db.ts';
 import { PASSWORD, SETUP_TOKEN } from './operations.ts';
 import { createDemo, routes } from './server.ts';
 import openapi from '../../openapi.json' with { type: 'json' };
@@ -50,6 +50,28 @@ describe('the demo API', () => {
 			const pointer = `/paths/${template.replaceAll('/', '~1').replaceAll('{', '%7B').replaceAll('}', '%7D')}/get/responses/200/content/application~1json/schema`;
 			expect(problems(pointer, await response.json()), path).toEqual([]);
 		}
+	});
+
+	it('links the failed restart to the versioned fix without changing a human runbook', async () => {
+		const room = await get<Room>('/incidents/inc_141/room');
+		expect(room.attempts?.[0]?.outcome).toBe("didn't help");
+		expect(room.lesson).toContain('docker network connect');
+		const path = '/components/cmp_internet';
+		const detail = await get<ComponentDetail>(path);
+		const book = detail.experience![0]!;
+		const fix = book.lines[1]!;
+		expect(fix.number).toBe(141);
+		const edit = {
+			version: book.version,
+			lines: [{ was: fix.text, text: fix.text, pinned: true }],
+			reason: 'Keep the verified command.'
+		};
+		expect((await send('PUT', path + '/experience', edit)).status).toBe(200);
+		expect((await send('PUT', path + '/experience', edit)).status).toBe(409);
+		const after = await get<ComponentDetail>(path);
+		expect(after.experience![0]!.lines[0]?.pinned).toBe(true);
+		expect(after.experience![1]).toEqual(book);
+		expect(after.runbooks).toEqual(detail.runbooks);
 	});
 
 	it('only mentions things that exist', () => {

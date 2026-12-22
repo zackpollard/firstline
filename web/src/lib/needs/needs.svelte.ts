@@ -30,9 +30,13 @@ class Needs {
 
 export const needs = new Needs();
 
-/** The open incident a need belongs to, for its number and title. */
+/** The incident a need belongs to, for its number and title. */
 export function incidentOf(incidentId: string | null) {
-	return shared.overview.data?.incidents.find((incident) => incident.id === incidentId);
+	const overview = shared.overview.data;
+	return (
+		overview?.incidents.find((incident) => incident.id === incidentId) ??
+		overview?.recent.find((incident) => incident.id === incidentId)
+	);
 }
 
 /**

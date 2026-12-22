@@ -136,5 +136,5 @@ func (s *Store) SimilarIncidents(ctx context.Context, incidentID string, limit i
 
 // WithdrawRunQuestions closes the questions a run left open when it ended.
 func (s *Store) WithdrawRunQuestions(ctx context.Context, runID string) (int64, error) {
-	return s.exec(ctx, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE run_id = ? AND status = 'open'`, ms(s.clock.Now()), runID)
+	return s.exec(ctx, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE run_id = ? AND status = 'open' AND NOT quiet`, ms(s.clock.Now()), runID)
 }

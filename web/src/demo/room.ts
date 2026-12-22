@@ -28,6 +28,7 @@ type Operations =
 	| 'setPostmortem'
 	| 'getTimeline'
 	| 'getRoom'
+	| 'correctOutcome'
 	| 'listRepositoryChanges'
 	| 'listMessages'
 	| 'sendMessage'
@@ -137,7 +138,13 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 	};
 
 	return {
+		correctOutcome: ({ path, body }) => {
+			if (path.id !== world.db.attempt.callId) throw new Refusal(404, 'No attempt for this call.');
+			world.db.attempt.outcome = body.outcome;
+			world.db.attempt.reason = 'Corrected by a person';
+		},
 		getOverview: ({ user }) => ({
+			learned: world.db.experience[0]?.lines ?? [],
 			configProblem: user.role === 'admin' ? world.db.configProblem : '',
 			status: world.overallStatus(),
 			components: world.db.components,
@@ -356,6 +363,13 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const { id } = world.incident(path.id);
 			const of = <T extends { incidentId: string | null }>(list: T[]) => list.filter((item) => item.incidentId === id);
 			return {
+				...(id === 'inc_141'
+					? {
+							attempts: [world.db.attempt],
+							lesson:
+								'The gateway was missing its network. A person restored it with docker network connect edge gateway. Restarting alone left it disconnected.'
+						}
+					: {}),
 				changes: proposals(id, user),
 				messages: of(world.db.messages),
 				toolCalls: of(world.db.toolCalls).map((c) => roomCall(withApproval(c, world.db.runners))),
@@ -395,7 +409,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				if (call.incidentId === incident.id && call.status === 'pending_approval')
 					world.setCall(call.id, { status: 'cancelled', finishedAt: world.now() });
 			for (const question of world.db.questions) {
-				if (question.incidentId !== incident.id || question.status !== 'open') continue;
+				if (question.incidentId !== incident.id || question.status !== 'open' || question.quiet) continue;
 				world.patch(world.db.questions, question.id, { status: 'withdrawn' });
 				world.publish('question.changed', incident.id, question.id);
 			}

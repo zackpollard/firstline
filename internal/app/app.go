@@ -192,7 +192,7 @@ func (a *App) build(c *Core) {
 	runners.Runners = a.hub
 
 	agent = responder.New(responder.Deps{
-		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Settings: c.Vault, Clock: clk, Log: log,
+		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Tools: toolbox, Settings: c.Vault, Clock: clk, Log: log,
 		Engines: engines.Open(engines.Setup{Secrets: c.Vault, Tools: toolbox, Store: s, DataDir: cfg.DataDir, Program: cfg.ClaudeBin, Version: cfg.ClaudeVersion, Log: log}),
 		MCPURL:  loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
 	})

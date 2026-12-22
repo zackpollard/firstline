@@ -1,0 +1,284 @@
+package responder
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
+)
+
+// reviewFacts is what a review reads, and what it may change because of that.
+type reviewFacts struct {
+	text       string
+	components []string       // slugs
+	books      map[string]int // the version of each component's runbook that it has seen whole, by slug
+	memories   map[string]int // and of each memory, by ID
+	ask        string         // the question to ask if the review asks none
+}
+
+// factText builds the text in parts. Each has its own share of the room, so however much there is
+// of one, the others stay.
+type factText struct{ b strings.Builder }
+
+// part adds entries, oldest first. When they don't fit it keeps the newest, cuts at the end of a
+// line, and says what it left out.
+func (f *factText) part(title string, room int, entries ...string) {
+	var kept []string
+	left := 0
+	for i, e := range slices.Backward(entries) {
+		if e = firstLines(redact.Secrets(strings.TrimSpace(e)), room/2); e == "" {
+			continue
+		}
+		if len(kept) > 0 && len(e) >= room {
+			left = i + 1
+			break
+		}
+		room -= len(e) + 1
+		kept = append(kept, e)
+	}
+	if len(kept) == 0 {
+		return
+	}
+	fmt.Fprintf(&f.b, "\n## %s\n", title)
+	if left > 0 {
+		fmt.Fprintf(&f.b, "[%d older left out]\n", left)
+	}
+	for _, e := range slices.Backward(kept) {
+		f.b.WriteString(e + "\n")
+	}
+}
+
+// firstLines shortens text to the whole lines that fit in n bytes. A line that is too long by
+// itself is cut between two characters.
+func firstLines(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	if end := strings.LastIndexByte(text[:n], '\n'); end > 0 {
+		return text[:end] + "\n[the rest of this is left out]"
+	}
+	return cut(text, n)
+}
+
+func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFacts, error) {
+	db := s.d.Store
+	r := reviewFacts{books: map[string]int{}, memories: map[string]int{}}
+	attempts, err := db.Attempts(ctx, i)
+	if err != nil {
+		return r, err
+	}
+	entries, err := db.TimelineTail(ctx, i.ID, 1000)
+	if err != nil {
+		return r, err
+	}
+	questions, err := db.IncidentQuestions(ctx, i.ID)
+	if err != nil {
+		return r, err
+	}
+	calls, err := db.IncidentToolCalls(ctx, i.ID)
+	if err != nil {
+		return r, err
+	}
+	texts, err := db.AgentTexts(ctx, i.ID, 10)
+	if err != nil {
+		return r, err
+	}
+	recovered := s.d.Clock.Now()
+	if i.StableSince != nil {
+		recovered = *i.StableSince
+	} else if i.ResolvedAt != nil {
+		recovered = *i.ResolvedAt
+	}
+	changes, err := db.Changes(ctx, recovered.Add(-30*time.Minute), recovered.Add(time.Millisecond), 20)
+	if err != nil {
+		return r, err
+	}
+	answers, err := db.QuietAnswers(ctx, i)
+	if err != nil {
+		return r, err
+	}
+
+	var f factText
+	fmt.Fprintf(&f.b, "%s\nOpened %s. Recovered %s. Owner: %s.\n", short(i.Title, nameLimit), clockTime(i.ActiveSince), clockTime(recovered), i.OwnerKind)
+	for _, c := range i.Components {
+		comp, err := db.Component(ctx, c.ComponentID)
+		if err != nil {
+			return r, err
+		}
+		r.components = append(r.components, comp.Slug)
+	}
+	fmt.Fprintf(&f.b, "Components: %s\n", strings.Join(r.components, ", "))
+
+	var tried []string
+	acted, worked, last := false, false, i.ActiveSince
+	for _, v := range attempts {
+		if !v.At.Before(i.ActiveSince) { // what worked before it reopened doesn't explain this recovery
+			acted, worked = true, worked || v.Outcome == "helped"
+		}
+		if v.At.After(last) {
+			last = v.At
+		}
+		tried = append(tried, fmt.Sprintf("%s %s: %s. %s.", clockTime(v.At), short(v.Action, 500), v.Outcome, v.Reason))
+	}
+	f.part("What was tried", 4000, tried...)
+
+	var people, found []string
+	told := false
+	for _, v := range entries {
+		text := fmt.Sprintf("%s %s\n%s", clockTime(v.CreatedAt), v.Title, v.Body)
+		switch {
+		case v.Actor.Kind == domain.ActorUser:
+			told = told || !v.CreatedAt.Before(last) && (v.Kind == domain.TimelineMessage || v.Kind == domain.TimelineAnswer || v.Kind == domain.TimelineNote)
+			people = append(people, text)
+		case v.Kind == domain.TimelineNote && v.CreatedAt.After(recovered):
+			found = append(found, "After recovery: "+text)
+		case v.Kind == domain.TimelineNote:
+			found = append(found, text)
+		}
+	}
+	f.part("What people did and wrote", 5000, people...)
+	f.part("Notes and proposed fixes", 5000, found...)
+	var said []string
+	for _, m := range texts {
+		said = append(said, clockTime(m.CreatedAt)+" "+m.Body)
+	}
+	f.part("What the responder said last", 3000, said...)
+	f.part("Summary", 2000, i.Summary)
+	f.part("Postmortem", 4000, i.Postmortem)
+
+	var changed []string
+	for _, v := range slices.Backward(changes) {
+		changed = append(changed, fmt.Sprintf("%s %s: %s", clockTime(v.OccurredAt), strings.Join(v.Components, ", "), short(v.Title, nameLimit)))
+	}
+	f.part("Changes shortly before recovery", 1500, changed...)
+	starts, unexplained := containerStarts(i, calls)
+	f.part("When containers started, as last looked up", 1500, starts...)
+
+	var asked []string
+	open := false
+	for _, q := range slices.Backward(questions) {
+		note := slices.Equal(q.Options, []string{"Noted"}) // it asks nothing, and is among the notes already
+		switch {
+		case q.Status == domain.QuestionAnswered && (!note || q.Answer != "Noted"):
+			asked = append(asked, "Question: "+q.Body+"\nAnswer: "+q.Answer)
+		case q.Status == domain.QuestionOpen && !note:
+			open = true
+			asked = append(asked, "Not answered yet: "+q.Body)
+		}
+	}
+	f.part("Questions", 3000, asked...)
+	f.part("What people answered after earlier incidents", 2000, answers...)
+
+	if err := s.reviewNotes(ctx, i, &f, &r); err != nil {
+		return r, err
+	}
+
+	// What no record explains. A person may know, so this is asked if nothing else is.
+	var unknown, ask []string
+	for _, v := range unexplained {
+		unknown = append(unknown, v+" Nothing here says who or what did that, or if it was needed.")
+		ask = append(ask, v+" Did that belong to the fix?")
+	}
+	switch {
+	case worked || told:
+	case acted:
+		unknown = append(unknown, "What brought the recovery. No action here is known to have helped, and nobody wrote what did after the last one.")
+		ask = slices.Insert(ask, 0, "Nothing Firstline tried is known to have fixed this. What did?")
+	case i.OwnerKind == domain.OwnerUser:
+		unknown = append(unknown, "What brought the recovery. A person had the incident, no action ran here, and nobody wrote what they did.")
+		ask = slices.Insert(ask, 0, "What fixed this?")
+	}
+	if !open {
+		r.ask = strings.Join(ask, " ")
+	}
+	f.part("Not known", 2000, unknown...)
+	r.text = strings.TrimSpace(f.b.String())
+	return r, nil
+}
+
+// reviewNotes adds the runbooks and memories the review may correct. A runbook is shown whole or
+// not at all, because a review rewrites all of it.
+func (s *Service) reviewNotes(ctx context.Context, i domain.Incident, f *factText, r *reviewFacts) error {
+	room := 20 << 10
+	var missing, notes []string
+	for n, c := range i.Components {
+		slug := r.components[n]
+		list, err := s.d.Store.Experience(ctx, c.ComponentID, 1)
+		if err != nil {
+			return err
+		}
+		text, version := "version 0, still empty", 0
+		if len(list) > 0 {
+			text, version = store.ExperienceText(slug, list[0]), list[0].Version
+		}
+		if room -= len(text); room < 0 {
+			missing = append(missing, slug)
+			continue
+		}
+		r.books[slug] = version
+		fmt.Fprintf(&f.b, "\n## Your runbook for %s\n%s\n", slug, strings.TrimSpace(text))
+
+		memories, err := s.d.Store.Memories(ctx, store.MemoryFilter{Component: slug, Limit: 4})
+		if err != nil {
+			return err
+		}
+		for _, m := range memories {
+			// One that is about other components too may hold there for reasons nobody sees here.
+			elsewhere := slices.ContainsFunc(m.Components, func(slug string) bool { return !slices.Contains(r.components, slug) })
+			if m.Author.Kind == domain.ActorAgent && m.Status == "unconfirmed" && !elsewhere && r.memories[m.ID] == 0 {
+				r.memories[m.ID] = int(m.Version)
+				notes = append(notes, fmt.Sprintf("%s version %d: %s\n%s", m.ID, m.Version, m.Title, m.Body))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(&f.b, "\nThere was no room for your runbooks for %s, so leave those as they are.\n", strings.Join(missing, ", "))
+	}
+	f.part("Your unconfirmed memories", 6000, notes...)
+	return nil
+}
+
+// containerStarts reads when each container last started from what the responder looked up. Only
+// that time is used, no other output. unexplained are those that no action here started.
+func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts, unexplained []string) {
+	type look struct {
+		started time.Time
+		text    string
+	}
+	seen := map[string]look{}
+	var names []string
+	for _, c := range calls {
+		var v struct {
+			Name  string
+			State struct{ StartedAt time.Time }
+		}
+		if c.Tool != "docker_inspect" || c.Status != domain.CallSucceeded || json.Unmarshal([]byte(c.Output), &v) != nil || v.Name == "" || v.State.StartedAt.IsZero() {
+			continue
+		}
+		if _, ok := seen[v.Name]; !ok {
+			names = append(names, v.Name)
+		}
+		seen[v.Name] = look{v.State.StartedAt, fmt.Sprintf("%s started %s.", short(v.Name, nameLimit), clockTime(v.State.StartedAt))}
+	}
+	const slack = 10 * time.Second // the host's clock may be a little off
+	for _, name := range names {
+		v := seen[name]
+		starts = append(starts, v.text)
+		known := slices.ContainsFunc(calls, func(c domain.ToolCall) bool {
+			return c.Class.Acts() && c.StartedAt != nil && c.Ran != domain.RanNo && !v.started.Before(c.StartedAt.Add(-slack)) &&
+				(c.FinishedAt == nil || !v.started.After(c.FinishedAt.Add(slack)))
+		})
+		if !known && v.started.After(i.ActiveSince) {
+			unexplained = append(unexplained, v.text)
+		}
+	}
+	return starts, unexplained
+}
+
+func clockTime(t time.Time) string { return t.UTC().Format("2 Jan 15:04:05 UTC") }

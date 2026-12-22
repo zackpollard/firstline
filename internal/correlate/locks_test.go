@@ -221,6 +221,38 @@ func TestBulkEditAndCorrelatorNeverDeadlock(t *testing.T) {
 	})
 }
 
+func TestDeletingACheckAndTheCorrelatorNeverDeadlock(t *testing.T) {
+	each(t, func(f *fixture) {
+		if !f.db.Replicated() {
+			f.t.Skip("SQLite has one writer at a time")
+		}
+		c := f.fire("web", f.component("Photos"))
+		f.tick(time.Minute)
+		inc := f.only(domain.IncidentTriggered)
+		held, release := make(chan struct{}), make(chan struct{})
+		clearing, deletion := make(chan error, 1), make(chan error, 1)
+		go func() {
+			clearing <- f.db.Tx(f.ctx, func(ctx context.Context) error {
+				if _, err := f.db.IncidentChecksForChange(ctx, inc.ID, nil); err != nil {
+					return err
+				}
+				close(held)
+				<-release
+				return f.db.ClearIncidentCheck(ctx, inc.ID, c.ID)
+			})
+		}()
+		<-held
+		go func() { deletion <- f.db.DeleteCheck(f.ctx, c.ID) }()
+		time.Sleep(200 * time.Millisecond) // until the deletion waits for the check
+		close(release)
+		for name, done := range map[string]chan error{"clearing": clearing, "deletion": deletion} {
+			if err := <-done; err != nil {
+				f.t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+}
+
 func TestSourceDeletionAndRulesNeverDeadlock(t *testing.T) {
 	each(t, func(f *fixture) {
 		if !f.db.Replicated() {

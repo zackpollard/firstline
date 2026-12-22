@@ -108,7 +108,7 @@ func SMS() channels.Definition {
 func Voice() channels.Definition {
 	d := definition(true)
 	d.Kind, d.Name, d.Description = "twilio_voice", "Twilio Voice", "Call and ask the recipient to press 1."
-	d.Capabilities = []integration.Capability{{Name: "ack"}, {Name: "callback"}}
+	d.Capabilities = []integration.Capability{{Name: "ack"}, {Name: "callback"}, {Name: "title"}}
 	d.Display = integration.Display{Label: "Phone call", Icon: "phone"}
 	return d
 }

@@ -75,7 +75,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	}
 	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, remembered, s.briefSimilar, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
@@ -440,4 +440,19 @@ func (s *Service) briefRepositories(ctx context.Context, _ briefing) (string, er
 		parts = append(parts, fmt.Sprintf("### %s (branch %s)\n%s", r.Name, oneLine(r.Branch), redact.Secrets(r.Description)))
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+func (s *Service) briefExperience(ctx context.Context, b briefing) (string, error) {
+	book, err := s.d.Store.ExperienceBrief(ctx, b.inc)
+	if err != nil {
+		return "", err
+	}
+	history, err := s.d.Store.PreviousAttempts(ctx, b.inc)
+	if err != nil {
+		return "", err
+	}
+	if book == "" && history == "" {
+		return "", nil
+	}
+	return "## Your own experience and previous attempts\n" + redact.Untrusted("experience", book+history), nil
 }

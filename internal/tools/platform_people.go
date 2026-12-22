@@ -18,7 +18,7 @@ const nobodyYet = " Nobody is in working hours, so they'll hear about it when th
 func (s *Service) peopleTools() []platformTool {
 	return []platformTool{
 		whileOpen("ask_human",
-			"Ask the people on call a question you need answered to go on, such as a decision or something only they know. They're paged, and the answer arrives as a message. Ask one thing at a time, with what you found and what you recommend. For approval of an action, just call the action: it asks by itself.",
+			"Ask the people on call a question you need answered to go on, such as a decision or something only they know. After recovery this waits quietly, even when marked urgent. Use page_human for urgent risks. Otherwise it pages and the answer arrives as a message. Ask one thing at a time, with what you found and what you recommend. For approval of an action, just call the action: it asks by itself.",
 			`{"type":"object","properties":{"question":{"type":"string","minLength":1,"maxLength":2000},"options":{"type":"array","maxItems":6,"items":{"type":"string","minLength":1,"maxLength":200},"description":"Suggested answers. They can always write their own."},"urgent":{"type":"boolean","description":"Wake people outside their working hours. Only when waiting until morning would make things worse."},"urgent_reason":{"type":"string","minLength":1,"maxLength":500,"description":"Why it can't wait. Required when urgent is true."}},"required":["question"],"additionalProperties":false}`,
 			s.askHuman),
 		whileOpen("page_human",
@@ -70,6 +70,16 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 		Kind: domain.TimelineQuestion, Title: "Asked a question", Body: body, Data: map[string]any{"questionId": q.ID, "toolCallId": c.call.ID},
 	}); err != nil {
 		return answer{}, err
+	}
+	recovered, err := s.Store.ChecksRecovered(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	if recovered {
+		if err = s.Store.QuietQuestion(ctx, q.ID); err != nil {
+			return answer{}, err
+		}
+		return confirm("Checks recovered. The question is waiting without a page. Use page_human for urgent risks.")
 	}
 	page, err := s.Pager.Page(ctx, c.call.Actor, core.PageRequest{IncidentID: c.incident.ID, Kind: domain.ReasonQuestion, Text: text, RefID: q.ID, Urgent: a.Urgent})
 	if err != nil {

@@ -60,6 +60,8 @@ func roomCall(call domain.ToolCall) RoomToolCall {
 }
 
 type Room struct {
+	Attempts  []store.Attempt           `json:"attempts,omitempty"`
+	Lesson    string                    `json:"lesson,omitempty"`
 	Changes   []domain.RepositoryChange `json:"changes,omitempty"`
 	Messages  []domain.Message          `json:"messages" doc:"The first 1,000. The rest come from listMessages, after the last one's sequence number."`
 	ToolCalls []RoomToolCall            `json:"toolCalls"`
@@ -77,6 +79,7 @@ type Waiting struct {
 }
 
 type Overview struct {
+	Learned         []store.ExperienceLine  `json:"learned,omitempty"`
 	GitHubProblem   string                  `json:"githubProblem,omitempty" doc:"A repository needs a GitHub connection. Only admins see this."`
 	ConfigProblem   string                  `json:"configProblem" doc:"The current configuration file problem, empty when healthy or for non-admins"`
 	ProviderProblem string                  `json:"providerProblem,omitempty" doc:"What is configured for integrations that this version doesn't have, one per line. Only admins see this."`
@@ -93,11 +96,22 @@ type Overview struct {
 }
 
 func (a *API) registerRoom() {
+	a.registerLearning()
 	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/repository-changes", "listRepositoryChanges", "Repository changes for this incident", a.roomChanges)
 	handle(a, domain.RoleViewer, tagIncidents, http.MethodGet, "/overview", "getOverview", "The state of everything", a.overview)
 	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/waiting", "getWaiting", "What needs a person", func(ctx context.Context, _ *None) (Waiting, error) { return a.waiting(ctx) })
 
 	handle(a, domain.RoleViewer, tagRoom, http.MethodGet, "/incidents/{id}/room", "getRoom", "Conversation, actions, questions and pages", func(ctx context.Context, in *ByID) (r Room, err error) {
+		inc, err := a.Store.Incident(ctx, in.ID)
+		if err != nil {
+			return r, err
+		}
+		if r.Attempts, err = a.Store.Attempts(ctx, inc); err != nil {
+			return r, err
+		}
+		if r.Lesson, err = a.Store.Lesson(ctx, inc); err != nil {
+			return r, err
+		}
 		if r.Changes, err = a.roomChanges(ctx, in); err != nil {
 			return r, err
 		}
@@ -223,6 +237,9 @@ func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
 			return o, err
 		}
 	}
+	if o.Learned, err = a.Store.WeeklyExperience(ctx); err != nil {
+		return o, err
+	}
 	if o.Components, err = a.Store.Components(ctx); err != nil {
 		return o, err
 	}
@@ -293,6 +310,19 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 			name = names[id]
 		}
 		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
+		if c.IncidentID != nil {
+			inc, err := a.Store.Incident(ctx, *c.IncidentID)
+			if err != nil {
+				return err
+			}
+			history, err := a.Store.PreviousAttempts(ctx, inc, c)
+			if err != nil {
+				return err
+			}
+			if history != "" {
+				c.Action += "\nPrevious attempts\n" + history
+			}
+		}
 		c.ShowRequest()
 	}
 	return nil

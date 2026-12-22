@@ -53,7 +53,7 @@
 
 <PageHeader
 	title="Runbooks"
-	lede="What the responder, and anyone who gets paged, should know before they touch something."
+	lede="These are your instructions. Open a component to see the responder’s own experience."
 	{actions}
 />
 

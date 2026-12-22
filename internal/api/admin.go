@@ -24,6 +24,8 @@ type runbookBody struct {
 	Body       string   `json:"body" maxLength:"100000"`
 	Components []string `json:"components,omitempty"`
 	Checks     []string `json:"checks,omitempty"`
+
+	UpdatedAt *time.Time `json:"updatedAt,omitempty" doc:"updatedAt of the runbook as you read it. If somebody saved it since, the answer is 409. Without it, you replace whatever is there."`
 }
 
 func (b *runbookBody) Resolve(_ huma.Context, at *huma.PathBuffer) (problems []error) {
@@ -89,6 +91,9 @@ func (a *API) registerKnowledge() {
 		r, err := a.Store.Runbook(ctx, in.ID)
 		if err != nil {
 			return nil, err
+		}
+		if based := in.Body.UpdatedAt; based != nil && !based.Equal(r.UpdatedAt) {
+			return nil, domain.Conflict("%s was saved since you opened it. Open it again, so that what was added isn't lost.", r.Title)
 		}
 		return put(ctx, r, in.Body)
 	})

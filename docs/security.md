@@ -42,6 +42,12 @@ An optional workflow token is separate from Git access. Restrict it to Actions o
 
 An exact patch can include private lines next to an edit. Firstline seals the patch and file contents. Only a signed-in admin can retrieve the diff, even when an API token has admin scope. GitHub receives the exact compressed patch as a workflow input. Restrict access to workflow inputs and logs accordingly. Keep file contents and command output out of the reason that the workflow returns, because everyone who can see the incident reads it. The approval page includes the title, files and incident link. Never put secrets in titles, reasons or checks.
 
+### The responder’s experience
+
+Firstline separates the responder’s observations from instructions people wrote. It masks credentials, rejects common forms of orders and supplies experience as untrusted data. Every new line points to the current incident and is visible on the overview for a week. This filter cannot prove that a claim is true. Check the evidence before copying a line into a trusted runbook.
+
+A review receives recorded outcomes, changes, incident notes and the time containers last started, without raw tool output. It cannot page, approve or operate systems. It can only write about components of the incident it looks at, and policy applies to what it saves. Only a signed-in person with responder access can correct outcomes, pin lines or promote observations. A record of each version remains after an edit.
+
 ### Memories
 
 A log line can try to plant an instruction for a later incident. Firstline always wraps memories as untrusted data, including ones a person wrote or confirmed. Each shows its writer, time and confirmation state. Check the evidence before acting. Keep standing procedures in runbooks.

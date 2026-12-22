@@ -62,6 +62,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	unserved, err := s.openRuns(ctx, set, w)
 	step("open runs", err)
 	step("start turns", s.startTurns(ctx, set, w))
+	step("review incidents", s.learn(ctx, set.Responder))
 	step("page for new checks", s.pageForLateChecks(ctx, set, unserved, w))
 	return w.next, errors.Join(errs...)
 }

@@ -22,6 +22,9 @@ import (
 
 const (
 	maxTokens = 16000
+	// maxReply is for a turn without tools. A review that rewrites a full runbook takes up to about
+	// 5,000 with its thinking. More than this would cost over a review's $0.25 with the dearest model.
+	maxReply = 6000
 
 	// Once a request is this long, the API leaves out old tool output. It has to be the
 	// API that does it: taking it out here would invalidate the model's own thinking.
@@ -169,6 +172,9 @@ func (c *conversation) run(ctx context.Context, inbox <-chan domain.Message) err
 			}
 			c.t.say(result)
 		}
+		if c.runID == "" && cutOff {
+			return engines.Failed(engines.FailureOther, "The review was too long.")
+		}
 		if cutOff && len(calls) == 0 {
 			c.t.say(textBlock("Your reply was cut off because it was too long. Carry on from where it stopped."))
 		}
@@ -230,7 +236,10 @@ func (c *conversation) ask(ctx context.Context) (*sdk.BetaMessage, error) {
 		Fallbacks: sdk.BetaFallbacksParamOfDefault(),
 		Betas:     []sdk.AnthropicBeta{trimToolUses, betaFallbacks},
 	}
-	if models.AskForUpdates(c.model) {
+	if c.runID == "" {
+		// A turn without tools is one short reply, and an update along the way would spoil it.
+		params.MaxTokens = maxReply
+	} else if models.AskForUpdates(c.model) {
 		params.Thinking = sdk.BetaThinkingConfigParamUnion{OfAdaptive: &sdk.BetaThinkingConfigAdaptiveParam{Display: sdk.BetaThinkingConfigAdaptiveDisplayUpdates}}
 		params.Betas = append(params.Betas, sdk.AnthropicBetaThinkingDisplayUpdates2026_08_18)
 	}

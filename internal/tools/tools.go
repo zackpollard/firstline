@@ -65,6 +65,9 @@ func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.To
 	}
 	specs := make([]domain.ToolSpec, 0, len(found))
 	for _, t := range found {
+		if t.spec.Name == "update_my_runbook" && caller.Actor.Kind != domain.ActorAgent {
+			continue
+		}
 		if t.spec.Name == "record_change" && !canRecordChange(caller) {
 			continue
 		}

@@ -39,8 +39,8 @@ func (s *Service) recordTools() []platformTool {
 			`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000,"description":"Markdown."}},"required":["summary"],"additionalProperties":false}`,
 			s.setSummary),
 		onIncident("add_note",
-			"Write something on the internal timeline: a finding, a theory you ruled out, the reason for a decision.",
-			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The finding in a few words."},"body":{"type":"string","maxLength":4000,"description":"Details, if they help. Markdown."}},"required":["title"],"additionalProperties":false}`,
+			"Write something on the internal timeline: a finding, a theory you ruled out, the reason for a decision, or that an action didn't work.",
+			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The finding in a few words."},"body":{"type":"string","maxLength":4000,"description":"Details, if they help. Markdown."},"action_failed":{"type":"boolean","description":"Set it when you've seen that the last action taken here didn't fix the problem. That is remembered next time, and a later recovery isn't credited to it."}},"required":["title"],"additionalProperties":false}`,
 			s.addNote),
 		whileOpen("hold_resolve",
 			"Stop the incident from resolving by itself when its checks recover, or let it again. Hold it when a recovery wouldn't mean the problem is gone, such as a service that keeps failing every few minutes.",
@@ -171,10 +171,30 @@ func (s *Service) setSummary(ctx context.Context, c platformCall, a summaryArgs)
 type noteArgs struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
+	// The history of actions reads this from the recorded call.
+	ActionFailed bool `json:"action_failed"`
 }
 
 func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answer, error) {
-	return s.write(ctx, c, plainText(a.Title), plainText(a.Body), "The note is on the timeline.")
+	title, body := plainText(a.Title), plainText(a.Body)
+	recovered, err := s.Store.ChecksRecovered(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	if recovered && c.call.Actor.Kind == domain.ActorAgent {
+		// Use the existing reply path so a person can acknowledge the note or add detail.
+		q := domain.Question{IncidentID: c.incident.ID, Body: "Note after recovery — " + title + "\n\n" + body, Options: []string{"Noted"}}
+		if err = s.Store.InsertQuestion(ctx, &q); err != nil {
+			return answer{}, err
+		}
+		if err = s.Store.QuietQuestion(ctx, q.ID); err != nil {
+			return answer{}, err
+		}
+		if err = s.Publisher.Publish(ctx, core.EventQuestionChanged, c.incident.ID, q.ID, nil); err != nil {
+			return answer{}, err
+		}
+	}
+	return s.write(ctx, c, title, body, "The note is on the timeline.")
 }
 
 // write puts a note on the timeline that links back to the call.

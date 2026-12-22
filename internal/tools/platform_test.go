@@ -476,3 +476,99 @@ func TestLookupsMaskEachFieldByItself(t *testing.T) {
 		}
 	})
 }
+
+func TestRecoveredQuestionsWaitWithoutPaging(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		src := &domain.Source{Kind: "kuma", Name: "Checks"}
+		must(t, e.s.CreateSource(bg, src, "hash"))
+		c := domain.Check{SourceID: src.ID, ExternalKey: "example", Name: "Example", State: domain.CheckOK}
+		must(t, e.s.CreateCheck(bg, &c))
+		must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, c.ID))
+		e.done("ask_human", `{"question":"What fixed it?","urgent":true,"urgent_reason":"Please check"}`, "without a page")
+		if len(e.pager.requests) != 0 {
+			t.Fatal(e.pager.requests)
+		}
+		_, err := e.s.WithdrawRunQuestions(bg, e.run.ID)
+		must(t, err)
+		list, err := e.s.OpenQuestions(bg)
+		must(t, err)
+		if len(list) != 1 {
+			t.Fatal(list)
+		}
+		e.done("add_note", `{"title":"Recovered","body":"The service is back."}`, "timeline")
+		// They need a person, but nothing waits for one.
+		e.exec(`UPDATE responder_runs SET status = 'waiting' WHERE id = ?`, e.run.ID)
+		if blocked, err := e.s.CorrelationBlocked(bg, e.incident.ID); err != nil || blocked {
+			t.Errorf("the incident can't resolve by itself: %v", err)
+		}
+		if waiting, err := e.s.RunWaitingForReply(bg, *e.run); err != nil || waiting {
+			t.Errorf("the run waits for a reply: %v", err)
+		}
+		items, err := e.s.QuietItems(bg, "dlv_1")
+		must(t, err)
+		if len(items) != 2 || len(e.pager.requests) != 0 {
+			t.Fatal(items)
+		}
+		e.done("page_human", `{"reason":"Data is at risk.","urgent":true}`, "being paged")
+		if len(e.pager.requests) != 1 {
+			t.Fatal(e.pager.requests)
+		}
+	})
+}
+
+// Whether an incident counts a check says little about the check: correlation takes a moment, and
+// a check also stops counting when it's muted or no longer watched.
+func TestOnlyARecoveryKeepsAQuestionQuiet(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		src := &domain.Source{Kind: "kuma", Name: "Checks"}
+		must(t, e.s.CreateSource(bg, src, "hash"))
+		var checks []domain.Check
+		for _, name := range []string{"Web", "Mail"} {
+			c := domain.Check{SourceID: src.ID, ExternalKey: name, Name: name, State: domain.CheckFiring}
+			must(t, e.s.CreateCheck(bg, &c))
+			must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+			checks = append(checks, c)
+		}
+		says := func(i int, state domain.CheckState) {
+			checks[i].State, checks[i].StateSince = state, e.clk.Now()
+			must(t, e.s.ObserveCheck(bg, &checks[i]))
+		}
+		pages := 0
+		want := func(when string, paged bool) {
+			t.Helper()
+			before, err := e.s.QuietItems(bg, "dlv_1")
+			must(t, err)
+			e.done("ask_human", `{"question":"What now?"}`, "")
+			if paged {
+				pages++
+			}
+			if len(e.pager.requests) != pages {
+				t.Errorf("%s: paged is %t", when, !paged)
+				pages = len(e.pager.requests)
+			}
+			e.done("add_note", `{"title":"Seen"}`, "timeline")
+			after, err := e.s.QuietItems(bg, "dlv_1")
+			must(t, err)
+			if waits := len(after) > len(before); waits == paged {
+				t.Errorf("%s: something waits quietly: %t", when, waits)
+			}
+			e.exec(`UPDATE questions SET status = 'withdrawn'`)
+			e.clk.Advance(time.Minute)
+		}
+		want("both fail", true)
+		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, checks[0].ID))
+		says(1, domain.CheckOK)
+		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, checks[1].ID))
+		want("one is muted", true)
+		says(0, domain.CheckOK)
+		want("both are fine", false)
+		says(1, domain.CheckFiring)
+		want("one fails again, before correlation", true)
+		must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, checks[1].ID))
+		says(1, domain.CheckOK)
+		want("it's fine again, before correlation", false)
+		must(t, e.s.MarkCheckUnknown(bg, checks[1].ID, e.clk.Now()))
+		want("its source is turned off", true)
+	})
+}

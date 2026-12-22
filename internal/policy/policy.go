@@ -27,7 +27,7 @@ var _ core.Policy = (*Engine)(nil)
 func New(d Deps) *Engine { return &Engine{store: d.Store, log: d.Log} }
 
 // Evaluate judges one call. The order matters and is fixed: the rule, its limit,
-// observe mode, then grants. Nothing after the rule can undo a deny.
+// observe mode, whether it just failed, then grants. Nothing after the rule can undo a deny.
 //
 // The limit counts calls already recorded, so it only holds against a racing call
 // when the caller evaluates and records in one transaction under LockToolCalls.
@@ -48,6 +48,9 @@ func (e *Engine) Evaluate(ctx context.Context, req core.PolicyRequest) (core.Pol
 	}
 	if d.Effect == domain.EffectAllow && req.Mode == domain.ModeObserve && req.Tool.Class.Acts() {
 		d.Effect, d.Why = domain.EffectAsk, whyObserve(req)
+	}
+	if d.Effect == domain.EffectAllow && req.JustFailed {
+		d.Effect, d.Why = domain.EffectAsk, whyFailed
 	}
 	if d.Effect != domain.EffectAsk || req.Incident == nil {
 		return d, nil

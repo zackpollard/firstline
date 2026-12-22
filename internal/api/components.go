@@ -41,11 +41,12 @@ type overrideBody struct {
 
 // ComponentDetail is everything the component page shows.
 type ComponentDetail struct {
-	Component domain.Component  `json:"component"`
-	Uptime    domain.Uptime     `json:"uptime"`
-	Checks    []domain.Check    `json:"checks"`
-	Incidents []domain.Incident `json:"incidents"`
-	Runbooks  []domain.Runbook  `json:"runbooks"`
+	Component  domain.Component   `json:"component"`
+	Uptime     domain.Uptime      `json:"uptime"`
+	Checks     []domain.Check     `json:"checks"`
+	Incidents  []domain.Incident  `json:"incidents"`
+	Experience []store.Experience `json:"experience,omitempty"`
+	Runbooks   []domain.Runbook   `json:"runbooks"`
 }
 
 type maintenanceBody struct {
@@ -127,6 +128,9 @@ func (a *API) registerComponents() {
 			return d, err
 		}
 		if d.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{ComponentID: in.ID, Limit: 20}); err != nil {
+			return d, err
+		}
+		if d.Experience, err = a.Store.Experience(ctx, d.Component.ID, 2147483647); err != nil {
 			return d, err
 		}
 		if d.Runbooks, err = a.Store.RunbooksFor(ctx, []string{d.Component.Slug}, checkNames(d.Checks)); err != nil {
