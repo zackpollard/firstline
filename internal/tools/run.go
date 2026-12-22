@@ -340,7 +340,7 @@ func endedAs(call domain.ToolCall) string {
 	switch {
 	case call.Status == domain.CallSucceeded:
 		return "finished"
-	case call.Status == domain.CallCancelled:
+	case call.Status == domain.CallCancelled, call.Ran == domain.RanNo:
 		return "wasn't run"
 	case call.CommandLost():
 		return "may have run"

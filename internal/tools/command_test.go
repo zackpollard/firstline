@@ -202,6 +202,26 @@ func TestACommandThatJustFailed(t *testing.T) {
 	}
 }
 
+// A runner that refuses a command hasn't failed at it. Nothing happened.
+func TestACommandThatNeverStarted(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.commands()
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow})
+		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+			return core.RunnerResult{NotSent: true, IsError: true, Output: "It didn't run. The image changed since the approval."}, nil
+		}
+		const args = `{"runner":"web-1","command":"rm app.lock","expected":"It starts.","seconds":5,"reason":"recover"}`
+		id := e.call(e.agent(), "run_command", args, domain.CallPendingApproval).CallID
+		e.decide(id, core.ApprovalDecision{Approve: true})
+		e.tick()
+		e.settled(id, domain.CallFailed)
+		e.tick()
+		if titles := e.timeline(id); !strings.HasSuffix(titles[len(titles)-1], "run_command on web-1 wasn't run") {
+			t.Error(titles)
+		}
+	})
+}
+
 // The runner can vanish after it was handed a command. That's no failure.
 func TestALostCommandIsNotAFailure(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
