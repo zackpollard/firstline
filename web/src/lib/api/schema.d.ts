@@ -3764,7 +3764,7 @@ export interface components {
             certDaysLeft?: number;
             /**
              * Format: int64
-             * @description Days before the certificate expires that a check of its own warns. 14 if left out, or a third of the certificate's lifetime if that's shorter. 0 for never
+             * @description Days before the certificate expires that a check of its own warns. 14 if left out, or a quarter of the certificate's lifetime if that's shorter. 0 for never
              */
             certWarnDays?: number;
             /** @description Text the response must contain */

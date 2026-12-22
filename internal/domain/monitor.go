@@ -56,11 +56,14 @@ func (m Monitor) DueAfterEdit(old Monitor, now time.Time) time.Time {
 
 // ExpectedFrom is the earliest that the report which the deadline waits for could have come.
 func (m Monitor) ExpectedFrom() time.Time {
-	due := m.NextRunAt.Add(-m.grace())
+	from := m.NextRunAt.Add(-2 * m.grace())
 	if m.Config.Schedule != "" {
-		return due.Add(-time.Minute)
+		from = m.NextRunAt.Add(-m.grace() - time.Minute)
 	}
-	return due.Add(-m.grace())
+	if m.LastRunAt != nil && m.LastRunAt.After(from) {
+		return *m.LastRunAt
+	}
+	return from
 }
 
 // RunLimit is how long a run may take.
@@ -113,13 +116,13 @@ type Certificate struct {
 
 const certWarnDays = 14
 
-// Warning is how long before a certificate expires its check fires. One that lives for six days
-// would otherwise always be about to expire.
+// Warning is how long before a certificate expires its check fires. Most are renewed when a third of
+// their time is left, or a month, and one that's renewed on time shouldn't warn.
 func (c MonitorConfig) Warning(cert Certificate) time.Duration {
 	if c.CertWarnDays != nil {
 		return time.Duration(*c.CertWarnDays) * 24 * time.Hour
 	}
-	return min(certWarnDays*24*time.Hour, cert.NotAfter.Sub(cert.NotBefore)/3)
+	return min(certWarnDays*24*time.Hour, cert.NotAfter.Sub(cert.NotBefore)/4)
 }
 
 // ComparedWith is a monitor in the tool that one of ours came from.

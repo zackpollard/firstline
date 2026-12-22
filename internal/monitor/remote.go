@@ -86,9 +86,34 @@ func (r runnersInUse) unreachable(runnerID string, now time.Time) string {
 	case link.Revoked:
 		return fmt.Sprintf("The access of %s was revoked, so nothing checks this", link.Name)
 	case link.Away(now):
-		return fmt.Sprintf("%s isn't connected, so nothing checks this", link.Name)
+		return notConnected(link)
 	}
 	return ""
+}
+
+func notConnected(link domain.RunnerLink) string {
+	return fmt.Sprintf("%s isn't connected, so nothing checks this", link.Name)
+}
+
+// covered reports whether nobody looks at a monitor only because its runner is away, or has just
+// come back and hasn't got to it yet. The check for its connection says that. What nobody could look
+// at for long before the runner went isn't covered, or coming and going would start the count again.
+func (r runnersInUse) covered(m domain.Monitor, now time.Time) bool {
+	link := r.of(m)
+	if m.RunnerID == nil || link == nil || link.Revoked {
+		return false
+	}
+	var left *time.Time
+	switch {
+	case link.Away(now):
+		r.waitedFor[link.ID] = true
+		left = link.LastSeenAt
+	case m.LastError == notConnected(*link) && link.GapUntil != nil && now.Sub(*link.GapUntil) < longUnchecked:
+		left = link.GapFrom
+	default:
+		return false
+	}
+	return left == nil || left.Sub(*m.UncheckedSince) < longUnchecked
 }
 
 // askRunner makes a monitor due now. The replica that has its runner takes it within a second.
@@ -127,8 +152,7 @@ func (s *Service) notChecked(ctx context.Context, m domain.Monitor, claimed time
 			return err
 		}
 		if check.State == domain.CheckFiring {
-			_, err := s.Store.LogUnknown(ctx, check, why, *m.UncheckedSince)
-			return err
+			return s.Store.LoseSight(ctx, check, why, *m.UncheckedSince)
 		}
 		return s.Sink.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{{ExternalKey: m.ID, Name: m.Name, State: domain.CheckUnknown, Summary: why}})
 	})
@@ -159,27 +183,20 @@ func (s *Service) watchRunners(ctx context.Context, on runnersInUse, now time.Ti
 			errs = append(errs, fmt.Errorf("monitor %s: %w", m.ID, err))
 		}
 	}
-	return append(errs, s.unchecked(ctx, on, now), s.connections(ctx, on, settled, now))
+	if settled { // until then, a runner that isn't back yet says nothing about what it could check
+		errs = append(errs, s.unchecked(ctx, on, now))
+	}
+	return append(errs, s.connections(ctx, on, settled, now))
 }
 
-// unchecked reports the monitors that nobody has been able to look at for a while. For those whose
-// runner is away, the check for its connection does.
+// unchecked reports the monitors that nobody has been able to look at for a while. The count goes on
+// until somebody has really looked, whatever restarts or reconnects meanwhile.
 func (s *Service) unchecked(ctx context.Context, on runnersInUse, now time.Time) error {
 	list, err := s.Store.UncheckedMonitors(ctx, now.Add(-longUnchecked))
 	if err != nil {
 		return err
 	}
-	list = slices.DeleteFunc(list, func(m domain.Monitor) bool {
-		link := on.of(m)
-		if m.RunnerID == nil || link == nil || link.Revoked {
-			return false
-		}
-		if link.Away(now) {
-			on.waitedFor[link.ID] = true
-			return true
-		}
-		return link.GapUntil != nil && now.Sub(*link.GapUntil) < longUnchecked // it's catching up
-	})
+	list = slices.DeleteFunc(list, func(m domain.Monitor) bool { return on.covered(m, now) })
 	check, err := s.Store.CheckByKey(ctx, domain.BuiltinSourceID, domain.UncheckedKey)
 	missing := errors.Is(err, domain.ErrNotFound)
 	if missing && len(list) == 0 {

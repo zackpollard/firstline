@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -227,6 +228,60 @@ func TestCardIsShortAndFormatted(t *testing.T) {
 		}
 		if n := len(card.Body); n != 6 || card.Body[3].Kind != "heading" || card.Body[4].Text != "The disk was full." || card.Body[5].Summary != "Rest of the postmortem" {
 			t.Fatal(card.Body)
+		}
+	})
+}
+
+// What Firstline checks by itself has no component and never will. So the card says what's wrong
+// instead of that it's still finding out what's affected.
+func TestCardOfFirstlinesOwnChecks(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		check(t, db.EnsureBuiltinSource(t.Context()))
+		card := func() post {
+			t.Helper()
+			check(t, s.syncRoom(t.Context(), r))
+			var card post
+			for _, p := range app.sent() {
+				if p.Kind == "card" {
+					card = p
+				}
+			}
+			return card
+		}
+		joins := func(key, name, summary string) domain.Check {
+			t.Helper()
+			c := domain.Check{IncidentID: &i.ID, SourceID: domain.BuiltinSourceID, ExternalKey: key, Name: name, State: domain.CheckFiring, ReportedImpact: domain.ImpactDegraded, Summary: summary, StateSince: clk.Now(), LastSeenAt: clk.Now()}
+			check(t, db.CreateCheck(t.Context(), &c))
+			return c
+		}
+		if text := card().Plain(); !strings.Contains(text, "Affected: Still checking") {
+			t.Fatal("nothing is known yet", text)
+		}
+		first := joins("mon_1:certificate", "Photos certificate", "Expires on 2026-03-14, password=planted-secret")
+		if text := card().Plain(); strings.Contains(text, "Affected") || !strings.Contains(text, "\nExpires on 2026-03-14, password=[redacted]") {
+			t.Fatal("it doesn't say what's wrong", text)
+		}
+		for n := range 4 {
+			joins(fmt.Sprintf("mon_%d:certificate", n+2), fmt.Sprintf("Films %d certificate", n), "Expires on 2026-03-15")
+		}
+		v := card()
+		if text := v.Plain(); !strings.Contains(text, "Photos certificate: Expires on 2026-03-14") || !strings.Contains(text, "Films 3 certificate: Expires on 2026-03-15") {
+			t.Fatal("not every certificate is named", text)
+		}
+		first.State, first.Summary = domain.CheckOK, "Expires on 2026-06-14"
+		check(t, db.ObserveCheck(t.Context(), &first))
+		if text := card().Plain(); strings.Contains(text, "Photos certificate") {
+			t.Fatal("that one is fine again", text)
+		}
+		i.Summary = "The certificates are renewed by hand."
+		check(t, db.UpdateIncident(t.Context(), &i))
+		if text := card().Plain(); !strings.Contains(text, i.Summary) || strings.Contains(text, "Films") || strings.Contains(text, "Affected") {
+			t.Fatal("the summary says it better", text)
+		}
+		joins("mon_9", "Mail", "Connection refused")
+		if text := card().Plain(); !strings.Contains(text, "Affected: Still checking") {
+			t.Fatal("somebody can still say what this one is about", text)
 		}
 	})
 }

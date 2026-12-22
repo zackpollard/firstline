@@ -356,3 +356,43 @@ func TestARunnerThatIsLongGoneDoesNotAlert(t *testing.T) {
 		}
 	})
 }
+
+// Two replicas don't have quite the same time. A runner that's connected to one whose clock is behind
+// always looks as if it had just gone.
+func TestAStoppedJobIsMissedWhateverTheClocksSay(t *testing.T) {
+	for _, behind := range []time.Duration{-50 * time.Second, 20 * time.Second, 40 * time.Second, 55 * time.Second} {
+		t.Run(behind.String(), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				n := newNightly(t, db, clk, func(m *domain.Monitor) {
+					m.IntervalSeconds, m.Config = 60, domain.MonitorConfig{HeartbeatGrace: 60}
+				})
+				passes := func(from time.Time, d time.Duration) {
+					t.Helper()
+					for at := time.Duration(0); at <= d; at += 5 * time.Second {
+						if at%(15*time.Second) == 0 { // the other replica says that the runner is here
+							clk.Set(from.Add(at - behind))
+							n.touch()
+						}
+						clk.Set(from.Add(at))
+						tick(t, n.s)
+					}
+				}
+				clk.Set(on(1, 1, 0))
+				n.reports("")
+				passes(on(1, 1, 0), 4*time.Minute)
+				checkState(t, db, n.job.CheckID, domain.CheckFiring)
+
+				// The same for a run that never ends. It says so, because its site wasn't cut off.
+				n.reports("")
+				clk.Advance(5 * time.Second)
+				n.reports("/start")
+				began := clk.Now()
+				passes(began, 4*time.Minute)
+				checkState(t, db, n.job.CheckID, domain.CheckFiring)
+				if run := runs(t, db, n.job)[0]; run.State != domain.JobUnfinished {
+					t.Errorf("%+v", run)
+				}
+			})
+		})
+	}
+}

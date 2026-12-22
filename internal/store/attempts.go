@@ -244,7 +244,7 @@ func (c attemptCall) touches(other attemptCall) bool {
 func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) {
 	c := a.call
 	var recovered, again time.Time
-	waiting, left := false, false
+	waiting, left, missing := false, false, false
 	for _, states := range f.checks[a.IncidentID] {
 		next := slices.IndexFunc(states, func(v checkState) bool { return v.at.After(a.At) })
 		if next < 0 {
@@ -271,7 +271,8 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 			}
 		}
 		waiting = waiting || !fixed && state == domain.CheckFiring
-		left = left || !fixed && state != domain.CheckFiring
+		missing = missing || !fixed && state == unseen
+		left = left || !fixed && state != domain.CheckFiring && state != unseen
 	}
 	slices.Sort(a.Checks)
 	others, said := f.since(*a)
@@ -293,7 +294,7 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		}
 		return ""
 	}
-	a.Undecided = again.IsZero() && waiting && now.Before(c.end())
+	a.Undecided = again.IsZero() && (waiting || missing) && now.Before(c.end())
 	switch {
 	case !again.IsZero():
 		if what := first(again, func(o between) bool { return o.acts }); what != "" {
@@ -304,7 +305,9 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		return didntHelp, "Checks did not clear within ten minutes"
 	case left:
 		return unclear, "A check left the incident without recovering"
-	case waiting:
+	case missing && !a.Undecided:
+		return unclear, "Nothing could check whether it helped"
+	case waiting || missing:
 		return unclear, "No recovery confirmed"
 	}
 	if what := first(recovered, func(between) bool { return true }); what != "" {

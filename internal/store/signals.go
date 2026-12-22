@@ -176,9 +176,14 @@ func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
 	// What a muted check reports doesn't count for its incident until it's back.
 	if c.IncidentID != nil && !c.Muted && c.EffectiveImpact() != domain.ImpactNone {
-		was, err := one(ctx, s, scanString, `SELECT state FROM checks WHERE id = ?`, c.ID)
-		if err == nil && was != string(c.State) {
+		was, err := one(ctx, s, scanPair, `SELECT state, COALESCE((SELECT state FROM incident_check_states WHERE incident_id = ? AND check_id = checks.id ORDER BY at DESC LIMIT 1), '')
+			FROM checks WHERE id = ?`, *c.IncidentID, c.ID)
+		switch {
+		case err != nil:
+		case was[0] != string(c.State):
 			err = s.addCheckState(ctx, *c.IncidentID, c.ID, c.StateSince, c.State)
+		case was[1] == string(unseen) && c.State == domain.CheckFiring: // somebody can look again
+			err = s.addCheckState(ctx, *c.IncidentID, c.ID, s.clock.Now(), c.State)
 		}
 		if err != nil {
 			return err
@@ -219,6 +224,18 @@ func (s *Store) LogUnknown(ctx context.Context, c domain.Check, why string, at t
 	}
 	_, err = s.InsertAlert(ctx, &domain.Alert{SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: id.New("unknown"), State: domain.CheckUnknown, Title: c.Name, Summary: why, OccurredAt: at})
 	return at, err
+}
+
+// unseen is what an incident's record says of a check of ours that's down while nobody can look at it.
+const unseen domain.CheckState = "unseen"
+
+// LoseSight notes that nobody can look at what's down any more.
+func (s *Store) LoseSight(ctx context.Context, c domain.Check, why string, at time.Time) error {
+	at, err := s.LogUnknown(ctx, c, why, at)
+	if err != nil || c.IncidentID == nil || !c.Counts() {
+		return err
+	}
+	return s.addCheckState(ctx, *c.IncidentID, c.ID, at, unseen)
 }
 
 // LinkCheck attaches a check to an incident. ErrConflict means another incident

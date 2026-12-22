@@ -559,3 +559,55 @@ func TestStartsAloneAreStillMissed(t *testing.T) {
 		checkState(t, db, m.CheckID, domain.CheckFiring)
 	})
 }
+
+// With a grace that's longer than the interval, a run that hangs is the one that several deadlines
+// could be about. It's the answer to one of them.
+func TestAHungRunHidesNoOther(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		tick(t, s)
+		clk.Advance(2 * time.Hour)
+		for name, tc := range map[string]struct {
+			starts []time.Duration // after the last report
+			fires  time.Duration
+		}{
+			"says nothing":         {nil, 80 * time.Minute},
+			"hangs":                {[]time.Duration{10 * time.Minute}, 80 * time.Minute},
+			"hangs, a bit early":   {[]time.Duration{9 * time.Minute}, 80 * time.Minute},
+			"hangs, a bit late":    {[]time.Duration{10*time.Minute + 20*time.Second}, 80 * time.Minute},
+			"hangs, and long late": {[]time.Duration{40 * time.Minute}, 80 * time.Minute},
+			"hangs at once":        {[]time.Duration{time.Second}, 80 * time.Minute},
+			// The next report was due 70 minutes after that one.
+			"hangs beside one that works": {[]time.Duration{10 * time.Minute}, 82 * time.Minute},
+		} {
+			h := heartbeat()
+			h.Name, h.IntervalSeconds, h.Config.HeartbeatGrace, h.FailuresToFire = name, 600, 3600, 2
+			m, link := add(t, s, h)
+			ping(t, s, "GET", link, 200)
+			began := clk.Now()
+			fired := time.Duration(0)
+			for after := time.Duration(0); after < 3*time.Hour && fired == 0; after += 10 * time.Second {
+				clk.Set(began.Add(after))
+				for _, at := range tc.starts {
+					if at.Truncate(10*time.Second) == after {
+						clk.Set(began.Add(at))
+						ping(t, s, "GET", link+"/start?rid="+runA, 200)
+					}
+				}
+				if after == 12*time.Minute && tc.fires == 82*time.Minute {
+					ping(t, s, "GET", link+"?rid="+runB, 200)
+				}
+				tick(t, s)
+				c, err := db.Check(t.Context(), m.CheckID)
+				must(t, err)
+				if c.State == domain.CheckFiring {
+					fired = after
+				}
+			}
+			if fired != tc.fires {
+				t.Errorf("%s: fires after %s, want %s", name, fired, tc.fires)
+			}
+			must(t, s.Delete(t.Context(), domain.System, m.ID))
+		}
+	})
+}

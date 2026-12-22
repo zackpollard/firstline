@@ -198,3 +198,28 @@ func TestMaintenanceOfHalfASiteDoesNotCoverItsRunner(t *testing.T) {
 		f.only(domain.IncidentTriggered)
 	})
 }
+
+// Monitors that are still compared with another tool's are all muted. The runner's check is there for
+// them all the same, and so is the window.
+func TestMaintenanceOfASiteWhereEverythingIsMuted(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.must(f.db.EnsureBuiltinSource(f.ctx))
+		r := domain.Runner{Name: "attic", PublicKey: "key"}
+		f.must(f.db.CreateRunner(f.ctx, &r))
+		photos := f.component("Photos")
+		c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_web", Name: "web", State: domain.CheckOK, ComponentID: &photos, Muted: true}
+		f.must(f.db.CreateCheck(f.ctx, &c))
+		f.must(f.db.CreateMonitor(f.ctx, domain.Monitor{ID: c.ExternalKey, Kind: domain.MonitorHTTP, Name: "web", CheckID: c.ID, Enabled: true, IntervalSeconds: 60, RunnerID: &r.ID}, nil))
+		now := f.clk.Now()
+		away := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: domain.RunnerLink{ID: r.ID}.CheckKey(), Name: "Connection to attic", ReportedImpact: domain.ImpactDegraded, State: domain.CheckFiring, BadSince: &now}
+		f.must(f.db.CreateCheck(f.ctx, &away))
+		m := f.window(2*time.Hour, photos)
+		f.tick(time.Hour)
+		f.list(0)
+		f.clk.Set(m.EndsAt)
+		_, err := f.windows.Tick(f.ctx)
+		f.must(err)
+		f.tick(time.Minute)
+		f.only(domain.IncidentTriggered)
+	})
+}

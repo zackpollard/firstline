@@ -10,6 +10,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/words"
 )
 
@@ -42,7 +43,14 @@ func (p *pass) overview(ctx context.Context) post {
 		v.State.Description = words.Label("severity", string(i.Severity)) + ", being investigated"
 	}
 	v.Facts = []fact{{Label: "Affected", Value: redact.StoredText(p.affected(ctx))}, {Label: "Responder", Value: p.responder(ctx)}, {Label: "Who has it", Value: redact.StoredText(p.owner(ctx))}}
-	v.Body = append(lead(i.Summary, "Rest of the summary"), p.recent(ctx)...)
+	v.Body = lead(i.Summary, "Rest of the summary")
+	if wrong, only := p.ownChecks(ctx); only {
+		v.Facts = v.Facts[1:]
+		if len(v.Body) == 0 {
+			v.Body = wrong
+		}
+	}
+	v.Body = append(v.Body, p.recent(ctx)...)
 	v.Buttons = []button{action("Take over", "take")}
 	if i.OwnerKind == domain.OwnerUser {
 		v.Buttons = []button{action("Hand back", "handback")}
@@ -62,6 +70,30 @@ func (p *pass) affected(ctx context.Context) string {
 		return "Still checking"
 	}
 	return strings.Join(names, ", ")
+}
+
+// ownChecks reports whether an incident is only about what Firstline checks by itself, and says what's
+// wrong. None of that has a component, so nothing would ever be affected.
+func (p *pass) ownChecks(ctx context.Context) (wrong []block, only bool) {
+	checks, err := p.DB.Checks(ctx, store.CheckFilter{IncidentID: p.incident.ID})
+	if err != nil || len(checks) == 0 || len(p.incident.Components) > 0 {
+		return nil, false
+	}
+	for _, c := range checks {
+		if !c.Derived() {
+			return nil, false
+		}
+		if text := c.Summary; c.Counts() {
+			if len(checks) > 1 {
+				text = c.Name + ": " + text
+			}
+			wrong = append(wrong, block{Text: redact.StoredText(text)})
+		}
+	}
+	if len(wrong) > 3 {
+		wrong = append(wrong[:3:3], block{Kind: "fold", Summary: fmt.Sprintf("%d more", len(wrong)-3), Children: wrong[3:]})
+	}
+	return wrong, true
 }
 
 func (p *pass) responder(ctx context.Context) string {

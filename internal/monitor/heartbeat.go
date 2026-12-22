@@ -121,7 +121,7 @@ func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) e
 			return err
 		}
 		problem, err := s.whyMissed(ctx, m)
-		if err != nil || problem == "" {
+		if err != nil {
 			return err
 		}
 		m.NextRunAt = next
@@ -130,18 +130,15 @@ func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) e
 	})
 }
 
-// whyMissed is empty when the run that should have reported has failed already for taking too long.
-// One that's still going fails here instead, so that it doesn't count again when its time is up.
+// whyMissed blames the run that should have reported if that's still going. It fails here, so that
+// it doesn't count again when its time is up.
 func (s *Service) whyMissed(ctx context.Context, m domain.Monitor) (string, error) {
 	run, err := s.Store.LastStartedRun(ctx, m.ID)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 	case err != nil:
 		return "", err
-	case !m.CountsUnfinished() || run.EndedAt != nil || run.StartedAt.Before(m.ExpectedFrom()):
-	case run.State == domain.JobUnfinished:
-		return "", nil
-	case run.State == domain.JobRunning:
+	case m.CountsUnfinished() && run.State == domain.JobRunning && !run.StartedAt.Before(m.ExpectedFrom()):
 		_, err := s.Store.GiveUpMonitorRun(ctx, run.ID, domain.JobUnfinished)
 		return unfinishedSince(m, *run.StartedAt), err
 	}
@@ -167,9 +164,13 @@ func (s *Service) unfinished(ctx context.Context, on runnersInUse, now time.Time
 		if earliest := s.leadingSince.Add(headStart(m)); at.Before(earliest) {
 			at = earliest
 		}
-		link := on.of(m)
-		if !at.After(now) && unsure(link, at, now) {
-			at = now.Add(quiet)
+		link, as := on.of(m), domain.JobUnfinished
+		switch away := silent(link, run.StartedAt, at); {
+		case at.After(now):
+		case away && now.Sub(*link.LastSeenAt) < gone: // too soon to say
+			at = now.Add(lookAgain)
+		case away || lost(link, run.StartedAt):
+			as = domain.JobUnknown
 		}
 		if at.After(now) {
 			if next.IsZero() || at.Before(next) {
@@ -177,20 +178,17 @@ func (s *Service) unfinished(ctx context.Context, on runnersInUse, now time.Time
 			}
 			continue
 		}
-		if err := s.giveUp(ctx, run, link, now); err != nil {
+		if err := s.giveUp(ctx, run, as, now); err != nil {
 			errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 		}
 	}
 	return next, errs
 }
 
-// giveUp leaves the deadline and the last report alone, because the job didn't report. If the
-// connection to its runner was down since it began, the run may have ended without us knowing.
-func (s *Service) giveUp(ctx context.Context, run store.GoingRun, on *domain.RunnerLink, now time.Time) error {
-	as := domain.JobUnfinished
-	if silent(on, run.StartedAt, now) || lost(on, run.StartedAt) {
-		as = domain.JobUnknown
-	}
+// giveUp leaves the last report alone, because the job didn't report. The deadline that waited for
+// this run gives way to the next one, so that the run counts once and hides no other. If the
+// connection to its runner was down since it began, it may have ended without us knowing.
+func (s *Service) giveUp(ctx context.Context, run store.GoingRun, as domain.JobState, now time.Time) error {
 	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		m, err := s.Store.LockMonitor(ctx, run.MonitorID)
 		if errors.Is(err, domain.ErrNotFound) {
@@ -207,7 +205,11 @@ func (s *Service) giveUp(ctx context.Context, run store.GoingRun, on *domain.Run
 		if err != nil || !ok || as == domain.JobUnknown {
 			return err
 		}
+		before := m.NextRunAt
+		if !run.StartedAt.Before(m.ExpectedFrom()) {
+			m.NextRunAt = m.DueAfterMiss(before)
+		}
 		tally(&m, now, unfinishedSince(m, run.StartedAt))
-		return s.settle(ctx, m, m.NextRunAt)
+		return s.settle(ctx, m, before)
 	})
 }

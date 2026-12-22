@@ -191,7 +191,7 @@ func TestShortCertificatesDoNotAlwaysWarn(t *testing.T) {
 		lifetime time.Duration
 		days     *int
 		want     time.Duration
-	}{{90 * day, nil, 14 * day}, {6 * day, nil, 2 * day}, {6 * day, new(5), 5 * day}, {90 * day, new(30), 30 * day}} {
+	}{{90 * day, nil, 14 * day}, {47 * day, nil, 47 * day / 4}, {6 * day, nil, 36 * time.Hour}, {6 * day, new(5), 5 * day}, {90 * day, new(30), 30 * day}} {
 		c := domain.Certificate{NotBefore: storetest.Start, NotAfter: storetest.Start.Add(tc.lifetime)}
 		if got := (domain.MonitorConfig{CertWarnDays: tc.days}).Warning(c); got != tc.want {
 			t.Errorf("%+v warns %s before", tc, got)

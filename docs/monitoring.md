@@ -20,7 +20,7 @@ A request to a web address can have headers. Write `{{secret.name}}` for a passw
 
 **When something doesn't answer,** Firstline looks again sooner than usual: after a third of the interval, which is at least 10 seconds and at most a minute. After two failures in a row the check fires. An incident opens once it has been firing for a minute. So a restart that takes a few seconds goes by unnoticed. You can change both numbers for each monitor. If you ask for more than two failures, only the first extra look comes sooner and the rest come at the usual interval. With five failures and a look every minute, it fires three minutes and 20 seconds after the first.
 
-**Certificates** are checked along with every `https` address. 14 days before one runs out, or with a third of its time left if that's shorter, a check of its own warns you. That opens a minor incident that only you see, and never says that the service is down. Muting a monitor mutes the check of its certificate too.
+**Certificates** are checked along with every `https` address. 14 days before one runs out, or with a quarter of its time left if that's shorter, a check of its own warns you. That opens a minor incident that only you see, and never says that the service is down. A certificate that's renewed when a third of its time is left, as most are, never warns. Muting a monitor mutes the check of its certificate too.
 
 **Pings in a container** work with Docker's own settings. With the host's network, or in Kubernetes, the system may refuse them. That says nothing about the host, so the monitor is then [unknown](#when-nobody-can-look), not down. Set the sysctl `net.ipv4.ping_group_range` to `0 2147483647` for the container or the pod.
 
@@ -28,7 +28,7 @@ A request to a web address can have headers. Write `{{secret.name}}` for a passw
 
 A monitor can end up unable to check: its [runner](#from-a-runner) is away or doesn't allow the address, or the system refuses pings. Its state is then **unknown** and its page says why. That isn't an outage, so the monitor itself opens no incident. What was already down stays down until it has been seen working again, but the time in between doesn't count against it.
 
-You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. When a runner is away, the check for its connection does that, after a minute. Both open a minor incident that only you see.
+You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. It counts from when the monitor was last really checked, even if the runner or Firstline restarts in between, and stays until it's checked again. When a runner is away, the check for its connection fires instead, after a minute. Both open a minor incident that only you see.
 
 ## Jobs
 

@@ -143,9 +143,12 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		return nil, ctx.Err()
 	}
 	if errors.Is(err, core.ErrRunnerGone) { // whoever has the runner next can start at once
-		m.NextRunAt = now
-		_, err := s.Store.FinishMonitor(ctx, m, claimed)
-		return &m, err
+		m.NextRunAt, m.UncheckedSince = now, cmp.Or(m.UncheckedSince, &end)
+		if end.Sub(*m.UncheckedSince) < domain.RunnerAway {
+			_, err := s.Store.FinishMonitor(ctx, m, claimed)
+			return &m, err
+		}
+		return &m, s.notChecked(ctx, m, claimed, "The connection to its runner broke whenever this was checked")
 	}
 	if err != nil {
 		return nil, err
@@ -184,12 +187,16 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 
 // nextProbe looks again sooner after the first failure and once it fires, so that an outage shows
 // early and its end too. The same goes for an address that nobody could look at. That stops after
-// five minutes.
+// five minutes, but what keeps somebody from looking can be put right at any time, so it never
+// waits longer than that.
 func nextProbe(m domain.Monitor, began, ended time.Time) time.Time {
 	next, wait := began.Add(interval(m)), m.RetryAfter()
 	soon := m.Failures == 1 || m.Failures >= m.FailuresToFire && m.Failures < m.FailuresToFire+int(5*time.Minute/wait)
 	if m.UncheckedSince != nil {
 		soon = ended.Sub(*m.UncheckedSince) < longUnchecked
+		if latest := ended.Add(longUnchecked); latest.Before(next) {
+			next = latest
+		}
 	}
 	if sooner := ended.Add(wait); soon && sooner.Before(next) {
 		return sooner

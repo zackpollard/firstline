@@ -3,6 +3,7 @@ package correlate
 import (
 	"cmp"
 	"context"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -13,7 +14,7 @@ import (
 // full impact of a simultaneous outage.
 type group struct {
 	incident       domain.Incident
-	source         string
+	origin         string
 	checks         []domain.Check
 	root           string
 	reopen, failed bool
@@ -29,11 +30,21 @@ const (
 	noMatch
 )
 
+// origin is what checks without a component have in common when they fire at once: their source or,
+// for those that Firstline makes by itself, what they're about. A certificate that's about to expire
+// has nothing to do with a job that has just failed.
+func origin(c domain.Check) string {
+	if _, about, ok := strings.Cut(c.ExternalKey, ":"); ok && c.Derived() {
+		return c.SourceID + ":" + about
+	}
+	return c.SourceID
+}
+
 func (p *pass) match(g *group, c domain.Check) rule {
 	inc := &g.incident
 	recent := !inc.OpenedAt.Before(p.groupSince)
 	if c.ComponentID == nil {
-		if recent && len(inc.Components) == 0 && g.source == c.SourceID {
+		if recent && len(inc.Components) == 0 && g.origin == origin(c) {
 			return sameComponent
 		}
 		return noMatch
@@ -80,13 +91,13 @@ func (p *pass) assign(c domain.Check) *group {
 			target = nil
 		}
 		if target == nil {
-			target = &group{incident: domain.Incident{OpenedAt: p.now, ActiveSince: p.now}, source: c.SourceID}
+			target = &group{incident: domain.Incident{OpenedAt: p.now, ActiveSince: p.now}, origin: origin(c)}
 			p.groups = append(p.groups, target)
 		} else if !target.incident.Status.Open() {
 			target.reopen = true
 			target.incident.ActiveSince = p.now
 			target.incident.Status = domain.IncidentInvestigating
-			target.source = c.SourceID
+			target.origin = origin(c)
 			p.groups = append(p.groups, target)
 		}
 	}

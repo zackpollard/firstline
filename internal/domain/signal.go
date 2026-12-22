@@ -125,7 +125,7 @@ type MonitorConfig struct {
 	ExpectBody     string            `json:"expectBody,omitempty" doc:"Text the response must contain"`
 	NoRedirects    bool              `json:"noRedirects,omitempty"`
 	SkipTLSVerify  bool              `json:"skipTlsVerify,omitempty"`
-	CertWarnDays   *int              `json:"certWarnDays,omitempty" minimum:"0" maximum:"365" doc:"Days before the certificate expires that a check of its own warns. 14 if left out, or a third of the certificate's lifetime if that's shorter. 0 for never"`
+	CertWarnDays   *int              `json:"certWarnDays,omitempty" minimum:"0" maximum:"365" doc:"Days before the certificate expires that a check of its own warns. 14 if left out, or a quarter of the certificate's lifetime if that's shorter. 0 for never"`
 	CertDaysLeft   int               `json:"certDaysLeft,omitempty" doc:"Fire when the certificate has fewer days left. The monitor itself then counts as down, and certWarnDays doesn't apply"`
 	Address        string            `json:"address,omitempty" doc:"host:port for TCP"`
 	Hostname       string            `json:"hostname,omitempty" doc:"Name to look up for DNS, or a name or address to ping"`

@@ -238,7 +238,7 @@
 						name="config.certWarnDays"
 						label="Warn before its certificate expires"
 						optional
-						help="In days, 0 for never. The certificate has a check of its own that only you see. Empty means 14, or a third of the time it's valid if that's shorter."
+						help="In days, 0 for never. The certificate has a check of its own that only you see. Empty means 14, or a quarter of the time it's valid if that's shorter."
 					>
 						<Input
 							type="number"

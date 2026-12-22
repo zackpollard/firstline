@@ -66,7 +66,7 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 
 - **helped**: all affected checks recovered within ten minutes, and nothing else explains it.
 - **didn't help**: they didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
-- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, nothing could look at one in time because its runner was away for example, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
 
 This covers restarts, [commands and network connections](#approving-a-command), and named requests that change something. A request with class `read` only asks, so it isn't listed. For a script you see where it ran, the script and the names of its secrets.
 

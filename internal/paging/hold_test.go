@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -232,10 +233,15 @@ func TestHangingProvider(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"status":1,"receipt":"rcpt"}`)
 		})
+		release := sync.OnceFunc(func() { close(answer) })
+		t.Cleanup(release) // the server only closes once every request has its answer
 		p := f.request(false)
 		next := f.tick()
 		if next.After(f.clk.Now().Add(5*time.Second)) || next.Equal(f.clk.Now()) {
 			t.Fatal("won't come back until", next)
+		}
+		for deadline := time.Now().Add(10 * time.Second); f.out.count() == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			f.tick()
 		}
 		for range 3 {
 			f.tick()
@@ -245,7 +251,7 @@ func TestHangingProvider(t *testing.T) {
 		}
 		must(t, f.s.CancelForIncident(f.ctx, f.i.ID, "No longer needed"))
 		f.tick()
-		close(answer)
+		release()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 			f.tick()
 			q, err := f.db.Page(f.ctx, p.ID)

@@ -34,12 +34,15 @@ func (s *Store) MonitorRunners(ctx context.Context) (map[string]string, error) {
 }
 
 // RunnerComponents returns the components that would lose their monitors with each runner, by
-// runner. A monitor without a component counts as one with an empty ID.
+// runner. A monitor without a component counts as one with an empty ID. Nobody misses a muted one,
+// unless they all are.
 func (s *Store) RunnerComponents(ctx context.Context) (map[string][]string, error) {
-	pairs, err := all(ctx, s, scanPair, `SELECT m.runner_id, COALESCE(c.component_id, '') FROM monitors m JOIN checks c ON c.id = m.check_id
-			WHERE m.enabled AND NOT c.muted AND m.runner_id IS NOT NULL
-		UNION SELECT p.runner_id, p.id FROM monitors m JOIN checks c ON c.id = m.check_id JOIN components p ON p.id = c.component_id
-			WHERE m.enabled AND NOT c.muted AND m.kind = 'heartbeat' AND p.runner_id IS NOT NULL`)
+	pairs, err := all(ctx, s, scanPair, `WITH needs AS (
+		SELECT m.runner_id AS runner, COALESCE(c.component_id, '') AS component, c.muted FROM monitors m JOIN checks c ON c.id = m.check_id
+			WHERE m.enabled AND m.runner_id IS NOT NULL
+		UNION SELECT p.runner_id, p.id, c.muted FROM monitors m JOIN checks c ON c.id = m.check_id JOIN components p ON p.id = c.component_id
+			WHERE m.enabled AND m.kind = 'heartbeat' AND p.runner_id IS NOT NULL)
+		SELECT runner, component FROM needs n WHERE NOT muted OR NOT EXISTS (SELECT 1 FROM needs WHERE runner = n.runner AND NOT muted)`)
 	out := map[string][]string{}
 	for _, p := range pairs {
 		out[p[0]] = append(out[p[0]], p[1])

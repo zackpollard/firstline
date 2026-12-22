@@ -15,7 +15,7 @@ func (p *pass) recover(ctx context.Context, g *group, checks []domain.Check) {
 	firing := false
 	for _, c := range checks {
 		if c.ComponentID == nil && len(inc.Components) == 0 {
-			g.source = c.SourceID
+			g.origin = origin(c)
 		}
 		cleared := p.history[c.ID].Cleared
 		if !c.Counts() {

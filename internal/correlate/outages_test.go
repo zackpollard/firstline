@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -427,4 +428,75 @@ func TestUnmappedChecks(t *testing.T) {
 			f.t.Fatal("a certificate that runs out goes unnoticed")
 		}
 	})
+}
+
+// What Firstline finds by itself has nothing to do with a job that has just failed. Under the job's
+// name it would go unnoticed, and keep that incident open for weeks.
+func TestFirstlinesOwnChecksKeepToThemselves(t *testing.T) {
+	const job, other, photos, mail, attic, cellar, unchecked = "mon_1", "mon_2", "mon_3:certificate", "mon_4:certificate", "rnr_1:connection", "rnr_2:connection", domain.UncheckedKey
+	for name, together := range map[string][][]string{
+		"a certificate after a job":         {{job}, {photos}},
+		"a job after a certificate":         {{photos}, {job}},
+		"a connection after a job":          {{job}, {attic}},
+		"a job after a connection":          {{attic}, {job}},
+		"what can't be checked and a job":   {{job}, {unchecked}},
+		"a job and what can't be checked":   {{unchecked}, {job}},
+		"a certificate and a connection":    {{photos}, {attic}, {unchecked}},
+		"several of each, one by one":       {{job, other}, {photos, mail}, {attic, cellar}},
+		"everything fires at the same time": {{job, other, photos, mail, attic, cellar, unchecked}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				f.must(f.db.EnsureBuiltinSource(f.ctx))
+				f.source = domain.BuiltinSourceID
+				checks := map[string]domain.Check{}
+				for _, keys := range together {
+					for _, key := range keys {
+						now := f.clk.Now()
+						c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: key, Name: key, State: domain.CheckFiring, BadSince: &now}
+						f.must(f.db.CreateCheck(f.ctx, &c))
+						checks[key] = c
+					}
+					f.tick(time.Minute)
+				}
+				about := map[string]string{} // by incident
+				for key := range checks {
+					c := f.check(checks[key].ID)
+					if c.IncidentID == nil {
+						f.t.Fatal("no incident for", key)
+					}
+					_, kind, _ := strings.Cut(key, ":")
+					if was, ok := about[*c.IncidentID]; ok && was != kind {
+						f.t.Errorf("%s shares an incident with something else: %q and %q", key, was, kind)
+					}
+					about[*c.IncidentID] = kind
+				}
+				kinds := map[string]bool{}
+				for _, kind := range about {
+					if kinds[kind] {
+						f.t.Errorf("more than one incident for %q at once", kind)
+					}
+					kinds[kind] = true
+				}
+
+				// The job is fine again, so its incident ends, whatever else goes on.
+				c, ok := checks[job]
+				if !ok {
+					return
+				}
+				c = f.check(c.ID)
+				inc := *c.IncidentID
+				f.observe(&c, domain.CheckOK)
+				if o, ok := checks[other]; ok {
+					o = f.check(o.ID)
+					f.observe(&o, domain.CheckOK)
+				}
+				f.tick(0)
+				f.tick(5 * time.Minute)
+				if v, err := f.db.Incident(f.ctx, inc); err != nil || v.Status != domain.IncidentResolved {
+					f.t.Errorf("%+v, %v", v, err)
+				}
+			})
+		})
+	}
 }

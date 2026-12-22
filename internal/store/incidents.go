@@ -232,6 +232,15 @@ func (s *Store) JoinIncidentCheck(ctx context.Context, incidentID, checkID strin
 		if last != string(domain.CheckUnknown) {
 			at = c.StateSince // it may have failed again well before anything looked
 		}
+		if c.SourceID == domain.BuiltinSourceID && c.State == domain.CheckFiring {
+			said, err := s.LatestAlert(ctx, checkID)
+			if err != nil {
+				return err
+			}
+			if said.State == domain.CheckUnknown {
+				c.State = unseen
+			}
+		}
 		if err := s.addCheckState(ctx, incidentID, checkID, at, c.State); err != nil {
 			return err
 		}

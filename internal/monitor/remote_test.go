@@ -437,12 +437,12 @@ func TestMonitorsThatNobodyCanCheck(t *testing.T) {
 				tick(t, s)
 			}
 		}
-		refuses := func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+		late := func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
 			return domain.ProbeResult{NotChecked: "attic didn't check this: the request came too late"}, nil
 		}
 		r.round(t)
 		tick(t, s)
-		x.answer = refuses
+		x.answer = late
 		asked := x.asked.Load()
 		passes(5 * time.Minute)
 		if n := x.asked.Load() - asked; n < 10 {
@@ -468,20 +468,20 @@ func TestMonitorsThatNobodyCanCheck(t *testing.T) {
 			t.Errorf("%+v", c)
 		}
 
-		// While the runner is away, the check for its connection says so. Back again, it has
-		// some catching up to do.
+		// While the runner is away, the check for its connection says so. Back again, it first has
+		// to get to it. Once it has, nobody has looked for all that time.
 		x.here.Store(false)
 		passes(20 * time.Minute)
 		if c = says(); c.State != domain.CheckOK {
 			t.Errorf("%+v", c)
 		}
-		x.answer = refuses
+		x.answer = late
 		x.connect()
-		passes(4 * time.Minute)
+		tick(t, s)
 		if c = says(); c.State != domain.CheckOK {
 			t.Errorf("%+v", c)
 		}
-		passes(2 * time.Minute)
+		passes(10 * time.Second)
 		if c = says(); c.State != domain.CheckFiring {
 			t.Errorf("%+v", c)
 		}

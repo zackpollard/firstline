@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -142,6 +143,7 @@ func (w *night) start() {
 		rules = append(rules, domain.CheckRule{MatchName: fmt.Sprintf("%d-*", i), ComponentID: &w.components[i]})
 	}
 	w.must(w.db.ReplaceCheckRules(w.ctx, rules))
+	w.must(w.db.EnsureBuiltinSource(w.ctx))
 }
 
 func (w *night) did(format string, args ...any) {
@@ -168,6 +170,15 @@ func (w *night) step() {
 	list, err := w.db.Incidents(w.ctx, store.IncidentFilter{})
 	w.must(err)
 	switch n := w.rng.IntN(100); {
+	case n < 8:
+		var signals []domain.Signal
+		for _, key := range []string{"mon_1:certificate", "mon_2:certificate", "rnr_1:connection", domain.UncheckedKey} {
+			if w.rng.IntN(2) == 0 {
+				signals = append(signals, domain.Signal{ExternalKey: key, Impact: domain.ImpactDegraded, State: pick(w, []domain.CheckState{domain.CheckFiring, domain.CheckFiring, domain.CheckOK})})
+				w.did("%s %s", key, signals[len(signals)-1].State)
+			}
+		}
+		w.allow(w.ingest.Record(w.ctx, domain.BuiltinSourceID, "", signals))
 	case n < 55 || len(checks) == 0:
 		var signals []domain.Signal
 		for range 1 + w.rng.IntN(4) {
@@ -653,6 +664,17 @@ func (w *night) check() {
 	for _, inc := range s.incidents {
 		if !inc.Status.Open() {
 			continue
+		}
+		about := map[string]bool{}
+		for _, c := range s.checks {
+			// One that a person takes off its component stays where it was.
+			if c.IncidentID != nil && *c.IncidentID == inc.ID && c.ComponentID == nil && !c.Configured {
+				_, kind, _ := strings.Cut(c.ExternalKey, ":")
+				about[c.SourceID+" "+kind] = true
+			}
+		}
+		if len(about) > 1 && len(inc.Components) == 0 {
+			w.t.Errorf("#%d is about %v", inc.Number, about)
 		}
 		live := firing[inc.ID]
 		if inc.Automatic && (len(live) > 0) != (inc.StableSince == nil) {

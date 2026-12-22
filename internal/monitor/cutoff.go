@@ -9,26 +9,25 @@ import (
 )
 
 const (
-	// quiet is how long a runner that renews its connection every 15 seconds is silent before
-	// its site may be cut off.
-	quiet = 30 * time.Second
+	// lookAgain is ample for a runner that's there to be seen again: it renews its connection every
+	// 15 seconds.
+	lookAgain = 30 * time.Second
+	// gone is how long nobody has seen a runner that's no longer there, even if the clock of the
+	// replica that sees it is behind.
+	gone = 2 * time.Minute
 	// longestWait still asks about a job that runs once a month.
 	longestWait = 7 * 24 * time.Hour
 )
 
-// silent reports whether the connection is down now and that can be why nothing came after a
-// job's last word. If it broke before that word, the job gets through without it.
-func silent(on *domain.RunnerLink, last, now time.Time) bool {
-	return on != nil && !on.Revoked && on.LastSeenAt != nil && now.Sub(*on.LastSeenAt) > quiet && follows(*on.LastSeenAt, last)
+// silent reports whether the runner hasn't been seen since a report was due, and that can be why
+// nothing came after a job's last word. If the connection broke before that word, the job gets
+// through without it. One that's there is seen again soon, however far apart the clocks of two
+// replicas are, so this can't put off a decision for ever.
+func silent(on *domain.RunnerLink, last, due time.Time) bool {
+	return on != nil && !on.Revoked && on.LastSeenAt != nil && on.LastSeenAt.Before(due) && follows(*on.LastSeenAt, last)
 }
 
-// unsure reports whether the runner hasn't been seen since a report was due, while it's too soon to
-// say that it's silent. A cut that has just begun looks like that.
-func unsure(on *domain.RunnerLink, due, now time.Time) bool {
-	return on != nil && !on.Revoked && on.LastSeenAt != nil && on.LastSeenAt.Before(due) && now.Sub(*on.LastSeenAt) <= quiet
-}
-
-// lost is silent for the last time that the connection was down.
+// lost reports whether the last time that the connection was down can be why nothing came.
 func lost(on *domain.RunnerLink, last time.Time) bool {
 	return on != nil && !on.Revoked && on.GapFrom != nil && on.GapUntil != nil && follows(*on.GapFrom, last)
 }
@@ -39,11 +38,9 @@ func follows(from, last time.Time) bool { return from.After(last.Add(-time.Minut
 func (s *Service) overdue(ctx context.Context, m domain.Monitor, runners runnersInUse, now time.Time) (time.Time, error) {
 	on := runners.of(m) // the runner where the job's component runs
 	switch {
-	case silent(on, *m.LastRunAt, now):
+	case silent(on, *m.LastRunAt, m.NextRunAt):
 		runners.waitedFor[on.ID] = true
-		return now.Add(quiet), nil
-	case unsure(on, m.NextRunAt, now):
-		return now.Add(quiet), nil
+		return now.Add(lookAgain), nil
 	case m.CutOffAt == nil && lost(on, *m.LastRunAt) && !on.GapUntil.Before(m.ExpectedFrom()):
 		return s.putOff(ctx, m, *on, now)
 	}
