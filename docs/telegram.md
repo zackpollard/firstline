@@ -25,7 +25,7 @@ An incident has one topic and one card in a group, however many people get their
 
 Read the exact action and its risk before pressing **Approve**. **Why it asks** is Firstline’s own: the rule that asks, and how often the action ran lately. **Ran since then** appears when the same action ran after this was asked. **Tried before** says when exactly this was done for the same kind of incident, and whether it helped. If any of that changes before you press, nothing runs and the message shows how it is now. The quoted reason is the caller’s explanation, which nobody checked. Without topics, the message also names its incident. Confirm with **Yes, run it** within one minute or choose **Back**. Approval covers one run. The message then says how it went and, once that’s known, whether it helped. **May have run** means that nobody knows how it ended, so check before you repeat it. **Deny** lets you add a reason. Review masked or oversized actions in the console. That includes a script with something in it that looks like a password, even if it’s only a variable, as in `Bearer $TOKEN`. Repository diffs require an opted-in administrator’s private chat.
 
-**Take over**, **Hand back** and **Resolve** ask once more. That message loses its button when you press it, or after a minute.
+**Take over**, **Hand back** and **Resolve** ask once more. That message loses its button when you press it, or after a minute. Taking over or resolving stops [a command](responder.md#approving-a-command) that was approved and hasn’t ended, and the message says so if there is one. While you have the incident, the responder can’t run its own scripts or connect networks.
 
 ## After an incident
 

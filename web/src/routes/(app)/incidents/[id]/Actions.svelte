@@ -32,7 +32,7 @@
 		{#if room.mine}
 			<Button needs="responder" onclick={() => room.setOwner('agent')}>Give it back</Button>
 		{:else}
-			<Button needs="responder" onclick={() => room.setOwner('me')}>Take it</Button>
+			<Button needs="responder" onclick={() => room.take()}>Take it</Button>
 		{/if}
 		<Button needs="responder" onclick={() => void (doing = 'resolve')}>Resolve</Button>
 		<Button needs="responder" onclick={() => void (doing = 'page')}>Page someone</Button>

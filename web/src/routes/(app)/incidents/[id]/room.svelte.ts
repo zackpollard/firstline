@@ -3,7 +3,7 @@ import { api, call, type Incident, type IncidentDetail, type Room, type Timeline
 import { names, resource, shared, type Resource } from '#lib/data/index.ts';
 import { compareTimes } from '#lib/format.ts';
 import { setByHand } from '#lib/room/affected.ts';
-import { checksOf, resolvesWhen, unansweredPage } from '#lib/room/incident.ts';
+import { checksOf, commandUnderway, resolvesWhen, unansweredPage } from '#lib/room/incident.ts';
 import { onStatusPage } from '#lib/room/public.ts';
 import { doing } from '#lib/room/responder.ts';
 import { session } from '#lib/session.svelte.ts';
@@ -11,6 +11,7 @@ import { confirm, toast } from '#lib/ui/index.ts';
 import { buildStory } from './story.ts';
 
 const nothing: Room = { messages: [], toolCalls: [], questions: [], runs: [], pages: [], grants: [] };
+export const TAKING_STOPS = "An approved command hasn't ended yet. This stops it, even halfway.";
 const TIMELINE_PAGE = 1000;
 const MESSAGE_PAGE = 1000;
 
@@ -125,12 +126,19 @@ export class RoomState {
 		]);
 	}
 
+	/** Takes the incident at once, unless that would stop a command halfway. */
+	take(): Promise<unknown> {
+		const take = () => this.setOwner('me');
+		if (!commandUnderway(this.room.toolCalls)) return take();
+		return confirm({ title: `Take #${this.incident.number}?`, body: TAKING_STOPS, action: 'Take it', danger: true, run: take });
+	}
+
 	async setOwner(owner: 'me' | 'agent' | 'none') {
 		const { id } = this;
 		const incident = await call(api.PUT('/api/v1/incidents/{id}/owner', { params: { path: { id } }, body: { owner } }));
 		toast.ok(
 			{
-				me: 'You have it. The responder asks before it changes anything now.',
+				me: "You have it. The responder asks before it changes anything now, and can't run its own scripts.",
 				agent: 'The responder has it again.',
 				none: 'Nobody has it now.'
 			}[owner]

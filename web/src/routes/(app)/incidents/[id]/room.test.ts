@@ -627,6 +627,25 @@ describe('the incident room', () => {
 		expect(story.textContent).toContain('Check what it did before anyone runs it again');
 	});
 
+	it('asks before it takes the incident from a script that runs', async () => {
+		demo = await signInToDemo();
+		const call = demo.world.db.toolCalls.find((c) => c.incidentId === demo.world.incident('142').id)!;
+		demo.world.setCall(call.id, { tool: 'run_command', status: 'running', finishedAt: null });
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		(await button(/Change who has it/)).click();
+		const owner = within(await screen.findByRole('dialog', { name: 'Who has it?' }));
+		expect(owner.getByText(/An approved command hasn't ended yet/)).toBeTruthy();
+		owner.getByRole('button', { name: 'Cancel' }).click();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		(await button(/^Take it/)).click();
+		const dialog = within(await screen.findByRole('alertdialog', { name: 'Take #142?' }));
+		expect(dialog.getByText(/^An approved command hasn't ended yet/)).toBeTruthy();
+		expect(demo.world.incident('142').ownerKind).not.toBe('user');
+		dialog.getByRole('button', { name: 'Take it' }).click();
+		await waitFor(() => expect(demo.world.incident('142').ownerKind).toBe('user'));
+	});
+
 	it('lets viewers read everything and change nothing', async () => {
 		await enter('usr_mette');
 		expect(await screen.findByRole('heading', { name: 'Waiting for a responder' })).toBeTruthy();

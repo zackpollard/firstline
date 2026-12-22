@@ -356,7 +356,7 @@ func state(i domain.Incident) string {
 // confirmation says what a button on the card would do, and asks once more.
 func confirmation(verb string, i domain.Incident) post {
 	w := map[string]struct{ ask, means, yes string }{
-		"take":     {"Take over", "The responder then helps when you ask, and needs a yes before it changes anything. The incident won’t resolve by itself.", "Yes, take over"},
+		"take":     {"Take over", "The responder then helps when you ask, and needs a yes before it changes anything. It can’t run its own scripts or connect networks until you hand it back. The incident won’t resolve by itself.", "Yes, take over"},
 		"handback": {"Hand back", "The responder then does what your rules allow, and asks about the rest.", "Yes, hand it back"},
 		"resolve":  {"Resolve", "This ends the incident for everybody, and its pages stop.", "Yes, resolve it"},
 	}[verb]
@@ -374,7 +374,14 @@ func (s *Service) askToConfirm(ctx context.Context, out *response, u channels.In
 	thread, reply := out.post.Thread, out.post.Reply
 	out.post = confirmation(verb, i)
 	out.post.Thread, out.post.Reply = thread, reply
-	return nil
+	if verb == "handback" {
+		return nil
+	}
+	underway, err := s.DB.CommandUnderway(ctx, i.ID)
+	if underway {
+		out.post.Text += " An approved command hasn’t ended yet. This stops it, even halfway."
+	}
+	return err
 }
 
 func (s *Service) confirm(ctx context.Context, out *response, user domain.User, u channels.Incoming, verb, shown string) error {

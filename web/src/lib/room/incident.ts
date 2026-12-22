@@ -109,6 +109,13 @@ export function checksOf(checks: readonly Check[], links: readonly IncidentCheck
 		.sort((a, b) => Number(b.failing) - Number(a.failing) || compareTimes(a.link.joinedAt, b.link.joinedAt));
 }
 
+/** Whether a script or a network connection that someone approved hasn't ended yet. Taking the incident or resolving it stops that. */
+export const commandUnderway = (calls: readonly Pick<ToolCall, 'tool' | 'status'>[]): boolean =>
+	calls.some(
+		({ tool, status }) =>
+			(tool === 'run_command' || tool === 'docker_network_connect') && (status === 'approved' || status === 'running')
+	);
+
 /** What else ends when an incident is resolved, so nobody is surprised by it. */
 export function resolvingEnds(room: {
 	toolCalls: readonly ToolCall[];
@@ -121,6 +128,7 @@ export function resolvingEnds(room: {
 	const pending = room.toolCalls.filter((c) => c.status === 'pending_approval');
 	const open = room.questions.filter((q) => q.status === 'open').length;
 	return [
+		...(commandUnderway(room.toolCalls) ? ["An approved command that hasn't ended yet is stopped, even halfway."] : []),
 		...(pending.length
 			? [`${listed(pending.map((c) => c.tool))} won't run, because nobody approved ${pending.length === 1 ? 'it' : 'them'}.`]
 			: []),

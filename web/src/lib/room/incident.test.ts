@@ -131,6 +131,8 @@ it('says what resolving ends, and nothing when it ends nothing', () => {
 	]);
 	const nothing = { toolCalls: [], questions: [], pages: [], runs: [] };
 	expect(resolvingEnds(nothing)).toEqual([]);
+	const script = { ...nothing, toolCalls: [{ status: 'running', tool: 'run_command' }] as ToolCall[] };
+	expect(resolvingEnds(script)).toEqual(["An approved command that hasn't ended yet is stopped, even halfway."]);
 	expect(resolvingEnds({ ...nothing, byHand: ['Photos'] })).toEqual(['The impact that was set by hand on Photos is cleared.']);
 });
 

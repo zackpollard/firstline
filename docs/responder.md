@@ -18,7 +18,7 @@ Run `firstline responder off` inside the server container. The switch blocks new
 
 Start in observe. After a few incidents you'll know whether you'd have approved everything it asked for, and that's when to move to assist.
 
-When you take an incident yourself, the agent asks before every action, whatever the mode, until you give it back.
+When you take an incident yourself, the agent asks before every action, whatever the mode, until you give it back. [Commands](#approving-a-command) are refused until then.
 
 ## Policy
 

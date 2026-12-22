@@ -241,3 +241,42 @@ func TestStepsSayWhetherItRan(t *testing.T) {
 		}
 	})
 }
+
+func TestTakingOverStopsACommand(t *testing.T) {
+	const stops = "An approved command hasn’t ended yet. This stops it, even halfway."
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		s.Incidents = &owners{}
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), script("./start --now"))
+		check(t, s.syncRoom(t.Context(), r))
+		n := int64(0)
+		warns := func(want bool) {
+			t.Helper()
+			for _, label := range []string{"Take over", "Resolve"} {
+				check(t, s.syncRoom(t.Context(), r)) // a button works once
+				var card post
+				for _, p := range app.sent() {
+					if p.Kind == "card" {
+						card = p
+					}
+				}
+				n++
+				take(t, s, []room{r}, press(n, 2, pressed(card, label), "12"))
+				p := app.last()
+				if p.Kind != "confirmation" || strings.HasSuffix(p.Text, stops) != want {
+					t.Error(label, n, p)
+				}
+				if label == "Take over" && !strings.Contains(p.Text, "It can’t run its own scripts or connect networks until you hand it back.") {
+					t.Error("it asks before those, or so it says: ", p.Text)
+				}
+			}
+		}
+		warns(false)
+		check(t, db.ApproveToolCall(t.Context(), c.ID, r.UserID))
+		warns(true)
+		check(t, db.StartToolCall(t.Context(), c.ID, clk.Now(), clk.Now().Add(time.Minute)))
+		warns(true)
+		check(t, db.FinishToolCall(t.Context(), c.ID, domain.CallSucceeded, domain.RanYes, "ok", false))
+		warns(false)
+	})
+}
