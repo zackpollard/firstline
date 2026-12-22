@@ -18,7 +18,7 @@ import (
 
 var (
 	errNoAnswer = errors.New("it didn't answer. Check its address")
-	errLogin    = errors.New("it refused the login")
+	errLogin    = errors.New("it refused the login. Check the client ID, the client secret and the address")
 	errFolder   = errors.New("it refused to show the folder or the key. Check that they exist and what the login may read")
 )
 
@@ -115,7 +115,7 @@ func Definition() secretstores.Definition {
 		Info: integration.Info{
 			Kind: "infisical", Name: "Infisical", Description: "One folder of a project, in Infisical Cloud or on your own server.", Docs: "docs/responder.md#ask-an-app-a-question",
 			Fields: []integration.Field{
-				{Name: "address", Label: "Address", Type: "url", Default: "https://app.infisical.com", Pattern: `^[^?#]*$`},
+				{Name: "address", Label: "Address", Help: "Accounts on the European site use https://eu.infisical.com.", Type: "url", Default: "https://app.infisical.com", Pattern: `^[^?#]*$`},
 				integration.Required("projectId", "Project ID", "text"),
 				{Name: "environment", Label: "Environment", Help: "Its slug, such as prod.", Type: "text", Required: true},
 				{Name: "folder", Label: "Folder", Type: "text", Default: "/"},

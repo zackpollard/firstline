@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,6 +159,46 @@ func TestApprovalEscapesStoredCall(t *testing.T) {
 	claim := "The responder's claim, not checked: safe\\u000d\\u000a\\u200f"
 	if c.ApprovalAction("db\u202e01") != action || c.ApprovalClaim() != claim || c.ApprovalText("db\u202e01") != action+"\n"+claim {
 		t.Fatal(c.ApprovalText("db\u202e01"))
+	}
+}
+
+// Two scripts that differ have to look different to whoever approves one.
+func TestHiddenCharactersInAScript(t *testing.T) {
+	text := func(script string) string {
+		args, err := json.Marshal(map[string]any{"command": script, "seconds": 5, "expected": "ok", "uid": "1000"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ToolCall{Tool: "run_command", Args: args}.ApprovalAction("web-1")
+	}
+	const note = "Characters you can't see, shown by their code: "
+	for script, want := range map[string]string{
+		"echo a\nb":                            "",
+		`printf 'a\u00a0b'`:                    "",
+		"echo\u00a0b":                          `\u00a0 on line 1`,
+		"echo a\u00a0b\necho\tb\n\techo\u00a0": `\u0009 on lines 2, 3; \u00a0 on lines 1, 3`,
+		"echo \u00a0 " + `\u00a0`:              `\u00a0 on line 1 (only number 1 of 2 there, the others are typed out)`,
+		"echo " + `\u00a0` + " \u00a0":         `\u00a0 on line 1 (only number 2 of 2 there, the others are typed out)`,
+		"\u00a0 " + `\u00a0` + " \u00a0":       `\u00a0 on line 1 (only number 1 and 3 of 3 there, the others are typed out)`,
+		"echo a\r\necho b":                     `\u000d on line 1`,
+	} {
+		got := text(script)
+		_, said, noted := strings.Cut(got, "\n"+note)
+		said, _, _ = strings.Cut(said, "\n")
+		if noted != (want != "") || said != want {
+			t.Errorf("%q: %q in %s", script, said, got)
+		}
+	}
+	for real, typed := range map[string]string{
+		"echo \u00a0":          `echo \u00a0`,
+		"rm\tx":                `rm\u0009x`,
+		"a\u00a0 " + `\u00a0`:  `a\u00a0 ` + "\u00a0",
+		"echo a\u202e\necho b": "echo a" + `\u202e` + "\necho b",
+		"echo a\u00a0\necho b": "echo a\u00a0\n" + note + `\u00a0 on line 1` + "\necho b",
+	} {
+		if text(real) == text(typed) {
+			t.Errorf("%q and %q read the same: %s", real, typed, text(real))
+		}
 	}
 }
 

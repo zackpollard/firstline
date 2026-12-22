@@ -303,13 +303,8 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 			}
 		}
 	}
-	if call.Tool == "run_command" && res.status == domain.CallFailed {
-		switch {
-		case res.output == runnerproto.NoShell || res.output == runnerproto.ContainerChanged:
-			res.ran = domain.RanNo
-		case strings.HasPrefix(res.output, runnerproto.ExecUnknown) || strings.HasPrefix(res.output, runnerproto.ExecRunning):
-			res.ran = domain.RanUnknown
-		}
+	if domain.IsCommand(call.Tool) && res.status == domain.CallFailed && res.ran == domain.RanYes {
+		res.ran = runnerproto.CommandRan(res.output)
 	}
 	res.output = cleanOutput(res.output)
 	isError := res.status != domain.CallSucceeded

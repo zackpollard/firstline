@@ -69,9 +69,6 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 				} else {
 					t.CommandNetworks = v.CommandNetworks
 					t.CommandContainers = v.CommandContainers
-					if len(v.CommandNetworks) > 0 {
-						t.Description += " Networks: " + domain.Visible(strings.Join(v.CommandNetworks, ", ")) + "."
-					}
 				}
 			}
 			specs = append(specs, t.ToolSpec)

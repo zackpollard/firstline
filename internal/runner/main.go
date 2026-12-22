@@ -33,7 +33,7 @@ var (
 )
 
 type client struct {
-	commands sync.Map // call ID to cancellation function
+	commands sync.Map // call ID to activeCommand
 	host     host
 	url      string
 	state    *state

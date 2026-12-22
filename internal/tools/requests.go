@@ -36,7 +36,7 @@ func asRefused(err error) error {
 }
 
 // Ready fails when a call may not go ahead any more. The runner hub asks right before it sends
-// a request, which can be long after the call was started and on another replica.
+// a command or a request, which can be long after the call was started and on another replica.
 func (s *Service) Ready(ctx context.Context, call domain.ToolCall) error {
 	_, err := s.stillAllowed(ctx, call)
 	var no refused

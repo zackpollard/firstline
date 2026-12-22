@@ -173,6 +173,7 @@ func TestResolutionGuards(t *testing.T) {
 		block bool
 	}{
 		{"human-owned", true}, {"hold", true}, {"working", true}, {"open question", true},
+		{"running command", true}, {"running restart", false},
 		{"answered question", false}, {"quiet question", false}, {"waiting", false}, {"queued", false}, {"agent-owned", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,6 +186,12 @@ func TestResolutionGuards(t *testing.T) {
 					inc.OwnerKind = domain.OwnerAgent
 				case "hold":
 					inc.HoldResolve = true
+				case "running command", "running restart":
+					call := domain.ToolCall{IncidentID: &inc.ID, Actor: domain.UserActor("user"), Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte("{}"), Decision: domain.EffectAsk, Status: domain.CallRunning}
+					if tc.block {
+						call.Tool, call.Class = "run_command", domain.ClassDangerous
+					}
+					f.must(f.db.InsertToolCall(f.ctx, &call))
 				case "open question", "answered question", "quiet question":
 					q := domain.Question{IncidentID: inc.ID, Body: "Continue?"}
 					f.must(f.db.InsertQuestion(f.ctx, &q))

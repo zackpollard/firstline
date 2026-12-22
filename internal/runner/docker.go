@@ -19,13 +19,73 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 var dockerID = regexp.MustCompile(`^[a-f0-9]{1,64}$`)
 
-func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time, values map[string]string) (string, error) {
+// container is what the Docker Engine says about one.
+type container struct {
+	ID     string `json:"Id"`
+	Image  string
+	Name   string
+	Config struct {
+		User   string
+		Tty    bool
+		Labels map[string]string
+	}
+	State struct {
+		StartedAt string
+		Health    struct{ Status string }
+	}
+}
+
+// container finds the one with this name, if the tool may use it. It also returns all of what the
+// Engine said.
+func (h host) container(ctx context.Context, c config, name, wanted string) (found container, data []byte, err error) {
+	visible, refused := c.visible, func() error { return deniedTarget("containers", c.Containers, c.ReadOnly.Containers) }
+	switch {
+	case domain.IsCommand(name):
+		visible = func(s string) bool { return matches(c.Commands.Containers, s) }
+		refused = func() error { return denied("commands.containers", c.Commands.Containers) }
+	case name == "docker_inspect":
+		visible = c.inspectable
+	}
+	if !visible(wanted) && !dockerID.MatchString(wanted) {
+		return found, nil, refused()
+	}
+	if data, err = h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json"); err != nil {
+		if domain.IsCommand(name) {
+			return found, nil, fmt.Errorf("the runner couldn't identify the container: %w", err)
+		}
+		if runnerproto.Builtins[name].Class.Acts() {
+			return found, nil, fmt.Errorf("the action didn't run, because the runner couldn't identify the container: %w", err)
+		}
+		return found, nil, err
+	}
+	if err := json.Unmarshal(data, &found); err != nil {
+		return found, nil, errors.New("the Docker Engine described the container in an unknown format")
+	}
+	// When no container has the name, the Engine tries it as the start of an ID, and
+	// could answer with one that isn't listed here.
+	actual := strings.TrimPrefix(found.Name, "/")
+	if found.ID == "" || actual == "" || !visible(actual) {
+		return found, nil, refused()
+	}
+	if runnerproto.Builtins[name].Class.Acts() && (matches(c.ReadOnly.Containers, actual) || matches(c.ReadOnly.Containers, wanted)) {
+		return found, nil, fmt.Errorf("%w: check read_only.containers", errDenied)
+	}
+	if actual != wanted {
+		return found, nil, fmt.Errorf("use the container name %q instead of its ID", actual)
+	}
+	return found, data, nil
+}
+
+func (found container) endpoint() string { return "/containers/" + url.PathEscape(found.ID) + "/" }
+
+func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time) (string, error) {
 	if name == "docker_list" {
 		data, err := h.engineJSON(ctx, "/containers/json?all=1")
 		if err != nil {
@@ -34,93 +94,14 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		return c.containers(data)
 	}
 	wanted := a.String("container")
-	visible := c.visible
-	switch name {
-	case "docker_network_connect", "run_command":
-		visible = func(s string) bool { return matches(c.Commands.Containers, s) }
-	case "docker_inspect":
-		visible = c.inspectable
-	}
-	allowed := visible(wanted)
-	if !allowed && !dockerID.MatchString(wanted) {
-		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
-	}
-	data, err := h.engineJSON(ctx, "/containers/"+url.PathEscape(wanted)+"/json")
+	found, data, err := h.container(ctx, c, name, wanted)
 	if err != nil {
-		if runnerproto.Builtins[name].Class.Acts() {
-			return "", fmt.Errorf("the action didn't run, because the runner couldn't identify the container: %w", err)
-		}
 		return "", err
 	}
-	var found struct {
-		ID     string `json:"Id"`
-		Image  string
-		Name   string
-		Config struct {
-			User   string
-			Tty    bool
-			Labels map[string]string
-		}
-		State struct {
-			StartedAt string
-			Health    struct{ Status string }
-		}
-	}
-	if err := json.Unmarshal(data, &found); err != nil {
-		return "", errors.New("the Docker Engine described the container in an unknown format")
-	}
-	// When no container has the name, the Engine tries it as the start of an ID, and
-	// could answer with one that isn't listed here.
-	actual := strings.TrimPrefix(found.Name, "/")
-	if found.ID == "" || actual == "" || !visible(actual) {
-		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
-	}
-	if runnerproto.Builtins[name].Class.Acts() && (matches(c.ReadOnly.Containers, actual) || matches(c.ReadOnly.Containers, wanted)) {
-		return "", fmt.Errorf("%w: check read_only.containers", errDenied)
-	}
-	if actual != wanted {
-		return "", fmt.Errorf("use the container name %q instead of its ID", actual)
-	}
-	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
+	endpoint := found.endpoint()
 	switch name {
-	case "run_command", "docker_network_connect":
-		if ownContainer(found.ID) {
-			return "", errDenied
-		}
-		if found.ID != a.String("containerId") || found.Image != a.String("image") {
-			return "", commandFailure(runnerproto.ContainerChanged)
-		}
-		if name == "run_command" {
-			if cmp.Or(found.Config.User, "root") != a.String("user") {
-				return "", errors.New("the container user changed since approval")
-			}
-			return h.execScript(ctx, endpoint, a, values)
-		}
-		network := a.String("network")
-		if !slices.Contains(c.Commands.Networks, network) {
-			return "", errDenied
-		}
-
-		data, err := h.engineJSON(ctx, "/networks/"+url.PathEscape(network))
-		if err != nil {
-			return "", err
-		}
-		var target struct{ ID, Name string }
-		if json.Unmarshal(data, &target) != nil || target.Name != network || len(target.ID) != 64 || !dockerID.MatchString(target.ID) {
-			return "", errors.New("the Docker Engine did not return the named network")
-		}
-		body, _ := json.Marshal(map[string]string{"Container": found.ID})
-		resp, err := h.engineRequest(ctx, http.MethodPost, "/networks/"+target.ID+"/connect", bytes.NewReader(body))
-		if err != nil {
-			return "", err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", errors.New("the Docker Engine did not confirm the connection")
-		}
-		return "Connected " + actual + " to " + network, nil
 	case "docker_inspect":
-		return inspect(data, matches(c.ReadOnly.Containers, actual))
+		return inspect(data, matches(c.ReadOnly.Containers, wanted))
 	case "docker_stats":
 		data, err := h.engineJSON(ctx, endpoint+"stats?stream=false")
 		return string(data), err
@@ -180,6 +161,17 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	return "", errors.New("unknown Docker tool")
 }
 
+// engineError is an answer of the Docker Engine that isn't a success, with what to add about an
+// action that may have happened.
+type engineError struct {
+	status         int
+	reason, advice string
+}
+
+func (e engineError) Error() string {
+	return fmt.Sprintf("the Docker Engine returned HTTP %d: %s%s", e.status, e.reason, e.advice)
+}
+
 // engine sends one request to the Docker Engine, which is reachable only through its
 // socket. RoundTrip never follows redirects. The caller closes the body.
 func (h host) engine(ctx context.Context, method, endpoint string) (*http.Response, error) {
@@ -207,7 +199,7 @@ func (h host) engineRequest(ctx context.Context, method, endpoint string, body i
 		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 		_ = json.Unmarshal(data, &problem)
-		return nil, fmt.Errorf("the Docker Engine returned HTTP %d: %s%s", resp.StatusCode, cmp.Or(problem.Message, "no reason given"), checkOutcome(method, resp.StatusCode, "docker_inspect"))
+		return nil, engineError{resp.StatusCode, cmp.Or(problem.Message, "no reason given"), checkOutcome(method, resp.StatusCode, "docker_inspect")}
 	}
 	return resp, nil
 }

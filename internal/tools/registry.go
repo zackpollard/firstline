@@ -33,6 +33,7 @@ type tool struct {
 	external   bool
 	repository bool
 	request    *namedRequest
+	offers     string // what each host allows a command, in words that aren't all Firstline's
 }
 
 // all merges the platform's tools, those of connected runners and those of connected
@@ -130,19 +131,6 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	var found []tool
 	at := map[string]int{}
 	for _, r := range runners {
-		for j, spec := range r.Tools {
-			if spec.Name == "run_command" && spec.CommandSecrets && s.Requests != nil {
-				settings, err := s.Requests.Load(ctx)
-				if err != nil {
-					return nil, err
-				}
-				for _, sec := range settings.Secrets {
-					if slices.Contains(sec.Runners, r.Name) {
-						r.Tools[j].Description += "\nSecret on " + r.Name + ": " + sec.Name + " " + domain.Visible(sec.Description)
-					}
-				}
-			}
-		}
 		for _, spec := range r.Tools {
 			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
 				continue
@@ -160,11 +148,60 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 		}
 	}
 	for i := range found {
-		if found[i].spec.Name == "run_command" || strings.HasPrefix(found[i].spec.Name, scriptPrefix) {
-			found[i].tellApart()
+		switch t := &found[i]; {
+		case strings.HasPrefix(t.spec.Name, scriptPrefix):
+			t.tellApart()
+		case domain.IsCommand(t.spec.Name):
+			if err := s.describeCommand(ctx, t); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return found, nil
+}
+
+// describeCommand lists the arguments a command takes on any of its hosts, and says what each host
+// allows. The container and network names come from the host's owner, and the secrets from an admin.
+func (s *Service) describeCommand(ctx context.Context, t *tool) error {
+	var all runnerproto.Capabilities
+	var said []string
+	for _, r := range t.runners {
+		spec, _, _ := t.on(r.Name)
+		all.CommandRevision = cmp.Or(all.CommandRevision, spec.ScriptRevision)
+		all.CommandUID = cmp.Or(all.CommandUID, spec.CommandUID)
+		all.CommandContainers = append(all.CommandContainers, spec.CommandContainers...)
+		all.CommandSecrets = all.CommandSecrets || spec.CommandSecrets
+		containers := "containers named " + visible(strings.Join(spec.CommandContainers, ", "))
+		if t.spec.Name != "run_command" {
+			said = append(said, r.Name+": "+containers+" to the networks "+visible(strings.Join(spec.CommandNetworks, ", ")))
+			continue
+		}
+		var places []string
+		if spec.CommandUID != "" {
+			places = append(places, "as the runner")
+		}
+		if len(spec.CommandContainers) > 0 {
+			places = append(places, "inside "+containers)
+		}
+		said = append(said, r.Name+": scripts "+strings.Join(places, ", or "))
+		if !spec.CommandSecrets || s.Requests == nil {
+			continue
+		}
+		settings, err := s.Requests.Load(ctx)
+		if err != nil {
+			return err
+		}
+		for _, sec := range settings.Secrets {
+			if slices.Contains(sec.Runners, r.Name) {
+				said = append(said, "Secret on "+r.Name+": "+sec.Name+" "+visible(sec.Description))
+			}
+		}
+	}
+	if t.spec.Name == "run_command" {
+		t.spec = runnerproto.CommandSpec(&all)
+	}
+	t.offers = strings.Join(said, "\n")
+	return nil
 }
 
 // tellApart describes a script on every host that has it, when their owners gave different
@@ -306,8 +343,13 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	if _, err := compileSchema(spec.Schema); err != nil {
 		return spec, err
 	}
-	if spec.ScriptRevision != "" && caller.Actor.Kind != domain.ActorSystem {
-		source := "host owner"
+	const source = "host owner"
+	switch person := caller.Actor.Kind == domain.ActorSystem; { // the console shows text as text
+	case t.offers != "" && person:
+		spec.Description += "\n" + t.offers
+	case t.offers != "":
+		spec.Description += "\nWhat each host allows:\n" + redact.Untrusted(source, t.offers)
+	case spec.ScriptRevision != "" && !person:
 		object, _ = markForeign(object, source).(map[string]any)
 		spec.Description = redact.Untrusted(source, visibleLines(spec.Description))
 	}

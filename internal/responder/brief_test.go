@@ -307,6 +307,7 @@ func TestTheSystemPrompt(t *testing.T) {
 	if !found || before+after != prompt || !strings.HasSuffix(before, "guess a secret.\n\n") || !strings.HasPrefix(after, "1. ") {
 		t.Error("commands should add their own paragraph before the steps, and change nothing else")
 	}
+	wantContains(t, commandPrompt, "While a person leads the incident, commands are off", "`propose_fix`")
 }
 
 // Whoever allows no commands anywhere gets the prompt that was there before them.

@@ -119,7 +119,7 @@ Viewers read `/api/v1/memories`. Responders create with POST, edit with PUT, and
 
 When a `recall` answer would exceed the tool's size limit, it sets `more` and leaves out what runs wrote before anything a person confirmed: first the unconfirmed memories with their links, then the ends of long lists of contradictions, down to five for each memory, then the rest of the unconfirmed contradictions. Only then does a confirmed memory go, and the ones that stay show contradictions in the room that leaves, confirmed ones first. So an answer that fits doesn't lose anything confirmed when notes that disagree are added. Every link in the answer has its target's record, or its title in `targets`. An unconfirmed neighbour is there as a whole, with its label, or not at all.
 
-**Previewing configuration.** `firstline apply --dry-run` writes nothing. It refuses a database whose schema is behind or ahead of this binary, and creates neither a database nor a key. All changes in the preview roll back.
+**Previewing configuration.** `firstline apply --dry-run` writes nothing. It refuses a database whose schema is behind or ahead of this binary, and creates neither a database nor a key. All changes in the preview roll back. It doesn't try the login of a secret store, and says so when it would add or change one.
 
 **Source limits.** Under the source lock, intake admits up to 5,000 distinct checks per external source. Existing keys keep working. Dropped keys set a persistent source warning, logged once until a check is deleted or a new key is admitted without drops. A dropped request still counts as hearing from the source. HTTP returns 422 only if the limit dropped every alert.
 
@@ -571,12 +571,16 @@ Each request contributes a tool to the shared registry. The checked arguments, a
 
 ## One approval per command
 
-The server advertises command support in the WebSocket handshake. The runner advertises only enabled actions, with a revision derived from a fresh session nonce and the configuration file. The server binds the call, caller, reason, arguments, incident, run and runner to that revision in the existing tool version column. Approval, execution and dispatch compare the binding. The replica with the socket checks the incident and approval before claiming the call. Only one replica can claim it.
+The server advertises command support in the WebSocket handshake. The runner advertises only enabled actions, with a revision derived from a fresh session nonce and the configuration file. The server binds the call, caller, reason, arguments, incident, run and runner to that revision in the existing tool version column. Approval, execution and dispatch compare the binding. The replica with the socket checks the incident, the approval and policy in the transaction that claims the call, and the responder's switch if a run asked for it. Only one replica can claim it. An approval ends an hour after it could first be seen, or when a person takes over after giving it. It counts if the call started within the hour, so a running script isn't cut short by it.
 
 The signature includes the reason as well as the usual arguments, class, revision, deadline, runner and call ID. The runner checks the session against freshly loaded settings. A command belongs to that connection and is cancelled on disconnect. The runner records the call ID before execution as for other actions. A lost answer does not authorize another execution.
 
+When its settings or tools change, the runner normally connects again to say so. It puts that off while a command runs that the new settings still allow, and stops one that they don't.
 
-For a container script the signed arguments include the full container ID, image ID and inspected user. The runner checks them against the named container. A stop, takeover, resolution or switch-off can still race a command that was already sent. The connection owner checks once a second and requests cancellation. This cannot undo earlier effects.
+An error that starts with `It didn't run` means that the command had no effect. One that starts with `The outcome is unknown` or `The command may still be running` leaves `ran` at `unknown`. After anything else it ran. The runner puts its own words before the script's output, so a script can't write them.
+
+
+For a container script the signed arguments include the full container ID, image ID and inspected user. The runner checks them against the named container. A stop, takeover, resolution or switch-off can still race a command that was already sent. The connection owner checks once a second and requests cancellation. This cannot undo earlier effects. An approved or running command keeps the correlator and `resolve_incident` from resolving the incident. A person still can.
 
 The server advertises secret support in the handshake. A runner opts in only for HTTPS or loopback. Tool arguments and the queue contain references and an access version. The version changes with the access entry or its store, even after an edit is reversed. The connection owner checks the approval, records each secret read, fetches outside the sender loop and rechecks the version in the claim transaction. A new signature version binds a hash of the environment values to the call. Only the WebSocket message carries those values.
 

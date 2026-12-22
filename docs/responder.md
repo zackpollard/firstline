@@ -270,12 +270,16 @@ Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) be
 
 ## Approving a command
 
-Use a listed tool first, then a named request. When neither can make a repair, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. A newline inside a script appears as `\n`. The reason is the caller’s claim. Check it independently, including how to undo the change.
+Use a listed tool first, then a named request. When neither can make a repair, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. Each line of the script is on its own line after a vertical bar, so a `\n` you see is part of the script. Characters you can't see are shown by their code, such as `\u00a0`. A line under the script names each of them and where it is, because a script can also contain that code as ordinary text. The reason is the caller’s claim. Check it independently, including how to undo the change.
 
-Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins. A runner reconnect invalidates the proposal. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).
+Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins, also one you save after the approval but before the command goes out. A runner reconnect invalidates the proposal. The hour to approve is also the hour to start. A script that started in time runs until its own time limit.
+
+While a person leads the incident, commands are refused, whoever asks. Hand the incident back or release it to allow them again. Taking over stops a script that's running, and one that was approved and hasn't started doesn't run any more. So does resolving the incident. Stopping or switching off the responder stops its own commands only. Until a command has ended, the incident doesn't resolve by itself and the responder can't resolve it.
+
+The result says why a script was stopped. One that starts with "It didn't run" changed nothing and doesn't count as an attempt. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).
 
 **Tried before** works for a command as for a restart. The same script on the same host, or in the same container, counts as the same command. Space around it and the kind of line breaks make no difference. Any other change to the script makes it another command.
 
 The responder reads what was tried before when the next incident starts. A long script is cut to about 500 characters there. An approval always shows all of it.
 
-For a repair that needs a script, check the runner’s allowed places. Inspect the container and compare its ID, image and user with the approval. Each script line starts with a vertical bar. Check the expected effect against the responder’s claim. Use a listed secret by name only, for example `TOKEN=metrics-key`. Never ask for its value. Read the script for ways it could reveal the value or pass it elsewhere, then verify the effect with a read tool.
+For a repair that needs a script, check the runner’s allowed places. Inspect the container and compare its ID, image and user with the approval. Check the expected effect against the responder’s claim. Use a listed secret by name only, for example `TOKEN=metrics-key`. Never ask for its value. Read the script for ways it could reveal the value or pass it elsewhere, then verify the effect with a read tool.

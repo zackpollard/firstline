@@ -294,6 +294,32 @@ describe('the incident room', () => {
 		expect(await dialog.findByRole('button', { name: 'Done' }, { timeout: 3_000 })).toBeTruthy();
 	});
 
+	it('takes a script of several lines as it is typed', async () => {
+		await enter();
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		(await dialog.findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^run_command/ }));
+		await fireEvent.change(await dialog.findByLabelText('On which host'), { target: { value: 'atlas' } });
+		const script = 'cd /srv/photos\n\n  rm -f "app lock"\n';
+		const field = await dialog.findByLabelText<HTMLTextAreaElement>(/^command/);
+		expect(field.tagName).toBe('TEXTAREA'); // a single line drops the breaks and joins two commands into one
+		await fireEvent.input(field, { target: { value: script } });
+		for (const [label, value] of [
+			[/^expected/, 'It starts.'],
+			[/^seconds/, '5'],
+			[/^Why/, 'It hangs.']
+		] as const) {
+			const other = dialog.getByLabelText(label);
+			expect(other.tagName).toBe('INPUT');
+			await fireEvent.input(other, { target: { value } });
+		}
+		const add = vi.spyOn(demo.world, 'addCall');
+		(await dialog.findByRole('button', { name: 'Run run_command' })).click();
+		await waitFor(() => expect(add).toHaveBeenCalled());
+		expect(add.mock.calls[0]![4]).toMatchObject({ command: script, expected: 'It starts.', seconds: 5 });
+	});
+
 	it('keeps what was typed when the host is chosen after it', async () => {
 		await enter();
 		(await button('Run a tool')).click();

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +70,57 @@ func TestApplyPreview(t *testing.T) {
 	must(t, ApplyCommand(ctx, cfg, quiet, []string{"--dir", dir}, io.Discard))
 	if list, err := db.Components(ctx); err != nil || len(list) != 1 {
 		t.Fatal(list, err)
+	}
+}
+
+// Whoever reads a preview without complaints shouldn't think that the login works.
+func TestPreviewDoesntTryALogin(t *testing.T) {
+	asked := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked <- r.URL.Path }))
+	defer server.Close()
+	cfg := configure(t, nil)
+	ctx := t.Context()
+	db, err := store.Open(ctx, cfg.DatabaseURL, clock.NewFake(storetest.Start))
+	must(t, err)
+	defer db.Close()
+	must(t, db.Migrate(ctx))
+	dir := t.TempDir()
+	files := func(yaml string) { must(t, os.WriteFile(filepath.Join(dir, "file.yaml"), []byte(yaml), 0600)) }
+	apply := func(args ...string) string {
+		t.Helper()
+		var out strings.Builder
+		must(t, ApplyCommand(ctx, cfg, quiet, append(args, "--dir", dir), &out))
+		return out.String()
+	}
+	const said = "doesn't try the login of a secret store"
+	secrets := func(login string) string {
+		return "secretStores:\n  - {name: operations, kind: infisical, config: {address: '" + server.URL + "', projectId: jobs, environment: prod, clientId: id, clientSecret: " + login + "}}\n"
+	}
+	files("components:\n  - {slug: photos, name: Photos}\n")
+	if out := apply("--dry-run"); strings.Contains(out, said) {
+		t.Errorf("there's no store: %s", out)
+	}
+	files(secrets("one"))
+	if out := apply("--dry-run"); !strings.Contains(out, "Create store operations") || !strings.Contains(out, said) {
+		t.Error(out)
+	}
+	if out := apply(); strings.Contains(out, "preview") {
+		t.Error(out)
+	}
+	if out := apply("--dry-run"); strings.Contains(out, said) {
+		t.Errorf("nothing changes: %s", out)
+	}
+	files(secrets("two"))
+	if out := apply("--dry-run"); !strings.Contains(out, "Update store operations") || !strings.Contains(out, said) {
+		t.Error(out)
+	}
+	if len(asked) != 0 {
+		t.Error("it asked the store for", <-asked)
+	}
+	var help strings.Builder
+	must(t, ApplyCommand(ctx, cfg, quiet, []string{"--help"}, &help))
+	if !strings.Contains(help.String(), "a secret store's login") {
+		t.Error(help.String())
 	}
 }
 

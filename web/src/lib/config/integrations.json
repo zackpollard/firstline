@@ -669,6 +669,7 @@
         {
           "name": "address",
           "label": "Address",
+          "help": "Accounts on the European site use https://eu.infisical.com.",
           "type": "url",
           "default": "https://app.infisical.com",
           "required": false

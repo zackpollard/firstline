@@ -110,8 +110,14 @@ func (s *Service) isPageHeld(ctx context.Context, incidentID string) (bool, erro
 	return false, err
 }
 
+// expired reports whether nobody decided on a call in time, or it started too long after somebody
+// did. One that started in time may run past it.
 func (s *Service) expired(call domain.ToolCall) bool {
-	return call.ExpiresAt != nil && !call.ExpiresAt.After(s.Clock.Now())
+	at := s.Clock.Now()
+	if call.StartedAt != nil {
+		at = *call.StartedAt
+	}
+	return call.ExpiresAt != nil && !call.ExpiresAt.After(at)
 }
 
 // expire ends a pending call nobody decided on, and tells the responder, which is still

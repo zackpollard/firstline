@@ -84,7 +84,7 @@ func (s *Store) checkRunnerCall(ctx context.Context, callID, replica string, at 
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
-		if runID != "" || domain.IsCommand(call.Tool) {
+		if runID != "" { // the switch is for the responder, not for what a person asked for
 			sw, err := s.HoldResponderSwitch(ctx)
 			if err != nil {
 				return err
@@ -135,22 +135,30 @@ func (s *Store) HoldSecretAccess(ctx context.Context) error {
 		return nil
 	}
 	_, err := one(ctx, s, scanString, "SELECT key FROM settings WHERE key='namedRequests' FOR SHARE")
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil // nobody saved any yet
+	}
 	return err
 }
 
+// commandAllowed counts the call if it may still run. The hour to approve it is also the hour to
+// start it. A script that began in time runs to its own limit. A person who takes over ends an
+// approval from before that. Giving the incident to the responder doesn't.
 func (s *Store) commandAllowed(ctx context.Context, callID string) (int64, error) {
 	return one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls t JOIN incidents i ON t.incident_id=i.id
  LEFT JOIN responder_runs r ON t.run_id=r.id WHERE t.id=? AND t.status='running'
  AND t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL
- AND (t.expires_at IS NULL OR t.expires_at>?) AND i.status<>'resolved' AND i.owner_kind<>'user'
- AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.created_at>t.requested_at)
- AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID, ms(s.clock.Now()))
+ AND (t.expires_at IS NULL OR t.expires_at>t.started_at) AND i.status<>'resolved' AND i.owner_kind<>'user'
+ AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.data LIKE '%"to":"user"%' AND x.created_at>t.decided_at)
+ AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID)
 }
 
 func (s *Store) CommandStopped(ctx context.Context, callID, runID string) (bool, error) {
-	sw, err := s.ResponderSwitch(ctx)
-	if err != nil || sw.Stopped(runID) {
-		return true, err
+	if runID != "" {
+		sw, err := s.ResponderSwitch(ctx)
+		if err != nil || sw.Stopped(runID) {
+			return true, err
+		}
 	}
 	n, err := s.commandAllowed(ctx, callID)
 	return n == 0, err

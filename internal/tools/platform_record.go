@@ -226,11 +226,18 @@ type resolveArgs struct {
 }
 
 func (s *Service) resolveIncident(ctx context.Context, c platformCall, a resolveArgs) (answer, error) {
+	underway, err := s.Store.CommandUnderway(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	if underway {
+		return answer{}, domain.Invalid("", "A command that a person approved hasn't ended yet, and resolving the incident would stop it. Wait for its result first.")
+	}
 	summary := plainText(a.Summary)
 	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Summary: &summary}); err != nil {
 		return answer{}, err
 	}
-	_, err := s.Incidents.SetStatus(ctx, c.call.Actor, c.incident.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: a.PublicUpdate})
+	_, err = s.Incidents.SetStatus(ctx, c.call.Actor, c.incident.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: a.PublicUpdate})
 	if err != nil {
 		return answer{}, err
 	}

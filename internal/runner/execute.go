@@ -22,6 +22,9 @@ func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time)
 	defer func() {
 		if recover() != nil {
 			result = runnerproto.Result{ID: call.ID, IsError: true, Output: "The runner stopped unexpectedly. The outcome is unknown."}
+			if domain.IsCommand(call.Tool) {
+				result.Output = runnerproto.OutcomeUnknown + ", because the runner stopped unexpectedly."
+			}
 		}
 	}()
 	var output string
@@ -47,73 +50,62 @@ func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time)
 	return result
 }
 
-func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (string, error) {
+// check compares a call with what this host allows, before anything happens.
+func (h host) check(call runnerproto.Call) (c config, t runnerproto.Tool, a runnerproto.Arguments, err error) {
 	if len(call.Values) > 0 && call.Tool != "run_command" {
-		return "", errors.New("unexpected secret values")
+		return c, t, nil, errors.New("unexpected secret values")
 	}
-	c, err := loadConfig(h.configFile)
-	if err != nil {
-		return "", errors.New("this host's runner configuration is invalid, and the runner's log says why")
+	if c, err = loadConfig(h.configFile); err != nil {
+		return c, t, nil, errors.New("this host's runner configuration is invalid, and the runner's log says why")
 	}
 	if !h.available(c, call.Tool) {
 		if c.enabled(call.Tool) && runnerproto.Builtins[call.Tool].Class.Acts() {
 			if strings.HasPrefix(call.Tool, "docker_") && len(c.Containers) == 0 && len(c.ReadOnly.Containers) > 0 {
-				return "", fmt.Errorf("%w: only read_only.containers is configured", errDenied)
+				return c, t, nil, fmt.Errorf("%w: only read_only.containers is configured", errDenied)
 			}
 			if call.Tool == "systemd_restart" && len(c.Units) == 0 && len(c.ReadOnly.Units) > 0 {
-				return "", fmt.Errorf("%w: only read_only.units is configured", errDenied)
+				return c, t, nil, fmt.Errorf("%w: only read_only.units is configured", errDenied)
 			}
 		}
-		return "", errors.New("tool is unavailable or disabled on this host")
-	}
-	t := runnerproto.Builtins[call.Tool]
-	scriptName, isScript := strings.CutPrefix(call.Tool, "script_")
-	if isScript {
-		t, _ = runnerproto.Script(scriptName, c.Scripts[scriptName].Class)
-		d := c.Scripts[scriptName].details()
-		if call.Revision != "" && call.Revision != d.Revision {
-			return "", errors.New("the script changed on this host")
+		if domain.IsCommand(call.Tool) {
+			return c, t, nil, errors.New("this host's settings don't allow it")
 		}
-		t, err = d.Define(t)
-		if err != nil {
-			return "", err
+		return c, t, nil, errors.New("tool is unavailable or disabled on this host")
+	}
+	t = runnerproto.Builtins[call.Tool]
+	if name, isScript := strings.CutPrefix(call.Tool, "script_"); isScript {
+		t, _ = runnerproto.Script(name, c.Scripts[name].Class)
+		d := c.Scripts[name].details()
+		if call.Revision != "" && call.Revision != d.Revision {
+			return c, t, nil, errors.New("the script changed on this host")
+		}
+		if t, err = d.Define(t); err != nil {
+			return c, t, nil, err
 		}
 	}
 	if call.Class != t.Class {
-		return "", errors.New("tool class changed on this host")
+		return c, t, nil, errors.New("tool class changed on this host")
 	}
-	a, err := t.Arguments(call.Args)
+	a, err = t.Arguments(call.Args)
+	return c, t, a, err
+}
+
+func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (string, error) {
+	c, t, a, err := h.check(call)
+	if domain.IsCommand(call.Tool) {
+		var start func() (string, error)
+		if err == nil {
+			start, err = h.prepare(ctx, c, call, a)
+		}
+		if err != nil {
+			return "", notStarted(ctx, err)
+		}
+		return start()
+	}
 	if err != nil {
 		return "", err
 	}
-	if domain.IsCommand(call.Tool) {
-		if err := checkSession(ctx, c, call); err != nil {
-			return "", err
-		}
-		if call.Tool == "run_command" {
-			refs, err := runnerproto.Bindings(a.String("secrets"))
-			if err != nil || len(refs) != len(call.Values) {
-				return "", errors.New("the secret values do not match the command")
-			}
-			if len(refs) > 0 {
-				if ctx.Value(secureSession{}) != true {
-					return "", commandFailure(runnerproto.SecretTransport)
-				}
-				for env := range refs {
-					if !runnerproto.ValidValue(call.Values[env]) {
-						return "", errors.New("invalid or missing secret")
-					}
-				}
-			}
-			if a.String("container") != "" {
-				return h.docker(ctx, c, call.Tool, a, now, call.Values)
-			}
-			if !c.Commands.Host || a.String("uid") != strconv.Itoa(os.Geteuid()) {
-				return "", errors.New("the runner user changed")
-			}
-			return runApproved(ctx, a, call.Values)
-		}
-	}
+	scriptName, isScript := strings.CutPrefix(call.Tool, "script_")
 	if isScript {
 		// The file may have changed since the core learned this script's timeout.
 		script := c.Scripts[scriptName]
@@ -129,7 +121,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return h.cluster.run(ctx, c.Namespaces, call.Tool, a, now)
 	}
 	if strings.HasPrefix(call.Tool, "docker_") {
-		return h.docker(ctx, c, call.Tool, a, now, call.Values)
+		return h.docker(ctx, c, call.Tool, a, now)
 	}
 	unit := a.String("unit")
 	if call.Tool == "journal" && unit == "boots" {

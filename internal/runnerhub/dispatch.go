@@ -86,7 +86,8 @@ func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) (mayHaveSent boo
 }
 
 func result(r domain.RunnerCall) core.RunnerResult {
-	return core.RunnerResult{NotSent: r.Withdrawn() || r.Tool == "run_command" && r.IsError && (r.Output == runnerproto.NoShell || r.Output == runnerproto.ContainerChanged), Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
+	refused := domain.IsCommand(r.Tool) && r.IsError && runnerproto.CommandRan(r.Output) == domain.RanNo
+	return core.RunnerResult{NotSent: r.Withdrawn() || refused, Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
 }
 
 // giveUp stops waiting for a call. One that's still queued is withdrawn first, or it
@@ -263,6 +264,12 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 				continue
 			}
 		}
+		if domain.IsCommand(call.Tool) {
+			if err := h.sendCommand(ctx, ctx, c, key, audit, call, nil); err != nil {
+				return err
+			}
+			continue
+		}
 		call.Sign(key, row.RunnerID)
 		claimed, err := h.d.Store.ClaimRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at)
 		if err != nil {
@@ -275,11 +282,35 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 			c.cancel()
 			return err
 		}
-		if call.Tool == "run_command" {
-			go h.watchCommand(ctx, c, audit, row.DeadlineAt)
-		}
 	}
 	return nil
+}
+
+// sendCommand sends an approved command, unless it may not go ahead any more. More can check what
+// else it rests on. The command is watched for as long as parent lasts.
+func (h *Hub) sendCommand(ctx, parent context.Context, c *connection, key ed25519.PrivateKey, audit domain.ToolCall, call runnerproto.Call, more func(context.Context) error) error {
+	sent, err := h.deliver(ctx, c, key, call, func(ctx context.Context) error {
+		if more != nil {
+			if err := more(ctx); err != nil {
+				return err
+			}
+		}
+		latest, err := h.d.Store.ToolCall(ctx, call.ID)
+		if err != nil {
+			return err
+		}
+		if latest.RunnerVersion(call.Revision) != audit.RunnerVersion(call.Revision) {
+			return requests.Stopped("the command changed")
+		}
+		return h.d.Ready(ctx, latest)
+	})
+	if errors.As(err, new(requests.Stopped)) {
+		return h.d.Store.RefuseRunnerCall(parent, call.ID, h.d.ReplicaID, c.at, requests.Refusal(err))
+	}
+	if sent && call.Tool == "run_command" {
+		go h.watchCommand(parent, c, audit, call.Deadline)
+	}
+	return err
 }
 
 // Fetch outside the sender loop and outside a transaction. Only the connection
@@ -310,25 +341,17 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 		return
 	}
 	call.Values = values
-	sent, err := h.deliver(ctx, c, key, call, func(ctx context.Context) error {
+	if h.sendCommand(ctx, parent, c, key, audit, call, func(ctx context.Context) error {
 		settings, err := h.d.Requests.Load(ctx)
 		if err != nil {
 			return err
 		}
-		current, err := settings.CommandVersion(c.runner.Name, text)
-		if err != nil || current != version {
-			return errors.New("secret access changed")
-		}
-		latest, err := h.d.Store.ToolCall(ctx, call.ID)
-		if err != nil || latest.RunnerVersion(call.Revision) != audit.RunnerVersion(call.Revision) {
-			return errors.New("command changed")
+		if current, err := settings.CommandVersion(c.runner.Name, text); err != nil || current != version {
+			return requests.Stopped("secret access changed")
 		}
 		return nil
-	})
-	if err != nil {
+	}) != nil {
 		refuse("The approval could not be confirmed.")
-	} else if sent {
-		go h.watchCommand(parent, c, audit, call.Deadline)
 	}
 }
 

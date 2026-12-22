@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/auth"
@@ -17,11 +19,14 @@ import (
 	"github.com/zackpollard/firstline/internal/status"
 )
 
+// newStore is a line of a plan about a secret store whose login could be another one now.
+var newStore = regexp.MustCompile(`^(Create|Adopt|Update) store `)
+
 // ApplyCommand applies config files without a running server.
 func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(out)
-	dryRun := flags.Bool("dry-run", false, "show what would change without changing it")
+	dryRun := flags.Bool("dry-run", false, "show what would change without changing it or trying a secret store's login")
 	dir := flags.String("dir", cfg.ConfigDir, "directory of config files (default $FIRSTLINE_CONFIG_DIR)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -57,6 +62,9 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 	}
 	if len(lines) == 0 {
 		_, err = fmt.Fprintln(out, "Nothing to change.")
+	}
+	if err == nil && *dryRun && slices.ContainsFunc(lines, newStore.MatchString) {
+		_, err = fmt.Fprintln(out, "A preview doesn't try the login of a secret store. Once the files are applied, press Test login under Settings, Secrets.")
 	}
 	return err
 }

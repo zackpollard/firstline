@@ -140,15 +140,23 @@ commands:
   host: false
 ```
 
-This allows scripts inside containers matching `app-*` and allows `docker_network_connect` to connect them to `edge`. Leave out `docker` or `networks` to allow scripts alone. The top-level `containers` list grants neither permission. A match under `read_only.containers` always wins. Use narrow patterns and exclude Firstline and the runner. The runner refuses itself when its hostname is the start of its Docker ID or the ID appears in a Docker mount in `/proc/self/mountinfo`. With a custom hostname and no identifying mount it cannot tell. Protect it explicitly.
+This allows scripts inside containers matching `app-*` and allows `docker_network_connect` to connect them to `edge`. Leave out `docker` or `networks` to allow scripts alone.
+
+The runner's file isn't enough. Your approval rules have a say too, and the default rule "Arbitrary commands" denies every `run_command`, in a container as well as on the host. To use it, add a rule for the tool `run_command` with the effect "Ask first", or `ask` in a file, and place it above "Arbitrary commands". A person must approve each script, even if a rule would allow it. `docker_network_connect` asks by default.
+
+The top-level `containers` list grants neither permission. A match under `read_only.containers` always wins. Use narrow patterns and exclude Firstline and the runner. The runner refuses itself when its hostname is the start of its Docker ID or the ID appears in a Docker mount in `/proc/self/mountinfo`. With a custom hostname and no identifying mount it cannot tell. Protect it explicitly.
 
 For a script inside a container, give the name as `container`, the full `Id` as `containerId`, `Image` as `image` and `Config.User` as `user` from `docker_inspect`. Use `root` for an empty user. Docker runs the script with that user and the container’s working directory and environment, without a terminal or added privileges. The image needs `/bin/sh`. Both actions check the full ID and image again and address the container by ID. Network names are resolved when the action runs.
 
 If an app lost its network, first check which network it belongs to. Approve the connection, check the result, then use the existing `docker_restart` only if the app still needs it. To undo the connection, a host operator can run `docker network disconnect edge app`. Start, stop and restart keep their own settings and policy. The runner uses the Docker API so it needs no Docker command line and can check each target. There is no general Docker command or removal tool.
 
-Set `commands.host: true` to allow `run_command` without a container. The default dangerous action rule still denies it. To use it, put an ask rule for this tool before that deny. A person must approve each script, even if a rule would allow it. Without a container the runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. In a container it runs inside the runner container. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
+Set `commands.host: true` to allow `run_command` without a container. Without one the runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. If the runner itself is in a container, the script runs in there. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
 
-On the host the runner kills the process group when the script ends or times out. Inside a container the runner reads the shell’s process ID and uses a second Docker exec to kill the group on cancellation. The image needs a working `kill` command. If the runner cannot confirm the kill within ten seconds, use the reported Docker exec ID to investigate. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands.
+On the host the runner kills the script's process group when the script ends or has to stop. Inside a container it reads the shell’s process ID and uses a second Docker exec to kill the group, but only when the script has to stop. The shell in the image does that, so the image needs no `kill` program. What a script leaves in the background of a container keeps running after a normal end. If the runner cannot confirm the kill within ten seconds, use the reported Docker exec ID to investigate. A program that creates a separate session can survive either way. Do not approve background services. Do not put secrets in commands.
+
+A script has to stop when its time is up, when Firstline stops it, when the runner is shut down or when it loses the connection to Firstline. The result says which. If you edit the runner's file while a script runs, or the script changes which tools the host has, the runner waits for it to end and then tells Firstline about the new list. An edit that no longer allows the script stops it within a few seconds.
+
+If Docker refuses to start a script or to connect a network, the result says that it didn't run and gives Docker's reason.
 
 Firstline keeps what came of each command, as it does for a restart. [What happened after an action](responder.md#what-happened-after-an-action) explains the outcomes.
 

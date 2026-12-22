@@ -200,7 +200,9 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 }
 
 // hash covers a request's own settings, and where each secret in it may go and comes from.
-// A secret's description and a store's login can change without changing what's sent.
+// A secret's description and a store's login can change without changing what's sent. The runners
+// that may have a secret matter to scripts, whose version is that of no request. A request only
+// saves while its own runner is among them.
 func (v Settings) hash(r Request, secrets []string) (string, error) {
 	parts := []any{r}
 	for _, name := range secrets {
@@ -209,6 +211,9 @@ func (v Settings) hash(r Request, secrets []string) (string, error) {
 			return "", err
 		}
 		sec.Description = ""
+		if r.Name != "" {
+			sec.Runners = nil
+		}
 		parts = append(parts, sec)
 		for _, st := range v.Stores {
 			if st.Name == sec.Store {

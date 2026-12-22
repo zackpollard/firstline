@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,7 +45,8 @@ func testHub(t *testing.T, s *store.Store, clk *clock.Fake, replica string) *Hub
 	if err := s.TouchReplica(t.Context(), replica, "v1"); err != nil {
 		t.Fatal(err)
 	}
-	return New(Deps{Store: s, Publisher: b, Subscriber: b, Secrets: vault.New(s, box, nil), Clock: clk, Log: log, ReplicaID: replica})
+	ready := func(context.Context, domain.ToolCall) error { return nil }
+	return New(Deps{Ready: ready, Store: s, Publisher: b, Subscriber: b, Secrets: vault.New(s, box, nil), Clock: clk, Log: log, ReplicaID: replica})
 }
 
 func serve(t *testing.T, h *Hub) {
@@ -351,7 +353,10 @@ func TestCommandCapabilities(t *testing.T) {
 	v.CommandUID = ""
 	v.CommandContainers = []string{"app-*"}
 	specs, err = capabilities(&v)
-	if err != nil || len(specs) != 1 || !strings.Contains(string(specs[0].Schema), "secrets") || !strings.Contains(specs[0].Description, "app-*") {
+	if err != nil || len(specs) != 1 || !strings.Contains(string(specs[0].Schema), "secrets") || !slices.Equal(specs[0].CommandContainers, v.CommandContainers) {
 		t.Fatal("missing container support")
+	}
+	if strings.Contains(specs[0].Description, "app-*") {
+		t.Error("a host's own words are among Firstline's: ", specs[0].Description)
 	}
 }

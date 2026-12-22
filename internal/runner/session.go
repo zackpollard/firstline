@@ -103,7 +103,10 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = conn.CloseNow() }()
+	defer func() {
+		cancel(err) // before the socket closes, so that this session's commands say why they had to end
+		_ = conn.CloseNow()
+	}()
 	conn.SetReadLimit(runnerproto.MaxFrame)
 	ctx, advertised := commandOffer(ctx, host, response.Header.Get("Firstline-Commands") == "1")
 	if response.Header.Get("Firstline-Requests") != "1" {
@@ -174,6 +177,9 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		case <-reload.C:
 			next, err := c.host.capabilities()
 			if err != nil || next.CommandRevision != host.CommandRevision || !slices.Equal(next.Tools, host.Tools) || !slices.Equal(next.Requests, host.Requests) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
+				if c.unfinished() {
+					continue // connecting again would kill it
+				}
 				return true, errConfigChanged
 			}
 		case <-c.ready:
@@ -185,8 +191,8 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 				}
 				delete(sent, m.Ack)
 			case m.Type == "stop":
-				if stop, ok := c.commands.Load(m.Ack); ok {
-					stop.(context.CancelFunc)()
+				if v, ok := c.commands.Load(m.Ack); ok {
+					v.(activeCommand).stop(errStopped)
 				}
 			case m.Type == "call" && m.Call != nil:
 				if domain.IsCommand(m.Call.Tool) {
@@ -201,6 +207,39 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	}
 }
 
+// activeCommand is one that's running or waits for its turn.
+type activeCommand struct {
+	stop            context.CancelCauseFunc
+	tool, container string
+}
+
+// allows reports whether the host's owner still permits a command that has started.
+func (c config) allows(v activeCommand) bool {
+	switch {
+	case !c.enabled(v.tool):
+		return false
+	case v.container == "":
+		return c.Commands.Host
+	}
+	return matches(c.Commands.Containers, v.container) && !matches(c.ReadOnly.Containers, v.container)
+}
+
+// unfinished reports whether a command is running that may go on under the changed settings. It
+// stops those that may not.
+func (c *client) unfinished() bool {
+	cfg, err := loadConfig(c.host.configFile)
+	left := false
+	c.commands.Range(func(_, value any) bool {
+		if v := value.(activeCommand); err == nil && cfg.allows(v) {
+			left = true
+		} else {
+			v.stop(errConfigChanged)
+		}
+		return true
+	})
+	return left
+}
+
 // Commands belong to their socket. Other calls can finish after reconnecting.
 func (c *client) start(parent context.Context, call runnerproto.Call) {
 	claimed, err := c.state.claim(call, c.clock.Now())
@@ -211,27 +250,32 @@ func (c *client) start(parent context.Context, call runnerproto.Call) {
 		c.resultReady() // There may be a refusal to send.
 		return
 	}
-	var stop context.CancelFunc
+	var stop context.CancelCauseFunc
 	if domain.IsCommand(call.Tool) {
-		parent, stop = context.WithCancel(parent)
-		c.commands.Store(call.ID, stop)
+		parent, stop = context.WithCancelCause(parent)
+		a, _ := runnerproto.Builtins[call.Tool].Arguments(call.Args) // checked again before it starts
+		c.commands.Store(call.ID, activeCommand{stop, call.Tool, a.String("container")})
 	}
 	c.workers.Go(func() {
 		if stop != nil {
-			defer stop()
+			defer stop(nil)
 			defer c.commands.Delete(call.ID)
 		}
 		wait := min(call.Deadline.Sub(c.clock.Now()), runnerproto.Timeout(call.Tool))
 		ctx, cancel := context.WithTimeout(parent, wait)
 		defer cancel()
 		result := runnerproto.Result{ID: call.ID, IsError: true, Output: runnerproto.NotRun("the host was busy with other calls until the deadline")}
+		executed := false
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
 			if ctx.Err() == nil && call.Deadline.After(c.clock.Now()) {
-				result = c.execute(ctx, call)
+				result, executed = c.execute(ctx, call), true
 			}
 		case <-ctx.Done():
+		}
+		if !executed && stop != nil && errors.Is(ctx.Err(), context.Canceled) {
+			result.Output = runnerproto.NotRun(whyStopped(ctx))
 		}
 		if err := c.state.record(result); err != nil {
 			c.log.Error("Cannot save a result. It will be lost if the runner restarts before delivering it", "call", call.ID, "error", err)
@@ -267,7 +311,11 @@ func (c *client) execute(ctx context.Context, call runnerproto.Call) runnerproto
 	case <-time.After(delay + 500*time.Millisecond):
 		c.hung.Add(1)
 		go func() { <-done; c.hung.Add(-1) }()
-		return runnerproto.Result{ID: call.ID, IsError: true, Output: interrupted(ctx).Error()}
+		output := interrupted(ctx).Error()
+		if domain.IsCommand(call.Tool) {
+			output = runnerproto.MayStillRun + ". The runner tried to stop it, because " + whyStopped(ctx) + "."
+		}
+		return runnerproto.Result{ID: call.ID, IsError: true, Output: output}
 	}
 }
 

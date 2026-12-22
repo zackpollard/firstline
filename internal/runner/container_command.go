@@ -26,6 +26,8 @@ func ownContainer(id string) bool {
 	return bytes.Contains(mounts, []byte("/containers/"+id+"/"))
 }
 
+var errNoDocker = errors.New("the runner got no answer from the Docker Engine")
+
 func (h host) createExec(ctx context.Context, endpoint string, argv []string, values map[string]string) (string, error) {
 	var env []string
 	for k, v := range values {
@@ -33,8 +35,13 @@ func (h host) createExec(ctx context.Context, endpoint string, argv []string, va
 	}
 	body, _ := json.Marshal(map[string]any{"Env": env, "Cmd": argv, "AttachStdout": true, "AttachStderr": true, "Tty": false, "Privileged": false})
 	resp, err := h.engineRequest(ctx, http.MethodPost, endpoint+"exec", bytes.NewReader(body))
+	// Creating one starts nothing yet, whatever became of the request.
+	if refusal, ok := errors.AsType[engineError](err); ok {
+		refusal.advice = ""
+		return "", refusal
+	}
 	if err != nil {
-		return "", errors.New("could not create the Docker exec")
+		return "", errNoDocker
 	}
 	defer resp.Body.Close()
 	var reply struct{ ID string }
@@ -109,25 +116,26 @@ func execOutput(r io.Reader, out *capture) (int, error) {
 	}
 }
 
-// These are complete messages for the incident, before any script output.
-type commandFailure string
-
-func (e commandFailure) Error() string { return string(e) }
-
 // stopLimit is how long stopping a script in a container may take. Creating and starting the
 // kill are requests of their own, which a busy Docker can take seconds to answer.
 const stopLimit = 10 * time.Second
 
-const groupNotice = "Processes that started a new session or process group may still be running."
+const (
+	groupNotice = "Processes that started a new session or process group may still be running."
+	// Only a script on the host has its group killed after it ended by itself.
+	leftNotice = "Anything the script left in the background may still be running."
+)
 
-func (h host) stopExec(endpoint, id string, pid int) error {
+// stopExec kills a script in a container and says what became of it. why follows "because".
+func (h host) stopExec(endpoint, id string, pid int, why string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
-	uncertain := commandFailure(runnerproto.ExecRunning + id + ". " + groupNotice)
+	uncertain := commandFailure(runnerproto.MayStillRun + ". The runner tried to stop it, because " + why + ". Docker exec ID: " + id + ". " + groupNotice)
 	if pid <= 1 {
 		return uncertain
 	}
-	kill, err := h.createExec(ctx, endpoint, []string{"kill", "-KILL", "--", "-" + strconv.Itoa(pid)}, nil)
+	// The shell has a kill of its own, and many images have no other. Not every shell takes a -- there.
+	kill, err := h.createExec(ctx, endpoint, []string{"/bin/sh", "-c", `kill -KILL "-$1"`, "sh", strconv.Itoa(pid)}, nil)
 	if err != nil {
 		return uncertain
 	}
@@ -142,13 +150,17 @@ func (h host) stopExec(endpoint, id string, pid int) error {
 	for ctx.Err() == nil {
 		if code, done := h.execExit(ctx, id); done {
 			if code == 137 {
-				return commandFailure("Killed the command. " + groupNotice)
+				return commandFailure(killed(why).Error() + " " + groupNotice)
 			}
-			return commandFailure(runnerproto.ExecUnknown + id + ". " + groupNotice)
+			return commandFailure(unknownExec(id) + " " + groupNotice)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 	return uncertain
+}
+
+func unknownExec(id string) string {
+	return runnerproto.OutcomeUnknown + ". Docker exec ID: " + id + "."
 }
 
 func (h host) execScript(ctx context.Context, endpoint string, a runnerproto.Arguments, values map[string]string) (string, error) {
@@ -157,11 +169,17 @@ func (h host) execScript(ctx context.Context, endpoint string, a runnerproto.Arg
 	start := time.Now()
 	id, err := h.createExec(ctx, endpoint, []string{"/bin/sh", "-c", `echo $$; exec /bin/sh -c "$1"`, "sh", a.String("command")}, values)
 	if err != nil {
-		return "", err
+		return "", notStarted(ctx, err)
+	}
+	why := func() string {
+		if ctx.Err() != nil {
+			return whyStopped(ctx)
+		}
+		return "the connection to Docker broke off"
 	}
 	body, err := h.startExec(ctx, id)
 	if err != nil {
-		return "", h.stopExec(endpoint, id, 0)
+		return "", h.stopExec(endpoint, id, 0, why())
 	}
 	defer body.Close()
 	buf := capture{private: len(values) > 0}
@@ -171,16 +189,16 @@ func (h host) execScript(ctx context.Context, endpoint string, a runnerproto.Arg
 		return "", commandFailure(runnerproto.NoShell)
 	}
 	if err != nil || ctx.Err() != nil {
-		return out, h.stopExec(endpoint, id, pid)
+		return out, h.stopExec(endpoint, id, pid, why())
 	}
 	code, done := h.execExit(ctx, id)
 	if ctx.Err() != nil {
-		return out, h.stopExec(endpoint, id, pid)
+		return out, h.stopExec(endpoint, id, pid, why())
 	}
 	if !done || pid == 0 {
-		return out, commandFailure(runnerproto.ExecUnknown + id)
+		return out, commandFailure(unknownExec(id))
 	}
-	result := fmt.Sprintf("Exit code %d after %s\n%s\n%s", code, time.Since(start).Round(time.Millisecond), groupNotice, out)
+	result := fmt.Sprintf("Exit code %d after %s\n%s\n%s", code, time.Since(start).Round(time.Millisecond), leftNotice, out)
 	if code != 0 {
 		return result, errors.New("command failed")
 	}

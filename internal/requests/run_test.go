@@ -400,13 +400,14 @@ func TestVersions(t *testing.T) {
 	}
 	before := version(func(*Catalog) {})
 	for name, edit := range map[string]func(*Catalog){
-		"another request":     func(c *Catalog) { c.Requests[1].URL += "/new" },
-		"another secret":      func(c *Catalog) { c.Secrets[1].Hosts = nil },
-		"another store":       func(c *Catalog) { c.Stores[1].Config["folder"] = "/new" },
-		"a description":       func(c *Catalog) { c.Secrets[0].Description = "Read only" },
-		"a new login":         func(c *Catalog) { c.Stores[0].Config["clientSecret"] = "two" },
-		"the order":           func(c *Catalog) { c.Secrets[0], c.Secrets[1] = c.Secrets[1], c.Secrets[0] },
-		"one request removed": func(c *Catalog) { c.Requests = c.Requests[:1] },
+		"another request":      func(c *Catalog) { c.Requests[1].URL += "/new" },
+		"another secret":       func(c *Catalog) { c.Secrets[1].Hosts = nil },
+		"another store":        func(c *Catalog) { c.Stores[1].Config["folder"] = "/new" },
+		"a description":        func(c *Catalog) { c.Secrets[0].Description = "Read only" },
+		"a new login":          func(c *Catalog) { c.Stores[0].Config["clientSecret"] = "two" },
+		"the order":            func(c *Catalog) { c.Secrets[0], c.Secrets[1] = c.Secrets[1], c.Secrets[0] },
+		"one request removed":  func(c *Catalog) { c.Requests = c.Requests[:1] },
+		"its secret's runners": func(c *Catalog) { c.Secrets[0].Runners = []string{"web-1"} },
 	} {
 		if version(edit) != before {
 			t.Errorf("%s ended its approvals", name)
@@ -427,5 +428,40 @@ func TestVersions(t *testing.T) {
 		if version(func(*Catalog) {}) == before {
 			t.Errorf("%s and back kept its approvals", name)
 		}
+	}
+}
+
+// Taking a secret away from a runner ends the approvals of the scripts that use it there, also
+// when it's given back.
+func TestCommandVersions(t *testing.T) {
+	db, _ := storetest.New(t)
+	s := Service{DB: db}
+	version := func(runners ...string) (string, error) {
+		t.Helper()
+		old, err := s.Load(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Save(t.Context(), domain.System, old, Catalog{Secrets: []RequestSecret{{Name: "queue", Runners: runners}}}); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.Load(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.CommandVersion("web-1", "TOKEN=queue")
+	}
+	before, err := version("web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same, err := version("web-1"); err != nil || same != before {
+		t.Error("saving the same again ended the approvals", err)
+	}
+	if _, err := version("web-2"); err == nil {
+		t.Error("another runner's secret can be used")
+	}
+	if after, err := version("web-1"); err != nil || after == before {
+		t.Error("an approval came back with the runner", err)
 	}
 }

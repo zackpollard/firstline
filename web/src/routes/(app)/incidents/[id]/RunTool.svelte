@@ -197,6 +197,8 @@
 												...field.choices.map((c) => ({ value: c, label: shown(c) }))
 											]}
 										/>
+									{:else if tool.name === 'run_command' && field.name === 'command'}
+										<Textarea mono rows={6} spellcheck={false} bind:value={value.get, value.set} />
 									{:else if field.type === 'list' || field.type === 'json'}
 										<Textarea mono rows={2} bind:value={value.get, value.set} />
 									{:else}

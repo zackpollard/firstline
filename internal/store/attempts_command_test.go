@@ -118,6 +118,9 @@ func TestWhatCameOfACommand(t *testing.T) {
 				// What never ran was never tried.
 				inc, _, _ = try(func(c *domain.ToolCall) { c.Status, c.Ran = domain.CallCancelled, domain.RanNo })
 				o.call(inc, tool.name, tool.args, ran(tool.class, atlas), func(c *domain.ToolCall) {
+					c.Status, c.Ran, c.IsError = domain.CallFailed, domain.RanNo, true
+				})
+				o.call(inc, tool.name, tool.args, ran(tool.class, atlas), func(c *domain.ToolCall) {
 					c.Status, c.StartedAt, c.FinishedAt = domain.CallRejected, nil, nil
 				})
 				if list := o.attempts(inc); len(list) != 0 {

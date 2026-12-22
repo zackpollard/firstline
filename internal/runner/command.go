@@ -1,10 +1,20 @@
 package runner
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,12 +25,138 @@ import (
 type commandSession struct{}
 type secureSession struct{}
 
+// These are complete messages for the incident, before any script output.
+type commandFailure string
+
+func (e commandFailure) Error() string { return string(e) }
+
+// notStarted says why a command never began, so that nobody takes it for one that didn't help.
+func notStarted(ctx context.Context, err error) error {
+	var said commandFailure
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return commandFailure(runnerproto.NotRun("its time was up before it could start"))
+	case ctx.Err() != nil:
+		return commandFailure(runnerproto.NotRun(whyStopped(ctx)))
+	case errors.As(err, &said):
+		return commandFailure(runnerproto.DidNotRun + ". " + string(said))
+	}
+	return commandFailure(runnerproto.NotRun(err.Error()))
+}
+
+var errStopped = errors.New("stopped by the server")
+
+// whyStopped says why a command's context ended, in words that follow "because". A command belongs
+// to the session it came with, and other calls end only with their time or the runner.
+func whyStopped(ctx context.Context) string {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "its time was up"
+	case errors.Is(cause, errStopped):
+		return "Firstline stopped it"
+	case errors.Is(cause, errConfigChanged):
+		return "the runner's settings changed"
+	case errors.Is(cause, context.Canceled):
+		return "the runner was shut down"
+	default:
+		return "the connection to Firstline was lost"
+	}
+}
+
+func killed(why string) error {
+	return commandFailure("Killed the command, because " + why + ". What it did before that stays, so check before repeating it.")
+}
+
 func checkSession(ctx context.Context, c config, call runnerproto.Call) error {
 	nonce, _ := ctx.Value(commandSession{}).(string)
 	if nonce == "" || call.Revision != id.Hash(nonce+c.revision) || call.Reason == "" {
 		return errors.New("the command has no matching approval for this runner session")
 	}
 	return nil
+}
+
+// prepare checks an approved command once more on this host and returns what starts it. While it
+// returns an error, nothing has happened.
+func (h host) prepare(ctx context.Context, c config, call runnerproto.Call, a runnerproto.Arguments) (start func() (string, error), err error) {
+	if err := checkSession(ctx, c, call); err != nil {
+		return nil, err
+	}
+	if call.Tool == "run_command" {
+		refs, err := runnerproto.Bindings(a.String("secrets"))
+		if err != nil || len(refs) != len(call.Values) {
+			return nil, errors.New("the secret values do not match the command")
+		}
+		if len(refs) > 0 && ctx.Value(secureSession{}) != true {
+			return nil, commandFailure(runnerproto.SecretTransport)
+		}
+		for env := range refs {
+			if !runnerproto.ValidValue(call.Values[env]) {
+				return nil, errors.New("a secret is missing or invalid")
+			}
+		}
+		if a.String("container") == "" {
+			if !c.Commands.Host || a.String("uid") != strconv.Itoa(os.Geteuid()) {
+				return nil, errors.New("the runner user changed")
+			}
+			return func() (string, error) { return runApproved(ctx, a, call.Values) }, nil
+		}
+	}
+	found, _, err := h.container(ctx, c, call.Tool, a.String("container"))
+	if err != nil {
+		return nil, err
+	}
+	if ownContainer(found.ID) {
+		return nil, errDenied
+	}
+	if found.ID != a.String("containerId") || found.Image != a.String("image") {
+		return nil, errors.New("the container or image changed since approval")
+	}
+	if call.Tool == "run_command" {
+		if cmp.Or(found.Config.User, "root") != a.String("user") {
+			return nil, errors.New("the container user changed since approval")
+		}
+		return func() (string, error) { return h.execScript(ctx, found.endpoint(), a, call.Values) }, nil
+	}
+	network := a.String("network")
+	if !slices.Contains(c.Commands.Networks, network) {
+		return nil, denied("commands.networks", c.Commands.Networks)
+	}
+	data, err := h.engineJSON(ctx, "/networks/"+url.PathEscape(network))
+	if err != nil {
+		return nil, err
+	}
+	var target struct{ ID, Name string }
+	if json.Unmarshal(data, &target) != nil || target.Name != network || len(target.ID) != 64 || !dockerID.MatchString(target.ID) {
+		return nil, errors.New("the Docker Engine did not return the named network")
+	}
+	return func() (string, error) { return h.join(ctx, found, target.ID, network) }, nil
+}
+
+// join connects a container to a network. Only a clear no from Docker means that nothing happened.
+func (h host) join(ctx context.Context, found container, networkID, network string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"Container": found.ID})
+	resp, err := h.engineRequest(ctx, http.MethodPost, "/networks/"+networkID+"/connect", bytes.NewReader(body))
+	refusal, answered := errors.AsType[engineError](err)
+	dial, unsent := errors.AsType[*net.OpError](err)
+	why := errNoDocker.Error()
+	switch {
+	case err == nil:
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return "Connected " + strings.TrimPrefix(found.Name, "/") + " to " + network, nil
+		}
+		why = "the Docker Engine did not confirm the connection"
+	case answered:
+		refusal.advice = ""
+		if why = refusal.Error(); refusal.status < 500 {
+			return "", notStarted(context.WithoutCancel(ctx), refusal)
+		}
+	case unsent && dial.Op == "dial":
+		return "", notStarted(ctx, errNoDocker)
+	case ctx.Err() != nil:
+		why = whyStopped(ctx) + " before the Docker Engine answered"
+	}
+	return "", commandFailure(runnerproto.OutcomeUnknown + ", because " + why + ". Check with docker_inspect before repeating it.")
 }
 
 func runApproved(ctx context.Context, a runnerproto.Arguments, values map[string]string) (string, error) {
@@ -40,13 +176,13 @@ func runApproved(ctx context.Context, a runnerproto.Arguments, values map[string
 	buf := capture{private: len(values) > 0}
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return "", notStarted(ctx, err)
 	}
 	err := cmd.Wait()
 	_ = kill()
 	out := fmt.Sprintf("Exit code %d after %s\n"+groupNotice+"\n%s", cmd.ProcessState.ExitCode(), time.Since(start).Round(time.Millisecond), buf.String())
 	if ctx.Err() != nil {
-		return out, interrupted(ctx)
+		return out, killed(whyStopped(ctx))
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil

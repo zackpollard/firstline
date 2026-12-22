@@ -20,12 +20,13 @@ import (
 )
 
 const (
-	ExecUnknown      = "The outcome is unknown. Docker exec ID: "
-	ExecRunning      = "The command may still be running. Docker exec ID: "
-	ContainerChanged = "It didn't run. The container or image changed since approval."
-	NoShell          = "It didn't run. This image has no shell."
 	// DidNotRun starts what's said about a call that certainly had no effect.
 	DidNotRun = "It didn't run"
+	NoShell   = DidNotRun + ". This image has no shell."
+	// OutcomeUnknown and MayStillRun start what's said about a command that may have done
+	// something, or may still be at it.
+	OutcomeUnknown = "The outcome is unknown"
+	MayStillRun    = "The command may still be running"
 	// RequestTool sends one of Firstline's named requests from the runner's host. It isn't among
 	// the Builtins, so neither a person nor the responder can call it by name.
 	RequestTool = "http_request"
@@ -41,6 +42,18 @@ const (
 
 // NotRun is the result of a call that somebody stopped before it had an effect.
 func NotRun(why string) string { return DidNotRun + ", because " + why + "." }
+
+// CommandRan reads from a command's error whether it ran. What Firstline says comes before what the
+// script printed, so a script can't claim that it never started.
+func CommandRan(output string) domain.ToolRan {
+	switch {
+	case strings.HasPrefix(output, DidNotRun):
+		return domain.RanNo
+	case strings.HasPrefix(output, OutcomeUnknown), strings.HasPrefix(output, MayStillRun):
+		return domain.RanUnknown
+	}
+	return domain.RanYes
+}
 
 type Enrollment struct {
 	Version   int    `json:"version"`

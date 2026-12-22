@@ -105,7 +105,7 @@ func builtins() map[string]Tool {
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started. Read-only containers are refused.", "container", containers),
 		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
 		// A script may take 120 seconds, and stopping it in a container another ten.
-		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
+		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Use only for a fix that no listed tool or named request can make. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
 		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
@@ -226,7 +226,9 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 	return out, nil
 }
 
-// CommandSpec advertises only the inputs this connection can use.
+// CommandSpec has only the inputs this connection can use. Its description is all Firstline's own
+// words, because a model is told not to follow anybody else's. What the host allows is in the
+// other fields.
 func CommandSpec(v *Capabilities) domain.ToolSpec {
 	base := Builtins["run_command"]
 	inputs := maps.Clone(base.inputs)
@@ -243,11 +245,14 @@ func CommandSpec(v *Capabilities) domain.ToolSpec {
 			delete(inputs, k)
 		}
 	} else {
-		description += " Inside " + domain.Visible(strings.Join(v.CommandContainers, ", ")) + ", give container, containerId, image and user from docker_inspect (Config.User, or root if empty)."
+		description += " Inside a container, give container, containerId, image and user from docker_inspect (Config.User, or root if empty)."
 	}
-	if v.CommandUID == "" {
+	switch {
+	case v.CommandUID == "":
 		required = append(required, place...)
-	} else {
+	case len(v.CommandContainers) == 0:
+		description += " It runs as the runner."
+	default:
 		description += " Omit container to run as the runner."
 	}
 	spec := tool(base.Name, base.Class, int(base.Timeout/time.Second), description, base.TargetArg, inputs, required...).ToolSpec

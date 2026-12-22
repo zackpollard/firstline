@@ -70,13 +70,22 @@ func (s *Store) LockReopening(ctx context.Context, incidentID string, componentI
 	return err
 }
 
+// commandUnderway is a command that somebody approved and that hasn't ended. Resolving the incident
+// would stop it halfway.
+const commandUnderway = `status IN ('approved','running') AND tool IN ('run_command','docker_network_connect')`
+
+func (s *Store) CommandUnderway(ctx context.Context, incidentID string) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM tool_calls WHERE incident_id = ? AND `+commandUnderway, incidentID)
+	return n > 0, err
+}
+
 func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool, error) {
 	return one(ctx, s, func(r scanner) (blocked bool, err error) {
 		err = r.Scan(&blocked)
 		return blocked, err
 	}, `SELECT EXISTS (SELECT 1 FROM responder_runs WHERE incident_id = ? AND ended_at IS NULL AND status = 'working')
 		OR EXISTS (SELECT 1 FROM questions WHERE incident_id = ? AND status = 'open' AND NOT quiet)
-		OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval')`,
+		OR EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND (status = 'pending_approval' OR `+commandUnderway+`))`,
 		incidentID, incidentID, incidentID)
 }
 

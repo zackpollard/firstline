@@ -62,6 +62,20 @@ func TestAnswers(t *testing.T) {
 }
 
 // Listing asks for no values, and one store signs in once.
+// An account on the European site gets the same refusal as a wrong password when it's sent to the
+// other one.
+func TestARefusedLoginPointsAtTheAddress(t *testing.T) {
+	st := open(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	if err := st.Check(t.Context()); !errors.Is(err, errLogin) || !strings.Contains(err.Error(), "address") {
+		t.Error(err)
+	}
+	for _, f := range Definition().Fields {
+		if f.Name == "address" && !strings.Contains(f.Help, "https://eu.infisical.com") {
+			t.Error("the form doesn't mention the European site: ", f.Help)
+		}
+	}
+}
+
 func TestQueries(t *testing.T) {
 	var asked []string
 	st := open(t, func(w http.ResponseWriter, r *http.Request) {

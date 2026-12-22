@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,6 +99,76 @@ func TestWebhookBodies(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Discord hides what's between two ||, swallows pairs of * and _, and more. Whoever approves a
+// script there has to see the one that will run.
+func TestAScriptOnDiscord(t *testing.T) {
+	var got string
+	client := &http.Client{Transport: answers(func(r *http.Request) {
+		var v struct{ Content string }
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Error(err)
+		}
+		got = v.Content
+	})}
+	send := func(m channels.Message) string {
+		t.Helper()
+		if _, err := (discord.Channel{Client: client, URL: "https://discord.com/api/webhooks/1/a"}).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	script := []string{
+		"│ test -f /srv/a || rm -rf /srv/b || true", "│ rm /srv/*.lock /srv/*.pid", "│ echo __one__ ~~two~~ `three` # > <@1> [a](https://b.example)",
+		"│ ", "│ cat <<'X'", "│ ```", "│ `````", "│ X",
+	}
+	m := message
+	m.Title = "Approve `run_command` on *atlas* || now"
+	m.Body = "run_command on web_1 (dangerous)\nRun once with /bin/sh -c\n" + strings.Join(script, "\n") + "\nExpected: a_b and c_d\nThe responder's claim, not checked: `x` || y ```\nhttps://firstline.example/i/a_b_c"
+	parts := strings.Split(send(m), "```")
+	if len(parts) != 3 {
+		t.Fatalf("%d parts instead of one block with the script:\n%s", len(parts), got)
+	}
+	if shown := strings.ReplaceAll(parts[1], "\u200b", ""); shown != "\n"+strings.Join(script, "\n")+"\n" {
+		t.Errorf("the script reads\n%s", shown)
+	}
+	for _, text := range []string{parts[0], parts[2]} {
+		for line := range strings.SplitSeq(text, "\n") {
+			if _, link, ok := strings.Cut(line, "https://"); ok {
+				if strings.Contains(link, `\`) {
+					t.Errorf("the link is broken: %s", line)
+				}
+				continue
+			}
+			if bare := regexp.MustCompile(`(^|[^\\])[*_~|` + "`" + `<>#]`).FindString(line); bare != "" {
+				t.Errorf("Discord could take %q for Markdown: %s", bare, line)
+			}
+		}
+	}
+	if !strings.Contains(got, m.AckURL) || !strings.Contains(got, m.URL) {
+		t.Error("a link is missing:", got)
+	}
+
+	// A long one is cut inside its block, and what follows is still readable.
+	m.Body = "Run once with /bin/sh -c\n" + strings.Repeat("│ rm /srv/*.lock || true\n", 200) + "Expected: ok"
+	parts = strings.Split(send(m), "```")
+	if len(parts) != 3 || channels.Characters(got) > 2000 || !strings.Contains(parts[2], "Shortened") || !strings.Contains(parts[2], m.AckURL) || strings.Contains(parts[1], "Shortened") {
+		t.Errorf("%d characters: %s", channels.Characters(got), got)
+	}
+
+	// Everything else stays as it was.
+	m.Body = "Photos is *down* || slow_here"
+	if want := "Approve `run_command` on *atlas* || now\n" + m.Body; !strings.HasPrefix(send(m), want) {
+		t.Error(got)
+	}
+}
+
+type answers func(*http.Request)
+
+func (f answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	f(r)
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 }
 
 type mailbox struct {

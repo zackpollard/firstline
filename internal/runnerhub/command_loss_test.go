@@ -46,7 +46,10 @@ func TestCommandLoss(t *testing.T) {
 		n := 0
 		for _, place := range []string{"host", "container"} {
 			for _, phase := range []string{"before read", "during read", "after claim"} {
-				for _, loss := range []string{"stop", "switch off", "takeover", "resolve", "config", "reconnect", "disconnect", "access"} {
+				for _, loss := range []string{"stop", "switch off", "takeover", "resolve", "config", "reconnect", "disconnect", "access", "policy"} {
+					if loss == "policy" && phase == "before read" {
+						continue // it's the last check that asks the policy
+					}
 					n++
 					t.Run(place+"/"+phase+"/"+loss, func(t *testing.T) {
 						commandLoss(t, s, clk, exec, caller, owner, server.URL, fmt.Sprintf("runner-%d", n), place, phase, loss)
@@ -82,6 +85,13 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 	gate := &pausedRead{resume: make(chan struct{})}
 	service := &requests.Service{DB: s, Secrets: gate}
 	owner.d.Requests = service
+	var denied atomic.Bool
+	owner.d.Ready = func(context.Context, domain.ToolCall) error {
+		if denied.Load() {
+			return requests.Stopped("scripts aren't allowed any more")
+		}
+		return nil
+	}
 	cfg := requests.Catalog{Secrets: []requests.RequestSecret{{Name: "key", Runners: []string{name}}}}
 	_, err := service.Save(ctx, domain.System, requests.Settings{}, cfg)
 	check(err)
@@ -134,6 +144,8 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 		case "access":
 			_, err := service.Save(ctx, domain.System, settings, requests.Catalog{})
 			check(err)
+		case "policy":
+			denied.Store(true)
 		}
 	}
 	if phase == "before read" {
@@ -177,6 +189,8 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 		}
 	} else if err != nil || !result.NotSent {
 		t.Fatal("unclaimed call must be not run")
+	} else if loss == "policy" && result.Output != "It didn't run, because scripts aren't allowed any more." {
+		t.Fatal(result.Output)
 	}
 	if gate.reads.Load() > 1 || phase == "before read" && gate.reads.Load() != 0 {
 		t.Fatal("unexpected secret read")
@@ -197,4 +211,82 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 			t.Fatal("retained mask after answer")
 		}
 	}
+}
+
+// Without a secret there's nothing to fetch, and the same last check. Nothing has been saved about
+// secrets here.
+func TestTheLastCheckOfEveryCommand(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		h := testHub(t, s, clk, "one")
+		var why atomic.Pointer[error]
+		h.d.Ready = func(context.Context, domain.ToolCall) error {
+			if err := why.Load(); err != nil {
+				return *err
+			}
+			return nil
+		}
+		server := listen(t, h)
+		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		identity := enroll(t, h, issue(t, h, "db"), pub, 200)
+		revision := strings.Repeat("a", 64)
+		peer := connectAs(t, server.URL, identity.RunnerID, priv, "ready", runnerproto.Capabilities{Tools: []string{"run_command", "docker_network_connect"}, CommandRevision: revision, CommandUID: "1000", CommandContainers: []string{"app"}, CommandNetworks: []string{"edge"}})
+		var c *connection
+		eventually(t, func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			c = h.connections[identity.RunnerID]
+			return c != nil
+		})
+		check := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		send := func(tool, args string, inc domain.Incident, by *domain.Run) string {
+			t.Helper()
+			now := clk.Now()
+			end := now.Add(time.Minute)
+			call := domain.ToolCall{IncidentID: &inc.ID, Tool: tool, RunnerID: &identity.RunnerID, Actor: domain.UserActor("usr_1"), Class: runnerproto.Builtins[tool].Class, Decision: domain.EffectAsk, DecidedBy: "usr_1", DecidedAt: &now, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &end, Reason: "repair", Args: []byte(args)}
+			if by != nil {
+				call.RunID, call.Actor = &by.ID, domain.AgentActor(by.ID)
+			}
+			check(s.InsertToolCall(ctx, &call))
+			check(s.BindScript(ctx, call, call.RunnerVersion(revision)))
+			check(s.QueueRunnerCall(ctx, domain.RunnerCall{ID: call.ID, RunnerID: identity.RunnerID, Tool: tool, Args: call.Args, DeadlineAt: end}))
+			check(h.sendQueued(ctx, c))
+			return call.ID
+		}
+		arrives := func(id string) {
+			t.Helper()
+			m, err := runnerproto.Read(ctx, peer)
+			check(err)
+			if m.Call == nil || m.Call.ID != id || !m.Call.Authentic(identity.PublicKey, identity.RunnerID) {
+				t.Fatalf("%+v", m)
+			}
+		}
+		hash := strings.Repeat("c", 64)
+		for tool, args := range map[string]string{
+			"run_command":            `{"command":"true","expected":"ok","seconds":5,"uid":"1000"}`,
+			"docker_network_connect": `{"container":"app","network":"edge","expected":"ok","containerId":"` + hash + `","image":"sha256:` + hash + `"}`,
+		} {
+			inc := domain.Incident{Title: tool, Status: domain.IncidentInvestigating, Severity: domain.SeverityMajor}
+			check(s.CreateIncident(ctx, &inc))
+			run := domain.Run{IncidentID: inc.ID, Engine: "claude-code", Model: "m", Mode: domain.ModeAssist, Status: domain.RunQueued}
+			check(s.CreateRun(ctx, &run))
+			arrives(send(tool, args, inc, &run))
+			var no error = requests.Stopped("commands aren't allowed any more")
+			why.Store(&no)
+			id := send(tool, args, inc, &run)
+			why.Store(nil)
+			h.wantUnsent(t, id, "It didn't run, because commands aren't allowed any more.")
+
+			// The switch is for the responder, not for what a person asked for.
+			check(s.SwitchResponder(ctx, true))
+			h.wantUnsent(t, send(tool, args, inc, &run), "switched off")
+			arrives(send(tool, args, inc, nil))
+			check(s.SwitchResponder(ctx, false))
+		}
+	})
 }

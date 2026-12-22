@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -74,6 +76,44 @@ func Visible(s string) string {
 	return b.String()
 }
 
+var writtenCode = regexp.MustCompile(`^\\(u[0-9a-f]{4}|U[0-9a-f]{8})`)
+
+// hiddenIn names the characters of a script that Visible writes out, and the lines they're on. A
+// script can hold the same code typed out, which is something else.
+func hiddenIn(script []string) string {
+	where := map[string][]string{}
+	for i, line := range script {
+		hidden, all := map[string][]string{}, map[string]int{}
+		for at, r := range line {
+			code := writtenCode.FindString(line[at:])
+			if shown := Visible(string(r)); shown != string(r) {
+				code = shown
+				hidden[code] = append(hidden[code], strconv.Itoa(all[code]+1))
+			}
+			all[code]++
+		}
+		for code, which := range hidden {
+			place := strconv.Itoa(i + 1)
+			if len(which) < all[code] {
+				place += fmt.Sprintf(" (only number %s of %d there, the others are typed out)", strings.Join(which, " and "), all[code])
+			}
+			where[code] = append(where[code], place)
+		}
+	}
+	var notes []string
+	for _, code := range slices.Sorted(maps.Keys(where)) {
+		lines := " on line "
+		if len(where[code]) > 1 {
+			lines = " on lines "
+		}
+		notes = append(notes, code+lines+strings.Join(where[code], ", "))
+	}
+	if notes == nil {
+		return ""
+	}
+	return "Characters you can't see, shown by their code: " + strings.Join(notes, "; ")
+}
+
 func (c ToolCall) ActionName(runner string) string {
 	name := Visible(c.Tool)
 	if runner != "" {
@@ -123,9 +163,13 @@ func (c ToolCall) ApprovalAction(runner string) string {
 		if a.Container != "" {
 			place = "Inside " + Visible(a.Container) + "\nContainer ID: " + Visible(a.ContainerID) + "\nImage: " + Visible(a.Image) + "\nUser: " + Visible(a.User)
 		}
-		lines := strings.Split(a.Command, "\n")
-		for i, line := range lines {
-			lines[i] = "│ " + Visible(line)
+		script := strings.Split(a.Command, "\n")
+		var lines []string
+		for _, line := range script {
+			lines = append(lines, "│ "+Visible(line))
+		}
+		if note := hiddenIn(script); note != "" {
+			lines = append(lines, note) // without a bar, so a script can't write it
 		}
 		if a.Secrets != "" {
 			destination := runner

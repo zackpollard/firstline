@@ -58,7 +58,7 @@ func TestHostCommand(t *testing.T) {
 	if h.available(config{}, "run_command") {
 		t.Fatal("enabled by default")
 	}
-	if _, err := h.run(ctx, call, time.Now()); err == nil || !strings.Contains(err.Error(), "disabled") {
+	if _, err := h.run(ctx, call, time.Now()); err == nil || !strings.Contains(err.Error(), "settings don't allow it") {
 		t.Fatal(err)
 	}
 }
@@ -387,6 +387,10 @@ func TestContainerPolicyAndOutput(t *testing.T) {
 	if r.IsError || !strings.HasSuffix(r.Output, "[redacted]��") || strings.Contains(r.Output, "42\n") {
 		t.Fatal("unmasked or damaged output")
 	}
+	// The runner stops what a script left behind on the host, and doesn't in a container.
+	if !strings.Contains(r.Output, "\n"+leftNotice+"\n") || strings.Contains(r.Output, groupNotice) {
+		t.Error(r.Output)
+	}
 	noShell.Store(true)
 	if r = run(); !r.IsError || r.Output != runnerproto.NoShell {
 		t.Fatal(r)
@@ -412,11 +416,11 @@ func TestStopOnABusyServer(t *testing.T) {
 			fmt.Fprintf(w, `{"Name":"/web","Id":%q,"Image":%q,"Config":{"User":"worker"}}`, id, image)
 		case "/containers/" + id + "/exec":
 			var b struct{ Cmd []string }
-			if json.NewDecoder(r.Body).Decode(&b) != nil || b.Cmd[0] != "kill" {
+			if json.NewDecoder(r.Body).Decode(&b) != nil || !strings.HasPrefix(b.Cmd[2], "kill ") {
 				fmt.Fprintf(w, `{"Id":%q}`, script)
 				return
 			}
-			if !slices.Equal(b.Cmd, []string{"kill", "-KILL", "--", "-42"}) {
+			if !slices.Equal(b.Cmd, []string{"/bin/sh", "-c", `kill -KILL "-$1"`, "sh", "42"}) {
 				t.Error("killed something else", b.Cmd)
 			}
 			time.Sleep(slow)
@@ -447,9 +451,9 @@ func TestStopOnABusyServer(t *testing.T) {
 	time.Sleep(slow) // until the runner has read the process ID
 	stop, _ := e.commands.Load("busy")
 	begin := time.Now()
-	stop.(context.CancelFunc)()
+	stop.(activeCommand).stop(errStopped)
 	e.workers.Wait()
-	if got := e.state.Pending["busy"]; !strings.Contains(got.Output, "Killed the command") {
+	if got := e.state.Pending["busy"]; !strings.HasPrefix(got.Output, "Killed the command, because Firstline stopped it.") {
 		t.Fatal("lost track of a script that was killed: ", got.Output)
 	}
 	if took := time.Since(begin); took > stopLimit/2 {
