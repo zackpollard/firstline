@@ -10,6 +10,17 @@
 
 	let { runner }: { runner: Runner } = $props();
 
+	const scripts = $derived(runner.tools.find((t) => t.name === 'run_command'));
+	const network = $derived(runner.tools.find((t) => t.name === 'docker_network_connect'));
+	const permissions = $derived(
+		[
+			scripts?.commandContainers?.length && 'Scripts inside ' + scripts.commandContainers.map(visible).join(', '),
+			scripts?.commandUid && 'Scripts as user ' + scripts.commandUid,
+			network?.commandNetworks?.length && 'Connecting containers to ' + network.commandNetworks.map(visible).join(', ')
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
 	const kinds = Object.keys(words.toolClass) as ToolSpec['class'][];
 	const groups = $derived(
 		kinds.flatMap((kind) => {
@@ -45,15 +56,9 @@
 	]}
 />
 <h3 class="mt-8 text-lg">What the responder can do here</h3>
-<p class="mt-2 text-sm text-ink-2">
-	{#if runner.tools.some((tool) => tool.name === 'run_command')}
-		A person can approve one shell script at a time. It runs with the runner’s own permissions.
-	{:else}
-		This runner doesn’t offer responder-written scripts.
-	{/if}
-	{#if runner.tools.some((tool) => tool.name === 'docker_network_connect')}
-		Each Docker network connection needs separate approval.
-	{/if}
+<p class="mt-2 text-sm text-ink-2 wrap-anywhere">
+	{#if permissions}{permissions}. Each action needs separate approval.
+	{:else}This runner doesn’t offer responder-written scripts.{/if}
 </p>
 {#if groups.length}
 	{#each groups as { kind, tools } (kind)}

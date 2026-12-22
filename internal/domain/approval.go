@@ -100,7 +100,33 @@ func (c ToolCall) ApprovalAction(runner string) string {
 		return c.ActionName(runner) + " (write)\nConnect once through the Docker API. Time limit 30 seconds.\n" + c.ArgumentLines()
 	}
 	if c.Tool == "run_command" {
-		return c.ActionName(runner) + " (dangerous)\nRun once as the runner user in / with /bin/sh -c. The limit is in seconds.\n" + c.ArgumentLines()
+		var a struct {
+			Container, ContainerID, Image, User, UID, Command, Expected, Secrets string
+			Seconds                                                              int
+		}
+		if json.Unmarshal(c.Args, &a) != nil {
+			return c.ActionName(runner) + "\n" + c.ArgumentLines()
+		}
+		place := "As the runner in /\nUser: " + Visible(a.UID)
+		if a.Container != "" {
+			place = "Inside " + Visible(a.Container) + "\nContainer ID: " + Visible(a.ContainerID) + "\nImage: " + Visible(a.Image) + "\nUser: " + Visible(a.User)
+		}
+		lines := strings.Split(a.Command, "\n")
+		for i, line := range lines {
+			lines[i] = "│ " + Visible(line)
+		}
+		if a.Secrets != "" {
+			destination := runner
+			if a.Container != "" {
+				destination = a.Container + " on " + runner
+			}
+			for item := range strings.SplitSeq(a.Secrets, ",") {
+				env, name, _ := strings.Cut(strings.TrimSpace(item), "=")
+				lines = append(lines, "Secret "+Visible(name)+" as "+Visible(env)+" on "+Visible(destination))
+			}
+			lines = append(lines, "The command can print or send the secret in a form Firstline doesn't recognise.")
+		}
+		return fmt.Sprintf("%s (dangerous)\n%s\nTime limit: %d seconds\nRun once with /bin/sh -c\n%s\nExpected: %s", c.ActionName(runner), place, a.Seconds, strings.Join(lines, "\n"), Visible(a.Expected))
 	}
 	return fmt.Sprintf("%s (%s)\n%s", c.ActionName(runner), Visible(string(c.Class)), c.ArgumentLines())
 }

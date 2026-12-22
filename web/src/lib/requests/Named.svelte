@@ -27,6 +27,7 @@
 	let base = $state.raw<Versioned<Catalog>>();
 	let index = $state(-1);
 	let secret = $state<RequestSecret>({ name: '' });
+	let runners = $state('');
 	let hosts = $state('');
 	let open = $state(false);
 	/** Goes up when a dialog opens or closes, so that something slow can tell whether anyone still waits for it. */
@@ -42,6 +43,7 @@
 		kind = k;
 		index = i;
 		secret = { ...(base.list.secrets[i] ?? { name: '' }) };
+		runners = secret.runners?.join(', ') ?? '';
 		hosts = secret.hosts?.join(', ') ?? '';
 		open = true;
 	}
@@ -119,7 +121,7 @@
 			</Section>
 			<Section
 				title="Secret access"
-				help="Choose a stored name or a reference. Only the exact hosts listed here can receive it. Include the port if the address has one."
+				help="Choose a stored name or a reference. List addresses for requests and runner names for scripts separately. Include the port if the address has one."
 			>
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secrets')}>Allow a secret</Button>{/snippet}
 				{#each list.secrets as s, i}
@@ -129,6 +131,9 @@
 							<strong>{s.name}</strong> · {s.store ? s.store + ' / ' + s.key : 'Firstline'}
 							<p>{s.description}</p>
 							<p class="font-mono text-sm">{s.hosts?.join(', ') || 'No hosts allowed'}</p>
+							<p class="text-sm wrap-anywhere">
+								{s.runners?.length ? 'Runners · ' + s.runners.join(', ') : 'No runners allowed'}
+							</p>
 							<p class="text-sm text-ink-2">{used.length ? 'Used by ' + used.join(', ') : 'No requests use it'}</p>
 						</div>
 						<div class="flex flex-wrap gap-2">
@@ -191,12 +196,17 @@
 				{/if}
 				<label>Description<input bind:value={secret.description} /></label>
 				<label>Allowed hosts, separated by commas<input bind:value={hosts} placeholder="app.example:8443" /></label>
+				<label>Allowed runners, separated by commas<input bind:value={runners} /></label>
 				<Button
 					look="primary"
 					onclick={() =>
 						save(base!, kind, index, {
 							...secret,
 							key: secret.store ? secret.key : '',
+							runners: runners
+								.split(',')
+								.map((r) => r.trim())
+								.filter(Boolean),
 							hosts: hosts
 								.split(',')
 								.map((h) => h.trim())

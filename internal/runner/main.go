@@ -33,15 +33,16 @@ var (
 )
 
 type client struct {
-	host    host
-	url     string
-	state   *state
-	clock   clock.Clock
-	log     *slog.Logger
-	workers sync.WaitGroup
-	ready   chan struct{}
-	slots   chan struct{}
-	hung    atomic.Int32 // tools still running after the runner stopped waiting for them
+	commands sync.Map // call ID to cancellation function
+	host     host
+	url      string
+	state    *state
+	clock    clock.Clock
+	log      *slog.Logger
+	workers  sync.WaitGroup
+	ready    chan struct{}
+	slots    chan struct{}
+	hung     atomic.Int32 // tools still running after the runner stopped waiting for them
 }
 
 func Main(ctx context.Context, args []string, lookup func(string) (string, bool), log *slog.Logger) error {

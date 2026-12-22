@@ -7,6 +7,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -53,7 +54,7 @@ func TestCommandRevision(t *testing.T) {
 		out := e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
 		row := e.row(out.CallID)
 		action := row.ApprovalAction(e.web1.Name)
-		if !strings.Contains(action, `\n`) || !strings.Contains(action, `\u202e`) || !strings.Contains(row.ApprovalClaim(), "recover") {
+		if !strings.Contains(action, "│ echo hi\n│ echo ") || !strings.Contains(action, `\u202e`) || !strings.Contains(row.ApprovalClaim(), "recover") {
 			t.Fatal(action)
 		}
 		row.ShowRequest()
@@ -100,4 +101,46 @@ func TestApprovedCommandWithdrawn(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSecretApproval(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.Requests = &requests.Service{DB: e.s}
+		cfg := requests.Catalog{Secrets: []requests.RequestSecret{{Name: "metrics-key", Hosts: []string{"web-1"}}}}
+		save := func() {
+			old, err := e.Requests.Load(bg)
+			must(t, err)
+			_, err = e.Requests.Save(bg, domain.System, old, cfg)
+			must(t, err)
+		}
+		save()
+		spec := runnerproto.Builtins["run_command"].ToolSpec
+		spec.CommandUID = "1000"
+		spec.CommandSecrets = true
+		spec.ScriptRevision = strings.Repeat("a", 64)
+		e.web1.Tools = append(e.web1.Tools, spec)
+		_, err := e.s.ConnectRunner(bg, "rep_1", *e.web1)
+		must(t, err)
+		e.rules(domain.PolicyRule{Effect: domain.EffectAllow})
+		const args = `{"runner":"web-1","command":"echo ok\ntrue","seconds":5,"expected":"ok","secrets":"TOKEN=metrics-key","reason":"check service"}`
+		if _, err := e.Invoke(bg, e.agent(), "run_command", []byte(args)); err == nil {
+			t.Fatal("address allowed runner")
+		}
+		cfg.Secrets[0].Runners = []string{"web-1"}
+		save()
+		out := e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
+		text := e.row(out.CallID).ApprovalText("web-1")
+		if !strings.Contains(text, "│ echo ok\n│ true\nSecret metrics-key as TOKEN on web-1\nThe command can print or send the secret in a form Firstline doesn't recognise.\nExpected: ok") || strings.Contains(text, "_secretVersion") {
+			t.Fatal(text)
+		}
+		cfg.Secrets[0].Runners = nil
+		save()
+		cfg.Secrets[0].Runners = []string{"web-1"}
+		save()
+		e.tick()
+		e.settled(out.CallID, domain.CallCancelled)
+		if len(e.runners.seen()) != 0 {
+			t.Fatal("revived an approval")
+		}
+	})
 }

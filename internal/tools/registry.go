@@ -130,6 +130,19 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	var found []tool
 	at := map[string]int{}
 	for _, r := range runners {
+		for j, spec := range r.Tools {
+			if spec.Name == "run_command" && spec.CommandSecrets && s.Requests != nil {
+				settings, err := s.Requests.Load(ctx)
+				if err != nil {
+					return nil, err
+				}
+				for _, sec := range settings.Secrets {
+					if slices.Contains(sec.Runners, r.Name) {
+						r.Tools[j].Description += "\nSecret on " + r.Name + ": " + sec.Name + " " + domain.Visible(sec.Description)
+					}
+				}
+			}
+		}
 		for _, spec := range r.Tools {
 			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
 				continue
@@ -147,7 +160,7 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 		}
 	}
 	for i := range found {
-		if strings.HasPrefix(found[i].spec.Name, scriptPrefix) {
+		if found[i].spec.Name == "run_command" || strings.HasPrefix(found[i].spec.Name, scriptPrefix) {
 			found[i].tellApart()
 		}
 	}

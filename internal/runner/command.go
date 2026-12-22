@@ -13,6 +13,7 @@ import (
 )
 
 type commandSession struct{}
+type secureSession struct{}
 
 func checkSession(ctx context.Context, c config, call runnerproto.Call) error {
 	nonce, _ := ctx.Value(commandSession{}).(string)
@@ -22,25 +23,28 @@ func checkSession(ctx context.Context, c config, call runnerproto.Call) error {
 	return nil
 }
 
-func runApproved(ctx context.Context, a runnerproto.Arguments) (string, error) {
+func runApproved(ctx context.Context, a runnerproto.Arguments, values map[string]string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.Int("seconds", 0))*time.Second)
 	defer cancel()
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "--", a.String("command")) //nolint:gosec // Explicit host opt-in and one signed approval per script.
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	for k, v := range values {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	kill := func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Cancel = kill
 	cmd.WaitDelay = stopDelay
-	var buf capture
+	buf := capture{private: len(values) > 0}
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
 	err := cmd.Wait()
 	_ = kill()
-	out := fmt.Sprintf("Exit code %d after %s\n%s", cmd.ProcessState.ExitCode(), time.Since(start).Round(time.Millisecond), buf.String())
+	out := fmt.Sprintf("Exit code %d after %s\n"+groupNotice+"\n%s", cmd.ProcessState.ExitCode(), time.Since(start).Round(time.Millisecond), buf.String())
 	if ctx.Err() != nil {
 		return out, interrupted(ctx)
 	}

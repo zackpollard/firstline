@@ -13,15 +13,21 @@ const longestLine = 1 << 20
 // Filter whole lines before limiting output so a match in the middle of a
 // large journal is retained. A Docker frame may end in the middle of a line.
 type capture struct {
-	grep       string
-	line       []byte
-	inKey      bool // the last line was inside a private key
-	split      bool // a line was too long to search in one piece
-	head, tail []byte
-	next       int
+	private, overflow bool
+	grep              string
+	line              []byte
+	inKey             bool // the last line was inside a private key
+	split             bool // a line was too long to search in one piece
+	head, tail        []byte
+	next              int
 }
 
 func (b *capture) Write(p []byte) (int, error) {
+	if b.private && (b.overflow || len(b.head)+len(p) > 128<<10) {
+		b.overflow = true
+		b.head = nil
+		return len(p), nil
+	}
 	if b.grep == "" {
 		b.keep(p)
 		return len(p), nil
@@ -98,6 +104,9 @@ func (b *capture) keep(p []byte) {
 
 func (b *capture) String() string {
 	b.finishLine()
+	if b.overflow {
+		return "Output withheld because it was too long to mask safely."
+	}
 	text := string(b.head) + string(b.tail[b.next:]) + string(b.tail[:b.next])
 	if b.split {
 		text += "\n... lines over 1 MiB were searched in pieces, so a match may be missing or cut short ..."

@@ -43,7 +43,7 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 	}
 	for _, spec := range r.Tools {
 		if spec.Name == call.Tool {
-			if err := s.sameScript(ctx, call, spec); err != nil {
+			if err := s.sameScript(ctx, call, spec, r.Name); err != nil {
 				return err
 			}
 			if spec.Class != call.Class {
@@ -127,7 +127,7 @@ func (s *Service) endGrant(ctx context.Context, g store.ToolGrant, why string) e
 	return err
 }
 
-func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec) error {
+func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec, runner string) error {
 	if !domain.IsCommand(call.Tool) && !strings.HasPrefix(call.Tool, scriptPrefix) {
 		return nil
 	}
@@ -135,14 +135,36 @@ func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec dom
 	if err != nil {
 		return err
 	}
-	if domain.IsCommand(call.Tool) {
-		if v != "" && v == call.RunnerVersion(spec.ScriptRevision) {
-			return nil
+	if !domain.IsCommand(call.Tool) {
+		if v != spec.ScriptRevision {
+			return refused("the script changed")
 		}
+		return nil
+	}
+	if v == "" || v != call.RunnerVersion(spec.ScriptRevision) {
 		return refused("the command, runner session or host settings changed")
 	}
-	if v != spec.ScriptRevision {
-		return refused("the script changed")
+	if call.Tool != "run_command" {
+		return nil
+	}
+	args, err := parseArgs(call.Args)
+	if err != nil {
+		return err
+	}
+	text, _ := args["secrets"].(string)
+	if text == "" {
+		return nil
+	}
+	if s.Requests == nil || !spec.CommandSecrets {
+		return refused("secret access changed")
+	}
+	settings, err := s.Requests.Load(ctx)
+	if err != nil {
+		return err
+	}
+	version, err := settings.CommandVersion(runner, text)
+	if err != nil || version != args["_secretVersion"] {
+		return refused("secret access changed")
 	}
 	return nil
 }

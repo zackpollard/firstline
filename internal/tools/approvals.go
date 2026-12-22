@@ -263,7 +263,7 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	if err != nil {
 		return prepared{}, err
 	}
-	if err := s.sameScript(ctx, call, p.spec); err != nil {
+	if err := s.sameScript(ctx, call, p.spec, p.runnerName()); err != nil {
 		return prepared{}, err
 	}
 	// Not even a milder class: the runner only takes the one that was recorded.

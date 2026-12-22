@@ -20,11 +20,15 @@ import (
 )
 
 const (
-	Version    = 1
-	MaxArgs    = 64 << 10
-	MaxOutput  = 48 << 10
-	MaxScripts = 128
-	MaxFrame   = 320 << 10
+	ExecUnknown      = "The outcome is unknown. Docker exec ID: "
+	ExecRunning      = "The command may still be running. Docker exec ID: "
+	ContainerChanged = "It didn't run. The container or image changed since approval."
+	NoShell          = "It didn't run. This image has no shell."
+	Version          = 1
+	MaxArgs          = 64 << 10
+	MaxOutput        = 48 << 10
+	MaxScripts       = 128
+	MaxFrame         = 320 << 10
 	// MaxScriptDetails leaves room in a frame for everything else a runner says about itself.
 	MaxScriptDetails = 256 << 10
 )
@@ -43,15 +47,18 @@ type Identity struct {
 }
 
 type Capabilities struct {
-	CommandUID       string                      `json:"commandUid,omitempty"`
-	CommandRevision  string                      `json:"commandRevision,omitempty"`
-	OS               string                      `json:"os"`
-	Arch             string                      `json:"arch"`
-	Version          string                      `json:"version"`
-	Tools            []string                    `json:"tools"`
-	Scripts          map[string]domain.ToolClass `json:"scripts"`
-	ScriptDetails    map[string]ScriptDetails    `json:"scriptDetails,omitempty"`
-	ScriptTimeoutsMS map[string]int64            `json:"scriptTimeoutsMs,omitempty"`
+	CommandSecrets    bool                        `json:"commandSecrets,omitempty"`
+	CommandContainers []string                    `json:"commandContainers,omitempty"`
+	CommandNetworks   []string                    `json:"commandNetworks,omitempty"`
+	CommandUID        string                      `json:"commandUid,omitempty"`
+	CommandRevision   string                      `json:"commandRevision,omitempty"`
+	OS                string                      `json:"os"`
+	Arch              string                      `json:"arch"`
+	Version           string                      `json:"version"`
+	Tools             []string                    `json:"tools"`
+	Scripts           map[string]domain.ToolClass `json:"scripts"`
+	ScriptDetails     map[string]ScriptDetails    `json:"scriptDetails,omitempty"`
+	ScriptTimeoutsMS  map[string]int64            `json:"scriptTimeoutsMs,omitempty"`
 }
 
 type Message struct {
@@ -67,11 +74,12 @@ type Message struct {
 }
 
 type Call struct {
-	Reason   string           `json:"reason,omitempty"`
-	ID       string           `json:"id"`
-	Tool     string           `json:"tool"`
-	Revision string           `json:"revision,omitempty"`
-	Class    domain.ToolClass `json:"class"`
+	Values   map[string]string `json:"values,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
+	ID       string            `json:"id"`
+	Tool     string            `json:"tool"`
+	Revision string            `json:"revision,omitempty"`
+	Class    domain.ToolClass  `json:"class"`
 	// Base64 preserves the exact signed bytes, including whitespace and escapes.
 	Args      []byte    `json:"args"`
 	Deadline  time.Time `json:"deadline"`
@@ -129,6 +137,11 @@ func Auth(nonce, runnerID string) []byte {
 
 func (c Call) signed(runnerID string) []byte {
 	digest := sha256.Sum256(c.Args)
+	if len(c.Values) > 0 {
+		raw, _ := json.Marshal(c.Values)
+		values := sha256.Sum256(raw)
+		return fields("firstline-command-v2", runnerID, c.ID, c.Tool, string(c.Class), c.Revision, c.Reason, hex.EncodeToString(digest[:]), hex.EncodeToString(values[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
+	}
 	if domain.IsCommand(c.Tool) {
 		return fields("firstline-command-v1", runnerID, c.ID, c.Tool, string(c.Class), c.Revision, c.Reason, hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
 	}

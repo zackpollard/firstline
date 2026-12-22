@@ -1582,7 +1582,12 @@ export function seed(now: number): Db {
 			revision: 'demo',
 			secretStores: [],
 			secrets: [
-				{ name: 'storage_token', description: 'Read queue and deployment status', hosts: ['app.example', 'deploy.example'] }
+				{
+					name: 'storage_token',
+					runners: ['atlas'],
+					description: 'Read queue and deployment status',
+					hosts: ['app.example', 'deploy.example']
+				}
 			],
 			requests: [
 				{

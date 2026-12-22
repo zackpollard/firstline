@@ -9,21 +9,24 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 type connection struct {
-	socket *websocket.Conn
-	cancel context.CancelFunc
-	at     time.Time
-	runner domain.Runner
-	work   chan struct{} // holds a value while there may be calls to send
+	fetching sync.Map
+	socket   *websocket.Conn
+	cancel   context.CancelFunc
+	at       time.Time
+	runner   domain.Runner
+	work     chan struct{} // holds a value while there may be calls to send
 }
 
 func (c *connection) wake() {
@@ -55,10 +58,18 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 				}
 				t.ScriptRevision = v.CommandRevision
 				if name == "run_command" {
-					if _, err := strconv.ParseUint(v.CommandUID, 10, 32); err != nil {
-						return nil, errors.New("invalid runner user ID")
+					if v.CommandUID != "" || len(v.CommandContainers) == 0 {
+						if _, err := strconv.ParseUint(v.CommandUID, 10, 32); err != nil {
+							return nil, errors.New("invalid runner user ID")
+						}
 					}
-					t.CommandUID = v.CommandUID
+					t.ToolSpec = runnerproto.CommandSpec(v)
+				} else {
+					t.CommandNetworks = v.CommandNetworks
+					t.CommandContainers = v.CommandContainers
+					if len(v.CommandNetworks) > 0 {
+						t.Description += " Networks: " + domain.Visible(strings.Join(v.CommandNetworks, ", ")) + "."
+					}
 				}
 			}
 			specs = append(specs, t.ToolSpec)
@@ -132,6 +143,8 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Firstline-Commands", "1")
+	w.Header().Set("Firstline-Containers", "1")
+	w.Header().Set("Firstline-Secrets", "1")
 	w.Header().Set("Firstline-Script-Revisions", "1")
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -213,9 +226,12 @@ func (h *Hub) acceptResult(ctx context.Context, c *connection, result runnerprot
 	if !runnerproto.ValidID(result.ID) || len(result.Output) > 128<<10 {
 		return domain.ErrForbidden
 	}
+	if exact, ok := h.masks.Load(result.ID); ok {
+		result.Output = exact.(redact.Exact).Mask(result.Output)
+	}
 	result.Sanitize()
 	row := domain.RunnerCall{ID: result.ID, RunnerID: c.runner.ID, Output: result.Output, IsError: result.IsError, Truncated: result.Truncated}
-	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
+	err := h.d.Store.Tx(ctx, func(ctx context.Context) error {
 		done, err := h.d.Store.FinishRunnerCall(ctx, row, h.d.ReplicaID, c.at)
 		if err != nil {
 			return err
@@ -235,4 +251,8 @@ func (h *Hub) acceptResult(ctx context.Context, c *connection, result runnerprot
 		}
 		return h.d.Publisher.Publish(ctx, core.EventRunnerResult, "", row.ID, nil)
 	})
+	if err == nil {
+		h.masks.Delete(result.ID)
+	}
+	return err
 }

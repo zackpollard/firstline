@@ -95,6 +95,9 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		override = true
 		delete(args, "duringDeployment")
 	}
+	if name == "run_command" && args["secrets"] != nil && !p.spec.CommandSecrets {
+		return prepared{}, domain.Invalid("secrets", runnerproto.SecretTransport)
+	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
 	}
@@ -117,7 +120,28 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		args["_request"], args["_version"] = summary, n.settings.Versions[n.request.Name]
 	}
 	if name == "run_command" {
-		args["uid"] = p.spec.CommandUID
+		if text, _ := args["secrets"].(string); text != "" {
+			if !p.spec.CommandSecrets || s.Requests == nil {
+				return prepared{}, domain.Invalid("secrets", runnerproto.SecretTransport)
+			}
+			settings, err := s.Requests.Load(ctx)
+			if err != nil {
+				return prepared{}, err
+			}
+			version, err := settings.CommandVersion(p.runnerName(), text)
+			if err != nil {
+				return prepared{}, err
+			}
+			args["_secretVersion"] = version
+		}
+		if args["container"] == nil {
+			if p.spec.CommandUID == "" {
+				return prepared{}, domain.Invalid("container", "choose a listed container")
+			}
+			args["uid"] = p.spec.CommandUID
+		} else if len(p.spec.CommandContainers) == 0 {
+			return prepared{}, domain.Invalid("container", "this runner does not offer scripts inside containers")
+		}
 	}
 	if p.args, err = canonical(args); err != nil {
 		return prepared{}, err

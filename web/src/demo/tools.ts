@@ -51,7 +51,20 @@ export const platformTools: ToolSpec[] = [
 
 export const runnerTools: ToolSpec[] = [
 	{
+		name: 'run_command',
+		class: 'dangerous',
+		commandContainers: ['app-*'],
+		commandUid: '1000',
+		commandSecrets: true,
+		description: 'Run one approved script with /bin/sh.',
+		schema: schema(
+			{ command: text('Script'), container: text('Container'), expected: text('Expected result'), seconds: { type: 'integer' } },
+			['command', 'expected', 'seconds']
+		)
+	},
+	{
 		name: 'docker_network_connect',
+		commandNetworks: ['edge'],
 		class: 'write',
 		description: 'Connect a listed container to a permitted network. A person approves each connection.',
 		schema: schema({

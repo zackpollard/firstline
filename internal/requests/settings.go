@@ -16,6 +16,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -45,6 +46,7 @@ type SecretStore struct {
 type RequestSecret struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
+	Runners     []string `json:"runners,omitempty"`
 	Hosts       []string `json:"hosts,omitempty"`
 	Store       string   `json:"store,omitempty"`
 	Key         string   `json:"key,omitempty" doc:"Which secret in the store. The kind of store says what that looks like."`
@@ -145,6 +147,23 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			}
 		}
 		seen[sec.Name] = true
+		for _, runner := range sec.Runners {
+			if !runnerproto.ValidID(runner) {
+				return Catalog{}, domain.Invalid("runners", "use exact runner names")
+			}
+		}
+		if len(sec.Runners) > 0 {
+			hash, err := v.hash(Request{}, []string{sec.Name})
+			if err != nil {
+				return Catalog{}, err
+			}
+			hash = id.Hash(hash + v.LoginEnc[sec.Store])
+			key := "secret:" + sec.Name
+			v.Versions[key] = old.Versions[key]
+			if !strings.HasPrefix(v.Versions[key], hash) {
+				v.Versions[key] = id.New(hash)
+			}
+		}
 		for _, h := range sec.Hosts {
 			u, err := url.Parse("https://" + h)
 			if err != nil || u.Host != h || u.Hostname() == "" || strings.ContainsAny(h, "*{}") || strings.HasSuffix(h, ":") {

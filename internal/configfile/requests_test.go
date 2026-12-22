@@ -30,6 +30,7 @@ secrets:
     store: keys
     key: QUEUE
     hosts: [app.example]
+    runners: [worker]
 requests:
   - name: jobs
     description: Read ${JOBS}
@@ -60,6 +61,9 @@ requests:
 		}
 		v, err = s.Load(ctx)
 		must(t, err)
+		if _, err := v.CommandVersion("worker", "TOKEN=queue"); err != nil {
+			t.Fatal(err)
+		}
 		if len(v.Managed) != 3 || v.Requests[0].Description != "Read ${JOBS}" || v.Stores[0].Config["clientSecret"] != "" || v.Requests[0].Body != `{"account":9007199254740993,"name":"jobs"}` {
 			t.Fatal("wrong settings")
 		}

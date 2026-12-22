@@ -16,11 +16,13 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 type Deps struct {
+	Requests   *requests.Service
 	Store      *store.Store
 	Publisher  core.Publisher
 	Subscriber core.Subscriber
@@ -31,6 +33,7 @@ type Deps struct {
 }
 
 type Hub struct {
+	masks       sync.Map // call ID to the spellings needed until the answer or deadline
 	d           Deps
 	mu          sync.Mutex
 	connections map[string]*connection

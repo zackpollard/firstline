@@ -340,3 +340,18 @@ func TestScriptBudgets(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandCapabilities(t *testing.T) {
+	v := runnerproto.Capabilities{OS: "linux", Arch: "amd64", Version: "1", Tools: []string{"run_command"}, CommandRevision: strings.Repeat("a", 64), CommandUID: "1000"}
+	specs, err := capabilities(&v)
+	if err != nil || len(specs) != 1 || strings.Contains(string(specs[0].Schema), "secrets") || strings.Contains(string(specs[0].Schema), "container") {
+		t.Fatal("unexpected old client capabilities")
+	}
+	v.CommandSecrets = true
+	v.CommandUID = ""
+	v.CommandContainers = []string{"app-*"}
+	specs, err = capabilities(&v)
+	if err != nil || len(specs) != 1 || !strings.Contains(string(specs[0].Schema), "secrets") || !strings.Contains(specs[0].Description, "app-*") {
+		t.Fatal("missing container support")
+	}
+}

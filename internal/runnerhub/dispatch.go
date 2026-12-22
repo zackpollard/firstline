@@ -2,16 +2,19 @@ package runnerhub
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -82,7 +85,7 @@ func (h *Hub) queue(ctx context.Context, row domain.RunnerCall) (mayHaveSent boo
 }
 
 func result(r domain.RunnerCall) core.RunnerResult {
-	return core.RunnerResult{NotSent: r.Withdrawn(), Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
+	return core.RunnerResult{NotSent: r.Withdrawn() || r.Tool == "run_command" && r.IsError && (r.Output == runnerproto.NoShell || r.Output == runnerproto.ContainerChanged), Output: r.Output, IsError: r.IsError, Truncated: r.Truncated}
 }
 
 // giveUp stops waiting for a call. One that's still queued is withdrawn first, or it
@@ -235,6 +238,21 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 		} else if domain.IsCommand(call.Tool) || !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
+		if row.Tool == "run_command" {
+			a, err := runnerproto.Builtins[row.Tool].Arguments(row.Args)
+			if err != nil {
+				return h.d.Store.RefuseRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at, "It didn't run. Invalid command arguments.")
+			}
+			if a.String("secrets") != "" {
+				if _, busy := c.fetching.LoadOrStore(row.ID, true); !busy {
+					go func() {
+						defer c.fetching.Delete(row.ID)
+						h.sendSecrets(ctx, c, key, audit, call, a)
+					}()
+				}
+				continue
+			}
+		}
 		call.Sign(key, row.RunnerID)
 		claimed, err := h.d.Store.ClaimRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at)
 		if err != nil {
@@ -247,6 +265,108 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 			c.cancel()
 			return err
 		}
+		if call.Tool == "run_command" {
+			go h.watchCommand(ctx, c, audit, row.DeadlineAt)
+		}
 	}
 	return nil
+}
+
+// Fetch outside the sender loop and outside a transaction. Only the connection
+// that wins the claim may keep a mask and send the values.
+func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.PrivateKey, audit domain.ToolCall, call runnerproto.Call, a runnerproto.Arguments) {
+	ctx, cancel := context.WithTimeout(parent, call.Deadline.Sub(h.d.Clock.Now()))
+	defer cancel()
+	refuse := func(reason string) {
+		_ = h.d.Store.RefuseRunnerCall(parent, call.ID, h.d.ReplicaID, c.at, "It didn't run. "+reason)
+	}
+	defer func() {
+		if recover() != nil {
+			refuse("The secret could not be delivered.")
+		}
+	}()
+	if h.d.Requests == nil || !slices.ContainsFunc(c.runner.Tools, func(t domain.ToolSpec) bool { return t.Name == "run_command" && t.CommandSecrets }) {
+		refuse(runnerproto.SecretTransport)
+		return
+	}
+	ok, err := h.d.Store.BeforeSecretRead(ctx, call.ID, h.d.ReplicaID, c.at)
+	if err != nil || !ok {
+		return
+	}
+	text, version := a.String("secrets"), a.String("_secretVersion")
+	values, err := h.d.Requests.CommandValues(ctx, audit.Actor, call.ID, c.runner.Name, text, version)
+	if err != nil {
+		refuse("Secret access failed because " + err.Error() + ".")
+		return
+	}
+	call.Values = values
+	call.Sign(key, c.runner.ID)
+	claimed := false
+	err = h.d.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := h.d.Store.HoldSecretAccess(ctx); err != nil {
+			return err
+		}
+		settings, err := h.d.Requests.Load(ctx)
+		if err != nil {
+			return err
+		}
+		current, err := settings.CommandVersion(c.runner.Name, text)
+		if err != nil || current != version {
+			return errors.New("secret access changed")
+		}
+		latest, err := h.d.Store.ToolCall(ctx, call.ID)
+		if err != nil || latest.RunnerVersion(call.Revision) != audit.RunnerVersion(call.Revision) {
+			return errors.New("command changed")
+		}
+		claimed, err = h.d.Store.ClaimRunnerCall(ctx, call.ID, h.d.ReplicaID, c.at)
+		return err
+	})
+	if err != nil {
+		refuse("The approval could not be confirmed.")
+		return
+	}
+	if !claimed {
+		return
+	}
+	h.masks.Store(call.ID, redact.Spellings(slices.Collect(maps.Values(values))...))
+	id := call.ID
+	time.AfterFunc(call.Deadline.Sub(h.d.Clock.Now()), func() { h.masks.Delete(id) })
+	if runnerproto.Write(ctx, c.socket, runnerproto.Message{Type: "call", Call: &call}) != nil {
+		c.cancel()
+	} else {
+		go h.watchCommand(parent, c, audit, call.Deadline)
+	}
+}
+
+// A command already delivered cannot be withdrawn. Ask this session to stop
+// its process group, without interrupting unrelated work on the runner.
+func (h *Hub) watchCommand(ctx context.Context, c *connection, audit domain.ToolCall, deadline time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, deadline.Sub(h.d.Clock.Now()))
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	runID := ""
+	if audit.RunID != nil {
+		runID = *audit.RunID
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		row, err := h.d.Store.RunnerDispatch(ctx, audit.ID)
+		if err != nil {
+			continue
+		}
+		if row.Status != domain.RunnerCallSent {
+			return
+		}
+		if stop, err := h.d.Store.CommandStopped(ctx, audit.ID, runID); err == nil && stop {
+			if runnerproto.Write(ctx, c.socket, runnerproto.Message{Type: "stop", Ack: audit.ID}) != nil {
+				c.cancel()
+			}
+			return
+		}
+	}
 }

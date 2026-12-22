@@ -113,17 +113,27 @@ Choose **Cut off** on the runner in the console. Its connection is cut at once a
 Upgrade the server and runner first. Both features are off by default. Even enabling every tool under `tools.enable` leaves them off. Enable only the part you need.
 
 ```yaml
-containers: [app]
+containers: [app-web]
 commands:
+  containers: ["app-*"]
   docker: true
   networks: [edge]
   host: false
 ```
 
-This allows `docker_network_connect` for the named network. The container must also carry the Docker label `firstline.network-connect=true`. Keep that label off Firstline and the runner. A match under `read_only.containers` always refuses the connection. Use `docker_inspect` to get the container’s full `Id` and `Image`. The runner checks both again and asks Docker to connect by ID. It resolves the network name at execution time.
+This allows scripts inside containers matching `app-*` and allows `docker_network_connect` to connect them to `edge`. Leave out `docker` or `networks` to allow scripts alone. The top-level `containers` list grants neither permission. A match under `read_only.containers` always wins. Use narrow patterns and exclude Firstline and the runner. The runner refuses itself when its hostname is the start of its Docker ID or the ID appears in a Docker mount in `/proc/self/mountinfo`. With a custom hostname and no identifying mount it cannot tell. Protect it explicitly.
+
+For a script inside a container, give the name as `container`, the full `Id` as `containerId`, `Image` as `image` and `Config.User` as `user` from `docker_inspect`. Use `root` for an empty user. Docker runs the script with that user and the container’s working directory and environment, without a terminal or added privileges. The image needs `/bin/sh`. Both actions check the full ID and image again and address the container by ID. Network names are resolved when the action runs.
 
 If an app lost its network, first check which network it belongs to. Approve the connection, check the result, then use the existing `docker_restart` only if the app still needs it. To undo the connection, a host operator can run `docker network disconnect edge app`. Start, stop and restart keep their own settings and policy. The runner uses the Docker API so it needs no Docker command line and can check each target. There is no general Docker command or removal tool.
 
-Set `commands.host: true` to offer `run_command`. The default dangerous action rule still denies it. To use it, put an ask rule for this tool before that deny. A person must approve each script, even if a rule would allow it. The runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. In a container it runs inside the runner container. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
+Set `commands.host: true` to allow `run_command` without a container. The default dangerous action rule still denies it. To use it, put an ask rule for this tool before that deny. A person must approve each script, even if a rule would allow it. Without a container the runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. In a container it runs inside the runner container. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
 
-The runner kills the process group when the script ends or times out. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands. Named requests still run on the server.
+On the host the runner kills the process group when the script ends or times out. Inside a container the runner reads the shell’s process ID and uses a second Docker exec to kill the group on cancellation. The image needs a working `kill` command. If the runner cannot confirm the kill, use the reported Docker exec ID to investigate. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands. Named requests still run on the server.
+
+
+### Secrets for scripts
+
+In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Allowed request addresses are separate. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
+
+Use `secrets: "TOKEN=metrics-key, FIRSTLINE_SECRET_OTHER=other-key"`. Give up to five different variables. Use `TOKEN`, `PASSWORD`, `API_KEY`, `SECRET` or `FIRSTLINE_SECRET_` followed by uppercase letters, digits or underscores, up to 64 characters in total. Each value needs at least eight non-padding characters and must be valid UTF-8 text without NUL, up to 8192 bytes. Standard input stays closed. Prefer programs that read their own environment. Expanding a variable into another program’s arguments may expose it in a process listing.

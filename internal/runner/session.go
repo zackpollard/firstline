@@ -49,7 +49,13 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 	}
 	if slices.ContainsFunc(v.Tools, domain.IsCommand) {
 		v.CommandRevision = c.revision
-		if slices.Contains(v.Tools, "run_command") {
+		if isSocket(h.socket) {
+			v.CommandContainers = c.Commands.Containers
+		}
+		if slices.Contains(v.Tools, "docker_network_connect") {
+			v.CommandNetworks = c.Commands.Networks
+		}
+		if slices.Contains(v.Tools, "run_command") && c.Commands.Host && installed("/bin/sh") {
 			v.CommandUID = strconv.Itoa(os.Geteuid())
 		}
 	}
@@ -99,6 +105,18 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(runnerproto.MaxFrame)
 	ctx, advertised := commandOffer(ctx, host, response.Header.Get("Firstline-Commands") == "1")
+	_, exposed, urlErr := serverURL(c.url, true)
+	if response.Header.Get("Firstline-Secrets") == "1" && !exposed && urlErr == nil && slices.Contains(advertised.Tools, "run_command") {
+		advertised.CommandSecrets = true
+		ctx = context.WithValue(ctx, secureSession{}, true)
+	}
+	if response.Header.Get("Firstline-Containers") != "1" {
+		advertised.CommandNetworks = nil
+		advertised.CommandContainers = nil
+		if advertised.CommandUID == "" {
+			advertised.Tools = slices.DeleteFunc(slices.Clone(advertised.Tools), domain.IsCommand)
+		}
+	}
 	if response.Header.Get("Firstline-Script-Revisions") != "1" {
 		advertised.ScriptDetails = maps.Clone(host.ScriptDetails)
 		for name, d := range advertised.ScriptDetails {
@@ -161,6 +179,10 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 					c.log.Error("Cannot save that a result was delivered. It will be sent again after a restart", "error", err)
 				}
 				delete(sent, m.Ack)
+			case m.Type == "stop":
+				if stop, ok := c.commands.Load(m.Ack); ok {
+					stop.(context.CancelFunc)()
+				}
 			case m.Type == "call" && m.Call != nil:
 				if domain.IsCommand(m.Call.Tool) {
 					c.start(ctx, *m.Call)
@@ -174,7 +196,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	}
 }
 
-// A call belongs to the runner process, not to the socket it arrived on.
+// Commands belong to their socket. Other calls can finish after reconnecting.
 func (c *client) start(parent context.Context, call runnerproto.Call) {
 	claimed, err := c.state.claim(call, c.clock.Now())
 	if err != nil {
@@ -184,7 +206,16 @@ func (c *client) start(parent context.Context, call runnerproto.Call) {
 		c.resultReady() // There may be a refusal to send.
 		return
 	}
+	var stop context.CancelFunc
+	if domain.IsCommand(call.Tool) {
+		parent, stop = context.WithCancel(parent)
+		c.commands.Store(call.ID, stop)
+	}
 	c.workers.Go(func() {
+		if stop != nil {
+			defer stop()
+			defer c.commands.Delete(call.ID)
+		}
 		wait := min(call.Deadline.Sub(c.clock.Now()), runnerproto.Timeout(call.Tool))
 		ctx, cancel := context.WithTimeout(parent, wait)
 		defer cancel()
@@ -245,6 +276,9 @@ func commandOffer(ctx context.Context, host *runnerproto.Capabilities, supported
 		advertised.Tools = slices.DeleteFunc(slices.Clone(host.Tools), domain.IsCommand)
 		advertised.CommandRevision = ""
 		advertised.CommandUID = ""
+		advertised.CommandContainers = nil
+		advertised.CommandNetworks = nil
+		advertised.CommandSecrets = false
 	} else if host.CommandRevision != "" {
 		nonce := id.Token("")
 		advertised.CommandRevision = id.Hash(nonce + host.CommandRevision)

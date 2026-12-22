@@ -17,22 +17,34 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time) runnerproto.Result {
-	result := runnerproto.Result{ID: call.ID}
+func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time) (result runnerproto.Result) {
+	result.ID = call.ID
+	defer func() {
+		if recover() != nil {
+			result = runnerproto.Result{ID: call.ID, IsError: true, Output: "The runner stopped unexpectedly. The outcome is unknown."}
+		}
+	}()
 	output, err := h.run(ctx, call, now)
 	if err != nil {
 		result.IsError = true
-		if output != "" {
-			output += "\n"
+		var failure commandFailure
+		if output == "" {
+			output = err.Error()
+		} else if errors.As(err, &failure) {
+			output = err.Error() + "\n" + output
+		} else {
+			output += "\n" + err.Error()
 		}
-		output += err.Error()
 	}
-	result.Output = output
+	result.Output = call.Mask(output)
 	result.Sanitize()
 	return result
 }
 
 func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (string, error) {
+	if len(call.Values) > 0 && call.Tool != "run_command" {
+		return "", errors.New("unexpected secret values")
+	}
 	c, err := loadConfig(h.configFile)
 	if err != nil {
 		return "", errors.New("this host's runner configuration is invalid, and the runner's log says why")
@@ -73,10 +85,27 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 			return "", err
 		}
 		if call.Tool == "run_command" {
-			if a.String("uid") != strconv.Itoa(os.Geteuid()) {
+			refs, err := runnerproto.Bindings(a.String("secrets"))
+			if err != nil || len(refs) != len(call.Values) {
+				return "", errors.New("the secret values do not match the command")
+			}
+			if len(refs) > 0 {
+				if ctx.Value(secureSession{}) != true {
+					return "", commandFailure(runnerproto.SecretTransport)
+				}
+				for env := range refs {
+					if !runnerproto.ValidValue(call.Values[env]) {
+						return "", errors.New("invalid or missing secret")
+					}
+				}
+			}
+			if a.String("container") != "" {
+				return h.docker(ctx, c, call.Tool, a, now, call.Values)
+			}
+			if !c.Commands.Host || a.String("uid") != strconv.Itoa(os.Geteuid()) {
 				return "", errors.New("the runner user changed")
 			}
-			return runApproved(ctx, a)
+			return runApproved(ctx, a, call.Values)
 		}
 	}
 	if isScript {
@@ -94,7 +123,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return h.cluster.run(ctx, c.Namespaces, call.Tool, a, now)
 	}
 	if strings.HasPrefix(call.Tool, "docker_") {
-		return h.docker(ctx, c, call.Tool, a, now)
+		return h.docker(ctx, c, call.Tool, a, now, call.Values)
 	}
 	unit := a.String("unit")
 	if call.Tool == "journal" && unit == "boots" {

@@ -4914,6 +4914,12 @@
           "name": {
             "type": "string"
           },
+          "runners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "store": {
             "type": "string"
           }
@@ -6676,6 +6682,21 @@
               "dangerous"
             ],
             "type": "string"
+          },
+          "commandContainers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "commandNetworks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "commandSecrets": {
+            "type": "boolean"
           },
           "commandUid": {
             "description": "Effective user ID for commands on this runner",

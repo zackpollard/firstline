@@ -55,15 +55,16 @@ func TestMain(m *testing.M) {
 
 // world is one installation and everything around it.
 type world struct {
-	logs    testLog
-	t       *testing.T
-	url     string
-	claude  string // its directory: play.json, trace.log
-	client  *http.Client
-	env     map[string]string
-	docker  *docker
-	phone   *phone
-	servers []*server
+	runnerDirs []string
+	logs       testLog
+	t          *testing.T
+	url        string
+	claude     string // its directory: play.json, trace.log
+	client     *http.Client
+	env        map[string]string
+	docker     *docker
+	phone      *phone
+	servers    []*server
 }
 
 type server struct {
@@ -198,6 +199,7 @@ func (w *world) startRunner(name, url, yaml string) (stop func()) {
 	var created struct{ Secret string }
 	w.call("POST", "/runner-tokens", map[string]any{"name": name}, &created)
 	dir := w.t.TempDir()
+	w.runnerDirs = append(w.runnerDirs, dir)
 	path := filepath.Join(dir, "runner.yaml")
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		w.t.Fatal(err)
@@ -211,7 +213,7 @@ func (w *world) startRunner(name, url, yaml string) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = runner.Main(ctx, nil, func(k string) (string, bool) { v, ok := env[k]; return v, ok }, slog.New(slog.NewTextHandler(&testLog{t: w.t}, nil)))
+		_ = runner.Main(ctx, nil, func(k string) (string, bool) { v, ok := env[k]; return v, ok }, slog.New(slog.NewTextHandler(&w.logs, nil)))
 	}()
 	stop = sync.OnceFunc(func() { cancel(); <-done })
 	w.t.Cleanup(stop)
@@ -258,6 +260,9 @@ func (w *world) try(method, path string, body any) (int, []byte) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", w.url)
+	if method == "PUT" && (path == "/policy/rules" || path == "/requests") {
+		req.Header.Set("If-Match", "*")
+	}
 	resp, err := w.client.Do(req)
 	if err != nil {
 		w.t.Fatal(err)
@@ -411,10 +416,14 @@ func (p *phone) messages() []string {
 
 // docker is a Docker engine whose containers are made up.
 type docker struct {
-	socket string
-	mu     sync.Mutex
-	calls  []string
-	boxes  map[string]*box
+	repair        string
+	authenticated bool
+	repaired      bool
+	verified      bool
+	socket        string
+	mu            sync.Mutex
+	calls         []string
+	boxes         map[string]*box
 }
 
 // box is one made-up container.
@@ -459,6 +468,20 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 	d.calls = append(d.calls, r.Method+" "+path)
 	w.Header().Set("Content-Type", "application/json")
 	switch path {
+	case "/exec/" + strings.Repeat("e", 64) + "/start":
+		if d.repair == "" {
+			w.WriteHeader(404)
+			return
+		}
+		d.repaired = true
+		d.boxes["app"].logs = "INFO index healthy, requests accepted\n"
+		const output = "42\nIndex rebuilt\n"
+		binary.Write(w, binary.BigEndian, []uint32{1 << 24, uint32(len(output))})
+		io.WriteString(w, output)
+		return
+	case "/exec/" + strings.Repeat("e", 64) + "/json":
+		io.WriteString(w, `{"Running":false,"ExitCode":0}`)
+		return
 	case "/_ping":
 		w.Header().Set("Api-Version", "1.47")
 		io.WriteString(w, "OK")
@@ -501,6 +524,13 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
+	case "exec":
+		var body struct{ Cmd, Env []string }
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Cmd) != 5 || strings.TrimSpace(body.Cmd[4]) != d.repair || d.authenticated && (len(body.Env) != 1 || body.Env[0] != "TOKEN="+queueKey) {
+			w.WriteHeader(400)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"Id": strings.Repeat("e", 64)})
 	case "json":
 		started := ""
 		if !b.startedAt.IsZero() {
@@ -513,6 +543,9 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": b.networks},
 		})
 	case "logs":
+		if d.repaired && full == "app" {
+			d.verified = true
+		}
 		for line := range strings.Lines(b.logs) {
 			binary.Write(w, binary.BigEndian, []uint32{1 << 24, uint32(len(line))})
 			io.WriteString(w, line)

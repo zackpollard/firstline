@@ -24,9 +24,11 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
+	"github.com/zackpollard/firstline/internal/vault"
 	"github.com/zackpollard/firstline/internal/version"
 )
 
@@ -90,6 +92,22 @@ func startProcess(t *testing.T, env map[string]string) <-chan string {
 	return lines
 }
 
+// Replacement may happen before access, inside the store read or only
+// when the runner inspects the target after receiving the claimed call.
+type changingContainer struct {
+	core.Secrets
+	phase    atomic.Int32
+	replaced atomic.Bool
+}
+
+func (v *changingContainer) Secret(ctx context.Context, name string) (string, error) {
+	value, err := v.Secrets.Secret(ctx, name)
+	if v.phase.Load() == 2 {
+		v.replaced.Store(true)
+	}
+	return value, err
+}
+
 func TestCrossReplicaRunner(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		// The subprocess uses the system clock. Give signed deadlines room for
@@ -99,6 +117,21 @@ func TestCrossReplicaRunner(t *testing.T) {
 		defer cancel()
 		caller := testHub(t, s, clk, "caller")
 		owner := testHub(t, s, clk, "owner")
+		const planted = "private-marker-9285"
+		target := &changingContainer{Secrets: vault.New(s, nil, map[string]string{"metrics-key": planted})}
+		owner.d.Requests = &requests.Service{DB: s, Secrets: target}
+		_, saveErr := owner.d.Requests.Save(ctx, domain.System, requests.Settings{}, requests.Catalog{Secrets: []requests.RequestSecret{{Name: "metrics-key", Runners: []string{"db"}}}})
+		if saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		settings, loadErr := owner.d.Requests.Load(ctx)
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		ver, versionErr := settings.CommandVersion("db", "TOKEN=metrics-key")
+		if versionErr != nil {
+			t.Fatal(versionErr)
+		}
 		serve(t, caller)
 		serve(t, owner)
 		var destination atomic.Pointer[Hub]
@@ -136,6 +169,15 @@ func TestCrossReplicaRunner(t *testing.T) {
 				}
 				<-release
 				w.WriteHeader(204)
+			case "/containers/app/json":
+				if target.phase.Load() == 3 {
+					target.replaced.Store(true)
+				}
+				id := strings.Repeat("a", 64)
+				if target.replaced.Load() {
+					id = strings.Repeat("b", 64)
+				}
+				fmt.Fprintf(w, `{"Id":%q,"Name":"/app","Image":%q}`, id, "sha256:"+strings.Repeat("c", 64))
 			case "/containers/web/json":
 				fmt.Fprint(w, `{"Id":"web-id","Name":"/web","Config":{"Env":["VISIBLE=never-print-this","FOO=bar"]},"Other":{"Env":["other-secret"]}}`)
 			case "/containers/web-id/logs":
@@ -166,7 +208,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 		data := t.TempDir()
 		file := filepath.Join(root, "runner.yml")
 		tokenFile := filepath.Join(root, "token")
-		if err := os.WriteFile(file, []byte("commands: {host: true}\ncontainers: [web]\ntools:\n  enable: [docker_restart]\n"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte("commands: {host: true, containers: [app]}\ncontainers: [web]\ntools:\n  enable: [docker_restart]\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		token := issue(t, caller, "db")
@@ -194,20 +236,39 @@ func TestCrossReplicaRunner(t *testing.T) {
 		}
 		command := domain.ToolCall{IncidentID: &incident.ID, Tool: "run_command", RunnerID: &r.ID, Actor: domain.UserActor("user"), Class: domain.ClassDangerous,
 			Decision: domain.EffectAsk, DecidedBy: "user", DecidedAt: &now, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &limit,
-			Reason: "check execution", Args: fmt.Appendf(nil, `{"command":"echo ready","expected":"ready","seconds":2,"uid":"%d"}`, os.Geteuid())}
-		if err := s.InsertToolCall(ctx, &command); err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range r.Tools {
-			if spec.Name == command.Tool {
-				if err := s.BindScript(ctx, command, command.RunnerVersion(spec.ScriptRevision)); err != nil {
-					t.Fatal(err)
+			Reason: "check execution", Args: fmt.Appendf(nil, `{"command":"echo ready; echo $TOKEN >&2","expected":"ready","seconds":2,"uid":"%d","secrets":"TOKEN=metrics-key","_secretVersion":"%s"}`, os.Geteuid(), ver)}
+		dispatch := func(args []byte) (core.RunnerResult, error) {
+			t.Helper()
+			script := command
+			script.Args = args
+			if err := s.InsertToolCall(ctx, &script); err != nil {
+				t.Fatal(err)
+			}
+			for _, spec := range r.Tools {
+				if spec.Name == script.Tool {
+					if err := s.BindScript(ctx, script, script.RunnerVersion(spec.ScriptRevision)); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
+			return caller.Call(ctx, r.ID, script.ID, script.Tool, script.Args, time.Minute)
 		}
-		result, err := caller.Call(ctx, r.ID, command.ID, command.Tool, command.Args, time.Minute)
-		if err != nil || result.IsError || !strings.Contains(result.Output, "ready") {
+		result, err := dispatch(command.Args)
+		if err != nil || result.IsError || !strings.Contains(result.Output, "ready") || !strings.Contains(result.Output, "[redacted]") || strings.Contains(result.Output, planted) {
 			t.Fatalf("command: %+v %v", result, err)
+		}
+		for phase := int32(1); phase <= 3; phase++ {
+			target.phase.Store(phase)
+			target.replaced.Store(phase == 1)
+			args := fmt.Appendf(nil, `{"command":"true","expected":"ok","seconds":2,"container":"app","user":"root","containerId":%q,"image":%q,"secrets":"TOKEN=metrics-key","_secretVersion":%q}`, strings.Repeat("a", 64), "sha256:"+strings.Repeat("c", 64), ver)
+			result, err := dispatch(args)
+			if err != nil || !result.NotSent || !strings.Contains(result.Output, "container or image changed") {
+				t.Fatalf("replacement phase %d: %v %v", phase, result, err)
+			}
+		}
+		state, readErr := os.ReadFile(filepath.Join(data, "runner.json"))
+		if readErr != nil || strings.Contains(string(state), planted) {
+			t.Fatal("runner state missing or contains a secret")
 		}
 		for i, tc := range []struct {
 			name, args, contains, forbidden string

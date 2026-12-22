@@ -25,7 +25,7 @@ import (
 
 var dockerID = regexp.MustCompile(`^[a-f0-9]{1,64}$`)
 
-func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time) (string, error) {
+func (h host) docker(ctx context.Context, c config, name string, a runnerproto.Arguments, now time.Time, values map[string]string) (string, error) {
 	if name == "docker_list" {
 		data, err := h.engineJSON(ctx, "/containers/json?all=1")
 		if err != nil {
@@ -34,7 +34,14 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		return c.containers(data)
 	}
 	wanted := a.String("container")
-	allowed := c.visible(wanted)
+	visible := c.visible
+	switch name {
+	case "docker_network_connect", "run_command":
+		visible = func(s string) bool { return matches(c.Commands.Containers, s) }
+	case "docker_inspect":
+		visible = c.inspectable
+	}
+	allowed := visible(wanted)
 	if !allowed && !dockerID.MatchString(wanted) {
 		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
 	}
@@ -50,6 +57,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		Image  string
 		Name   string
 		Config struct {
+			User   string
 			Tty    bool
 			Labels map[string]string
 		}
@@ -64,7 +72,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	// When no container has the name, the Engine tries it as the start of an ID, and
 	// could answer with one that isn't listed here.
 	actual := strings.TrimPrefix(found.Name, "/")
-	if found.ID == "" || actual == "" || !c.visible(actual) {
+	if found.ID == "" || actual == "" || !visible(actual) {
 		return "", deniedTarget("containers", c.Containers, c.ReadOnly.Containers)
 	}
 	if runnerproto.Builtins[name].Class.Acts() && (matches(c.ReadOnly.Containers, actual) || matches(c.ReadOnly.Containers, wanted)) {
@@ -75,14 +83,24 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	}
 	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
 	switch name {
-	case "docker_network_connect":
-		network := a.String("network")
-		if !slices.Contains(c.Commands.Networks, network) || found.Config.Labels["firstline.network-connect"] != "true" {
+	case "run_command", "docker_network_connect":
+		if ownContainer(found.ID) {
 			return "", errDenied
 		}
 		if found.ID != a.String("containerId") || found.Image != a.String("image") {
-			return "", errors.New("the container or image changed since approval")
+			return "", commandFailure(runnerproto.ContainerChanged)
 		}
+		if name == "run_command" {
+			if cmp.Or(found.Config.User, "root") != a.String("user") {
+				return "", errors.New("the container user changed since approval")
+			}
+			return h.execScript(ctx, endpoint, a, values)
+		}
+		network := a.String("network")
+		if !slices.Contains(c.Commands.Networks, network) {
+			return "", errDenied
+		}
+
 		data, err := h.engineJSON(ctx, "/networks/"+url.PathEscape(network))
 		if err != nil {
 			return "", err
@@ -246,7 +264,7 @@ func (c config) containers(data []byte) (string, error) {
 		}
 		for _, alias := range v.Names {
 			n := strings.TrimPrefix(alias, "/")
-			if !c.visible(n) {
+			if !c.inspectable(n) {
 				continue
 			}
 			l := line{name: n, state: []string{v.Image, v.Status}, details: details}
@@ -310,6 +328,7 @@ func inspect(data []byte, readOnly bool) (string, error) {
 		RestartCount int
 		Config       struct {
 			Labels map[string]json.RawMessage `json:",omitempty"`
+			User   string                     `json:",omitempty"`
 			Image  string
 			Env    []string
 		}
@@ -366,6 +385,7 @@ func dockerLogs(r io.Reader, tty bool, grep string) (string, error) {
 	}
 }
 
+func (c config) inspectable(n string) bool { return c.visible(n) || matches(c.Commands.Containers, n) }
 func (c config) visible(name string) bool {
 	return matches(c.Containers, name) || matches(c.ReadOnly.Containers, name)
 }

@@ -2,17 +2,23 @@ package runner
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
@@ -60,11 +66,11 @@ func TestHostCommand(t *testing.T) {
 func TestCommandNetwork(t *testing.T) {
 	cid, nid := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	image := "sha256:" + strings.Repeat("c", 64)
-	const settings = "containers: [app]\ncommands: {docker: true, networks: [edge]}"
+	const settings = "containers: [app]\ncommands: {containers: [app], docker: true, networks: [edge]}"
 	h := engineHost(t, settings, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/containers/app/json":
-			fmt.Fprintf(w, `{"Id":%q,"Image":%q,"Name":"/app","Config":{"Labels":{"firstline.network-connect":"true"}}}`, cid, image)
+			fmt.Fprintf(w, `{"Id":%q,"Image":%q,"Name":"/app","Config":{}}`, cid, image)
 		case "/networks/edge":
 			fmt.Fprintf(w, `{"Id":%q,"Name":"edge"}`, nid)
 		case "/networks/" + nid + "/connect":
@@ -103,9 +109,9 @@ func TestCommandNetwork(t *testing.T) {
 func TestCommandRealDocker(t *testing.T) {
 	name := os.Getenv("FIRSTLINE_TEST_COMMAND_CONTAINER")
 	if name == "" {
-		t.Skip("needs a disposable labelled container and network")
+		t.Skip("needs a disposable container and network")
 	}
-	h := testHost(t, "containers: ["+name+"]\ncommands: {docker: true, networks: ["+name+"]}")
+	h := testHost(t, "containers: ["+name+"]\ncommands: {containers: ["+name+"], docker: true, networks: ["+name+"]}")
 	h.socket = "/var/run/docker.sock"
 	data, err := h.engineJSON(t.Context(), "/containers/"+name+"/json")
 	if err != nil {
@@ -128,7 +134,7 @@ func TestCommandLimits(t *testing.T) {
 		fail   bool
 	}{
 		{"trap '' TERM; sleep 10 & wait", true},
-		{"head -c 1048576 /dev/zero | tr '\\000' x", false},
+		{"head -c 10485760 /dev/zero | tr '\\000' x", false},
 		{"echo before\x00echo after", true},
 	} {
 		ctx, call := commandCall(t, h, "run_command", map[string]any{"command": tc.script, "expected": "output", "seconds": 1})
@@ -173,5 +179,306 @@ func TestCommandNegotiationAndReplay(t *testing.T) {
 	next, _ := commandOffer(t.Context(), caps, true)
 	if _, err := e.host.run(next, call, e.clk.Now()); err == nil {
 		t.Fatal("reused old session")
+	}
+}
+
+func TestRealContainerScript(t *testing.T) {
+	name := os.Getenv("FIRSTLINE_TEST_COMMAND_CONTAINER")
+	if name == "" {
+		t.Skip("needs a disposable Alpine container")
+	}
+	h := testHost(t, "commands: {containers: ["+name+"]}")
+	h.socket = "/var/run/docker.sock"
+	data, err := h.engineJSON(t.Context(), "/containers/"+name+"/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ ID, Image string }
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) runnerproto.Result {
+		ctx, call := commandCall(t, h, "run_command", map[string]any{"container": name, "image": v.Image, "containerId": v.ID, "user": "root", "command": script, "expected": "done", "seconds": 2})
+		return h.execute(ctx, call, time.Now())
+	}
+	r := run("echo done; echo error >&2; exit 7")
+	if !r.IsError || !strings.Contains(r.Output, "Exit code 7") || !strings.Contains(r.Output, "done") || !strings.Contains(r.Output, "error") {
+		t.Fatal(r)
+	}
+	r = run("trap '' TERM; sleep 83 & echo $!; wait")
+	if !r.IsError || !strings.Contains(r.Output, "Killed the command") {
+		t.Fatal(r)
+	}
+	_, child, _ := strings.Cut(r.Output, "\n")
+	child = strings.TrimSpace(child)
+	if _, err := strconv.Atoi(child); err != nil {
+		t.Fatal(r)
+	}
+	r = run("test ! -e /proc/" + child + "/stat || grep -q ') Z ' /proc/" + child + "/stat")
+	if r.IsError {
+		t.Fatal(r)
+	}
+}
+
+type panicContext struct{ context.Context }
+
+func (p panicContext) Value(key any) any {
+	if key == (commandSession{}) {
+		panic(commandMarker)
+	}
+	return p.Context.Value(key)
+}
+
+const commandMarker = "marker-7hD/+3pencil"
+
+func TestSecretCommandState(t *testing.T) {
+	for name, script := range map[string]string{
+		"stdout":  `printf %s "$TOKEN"`,
+		"stderr":  `printf %s "$TOKEN" >&2`,
+		"split":   `printf %s "${TOKEN%pencil}"; sleep .02; printf %s "${TOKEN#*3}" >&2`,
+		"shell":   `"$TOKEN"`,
+		"base64":  `printf %s "$TOKEN" | base64`,
+		"escaped": `printf %s "$TOKEN" | sed 's|/|%2F|g;s|+|%2B|g'`,
+		"json":    `printf %s "$TOKEN" | sed 's|/|\\/|g'`,
+		"limit":   `head -c 131065 /dev/zero | tr '\000' x; printf %s "$TOKEN"`,
+		"panic":   "true",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := enrolledClient(t)
+			put(t, e.host.configFile, "commands: {host: true}")
+			ctx, call := commandCall(t, e.host, "run_command", map[string]any{"command": script, "expected": "safe", "seconds": 3, "secrets": "TOKEN=metrics-key"})
+			call.Values = map[string]string{"TOKEN": commandMarker}
+			call.ID = name
+			call.Deadline = e.clk.Now().Add(time.Minute)
+			call.Sign(e.core, e.state.ID)
+			ctx = context.WithValue(ctx, secureSession{}, true)
+			if name == "panic" {
+				ctx = panicContext{ctx}
+			}
+			e.start(ctx, call)
+			e.workers.Wait()
+			result := e.state.Pending[name]
+			want := "[redacted]"
+			if name == "limit" {
+				want = "withheld"
+			}
+			if name == "panic" {
+				want = "unknown"
+			}
+			state, err := os.ReadFile(e.state.dir.Name() + "/runner.json")
+			if err != nil || !strings.Contains(result.Output, want) || strings.Contains(result.Output+string(state)+e.log.String(), "marker-7") {
+				t.Fatal("missing mask or private data escaped")
+			}
+		})
+	}
+}
+
+func TestSecretRefusals(t *testing.T) {
+	h := testHost(t, "commands: {host: true}")
+	for _, env := range []string{"PATH", "IFS", "BASH_ENV", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "HOME", "NODE_OPTIONS", "TOKEN", "invalid", "ENV", "SHELLOPTS"} {
+		ctx, call := commandCall(t, h, "run_command", map[string]any{"command": "echo ran", "expected": "safe", "seconds": 2, "secrets": env + "=metrics-key"})
+		call.Values = map[string]string{env: commandMarker}
+		if !h.execute(ctx, call, time.Now()).IsError {
+			t.Fatal("accepted without transport negotiation")
+		}
+		ctx = context.WithValue(ctx, secureSession{}, true)
+		if env == "TOKEN" {
+			call.Values = nil
+		}
+		if !h.execute(ctx, call, time.Now()).IsError {
+			t.Fatal(env)
+		}
+	}
+}
+
+func TestRealExecPrivacy(t *testing.T) {
+	name := os.Getenv("FIRSTLINE_TEST_COMMAND_CONTAINER")
+	if name == "" {
+		t.Skip("needs a disposable Alpine container")
+	}
+	h := host{socket: "/var/run/docker.sock"}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	since := time.Now().Unix() - 1
+	id, err := h.createExec(ctx, "/containers/"+name+"/", []string{"/bin/sh", "-c", `test -n "$TOKEN"`}, map[string]string{"TOKEN": commandMarker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := h.startExec(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, body)
+	body.Close()
+	data, err := h.engineJSON(ctx, "/exec/"+id+"/json")
+	if err != nil || strings.Contains(string(data), commandMarker) {
+		t.Fatal("exec inspect unavailable or exposed environment")
+	}
+	if code, done := h.execExit(ctx, id); !done || code != 0 {
+		t.Fatal("environment variable missing")
+	}
+	events, err := h.engine(ctx, http.MethodGet, fmt.Sprintf("/events?since=%d&until=%d&filters=%%7B%%22container%%22%%3A%%5B%%22%s%%22%%5D%%7D", since, time.Now().Unix()+1, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Body.Close()
+	b, err := io.ReadAll(events.Body)
+	if err != nil || !strings.Contains(string(b), id) || strings.Contains(string(b), commandMarker) {
+		t.Fatal("events missing or exposed environment")
+	}
+}
+
+func TestContainerPolicyAndOutput(t *testing.T) {
+	id, image, execID := strings.Repeat("a", 64), "sha256:"+strings.Repeat("c", 64), strings.Repeat("b", 64)
+	var creates atomic.Int32
+	var noShell atomic.Bool
+	h := engineHost(t, "commands: {containers: ['app-*']}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/app-web/json":
+			fmt.Fprintf(w, `{"Name":"/app-web","Id":%q,"Image":%q,"Config":{"User":"worker"}}`, id, image)
+		case "/containers/" + id + "/exec":
+			var b struct {
+				Cmd, Env                     []string
+				Privileged, Tty, AttachStdin bool
+				User, WorkingDir             string
+			}
+			if json.NewDecoder(r.Body).Decode(&b) != nil || b.Privileged || b.Tty || b.AttachStdin || b.User != "" || b.WorkingDir != "" || !slices.Equal(b.Cmd, []string{"/bin/sh", "-c", `echo $$; exec /bin/sh -c "$1"`, "sh", "check"}) || !slices.Equal(b.Env, []string{"TOKEN=" + commandMarker}) {
+				t.Error("unexpected exec options")
+			}
+			creates.Add(1)
+			fmt.Fprintf(w, `{"Id":%q}`, execID)
+		case "/exec/" + execID + "/start":
+			frame := func(stream uint32, s string) {
+				binary.Write(w, binary.BigEndian, []uint32{stream << 24, uint32(len(s))})
+				io.WriteString(w, s)
+			}
+			if noShell.Load() {
+				frame(1, `exec: "/bin/sh": stat /bin/sh: no such file or directory`)
+				return
+			}
+			frame(1, "4")
+			frame(1, "2\n"+commandMarker[:7])
+			frame(2, commandMarker[7:]+"\x00\xff")
+		case "/exec/" + execID + "/json":
+			fmt.Fprint(w, `{"Running":false,"ExitCode":0}`)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	args := map[string]any{"container": "app-web", "containerId": id, "image": image, "user": "worker", "command": "check", "expected": "ok", "seconds": 2, "secrets": "TOKEN=key"}
+	run := func() runnerproto.Result {
+		ctx, call := commandCall(t, h, "run_command", args)
+		call.Values = map[string]string{"TOKEN": commandMarker}
+		return h.execute(context.WithValue(ctx, secureSession{}, true), call, time.Now())
+	}
+	for k, v := range map[string]string{"containerId": execID, "image": "sha256:" + id, "user": "root", "container": "app-\n\u202eweb", "command": "echo\x00bad"} {
+		old := args[k]
+		args[k] = v
+		if !run().IsError {
+			t.Fatal(k)
+		}
+		args[k] = old
+	}
+	if creates.Load() != 0 {
+		t.Fatal("ran a changed command")
+	}
+	r := run()
+	if r.IsError || !strings.HasSuffix(r.Output, "[redacted]��") || strings.Contains(r.Output, "42\n") {
+		t.Fatal("unmasked or damaged output")
+	}
+	noShell.Store(true)
+	if r = run(); !r.IsError || r.Output != runnerproto.NoShell {
+		t.Fatal(r)
+	}
+	for _, cfg := range []string{"commands: {containers: ['app-*']}\nread_only: {containers: [app-web]}", "containers: ['app-*']\ncommands: {host: true}"} {
+		put(t, h.configFile, cfg)
+		if !run().IsError || creates.Load() != 2 {
+			t.Fatal("policy bypassed")
+		}
+	}
+}
+
+func TestRealNoShell(t *testing.T) {
+	name := os.Getenv("FIRSTLINE_TEST_NO_SHELL")
+	if name == "" {
+		t.Skip("needs an image without /bin/sh")
+	}
+	h := host{socket: "/var/run/docker.sock"}
+	_, err := h.execScript(t.Context(), "/containers/"+name+"/", runnerproto.Arguments{"command": "true", "seconds": 2}, nil)
+	if err == nil || err.Error() != runnerproto.NoShell {
+		t.Fatal(err)
+	}
+}
+
+func TestServerWithoutSecretHeader(t *testing.T) {
+	e := enrolledClient(t)
+	put(t, e.host.configFile, "commands: {host: true}")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	got := make(chan *runnerproto.Capabilities, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Firstline-Commands", "1")
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer socket.CloseNow()
+		if err = runnerproto.Write(ctx, socket, runnerproto.Message{Type: "challenge", Nonce: strings.Repeat("x", 32)}); err != nil {
+			t.Error(err)
+			return
+		}
+		auth, err := runnerproto.Read(ctx, socket)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		got <- auth.Host
+		_ = runnerproto.Write(ctx, socket, runnerproto.Message{Type: "rejected"})
+	}))
+	defer srv.Close()
+	e.url = srv.URL
+	_, _ = e.session(ctx)
+	select {
+	case host := <-got:
+		if host == nil || host.CommandSecrets || !slices.Contains(host.Tools, "run_command") {
+			t.Fatal("incompatible negotiation")
+		}
+	case <-ctx.Done():
+		t.Fatal("no offer")
+	}
+}
+
+func TestCommandChildren(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("needs setsid")
+	}
+	h := testHost(t, "commands: {host: true}")
+	for _, separate := range []bool{false, true} {
+		script := "sleep 15 >/dev/null 2>&1 & echo $!; sleep .1"
+		if separate {
+			script = "setsid " + script
+		}
+		ctx, call := commandCall(t, h, "run_command", map[string]any{"command": script, "expected": "child PID", "seconds": 3})
+		r := h.execute(ctx, call, time.Now())
+		lines := strings.Split(strings.TrimSpace(r.Output), "\n")
+		pid, err := strconv.Atoi(lines[len(lines)-1])
+		if err != nil || pid <= 1 || r.IsError || !strings.Contains(r.Output, groupNotice) {
+			t.Fatal(r)
+		}
+		if separate {
+			defer syscall.Kill(pid, syscall.SIGKILL)
+		}
+		alive := func() bool {
+			data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+			return err == nil && !strings.Contains(string(data), ") Z ")
+		}
+		for end := time.Now().Add(time.Second); !separate && alive() && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if alive() != separate {
+			t.Fatalf("child in separate session: %v", separate)
+		}
 	}
 }

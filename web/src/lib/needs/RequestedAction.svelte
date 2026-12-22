@@ -10,15 +10,15 @@
 	import { word } from '#lib/words.ts';
 
 	let { call }: { call: Pick<ToolCall, 'approvalAction' | 'class'> } = $props();
-	// The first line names the action. Line breaks inside an argument are written out, so they can't fake another one.
+	// The first line names the action. The server marks each script line and escapes controls in other arguments.
 	const lines = $derived(visible(call.approvalAction ?? '').split('\n'));
 </script>
 
 {#if call.approvalAction}
 	<div class="rounded-md bg-sunken p-3.5">
-		<p class="font-mono text-lg font-semibold break-words">{lines[0]}</p>
+		<p class="font-mono text-lg font-semibold wrap-anywhere">{lines[0]}</p>
 		{#if lines.length > 1}<p
-				class="mt-2 border-t border-line pt-2 font-mono text-sm leading-[1.7] break-words whitespace-pre-wrap"
+				class="mt-2 border-t border-line pt-2 font-mono text-sm leading-[1.7] wrap-anywhere whitespace-pre-wrap"
 			>
 				{lines.slice(1).join('\n')}
 			</p>{/if}

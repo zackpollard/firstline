@@ -258,6 +258,7 @@ secrets:
   - name: queue_read
     description: Read job counts only.
     hosts: [jobs.example]
+    runners: [edge]
     store: operations
     key: QUEUE_READ
 requests:
@@ -280,7 +281,7 @@ requests:
       limit: 10
 ```
 
-Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. Hosts match the address exactly, including any written port. An empty list allows no requests. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
+Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. The optional `runners` list permits scripts on those exact runner names to receive the secret. An omitted or empty list allows none. This is independent of `hosts`. Hosts match the address exactly, including any written port. An empty list allows no requests. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
 
 Paths use dots between keys. Use `workers.0.state` for the first worker and `workers.*.state` for all of them. The default limit is 20 items per path and the maximum is 100. Selecting an object includes its contents, so prefer individual fields. Use `answer: {text: true}` for up to 4 KiB of text. Omit the answer for just the status and duration.
 

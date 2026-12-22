@@ -2,6 +2,7 @@ package runnerproto
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"path"
 	"regexp"
@@ -103,7 +104,7 @@ func builtins() map[string]Tool {
 		tool("systemd_restart", operate, 60, "Restart one listed systemd unit to recover a service. Returns command output and may interrupt requests. Read-only units are refused.", "unit", units),
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started. Read-only containers are refused.", "container", containers),
 		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
-		tool("run_command", domain.ClassDangerous, 120, "Run a script with /bin/sh as the runner user. Needs approval every time. Give expected output and timeout in seconds. Never include secrets.", "command", props{"command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
+		tool("run_command", domain.ClassDangerous, 120, "Run a script with /bin/sh. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
 		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
@@ -163,6 +164,9 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 	out := Arguments{}
 	for key, b := range obj {
 		p, ok := t.inputs[key]
+		if key == "_secretVersion" && t.Name == "run_command" {
+			p, ok = text(64, `^[a-f0-9]{64}$`), true
+		}
 		if key == "uid" && t.Name == "run_command" {
 			p, ok = text(10, `^[0-9]+$`), true
 		}
@@ -200,10 +204,52 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		}
 		out[key] = s
 	}
+	if t.Name == "run_command" {
+		if _, err := Bindings(out.String("secrets")); err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"containerId", "image", "user"} {
+			if (out.String(key) != "") != (out.String("container") != "") {
+				return nil, domain.Invalid(key, "give container, containerId, image and user together")
+			}
+		}
+	}
 	for _, key := range t.required {
 		if _, present := out[key]; !present || t.inputs[key].Type == "string" && out.String(key) == "" && !strings.HasPrefix(t.Name, "script_") {
 			return nil, domain.Invalid(key, "is required")
 		}
 	}
 	return out, nil
+}
+
+// CommandSpec advertises only the inputs this connection can use.
+func CommandSpec(v *Capabilities) domain.ToolSpec {
+	base := Builtins["run_command"]
+	inputs := maps.Clone(base.inputs)
+	required := slices.Clone(base.required[1:])
+	description := base.Description
+	if !v.CommandSecrets {
+		delete(inputs, "secrets")
+	} else {
+		description += " Use secrets by name only, up to five comma-separated TOKEN=metrics-key bindings. Variables: TOKEN, PASSWORD, API_KEY, SECRET or FIRSTLINE_SECRET_ followed by uppercase letters, digits or underscores."
+	}
+	place := []string{"container", "containerId", "image", "user"}
+	if len(v.CommandContainers) == 0 {
+		for _, k := range place {
+			delete(inputs, k)
+		}
+	} else {
+		description += " Inside " + domain.Visible(strings.Join(v.CommandContainers, ", ")) + ", give container, containerId, image and user from docker_inspect (Config.User, or root if empty)."
+	}
+	if v.CommandUID == "" {
+		required = append(required, place...)
+	} else {
+		description += " Omit container to run as the runner."
+	}
+	spec := tool(base.Name, base.Class, int(base.Timeout/time.Second), description, base.TargetArg, inputs, required...).ToolSpec
+	spec.CommandContainers = v.CommandContainers
+	spec.CommandSecrets = v.CommandSecrets
+	spec.CommandUID = v.CommandUID
+	spec.ScriptRevision = v.CommandRevision
+	return spec
 }

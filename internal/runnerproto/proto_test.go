@@ -110,11 +110,15 @@ func TestOnlyScriptsUseTheLongDeadline(t *testing.T) {
 func TestCommandSignature(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	call := Call{ID: "one", Tool: "run_command", Reason: "restore service", Revision: strings.Repeat("a", 64), Class: domain.ClassDangerous, Args: []byte(`{"command":"echo ready","expected":"ready","seconds":5}`), Deadline: time.Now().Add(time.Minute)}
+	call.Values = map[string]string{"TOKEN": "first-value"}
 	call.Sign(priv, "runner")
 	if !call.Authentic(pub, "runner") {
 		t.Fatal("valid signature rejected")
 	}
 	for _, change := range []func(*Call){
+		func(c *Call) { c.Values = map[string]string{"TOKEN": "second-value"} },
+		func(c *Call) { c.Values = nil },
+		func(c *Call) { c.ID = "other" },
 		func(c *Call) { c.Reason += "!" },
 		func(c *Call) { c.Revision += "a" },
 		func(c *Call) { c.Args = []byte("{}") },

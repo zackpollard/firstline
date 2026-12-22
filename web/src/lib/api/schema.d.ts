@@ -3920,6 +3920,7 @@ export interface components {
             /** @description Which secret in the store. The kind of store says what that looks like. */
             key?: string;
             name: string;
+            runners?: string[];
             store?: string;
         };
         ResponderSettings: {
@@ -4422,6 +4423,9 @@ export interface components {
         ToolSpec: {
             /** @enum {string} */
             class: "platform" | "read" | "operate" | "write" | "dangerous";
+            commandContainers?: string[];
+            commandNetworks?: string[];
+            commandSecrets?: boolean;
             /** @description Effective user ID for commands on this runner */
             commandUid?: string;
             description: string;

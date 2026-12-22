@@ -191,7 +191,7 @@ func (a *App) build(c *Core) {
 		Store:    s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
-	a.hub = runnerhub.New(runnerhub.Deps{Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
+	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
 	runners.Runners = a.hub
 
 	agent = responder.New(responder.Deps{

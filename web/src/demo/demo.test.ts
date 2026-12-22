@@ -83,7 +83,7 @@ describe('the demo API', () => {
 				...everything.matchAll(/"((?:mem|rbk|usr|cmp|grp|src|chk|inc|rsp|run|tcl|qst|pag|rot|esc|chn|pol|mnt|upd|mon)_[^"\\]+)"/g)
 			].map((match) => match[1]!)
 		);
-		expect([...mentioned].filter((id) => !known.has(id))).toEqual([]);
+		expect([...mentioned].filter((id) => id !== 'run_command' && !known.has(id))).toEqual([]);
 	});
 
 	it('keeps both ends of links, rejects stale edits and retires replacements', async () => {

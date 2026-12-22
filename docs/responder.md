@@ -267,3 +267,6 @@ Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) be
 Use a listed tool first, then a named request. When neither can make a repair, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. A newline inside a script appears as `\n`. The reason is the caller’s claim. Check it independently, including how to undo the change.
 
 Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins. A runner reconnect invalidates the proposal. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).
+
+
+For a repair that needs a script, check the runner’s allowed places. Inspect the container and compare its ID, image and user with the approval. Each script line starts with a vertical bar. Check the expected effect against the responder’s claim. Use a listed secret by name only, for example `TOKEN=metrics-key`. Never ask for its value. Read the script for ways it could reveal the value or pass it elsewhere, then verify the effect with a read tool.

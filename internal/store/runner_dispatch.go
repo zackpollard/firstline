@@ -66,7 +66,15 @@ func (s *Store) RefuseRunnerCall(ctx context.Context, callID, replica string, at
 // ClaimRunnerCall takes a queued call to send it. One whose tool call has ended stays
 // where it is: somebody may be repeating it by now. One for a run that was switched off
 // is withdrawn.
-func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (claimed bool, err error) {
+func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (bool, error) {
+	return s.checkRunnerCall(ctx, callID, replica, at, true)
+}
+
+func (s *Store) BeforeSecretRead(ctx context.Context, callID, replica string, at time.Time) (bool, error) {
+	return s.checkRunnerCall(ctx, callID, replica, at, false)
+}
+
+func (s *Store) checkRunnerCall(ctx context.Context, callID, replica string, at time.Time, claim bool) (claimed bool, err error) {
 	err = s.Tx(ctx, func(ctx context.Context) error {
 		call, err := s.ToolCall(ctx, callID)
 		var runID string
@@ -87,18 +95,18 @@ func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at 
 		}
 		if domain.IsCommand(call.Tool) {
 			// Recheck at the replica that actually owns the socket.
-			allowed, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls t JOIN incidents i ON t.incident_id=i.id
- LEFT JOIN responder_runs r ON t.run_id=r.id WHERE t.id=? AND t.status='running'
- AND t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL
- AND (t.expires_at IS NULL OR t.expires_at>?) AND i.status<>'resolved' AND i.owner_kind<>'user'
- AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.created_at>t.requested_at)
- AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID, ms(s.clock.Now()))
+			allowed, err := s.commandAllowed(ctx, callID)
 			if err != nil {
 				return err
 			}
 			if allowed == 0 {
 				return s.WithdrawRunnerCall(ctx, callID, "The approval is no longer valid. The command did not run.")
 			}
+		}
+		if !claim {
+			n, err := one(ctx, s, scanInt64, `SELECT count(*) FROM runner_calls WHERE id=? AND status='queued' AND deadline_at>? AND `+heldConnection, callID, ms(s.clock.Now()), replica, ms(at))
+			claimed = n > 0
+			return err
 		}
 		n, err := s.exec(ctx, `UPDATE runner_calls SET status='sent',claimed_by=? WHERE id=? AND status='queued' AND deadline_at>?
  AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE id=runner_calls.id AND finished_at IS NOT NULL)
@@ -119,4 +127,31 @@ func (s *Store) FinishRunnerCall(ctx context.Context, c domain.RunnerCall, repli
  AND `+heldConnection,
 		ms(s.clock.Now()), c.IsError, c.Truncated, c.Output, c.ID, c.RunnerID, replica, ms(at))
 	return n > 0, err
+}
+
+// HoldSecretAccess serializes the final version check and claim with settings edits.
+func (s *Store) HoldSecretAccess(ctx context.Context) error {
+	if !s.Replicated() {
+		return nil
+	}
+	_, err := one(ctx, s, scanString, "SELECT key FROM settings WHERE key='namedRequests' FOR SHARE")
+	return err
+}
+
+func (s *Store) commandAllowed(ctx context.Context, callID string) (int64, error) {
+	return one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls t JOIN incidents i ON t.incident_id=i.id
+ LEFT JOIN responder_runs r ON t.run_id=r.id WHERE t.id=? AND t.status='running'
+ AND t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL
+ AND (t.expires_at IS NULL OR t.expires_at>?) AND i.status<>'resolved' AND i.owner_kind<>'user'
+ AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.created_at>t.requested_at)
+ AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID, ms(s.clock.Now()))
+}
+
+func (s *Store) CommandStopped(ctx context.Context, callID, runID string) (bool, error) {
+	sw, err := s.ResponderSwitch(ctx)
+	if err != nil || sw.Stopped(runID) {
+		return true, err
+	}
+	n, err := s.commandAllowed(ctx, callID)
+	return n == 0, err
 }

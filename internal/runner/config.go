@@ -35,9 +35,10 @@ type script struct {
 
 type config struct {
 	Commands struct {
-		Host     bool     `yaml:"host"`
-		Docker   bool     `yaml:"docker"`
-		Networks []string `yaml:"networks"`
+		Containers []string `yaml:"containers"`
+		Host       bool     `yaml:"host"`
+		Docker     bool     `yaml:"docker"`
+		Networks   []string `yaml:"networks"`
 	} `yaml:"commands"`
 	revision string
 	Kernel   bool `yaml:"kernel"`
@@ -91,7 +92,7 @@ func loadConfig(file string) (config, error) {
 func (c *config) check() error {
 	for setting, list := range map[string][]string{
 		"tools.enable": c.Tools.Enable, "tools.disable": c.Tools.Disable,
-		"containers": c.Containers, "units": c.Units,
+		"commands.containers": c.Commands.Containers, "containers": c.Containers, "units": c.Units,
 		"read_only.units": c.ReadOnly.Units, "read_only.containers": c.ReadOnly.Containers,
 	} {
 		for _, p := range list {
@@ -181,10 +182,10 @@ func (c config) enabled(name string) bool {
 		return false
 	}
 	if name == "docker_network_connect" {
-		return c.Commands.Docker && len(c.Commands.Networks) > 0
+		return len(c.Commands.Containers) > 0 && c.Commands.Docker && len(c.Commands.Networks) > 0
 	}
 	if name == "run_command" {
-		return c.Commands.Host
+		return c.Commands.Host || len(c.Commands.Containers) > 0
 	}
 	if strings.HasPrefix(name, "script_") {
 		_, ok := c.Scripts[strings.TrimPrefix(name, "script_")]
@@ -237,6 +238,9 @@ func (h host) available(c config, name string) bool {
 		return h.cluster != nil && len(c.Namespaces) > 0
 	}
 	read := !runnerproto.Builtins[name].Class.Acts()
+	if name == "docker_network_connect" || (name == "docker_inspect" || name == "docker_list") && len(c.Commands.Containers) > 0 {
+		return isSocket(h.socket)
+	}
 	if strings.HasPrefix(name, "docker_") {
 		return (len(c.Containers) > 0 || read && len(c.ReadOnly.Containers) > 0) && isSocket(h.socket)
 	}
@@ -257,7 +261,7 @@ func (h host) available(c config, name string) bool {
 	case "smart_status":
 		return installed("smartctl") && len(c.Paths) > 0
 	case "run_command":
-		return installed("/bin/sh")
+		return c.Commands.Host && installed("/bin/sh") || len(c.Commands.Containers) > 0 && isSocket(h.socket)
 	case "shell":
 		return installed("/bin/sh") && len(c.commands) > 0
 	case "host_info", "processes":
