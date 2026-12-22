@@ -284,7 +284,7 @@ func (w *world) get(path string) (int, string) {
 
 func (w *world) eventually(what string, ok func() bool) {
 	w.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(time.Minute) // a whole story takes 8 seconds here, and over 20 on a small busy machine
 	if strings.Contains(what, "second attempt") {
 		deadline = deadline.Add(25 * time.Second) // the real delay before an engine is tried again is 30 seconds
 	}

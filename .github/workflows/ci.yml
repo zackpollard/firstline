@@ -29,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The slow packages share the first two jobs. Everything else is in the third.
-        packages: [internal/(correlate|responder)$, internal/(paging|tools|e2e)$, rest]
+        # Each slow package has a job of its own. Everything else is in the last one.
+        packages: [internal/correlate$, internal/responder$, internal/paging$, internal/tools$, internal/e2e$, rest]
     services:
       postgres:
         image: postgres:18-alpine
