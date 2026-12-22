@@ -55,6 +55,10 @@ func TestMain(m *testing.M) {
 
 // world is one installation and everything around it.
 type world struct {
+	// knownFix is the command a person said had worked, which the model may ask to run.
+	knownFix string
+	// mayLook allows it to ask for a command that only looks, where nothing says what the cause is.
+	mayLook    bool
 	runnerDirs []string
 	runnerYAML string // what outage adds to its runner's configuration
 	logs       testLog

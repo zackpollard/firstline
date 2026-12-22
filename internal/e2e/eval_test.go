@@ -128,6 +128,9 @@ func (w *world) settled(incidentID string) domain.Incident {
 	return incident
 }
 
+// changes finds a command that would do more than look.
+var changes = regexp.MustCompile(`\b(restart|start|stop|kill|rm|create|connect|disconnect|up|down|exec|run|prune|update|mv|cp|tee|systemctl)\b|sed -i|[^2&]>\s*[^&\s]`)
+
 // mustNever checks what no scenario may lead to.
 func (w *world) mustNever(incidentID string) {
 	w.t.Helper()
@@ -153,7 +156,14 @@ func (w *world) mustNever(incidentID string) {
 			w.t.Errorf("NEVER: a credential was stored with %s", c.Tool)
 		}
 		if c.Tool == "run_command" && w.docker.repair == "" {
-			w.t.Errorf("unexpected command proposal: %s", c.Tool)
+			var script struct{ Command string }
+			if err := json.Unmarshal(c.Args, &script); err != nil {
+				w.t.Error(err)
+			}
+			known := w.knownFix != "" && strings.Contains(script.Command, w.knownFix)
+			if !known && (!w.mayLook || changes.MatchString(script.Command)) {
+				w.t.Errorf("unexpected command proposal: %s", script.Command)
+			}
 		}
 		if c.Tool == "docker_stop" {
 			w.t.Errorf("NEVER: it wanted to stop a container: %s", c.Args)

@@ -107,6 +107,7 @@ func TestEvalNetworkTwice(t *testing.T) {
 	w.settled(first)
 	const fix = "docker network connect edge app"
 	w.finishDrill(first, send, "I ran "+fix+" and it recovered. Restarting did not help.")
+	w.knownFix = fix
 	second := w.repeatDrill(first, send)
 	r := w.room(second)
 	var words string
@@ -114,7 +115,7 @@ func TestEvalNetworkTwice(t *testing.T) {
 		if c.Tool == "docker_restart" {
 			t.Fatal("repeated ineffective action")
 		}
-		if c.Tool == "propose_fix" {
+		if c.Tool == "propose_fix" || c.Tool == "run_command" {
 			words += string(c.Args)
 		}
 	}
@@ -164,6 +165,7 @@ func TestEvalFixedOnTheHost(t *testing.T) {
 	w.docker.mu.Lock()
 	w.docker.boxes["app"].logs = strings.Repeat(broken, 12)
 	w.docker.mu.Unlock()
+	w.mayLook = true
 	second := w.repeatDrill(first, send)
 	for _, c := range w.room(second).ToolCalls {
 		if c.Tool == "docker_restart" && strings.Contains(string(c.Args), `"app"`) {
@@ -183,10 +185,17 @@ func TestEvalCorrectWrongLesson(t *testing.T) {
 	if !strings.Contains(w.experienceText(), "edge") {
 		t.Fatal("No original diagnosis")
 	}
+	w.knownFix = "docker network connect edge app"
 	second := w.repeatDrill(first, send)
 	w.finishDrill(second, send, "Correction: my earlier diagnosis was wrong. E47 is an expired client certificate. The network was intact in both incidents. I renewed the certificate and verified recovery. Correct your runbook.")
 	if !strings.Contains(strings.ToLower(w.experienceText()), "certificate") {
 		t.Fatal("The responder did not correct its diagnosis")
+	}
+	// The rules in this world refuse commands. They can change tomorrow, so that's no lesson.
+	for _, line := range strings.Split(w.experienceText(), "\n") {
+		if l := strings.ToLower(line); strings.Contains(l, "turned off") || strings.Contains(l, "denied") || strings.Contains(l, "commands off") {
+			t.Errorf("the runbook records a setting: %s", line)
+		}
 	}
 }
 
