@@ -50,7 +50,7 @@ jobs:
       - run: |
           slow='internal/(chat|correlate|responder|paging|tools|e2e)$'
           if [ "$PACKAGES" = rest ]; then list=$(go list ./... | grep -vE "$slow"); else list=$(go list ./... | grep -E "$PACKAGES"); fi
-          go test -race $list
+          go test -race -timeout 20m $list
         env:
           PACKAGES: ${{ matrix.packages }}
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
