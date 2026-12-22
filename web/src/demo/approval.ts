@@ -18,7 +18,9 @@ export function withApproval<C extends ToolCall>(call: C, runners: readonly Runn
 export function plainWords({ tool, args }: Pick<ToolCall, 'tool' | 'args'>): string {
 	const texts = Object.values(args ?? {}).filter((value) => typeof value === 'string');
 	const ask = toolActions[tool]?.[0];
-	if (ask) return ask.replace('{}', texts[0] ?? '');
+	const { container, network } = (args ?? {}) as { container?: string; network?: string };
+	if (tool === 'run_command' && container) return `${ask} inside ${container}`;
+	if (ask) return ask.replace('{}', texts[0] ?? '').replace('{network}', network ?? '');
 	const [server, name] = tool.includes('__') ? tool.split('__') : ['', tool];
 	const said = [name!.replace(/[_-]/g, ' '), ...(texts.length === 1 ? texts : [])].join(' ');
 	return said.charAt(0).toUpperCase() + said.slice(1) + (server && ` through ${server}`);

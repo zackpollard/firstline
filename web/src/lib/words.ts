@@ -287,7 +287,8 @@ export const toolLabels: Record<string, string> = {
 
 /**
  * What a tool does, for somebody who doesn't know its name: what they're asked to approve, and
- * what the responder is doing meanwhile. `{}` is what the call acts on, and the host comes after it. Pages, chats
+ * what the responder is doing meanwhile. `{}` is what the call acts on, `{network}` is
+ * another of its arguments, and the host comes after it. Pages, chats
  * and the console's approvals all say it like this. `mise run api` copies it for the server.
  */
 export const toolActions: Record<string, [ask: string, doing: string]> = {
@@ -297,6 +298,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	docker_stats: ['Measure what {} uses', 'Measuring what {} uses'],
 	docker_restart: ['Restart {}', 'Restarting {}'],
 	docker_start: ['Start {}', 'Starting {}'],
+	docker_network_connect: ['Connect {} to the network {network}', 'Connecting {} to the network {network}'],
 	docker_stop: ['Stop {}', 'Stopping {}'],
 	compose_up: ['Start or update the project in {}', 'Starting or updating the project in {}'],
 	systemd_status: ['Look at the service {}', 'Looking at the service {}'],
@@ -313,6 +315,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	zfs_status: ['Look at the storage pools', 'Looking at the storage pools'],
 	smart_status: ['Look at the health of the disk {}', 'Looking at the health of the disk {}'],
 	shell: ['Run a command', 'Running a command'],
+	run_command: ['Run a script', 'Running a script'],
 	kube_get: ['List the {} in the cluster', 'Listing the {} in the cluster'],
 	kube_describe: ['Look at {} in the cluster', 'Looking at {} in the cluster'],
 	kube_logs: ['Read the log of the pod {}', 'Reading the log of the pod {}'],

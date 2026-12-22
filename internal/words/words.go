@@ -49,7 +49,12 @@ func Of(c domain.ToolCall, runner string) Call {
 	script, isScript := strings.CutPrefix(c.Tool, "script_")
 	switch {
 	case w.Ask != "" && (on != "" || !strings.Contains(w.Ask, "{}")):
-		w.Ask, w.Doing = strings.ReplaceAll(w.Ask, "{}", on), strings.ReplaceAll(w.Doing, "{}", on)
+		args := texts(c)
+		fill := strings.NewReplacer("{}", on, "{network}", shorten(args["network"]))
+		w.Ask, w.Doing = fill.Replace(w.Ask), fill.Replace(w.Doing)
+		if box := args["container"]; c.Tool == "run_command" && box != "" {
+			w.Ask, w.Doing = w.Ask+" inside "+shorten(box), w.Doing+" inside "+shorten(box)
+		}
 	case isScript:
 		w = Call{"Run the script " + script, "Running the script " + script}
 	default:
@@ -57,8 +62,12 @@ func Of(c domain.ToolCall, runner string) Call {
 		w = Call{Upper(name) + through, "Running “" + name + "”" + through}
 	}
 	if runner != "" {
-		w.Ask += " on " + runner
-		w.Doing += " on " + runner
+		on := " on " + runner
+		if strings.HasPrefix(c.Tool, "request_") { // the runner only passes it on
+			on = " through " + runner
+		}
+		w.Ask += on
+		w.Doing += on
 	}
 	return Call{domain.Visible(w.Ask), domain.Visible(w.Doing)}
 }
