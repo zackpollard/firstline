@@ -115,6 +115,23 @@ export const words = {
 		cancelled: { label: 'Cancelled', tone: 'idle', shape: 'dash', means: "It was no longer needed, and didn't run." }
 	} satisfies Record<ToolCall['status'], Word>,
 
+	// For a call whose status leaves out whether it ran. A chat uses the same words.
+	callEnding: {
+		lost: { label: 'May have run', tone: 'warn', shape: 'unknown', means: 'Its answer got lost, so nobody knows how it ended.' },
+		unsent: {
+			label: "Didn't run",
+			tone: 'warn',
+			shape: 'stop',
+			means: 'It never got to the host or tool server, so nothing changed.'
+		},
+		dropped: {
+			label: 'Approved, but not run',
+			tone: 'idle',
+			shape: 'dash',
+			means: 'Something changed after it was approved, so it was left alone.'
+		}
+	} satisfies Record<string, Word>,
+
 	toolClass: {
 		platform: { label: 'Bookkeeping', tone: 'idle', shape: 'dash', means: 'Changes the incident in Firstline and nothing else.' },
 		read: { label: 'Read', tone: 'ok', shape: 'ok', means: 'Looks, and changes nothing.' },

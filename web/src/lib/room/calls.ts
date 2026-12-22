@@ -11,22 +11,10 @@ const approvedAndDropped = (call: Call) => call.status === 'cancelled' && call.d
  * tool's, which can print anything.
  */
 export function ending(call: Call): Word {
-	const usual = word('callStatus', call.status);
-	if (call.status === 'failed' && call.ran === 'unknown')
-		return {
-			...{ label: 'May have run', tone: 'warn', shape: 'unknown' },
-			means: 'Its answer got lost, so nobody knows how it ended.'
-		};
-	if (call.status === 'failed' && call.ran === 'no')
-		return {
-			label: "Didn't run",
-			tone: 'warn',
-			shape: 'stop',
-			means: 'It never got to the host or tool server, so nothing changed.'
-		};
-	if (approvedAndDropped(call))
-		return { ...usual, label: 'Approved, but not run', means: 'Something changed after it was approved, so it was left alone.' };
-	return usual;
+	if (call.status === 'failed' && call.ran === 'unknown') return word('callEnding', 'lost');
+	if (call.status === 'failed' && call.ran === 'no') return word('callEnding', 'unsent');
+	if (approvedAndDropped(call)) return word('callEnding', 'dropped');
+	return word('callStatus', call.status);
 }
 
 /** One sentence under a call that didn't go as asked, with what to do about it. The output has the details. */

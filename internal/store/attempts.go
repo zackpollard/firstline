@@ -280,7 +280,7 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 	case said && (c.ran != domain.RanUnknown || !domain.IsCommand(c.tool)):
 		return didntHelp, "Firstline saw that it didn't work"
 	case c.ran == domain.RanUnknown:
-		return unclear, "Its result was lost, so it may not have run"
+		return unclear, "Its result was lost, so nobody knows how it ended"
 	case len(a.Checks) == 0:
 		return unclear, "No active checks"
 	}

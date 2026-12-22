@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -122,6 +124,76 @@ func TestAScriptThatIsTooLongForTheChat(t *testing.T) {
 		take(t, s, []room{r}, press(1, len(app.sent()), pressed(p, "Deny"), "12"))
 		if now, err := db.ToolCall(t.Context(), c.ID); err != nil || now.Status != domain.CallRejected {
 			t.Fatal(now.Status, app.said(), err)
+		}
+	})
+}
+
+// Whoever approved it has to know if it ran before they do it again. A script can print a lot
+// after what Firstline says about it.
+func TestHowACommandEnded(t *testing.T) {
+	const (
+		still  = runnerproto.MayStillRun + ". The runner tried to stop it, because its time was up."
+		killed = "Killed the command, because its time was up. What it did before that stays, so check before repeating it."
+	)
+	chatty := strings.Repeat("\nwaiting for the lock", 40)
+	for name, tc := range map[string]struct {
+		status        domain.ToolCallStatus
+		ran           domain.ToolRan
+		output        string
+		title, reason string
+	}{
+		"still running": {domain.CallFailed, domain.RanUnknown, still + chatty, "May have run · Unclear · ", "Its result was lost, so nobody knows how it ended"},
+		"lost":          {domain.CallFailed, domain.RanUnknown, "Firstline lost track of this call.", "May have run · Unclear · ", "Its result was lost, so nobody knows how it ended"},
+		"never started": {domain.CallFailed, domain.RanNo, runnerproto.NotRun("the container or image changed since approval"), "Didn't run · ", ""},
+		"killed":        {domain.CallFailed, domain.RanYes, killed + chatty, "Failed · Unclear · ", "No active checks"},
+		"dropped":       {domain.CallCancelled, domain.RanNo, "This wasn't run, because the incident is resolved.", "Approved, but not run · ", ""},
+		"fine":          {domain.CallSucceeded, domain.RanYes, "Exit code 0 after 2ms" + chatty, "Succeeded · Unclear · ", "No active checks"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				s, r, i, app := fixture(t, db, clk, true)
+				c := proposed(t, db, i, "run_command", host(t, db, "atlas"), script("./start --now"))
+				check(t, s.syncRoom(t.Context(), r))
+				check(t, db.ApproveToolCall(t.Context(), c.ID, r.UserID))
+				check(t, db.StartToolCall(t.Context(), c.ID, clk.Now(), clk.Now().Add(time.Minute)))
+				check(t, db.FinishToolCall(t.Context(), c.ID, tc.status, tc.ran, tc.output, tc.status != domain.CallSucceeded))
+				check(t, s.syncRoom(t.Context(), r))
+				p := app.last()
+				if p.Title != tc.title+"Run a script on atlas" || p.State.Description != tc.reason || p.Body[len(p.Body)-1].Kind != "quote" {
+					t.Error(p.Plain())
+				}
+				first, _, long := strings.Cut(tc.output, "\n")
+				visible := ""
+				for _, b := range p.Body {
+					if b.Kind == "" {
+						visible += b.Text
+					} else if b.Kind == "fold" && b.Open {
+						visible += b.Children[0].Text
+					}
+				}
+				if want := tc.status != domain.CallSucceeded; strings.HasPrefix(visible, first) != want || long && strings.Contains(visible, "waiting") {
+					t.Errorf("%q can be seen", visible)
+				}
+			})
+		})
+	}
+}
+
+// "Running a script may have run" sounds as if it still does.
+func TestStepsSayWhetherItRan(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, _, i, _ := fixture(t, db, clk, true)
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), script("./start --now"))
+		for ended, want := range map[string]string{
+			"may have run": " Run a script on atlas: may have run",
+			"wasn't run":   " Run a script on atlas: not run",
+			"failed":       " Running a script on atlas failed",
+			"finished":     " Running a script on atlas finished",
+		} {
+			e := domain.TimelineEntry{IncidentID: i.ID, Kind: domain.TimelineTool, Actor: c.Actor, Title: "run_command on atlas " + ended, Data: []byte(`{"toolCallId":"` + c.ID + `"}`)}
+			if got := s.steps(t.Context(), []domain.TimelineEntry{e}, []domain.ToolCall{c})[0].Spans[0].Text; got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
 		}
 	})
 }

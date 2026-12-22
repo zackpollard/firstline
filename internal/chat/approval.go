@@ -274,12 +274,28 @@ func files(diff string) []block {
 // shortOutput is as much as is shown at once of what went wrong.
 const shortOutput = 600
 
-func (s *Service) showOutcome(ctx context.Context, v *post, c domain.ToolCall, w words.Call) {
-	outcome, decision := words.Label("callStatus", string(c.Status)), "Approved"
-	if c.Status == domain.CallRejected {
-		outcome, decision = "Denied", "Denied" // like the button
+// ending is how a call ended, in the console's words. They say whether it ran where its status
+// doesn't, because somebody may be about to do it again.
+func ending(c domain.ToolCall) string {
+	switch {
+	case c.Status == domain.CallRejected:
+		return "Denied" // like the button
+	case c.Status == domain.CallFailed && c.Ran == domain.RanUnknown:
+		return words.Label("callEnding", "lost")
+	case c.Status == domain.CallFailed && c.Ran == domain.RanNo:
+		return words.Label("callEnding", "unsent")
+	case c.Status == domain.CallCancelled && c.DecidedAt != nil:
+		return words.Label("callEnding", "dropped")
 	}
-	v.Title = outcome + " · " + w.Ask
+	return words.Label("callStatus", string(c.Status))
+}
+
+func (s *Service) showOutcome(ctx context.Context, v *post, c domain.ToolCall, w words.Call) {
+	decision := "Approved"
+	if c.Status == domain.CallRejected {
+		decision = "Denied"
+	}
+	v.Title = ending(c) + " · " + w.Ask
 	if c.DecidedBy != "" {
 		v.Buttons = []button{{Label: decision + " by " + redact.StoredText(s.person(ctx, c.DecidedBy)), Done: true}}
 	}
@@ -287,8 +303,14 @@ func (s *Service) showOutcome(ctx context.Context, v *post, c domain.ToolCall, w
 		return
 	}
 	text := redact.StoredText(c.Output)
-	open := c.Status != domain.CallSucceeded && utf8.RuneCountInString(text) <= shortOutput
-	v.Body = append([]block{{Kind: "fold", Summary: "Output", Open: open, Children: []block{{Kind: "code", Text: text}}}}, v.Body...)
+	wrong := c.Status != domain.CallSucceeded
+	open := wrong && utf8.RuneCountInString(text) <= shortOutput
+	output := []block{{Kind: "fold", Summary: "Output", Open: open, Children: []block{{Kind: "code", Text: text}}}}
+	if wrong && !open && domain.IsCommand(c.Tool) { // the first line is Firstline's own, and says what stopped it
+		first, _, _ := strings.Cut(text, "\n")
+		output = append([]block{{Text: first}}, output...)
+	}
+	v.Body = append(output, v.Body...)
 }
 
 func safeDiff(diff string) bool {

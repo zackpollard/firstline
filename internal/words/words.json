@@ -164,6 +164,11 @@
     "expired": "Expired",
     "cancelled": "Cancelled"
   },
+  "callEnding": {
+    "lost": "May have run",
+    "unsent": "Didn't run",
+    "dropped": "Approved, but not run"
+  },
   "toolClass": {
     "platform": "Changes the incident in Firstline and nothing else.",
     "read": "Looks, and changes nothing.",

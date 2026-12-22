@@ -39,10 +39,14 @@ func (p *pass) activity(ctx context.Context) string {
 
 // steps lists what happened, with the names of tools in plain words.
 func (s *Service) steps(ctx context.Context, entries []domain.TimelineEntry, calls []domain.ToolCall) []block {
-	names := map[string][2]string{}
+	type named struct {
+		tool string
+		words.Call
+	}
+	names := map[string]named{}
 	for _, c := range calls {
 		if w, runner, err := s.wordsFor(ctx, c); err == nil {
-			names[c.ID] = [2]string{c.ActionName(runner.Name), w.Doing}
+			names[c.ID] = named{c.ActionName(runner.Name), w}
 		}
 	}
 	var out []block
@@ -51,11 +55,17 @@ func (s *Service) steps(ctx context.Context, entries []domain.TimelineEntry, cal
 		_ = json.Unmarshal(e.Data, &data)
 		title := e.Title
 		if name, ok := names[data.ToolCallID]; ok {
-			before, after, found := strings.Cut(title, name[0])
-			if found && before == "" {
-				title = name[1] + after
-			} else if found {
-				title = before + words.Lower(name[1]) + after
+			before, after, found := strings.Cut(title, name.tool)
+			switch {
+			case !found:
+			case before != "":
+				title = before + words.Lower(name.Doing) + after
+			case after == " may have run": // "Running it may have run" sounds as if it still does
+				title = name.Ask + ": may have run"
+			case after == " wasn't run":
+				title = name.Ask + ": not run"
+			default:
+				title = name.Doing + after
 			}
 		}
 		out = append(out, step(e.CreatedAt, s.byWhom(ctx, e, title)))
