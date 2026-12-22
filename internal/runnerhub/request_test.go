@@ -332,16 +332,19 @@ func TestRequestThroughARunner(t *testing.T) {
 
 		write("requests: ['" + app.URL + "']")
 		reachable("")
+		reconnect := func() { t.Helper(); eventually(t, func() bool { return drop(ctx, s, owner) }) }
 		older.Store(true)
-		drop(owner)
+		reconnect()
 		reachable("too old")
 		older.Store(false)
-		drop(owner)
+		reconnect()
 		reachable("")
 
 		// The connection goes while the app is working, and the answer comes with the next one.
 		again := func(w http.ResponseWriter) {
-			drop(owner)
+			if !drop(ctx, s, owner) {
+				t.Error("nothing to drop")
+			}
 			time.Sleep(100 * time.Millisecond)
 			fmt.Fprint(w, `{"state":"later"}`)
 		}
@@ -390,13 +393,21 @@ func mustRunner(t *testing.T, s *store.Store) domain.Runner {
 	return r
 }
 
-// drop ends every connection of a hub.
-func drop(h *Hub) {
+// drop ends the runner's connection. It returns false while the hub doesn't list the one in the
+// database yet, which is there a moment earlier.
+func drop(ctx context.Context, s *store.Store, h *Hub) bool {
+	r, err := s.RunnerByName(ctx, "web-1")
+	if err != nil || r.ConnectedAt == nil {
+		return false
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, c := range h.connections {
-		c.cancel()
+	c := h.connections[r.ID]
+	if c == nil || !c.at.Equal(*r.ConnectedAt) {
+		return false
 	}
+	c.cancel()
+	return true
 }
 
 // unlisted has the host's owner take an address off the list right before a call is queued.
