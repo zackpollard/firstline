@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -200,16 +201,34 @@ func reasons(c domain.ToolCall, tried []store.Attempt, since *time.Time) []fact 
 	return facts
 }
 
-// unmasked reports whether a reader sees all of the call's arguments as they are.
+// unmasked reports whether a reader sees all of the call's arguments as they are. What Firstline
+// added itself isn't among them, and neither is what a script calls its stored secrets: the action
+// says that in words.
 func unmasked(c domain.ToolCall) bool {
+	c.ShowRequest()
+	var args map[string]json.RawMessage
+	if c.Tool == "run_command" && json.Unmarshal(c.Args, &args) == nil {
+		delete(args, "secrets")
+		delete(args, "_secretVersion")
+		c.Args, _ = json.Marshal(args)
+	}
 	masked, err := redact.JSON(c.Args)
-	return err == nil && !strings.Contains(masked, "[redacted]")
+	return err == nil && !strings.Contains(masked, mask)
 }
+
+const mask = "[redacted]"
+
+// storedSecret is how a named request shows where a stored secret goes.
+var storedSecret = regexp.MustCompile(`\[secret [A-Za-z0-9_.-]+\]`)
 
 // showAction puts what would run in the post, and reports whether that's all of it.
 func showAction(r room, v *post, c domain.ToolCall, runner string) bool {
 	action := c.ApprovalAction(runner)
-	if !unmasked(c) || redact.Secrets(action) != action || !r.fits(action) {
+	known := action
+	if strings.HasPrefix(c.Tool, "request_") { // masking would take the name of a secret for its value
+		known = storedSecret.ReplaceAllString(action, mask)
+	}
+	if !unmasked(c) || redact.Secrets(known) != known || !r.fits(action) {
 		v.Text = "The action is too long or contains masked text. Review it in the console."
 		return false
 	}

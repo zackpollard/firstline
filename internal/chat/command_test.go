@@ -128,6 +128,50 @@ func TestAScriptThatIsTooLongForTheChat(t *testing.T) {
 	})
 }
 
+// The name of a stored secret isn't one, and the message says where it goes.
+func TestApprovingWithAStoredSecret(t *testing.T) {
+	const version = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	key := map[string]any{"secrets": "TOKEN=metrics-key", "_secretVersion": version}
+	request := func(header, library string) map[string]any {
+		return map[string]any{"_request": "POST https://photos.example.org/scan\nHeader " + header + "\nSend secret photos-key to photos.example.org.\nReturn status and duration.", "_version": version, "library": library}
+	}
+	db, clk := storetest.New(t)
+	s, r, i, _ := fixture(t, db, clk, true)
+	atlas := host(t, db, "atlas")
+	for name, tc := range map[string]struct {
+		tool, shows string
+		args        map[string]any
+	}{
+		"on a host":                    {"run_command", "Secret metrics-key as TOKEN on atlas\nThe command can print or send the secret", script("/usr/local/bin/requeue", key)},
+		"in a container":               {"run_command", "Secret metrics-key as TOKEN on photos on atlas\n", script("/app/requeue", key, map[string]any{"container": "photos", "containerId": strings.Repeat("a", 64), "image": "sha256:" + strings.Repeat("b", 64), "user": "root"})},
+		"bearer":                       {"request_scan", "Header Authorization: Bearer [secret photos-key]\n", request("Authorization: Bearer [secret photos-key]", "films")},
+		"another header":               {"request_scan", "Header X-Api-Key: [secret photos-key]\n", request("X-Api-Key: [secret photos-key]", "films")},
+		"a password in the script":     {"run_command", "", script("mysql --password=planted-secret", key)},
+		"a variable after bearer":      {"run_command", "", script(`curl -H "Authorization: Bearer $TOKEN" https://photos.example.org/scan`, key)},
+		"a password in what to expect": {"run_command", "", script("/app/requeue", key, map[string]any{"expected": "password=planted-secret"})},
+		"a token as a name":            {"run_command", "", script("/app/requeue", map[string]any{"secrets": "TOKEN=ghp_planted0secret0planted0", "_secretVersion": version})},
+		"a password in the header":     {"request_scan", "", request("Authorization: Bearer planted-secret", "films")},
+		"a token made to look stored":  {"request_scan", "", request("X-Api-Key: [secret photos-key]", "[secret ghp_planted0secret0planted0]")},
+		"a password behind the name":   {"request_scan", "", request("Authorization: Bearer [secret photos-key]planted-secret", "films")},
+		"an argument masked before":    {"request_scan", "", request("X-Api-Key: [secret photos-key]", "password=[redacted]")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _, err := s.approval(t.Context(), r, proposed(t, db, i, tc.tool, atlas, tc.args))
+			check(t, err)
+			if strings.Contains(p.Plain(), "planted") {
+				t.Fatal(p.Plain())
+			}
+			want := "Approve, Deny"
+			if tc.shows == "" {
+				want = "Deny"
+			}
+			if labels(p) != want || !strings.Contains(p.Code, tc.shows) || (p.Code == "") != (tc.shows == "") {
+				t.Error(labels(p), p.Plain())
+			}
+		})
+	}
+}
+
 // Whoever approved it has to know if it ran before they do it again. A script can print a lot
 // after what Firstline says about it.
 func TestHowACommandEnded(t *testing.T) {
