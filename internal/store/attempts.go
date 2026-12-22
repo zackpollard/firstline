@@ -506,6 +506,27 @@ func (s *Store) Tried(ctx context.Context, c domain.ToolCall) ([]Attempt, error)
 	return list[:min(len(list), 3)], nil
 }
 
+// RanSince is when exactly this call last ran after it was asked for, in any incident. Whoever is
+// asked reads a count from before that. It's nil when it didn't.
+func (s *Store) RanSince(ctx context.Context, c domain.ToolCall) (*time.Time, error) {
+	runner := ""
+	if c.RunnerID != nil {
+		runner = *c.RunnerID
+	}
+	list, err := all(ctx, s, func(r scanner) (v ActionResult, err error) {
+		err = r.Scan(&v.Args, timeCol{&v.At})
+		return v, err
+	}, `SELECT args,started_at FROM tool_calls WHERE tool=? AND COALESCE(runner_id,'')=? AND id<>? AND ran<>'no' AND started_at>?
+		ORDER BY started_at DESC,id DESC`, c.Tool, runner, c.ID, ms(c.RequestedAt))
+	own := ownArgs(c.Tool, string(c.Args))
+	for _, v := range list {
+		if ownArgs(c.Tool, v.Args) == own {
+			return &v.At, err
+		}
+	}
+	return nil, err
+}
+
 // TriedBefore is what Tried found, in words.
 func TriedBefore(list []Attempt) string {
 	var lines []string

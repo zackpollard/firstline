@@ -43,15 +43,9 @@ func (s *Service) showIncidents(ctx context.Context, p *post, r room) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	posts, err := s.DB.ChatPosts(ctx, r.ID, r.rev)
+	topics, err := s.DB.ChatTopics(ctx, r.ID, r.rev)
 	if err != nil {
 		return 0, err
-	}
-	topics := map[string]int64{}
-	for _, v := range posts {
-		if v.Item == "topic" {
-			topics[v.Incident] = v.Thread
-		}
 	}
 	switch len(list) {
 	case 0:
@@ -141,13 +135,26 @@ func (s *Service) showOnCall(ctx context.Context, p *post) error {
 	if err != nil {
 		return err
 	}
+	named, err := s.DB.EscalationPolicies(ctx)
+	if err != nil {
+		return err
+	}
+	names := map[string]string{}
+	for _, v := range named {
+		names[v.ID] = v.Name
+	}
 	for _, policy := range policies {
+		listed := map[string]bool{} // later steps can have the same people again
 		for _, step := range policy.Steps {
 			for _, who := range step.People {
-				if !who.InHours {
+				if !who.InHours || listed[who.UserID] {
 					continue
 				}
+				listed[who.UserID] = true
 				value, until := "On call", time.Time{}
+				if name := names[policy.PolicyID]; len(policies) > 1 && name != "" {
+					value += " for " + name
+				}
 				if who.ViaRotaID != nil {
 					if until, err = s.Paging.ShiftEnd(ctx, *who.ViaRotaID); err != nil {
 						return err

@@ -29,6 +29,13 @@ type ChannelKindInfo struct {
 
 type ChannelField integration.Field
 
+// ChatLink asks for a link to somebody's private chat or, with its code, who pressed Start there.
+type ChatLink struct {
+	Kind, Token, Code string
+	// ChannelID is a channel of theirs to use the stored token of.
+	ChannelID string
+}
+
 type OnCallNow struct {
 	PolicyID string       `json:"policyId"`
 	Steps    []OnCallStep `json:"steps"`

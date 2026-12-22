@@ -126,11 +126,11 @@ func (p *pass) wonders(ctx context.Context, v *post) error {
 		v.Body = append(v.Body, lead(text, "The rest")...)
 		if q.Status == domain.QuestionAnswered {
 			v.Body = append(v.Body, p.answered(ctx, q))
-		} else if p.user.Role.Can(domain.RoleResponder) {
+		} else if p.responds {
 			p.offer(v, q, mark)
 		}
 	}
-	switch reply := !p.room.app.Features().Buttons && p.user.Role.Can(domain.RoleResponder); {
+	switch reply := !p.room.app.Features().Buttons && p.responds; {
 	case open > mostQuestions:
 		v.Body = append(v.Body, block{Text: fmt.Sprintf("The console has %d more.", open-mostQuestions)})
 	case open > 1 && reply:
@@ -145,12 +145,12 @@ func (p *pass) answered(ctx context.Context, q domain.Question) block {
 	return block{Kind: "quote", Credit: redact.StoredText(p.person(ctx, q.AnsweredBy)), Text: redact.StoredText(q.Answer)}
 }
 
-// waiting is the questions that a reply to the card of an incident that's over can be about.
-func (s *Service) waiting(ctx context.Context, incident string) ([]domain.Question, error) {
+// waiting reports whether an incident is over, with the questions that a text about it can answer.
+func (s *Service) waiting(ctx context.Context, incident string) (over bool, list []domain.Question, err error) {
 	i, err := s.DB.Incident(ctx, incident)
 	if err != nil || i.Status.Open() {
-		return nil, err
+		return false, nil, err
 	}
-	list, err := s.DB.IncidentQuestions(ctx, incident)
-	return slices.DeleteFunc(list, func(q domain.Question) bool { return !q.Quiet || q.Status != domain.QuestionOpen }), err
+	list, err = s.DB.IncidentQuestions(ctx, incident)
+	return true, slices.DeleteFunc(list, func(q domain.Question) bool { return !q.Quiet || q.Status != domain.QuestionOpen }), err
 }

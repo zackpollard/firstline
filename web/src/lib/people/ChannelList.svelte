@@ -17,6 +17,7 @@
 	import { Button, confirm, Empty, Glyph, Loadable, Managed, Menu, Notice, Switch, Time, toast } from '#lib/ui/index.ts';
 	import ChannelDialog from './ChannelDialog.svelte';
 	import { channelBody, reach } from './channels.ts';
+	import LinkGroup from './LinkGroup.svelte';
 	import { channelOf } from './this-device.ts';
 	import ThisDevice from './ThisDevice.svelte';
 
@@ -43,6 +44,7 @@
 
 	let dialog = $state(false);
 	let editing = $state.raw<Channel>();
+	let linking = $state.raw<Channel>();
 	/** The address of the browser someone is holding, as the server has it. */
 	let here = $state<string>();
 	function edit(channel: Channel | undefined) {
@@ -154,6 +156,12 @@
 									&nbsp;· {visible(channel.summary)}
 								{/if}
 							</p>
+							{#if channel.unlinked && !gone}
+								<p class="mt-1 text-sm text-warn-text">Nobody is linked to this group yet, so only Acknowledge works there.</p>
+								{#if self}
+									<Button size="small" class="mt-2" onclick={() => (linking = channel)}>Link my account</Button>
+								{/if}
+							{/if}
 						</div>
 						<div class="flex items-center gap-3">
 							<Button size="small" onclick={() => test(channel)} blocked={gone ?? (!channel.enabled && 'It is off')}>
@@ -189,6 +197,7 @@
 			<p class="border-t border-line pt-3 text-ink-2">No channels yet, so no page reaches {who}.</p>
 		{/if}
 		{#if list.length || !self}<div class="mt-4">{@render add()}</div>{/if}
+		{#if self}<LinkGroup bind:channel={linking} onlinked={changed} />{/if}
 		<ChannelDialog
 			bind:open={dialog}
 			kinds={kinds.data ?? []}

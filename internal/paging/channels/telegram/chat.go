@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"html"
 	"mime/multipart"
+	"net/http"
+	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,12 +34,13 @@ type message struct {
 		Bot bool `json:"is_bot"`
 	}
 	Reply                                         *message `json:"reply_to_message"`
+	Origin                                        any      `json:"forward_origin"`
 	Text                                          string
 	Photo, Document, Video, Audio, Voice, Sticker any
 }
 
 func (t Channel) Features() channels.Features {
-	return channels.Features{Rich: t.FormatProblem() == "", Edit: true, Buttons: true, Threads: true, Drafts: true, Commands: true, Reactions: true, Files: true}
+	return channels.Features{Rich: t.FormatProblem() == "", Edit: true, Buttons: true, Threads: true, Drafts: true, Reactions: true, Files: true}
 }
 func (t Channel) Address() (string, string) {
 	if strings.HasPrefix(t.ChatID, "-") {
@@ -45,21 +49,48 @@ func (t Channel) Address() (string, string) {
 	return t.ChatID, t.ChatID
 }
 
-// number is the chat's ID for the few methods that take nothing but an integer.
-func (t Channel) number() int64 {
-	n, _ := strconv.ParseInt(t.ChatID, 10, 64) // which was checked when it was saved
+// number is an ID the way Telegram wants it, and text the way everything else has it. Telegram
+// has none that's zero.
+func number(id string) int64 {
+	n, _ := strconv.ParseInt(id, 10, 64)
 	return n
 }
+func text(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
+}
 func (t Channel) Preferences() (bool, bool) { return !t.Flat, t.Approve }
-func (t Channel) Link(ctx context.Context, code string) (string, error) {
+func (t Channel) name(ctx context.Context) (string, error) {
 	var me struct{ Username string }
 	if err := t.call(ctx, "getMe", object{}, &me); err != nil {
 		return "", err
 	}
-	if me.Username == "" || !username.MatchString(me.Username) {
+	if !username.MatchString(me.Username) {
 		return "", channels.ErrInvalidReply
 	}
-	return "https://t.me/" + me.Username + "?start=" + code, nil
+	return me.Username, nil
+}
+func (t Channel) Link(ctx context.Context, code string) (string, error) {
+	name, err := t.name(ctx)
+	if err != nil {
+		return "", err
+	}
+	return "https://t.me/" + name + "?start=" + code, nil
+}
+
+// named is a command for one bot of a group, by name.
+var named = regexp.MustCompile(`^/\w+@(\w+)(\s|$)`)
+
+// ours reports whether a text is for this bot, and not a command for another one.
+func (t Channel) ours(ctx context.Context, text string) bool {
+	to := named.FindStringSubmatch(text)
+	if to == nil {
+		return true
+	}
+	name, err := t.name(ctx)
+	return err != nil || strings.EqualFold(name, to[1])
 }
 func (t Channel) Read(ctx context.Context, offset int64) ([]channels.Incoming, error) {
 	var updates []struct {
@@ -84,12 +115,18 @@ func (t Channel) Read(ctx context.Context, offset int64) ([]channels.Incoming, e
 			m = q.Message
 			m.From = q.From
 		}
-		u := channels.Incoming{Update: channels.Update{ID: v.ID, CallbackID: q.ID, Token: q.Data, Recipient: strconv.FormatInt(m.Chat.ID, 10), MessageID: m.ID, Text: m.Text}, Thread: m.Thread, Attachment: m.Photo != nil || m.Document != nil || m.Audio != nil || m.Video != nil || m.Voice != nil || m.Sticker != nil}
+		u := channels.Incoming{Update: channels.Update{ID: v.ID, CallbackID: q.ID, Token: q.Data, Recipient: text(m.Chat.ID), MessageID: text(m.ID), Text: m.Text}, Thread: text(m.Thread), Forwarded: m.Origin != nil, Attachment: m.Photo != nil || m.Document != nil || m.Audio != nil || m.Video != nil || m.Voice != nil || m.Sticker != nil}
 		if m.From.ID > 0 && !m.From.Bot {
-			u.Account = strconv.FormatInt(m.From.ID, 10)
+			u.Account = text(m.From.ID)
 		}
 		if m.Reply != nil {
-			u.Reply = m.Reply.ID
+			u.Reply = text(m.Reply.ID)
+			// Whatever is written in a topic replies to the message that started it.
+			bot, _, _ := strings.Cut(t.Token, ":")
+			u.ToBot = m.Reply.ID != m.Thread && text(m.Reply.From.ID) == bot
+		}
+		if q.ID == "" && !t.ours(ctx, m.Text) {
+			u.Text = ""
 		}
 		list = append(list, u)
 	}
@@ -126,37 +163,37 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	if p.PrivateTo != "" {
 		data["chat_id"] = p.PrivateTo
 	}
-	if p.Thread != 0 {
-		data["message_thread_id"] = p.Thread
+	if p.Thread != "" {
+		data["message_thread_id"] = number(p.Thread)
 	}
 	switch p.Kind {
 	case "topic":
 		data["name"] = clip(p.Title, 128)
 		return "createForumTopic", data
 	case "pin", "unpin":
-		data["message_id"] = p.Message
+		data["message_id"] = number(p.Message)
 		if p.Kind == "pin" {
 			data["disable_notification"] = true
 		}
 		return p.Kind + "ChatMessage", data
 	case "reaction":
-		data["message_id"] = p.Message
+		data["message_id"] = number(p.Message)
 		data["reaction"] = []object{{"type": "emoji", "emoji": "👍"}}
 		return "setMessageReaction", data
 	}
 	method := "sendMessage"
 	if p.Kind == "draft" {
 		method = "sendMessageDraft"
-		data["chat_id"] = t.number()
-		data["draft_id"] = p.Message
-	} else if p.Message != 0 {
+		data["chat_id"] = number(t.ChatID)
+		data["draft_id"] = number(p.Message)
+	} else if p.Message != "" {
 		method = "editMessageText"
 		delete(data, "message_thread_id")
-		data["message_id"] = p.Message
+		data["message_id"] = number(p.Message)
 	} else {
 		data["disable_notification"] = p.Kind != "page"
-		if p.Reply != 0 {
-			data["reply_parameters"] = object{"message_id": p.Reply, "allow_sending_without_reply": true}
+		if p.Reply != "" {
+			data["reply_parameters"] = object{"message_id": number(p.Reply), "allow_sending_without_reply": true}
 		}
 	}
 	content := blocks(p)
@@ -223,7 +260,7 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	if len(rows) > 0 {
 		data["reply_markup"] = object{"inline_keyboard": rows}
 	}
-	if (p.Kind == "prompt" || p.Kind == "question" && len(rows) == 0) && p.Message == 0 {
+	if (p.Kind == "prompt" || p.Kind == "question" && len(rows) == 0) && p.Message == "" {
 		data["reply_markup"] = object{"force_reply": true, "input_field_placeholder": "Type your reply"}
 	}
 	return method, data
@@ -237,7 +274,7 @@ func priority(p channels.ChatPost) channels.Priority {
 	case "notice", "prompt", "detail", "confirmation":
 		return channels.Answering
 	case "approval":
-		if p.Message != 0 {
+		if p.Message != "" {
 			return channels.Answering
 		}
 	}
@@ -261,50 +298,83 @@ func (t Channel) wait(ctx context.Context, p channels.ChatPost) error {
 	return t.pacer.Wait(ctx, t.Token, t.ChatID, t.now(), 35*time.Millisecond, interval, priority(p))
 }
 
-func (t Channel) Write(ctx context.Context, p channels.ChatPost) (int64, error) {
+func (t Channel) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 	if p.PrivateTo != "" {
 		t.ChatID = p.PrivateTo
 	}
-	if p.Kind == "draft" && p.Message == 0 {
-		return 0, channels.ErrInvalidReply
+	if p.Kind == "draft" && p.Message == "" {
+		return "", channels.ErrInvalidReply
 	}
+	t.urgency = priority(p)
 	if err := t.wait(ctx, p); err != nil {
-		return 0, err
+		return "", err
+	}
+	if p.Kind != "page" { // paging sees its own through
+		var cancel context.CancelFunc
+		ctx, cancel = channels.SeeThrough(ctx)
+		defer cancel()
 	}
 	if p.File != "" {
 		return t.document(ctx, p)
 	}
 	p.Buttons = t.linkThreads(ctx, p.Buttons)
+	p = spellLinks(p, func(link string) bool { return !linkable(link) })
 	key := sha256.Sum256([]byte(t.Token + "\x00" + t.ChatID))
 	_, plain := refused.Load(key)
 	n, err := t.write(ctx, p, plain)
 	if !plain && errors.Is(err, errFormat) {
 		refused.Store(key, true)
-		return t.write(ctx, p, true)
+		n, err = t.write(ctx, p, true)
+	}
+	if p.Kind == "page" && errors.Is(err, channels.StatusError(http.StatusBadRequest)) {
+		// Whatever Telegram had against it, somebody has to be told. So this leaves out all that
+		// can be left out.
+		return t.write(ctx, spellLinks(p, func(string) bool { return true }), true)
 	}
 	return n, err
 }
 
+// linkable reports whether Telegram takes an address on a button. It refuses the whole message
+// for one without a dot in its host, like http://localhost:8080.
+func linkable(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && strings.ContainsAny(u.Hostname(), ".:")
+}
+
+// spellLinks writes the addresses of some buttons in the text instead.
+func spellLinks(p channels.ChatPost, which func(string) bool) channels.ChatPost {
+	buttons := p.Buttons
+	p.Buttons, p.Body = nil, slices.Clone(p.Body)
+	for _, b := range buttons {
+		if b.URL == "" || !which(b.URL) {
+			p.Buttons = append(p.Buttons, b)
+			continue
+		}
+		p.Body = append(p.Body, channels.Block{Text: b.Label + ": " + b.URL})
+	}
+	return p
+}
+
 // linkThreads points buttons at a topic, which only has an address in a private chat.
 func (t Channel) linkThreads(ctx context.Context, buttons []channels.Button) []channels.Button {
-	if _, private := t.Address(); private == "" || !slices.ContainsFunc(buttons, func(b channels.Button) bool { return b.Thread != 0 }) {
+	if _, private := t.Address(); private == "" || !slices.ContainsFunc(buttons, func(b channels.Button) bool { return b.Thread != "" }) {
 		return buttons
 	}
-	var me struct{ Username string }
-	if err := t.call(ctx, "getMe", object{}, &me); err != nil || !username.MatchString(me.Username) {
+	name, err := t.name(ctx)
+	if err != nil {
 		return buttons
 	}
 	buttons = slices.Clone(buttons)
 	for i, b := range buttons {
-		if b.Thread != 0 {
-			buttons[i].URL = fmt.Sprintf("https://t.me/%s/%d", me.Username, b.Thread)
+		if b.Thread != "" {
+			buttons[i].URL = "https://t.me/" + name + "/" + b.Thread
 		}
 	}
 	return buttons
 }
 
-func (t Channel) write(ctx context.Context, p channels.ChatPost, plain bool) (int64, error) {
-	if (p.Kind == "text" || p.Kind == "detail") && p.Message == 0 {
+func (t Channel) write(ctx context.Context, p channels.ChatPost, plain bool) (string, error) {
+	if (p.Kind == "text" || p.Kind == "detail") && p.Message == "" {
 		text := p.Plain()
 		if plain && channels.Characters(text) > 4096 || utf8.RuneCountInString(text) > 32768 {
 			p.File = text
@@ -320,48 +390,48 @@ func (t Channel) write(ctx context.Context, p channels.ChatPost, plain bool) (in
 		return p.Message, t.call(ctx, method, data, nil)
 	}
 	if err := t.call(ctx, method, data, &result); err != nil {
-		return 0, err
+		return "", err
 	}
 	if method == "createForumTopic" {
 		result.ID = result.Thread
 	}
 	if result.ID == 0 {
-		return 0, channels.ErrInvalidReply
+		return "", channels.ErrInvalidReply
 	}
-	return result.ID, nil
+	return text(result.ID), nil
 }
 
-func (t Channel) document(ctx context.Context, p channels.ChatPost) (int64, error) {
+func (t Channel) document(ctx context.Context, p channels.ChatPost) (string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	fields := map[string]string{"chat_id": t.ChatID, "disable_notification": "true"}
-	if p.Thread != 0 {
-		fields["message_thread_id"] = strconv.FormatInt(p.Thread, 10)
+	if p.Thread != "" {
+		fields["message_thread_id"] = p.Thread
 	}
-	if p.Reply != 0 {
-		fields["reply_parameters"] = fmt.Sprintf(`{"message_id":%d,"allow_sending_without_reply":true}`, p.Reply)
+	if p.Reply != "" {
+		fields["reply_parameters"] = fmt.Sprintf(`{"message_id":%d,"allow_sending_without_reply":true}`, number(p.Reply))
 	}
 	for k, v := range fields {
 		if err := w.WriteField(k, v); err != nil {
-			return 0, err
+			return "", err
 		}
 	}
 	part, err := w.CreateFormFile("document", "output.txt")
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	if _, err = part.Write([]byte(p.File)); err != nil {
-		return 0, err
+		return "", err
 	}
 	if err = w.Close(); err != nil {
-		return 0, err
+		return "", err
 	}
 	var sent message
 	err = t.post(ctx, "sendDocument", w.FormDataContentType(), buf.Bytes(), &sent)
 	if err == nil && sent.ID == 0 {
 		err = channels.ErrInvalidReply
 	}
-	return sent.ID, err
+	return text(sent.ID), err
 }
 
 func (t Channel) Configure(ctx context.Context, console string, canRead bool) error {
@@ -419,13 +489,13 @@ func (t Channel) Configure(ctx context.Context, console string, canRead bool) er
 	if err := t.call(ctx, "setMyCommands", object{"scope": object{"type": "chat", "chat_id": t.ChatID}, "commands": append([]object{}, commands...)}, nil); err != nil {
 		return err
 	}
-	if strings.HasPrefix(console, "https://") {
-		return t.call(ctx, "setChatMenuButton", object{"chat_id": t.number(), "menu_button": object{"type": "web_app", "text": "Console", "web_app": object{"url": console}}}, nil)
+	if strings.HasPrefix(console, "https://") && linkable(console) {
+		return t.call(ctx, "setChatMenuButton", object{"chat_id": number(t.ChatID), "menu_button": object{"type": "web_app", "text": "Console", "web_app": object{"url": console}}}, nil)
 	}
 	return nil
 }
 
-func (t Channel) UpdateTopic(ctx context.Context, thread int64, name, state string) error {
+func (t Channel) UpdateTopic(ctx context.Context, thread, name, state string) error {
 	var icons []struct {
 		ID    string `json:"custom_emoji_id"`
 		Emoji string
@@ -433,7 +503,7 @@ func (t Channel) UpdateTopic(ctx context.Context, thread int64, name, state stri
 	if err := t.call(ctx, "getForumTopicIconStickers", object{}, &icons); err != nil {
 		return err
 	}
-	data := object{"chat_id": t.ChatID, "message_thread_id": thread, "name": clip(name, 128)}
+	data := object{"chat_id": t.ChatID, "message_thread_id": number(thread), "name": clip(name, 128)}
 	want := map[string]string{"triggered": "🔥", "investigating": "🔍", "identified": "🔧", "monitoring": "👀", "resolved": "✅"}[state]
 	for _, icon := range icons {
 		if icon.Emoji == want && icon.ID != "" {

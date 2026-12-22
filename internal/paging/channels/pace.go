@@ -24,6 +24,7 @@ type Pacer struct {
 	mu      sync.Mutex
 	next    map[slot]time.Time
 	held    map[slot]time.Time
+	paging  map[slot]time.Time // only what was asked for after a page
 	waiting map[slot]*[Paging + 1]int
 }
 
@@ -86,7 +87,7 @@ func (p *Pacer) queue(key slot, priority Priority) func() {
 
 func (p *Pacer) prepare() {
 	if p.next == nil {
-		p.next, p.held, p.waiting = map[slot]time.Time{}, map[slot]time.Time{}, map[slot]*[Paging + 1]int{}
+		p.next, p.held, p.paging, p.waiting = map[slot]time.Time{}, map[slot]time.Time{}, map[slot]time.Time{}, map[slot]*[Paging + 1]int{}
 	}
 }
 
@@ -95,7 +96,7 @@ func (p *Pacer) prepare() {
 func (p *Pacer) take(key slot, now time.Time, interval time.Duration, priority Priority) (time.Duration, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if left := p.held[key].Sub(now); left > 0 {
+	if left := p.holds(priority)[key].Sub(now); left > 0 {
 		return left, true
 	}
 	delay := p.next[key].Sub(now)
@@ -110,27 +111,40 @@ func (p *Pacer) take(key slot, now time.Time, interval time.Duration, priority P
 	return delay, false
 }
 
-// Hold stops everything to a chat for as long as its provider asked.
-func (p *Pacer) Hold(account, address string, until time.Time) {
+// holds is what stops a message. A page has only its own, because it matters more than whatever
+// else the provider had enough of.
+func (p *Pacer) holds(priority Priority) map[slot]time.Time {
+	if priority == Paging {
+		return p.paging
+	}
+	return p.held
+}
+
+// Hold stops messages to a chat for as long as its provider asked. After a page that's all of
+// them, and after anything else all but the pages.
+func (p *Pacer) Hold(account, address string, until time.Time, priority Priority) {
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.prepare()
-	if key := chatSlot(account, address); until.After(p.held[key]) {
-		p.held[key] = until
+	key := chatSlot(account, address)
+	for of := range priority + 1 {
+		if holds := p.holds(of); until.After(holds[key]) {
+			holds[key] = until
+		}
 	}
 }
 
-// Held is how long a chat still has to be left alone.
-func (p *Pacer) Held(account, address string, now time.Time) time.Duration {
+// Held is how long a message to a chat still has to wait.
+func (p *Pacer) Held(account, address string, now time.Time, priority Priority) time.Duration {
 	if p == nil {
 		return 0
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return max(0, p.held[chatSlot(account, address)].Sub(now))
+	return max(0, p.holds(priority)[chatSlot(account, address)].Sub(now))
 }
 
 // RateLimit is the error for a message that has to wait that long.

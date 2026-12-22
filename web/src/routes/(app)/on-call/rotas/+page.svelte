@@ -80,7 +80,7 @@
 			<div class="space-y-10">
 				{#each data.rotas as rota (rota.id)}
 					{const on = $derived(turnAt(rota, data.overrides, slowClock.now))}
-					<div id={rota.slug} class="scroll-mt-6">
+					<div id={rota.slug} class="scroll-mt-24">
 						<Section title={rota.name} help={changes(rota)}>
 							{#snippet actions()}
 								{#if rota.managed}<Managed />{/if}

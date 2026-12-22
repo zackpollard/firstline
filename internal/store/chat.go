@@ -29,8 +29,12 @@ func (s *Store) PruneChat(ctx context.Context, before time.Time) (int64, error) 
 	actions, err := s.exec(ctx, `DELETE FROM chat_actions WHERE expires<=?`, ms(before))
 	return links + actions, err
 }
+
+// FinishLink leaves an hour to fill in the rest of the form, because the bot is no longer read for
+// this link.
 func (s *Store) FinishLink(ctx context.Context, bot, digest, account string) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE chat_links SET account=?,config_enc='' WHERE bot=? AND digest=? AND account='' AND expires>?`, account, bot, digest, ms(s.clock.Now()))
+	now := s.clock.Now()
+	n, err := s.exec(ctx, `UPDATE chat_links SET account=?,config_enc='',expires=? WHERE bot=? AND digest=? AND account='' AND expires>?`, account, ms(now.Add(time.Hour)), bot, digest, ms(now))
 	return n == 1, err
 }
 func (s *Store) LinkedAccount(ctx context.Context, user, digest string) (string, error) {
@@ -39,15 +43,58 @@ func (s *Store) LinkedAccount(ctx context.Context, user, digest string) (string,
 
 type ChatPost struct {
 	Channel, Revision, Incident, Item, Fingerprint string
-	Message, Thread                                int64
+	Message, Thread                                string
 }
 
-func (s *Store) ChatPosts(ctx context.Context, ch, rev string) ([]ChatPost, error) {
+func (s *Store) chatPosts(ctx context.Context, ch, rev, where string, args ...any) ([]ChatPost, error) {
 	return all(ctx, s, func(r scanner) (p ChatPost, err error) {
 		p.Channel, p.Revision = ch, rev
 		err = r.Scan(&p.Incident, &p.Item, &p.Message, &p.Thread, &p.Fingerprint)
 		return p, err
-	}, `SELECT incident_id,item,message,thread,fingerprint FROM chat_posts WHERE channel_id=? AND revision=?`, ch, rev)
+	}, `SELECT incident_id,item,message,thread,fingerprint FROM chat_posts WHERE channel_id=? AND revision=? AND `+where, append([]any{ch, rev}, args...)...)
+}
+
+// IncidentPosts is what a chat has about one incident.
+func (s *Store) IncidentPosts(ctx context.Context, ch, rev, incident string) ([]ChatPost, error) {
+	return s.chatPosts(ctx, ch, rev, `incident_id=?`, incident)
+}
+
+// ChatTopics are the threads of a chat, by their incident.
+func (s *Store) ChatTopics(ctx context.Context, ch, rev string) (map[string]string, error) {
+	list, err := s.chatPosts(ctx, ch, rev, `item='topic'`)
+	topics := map[string]string{}
+	for _, p := range list {
+		topics[p.Incident] = p.Thread
+	}
+	return topics, err
+}
+
+// ChatPostOf is what was posted as a message, and ChatThread what started a thread. They're empty
+// for one that isn't about an incident.
+func (s *Store) ChatPostOf(ctx context.Context, ch, rev, message string) (ChatPost, error) {
+	return s.chatPost(ctx, ch, rev, `message`, message)
+}
+func (s *Store) ChatThread(ctx context.Context, ch, rev, thread string) (ChatPost, error) {
+	return s.chatPost(ctx, ch, rev, `item='topic' AND thread`, thread)
+}
+func (s *Store) chatPost(ctx context.Context, ch, rev, which, id string) (ChatPost, error) {
+	if id == "" {
+		return ChatPost{}, nil
+	}
+	list, err := s.chatPosts(ctx, ch, rev, which+`=?`, id)
+	if err != nil || len(list) == 0 {
+		return ChatPost{}, err
+	}
+	return list[0], nil
+}
+
+// ChatOrder lists the channels of a chat that several people share, starting with the one that has
+// said something about the incident already, and then in the order they were paged.
+func (s *Store) ChatOrder(ctx context.Context, rev, incident string) ([]string, error) {
+	return all(ctx, s, scanString, `SELECT d.channel_id FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id
+		LEFT JOIN chat_posts c ON c.channel_id=d.channel_id AND c.revision=r.revision AND c.incident_id=p.incident_id AND c.item NOT LIKE 'page:%'
+		WHERE r.revision=? AND p.incident_id=? AND d.sent_at IS NOT NULL AND d.channel_id IS NOT NULL
+		GROUP BY d.channel_id ORDER BY CASE WHEN COUNT(c.item)>0 THEN 0 ELSE 1 END,MIN(d.sent_at),d.channel_id`, rev, incident)
 }
 
 // ChatIncidents are the open ones and yesterday's, and those with a question that still waits, or
@@ -82,7 +129,7 @@ func (s *Store) ForgetThread(ctx context.Context, ch, rev, incident string) erro
 	_, err := s.exec(ctx, `DELETE FROM chat_posts WHERE channel_id=? AND revision=? AND incident_id=? AND item NOT LIKE 'page:%' AND item NOT LIKE 'text:%'`, ch, rev, incident)
 	return err
 }
-func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest string, message int64) (incident, action string, err error) {
+func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest, message string) (incident, action string, err error) {
 	type pair struct{ i, a string }
 	v, err := one(ctx, s, func(r scanner) (p pair, e error) { e = r.Scan(&p.i, &p.a); return p, e }, `DELETE FROM chat_actions WHERE digest=? AND channel_id=? AND revision=? AND (account=? OR account='') AND message=? AND expires>? RETURNING incident_id,action`, digest, ch, rev, account, message, ms(s.clock.Now()))
 	if err == nil {
@@ -137,14 +184,30 @@ func (s *Store) ChatMember(ctx context.Context, ch, rev string) (string, error) 
 	return one(ctx, s, scanString, `SELECT COALESCE((SELECT account FROM chat_members WHERE channel_id=? AND revision=?),'')`, ch, rev)
 }
 
-type ChatAck struct{ ID, Title, Body, By, Message, Status string }
+type ChatAck struct {
+	ID, Title, Body, By, Message string
+	Over                         bool // it doesn't wait for anybody any more
+}
 
-// ChatAcks also picks up acknowledgements made in the console or on another channel.
+// ChatAcks lists the pages of an incident, newest first. It also picks up acknowledgements made in the console or on another channel.
 func (s *Store) ChatAcks(ctx context.Context, ch, rev, incident string) ([]ChatAck, error) {
 	return all(ctx, s, func(r scanner) (a ChatAck, err error) {
-		err = r.Scan(&a.ID, &a.Title, &a.Body, &a.By, &a.Message, &a.Status)
+		err = r.Scan(&a.ID, &a.Title, &a.Body, &a.By, &a.Message, &a.Over)
 		return a, err
-	}, `SELECT d.id,p.title,p.body,COALESCE(p.acked_by,''),d.provider_ref,p.status FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id WHERE r.channel_id=? AND r.revision=? AND p.incident_id=? AND d.provider_ref<>''`, ch, rev, incident)
+	}, `SELECT d.id,p.title,p.body,COALESCE(p.acked_by,''),d.provider_ref,`+pageOver+` FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id WHERE r.channel_id=? AND r.revision=? AND p.incident_id=? AND d.provider_ref<>'' ORDER BY p.created_at DESC,d.id`, ch, rev, incident)
+}
+
+// NoteTrouble shows a problem that may pass by itself, unless the channel has one to show already.
+func (s *Store) NoteTrouble(ctx context.Context, channel, problem string) error {
+	_, err := s.exec(ctx, `UPDATE channels SET last_error=? WHERE id=? AND last_error=''`, problem, channel)
+	return err
+}
+
+// EndTrouble takes one of these away again, and leaves any other problem.
+func (s *Store) EndTrouble(ctx context.Context, channel string, problems ...string) error {
+	marks, args := in(problems)
+	_, err := s.exec(ctx, `UPDATE channels SET last_error='' WHERE id=? AND last_error IN `+marks, append([]any{channel}, args...)...)
+	return err
 }
 
 // SwitchChat keeps the live page's credentials intact while its owner changes
@@ -155,7 +218,7 @@ func (s *Store) SwitchChat(ctx context.Context, id, old, next string) error {
 
 func (s *Store) RecentTimeline(ctx context.Context, incident string, limit int) ([]domain.TimelineEntry, error) {
 	return all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
-		err = r.Scan(&e.Title, jsonCol{&e.Data}, timeCol{&e.CreatedAt})
+		err = r.Scan(&e.Kind, &e.Title, &e.Body, &e.Actor.Kind, &e.Actor.ID, jsonCol{&e.Data}, timeCol{&e.CreatedAt})
 		return e, err
-	}, `SELECT title,data,created_at FROM timeline WHERE incident_id=? ORDER BY seq DESC LIMIT ?`, incident, limit)
+	}, `SELECT kind,title,body,actor_kind,actor_id,data,created_at FROM timeline WHERE incident_id=? ORDER BY seq DESC LIMIT ?`, incident, limit)
 }

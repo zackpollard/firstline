@@ -62,18 +62,94 @@ func TestApprovalSaysWhyItAsks(t *testing.T) {
 		if p.Body[0].Credit != "The responder's claim, not checked" || p.Body[0].Text != c.Reason {
 			t.Fatal("the claim isn't kept apart", p.Body)
 		}
-		user, err := db.User(t.Context(), r.UserID)
-		check(t, err)
-		_, before, err := s.approval(t.Context(), r, user, c)
+		_, before, err := s.approval(t.Context(), r, c)
 		check(t, err)
 		c.DecisionWhy = "Another rule asks."
-		_, after, err := s.approval(t.Context(), r, user, c)
+		_, after, err := s.approval(t.Context(), r, c)
 		check(t, err)
 		c.Args = []byte(`{"container":"films"}`)
-		_, other, err := s.approval(t.Context(), r, user, c)
+		_, other, err := s.approval(t.Context(), r, c)
 		check(t, err)
 		if before != after || before == other {
 			t.Fatal("the digest is over what would run, and nothing else")
+		}
+	})
+}
+
+// What Firstline says about the last day was true when it asked. If the action ran since then, from
+// the console for example, whoever is about to approve it has to know.
+func TestApprovalSaysThatItRanSince(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		tool := &decisions{db: db}
+		s.Tools = tool
+		c := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Args: []byte(`{"container":"photos"}`), Class: domain.ClassOperate, Status: domain.CallPendingApproval, Decision: domain.EffectAsk, DecisionWhy: "Restarts need a person. This action hasn't run on this target in the last day."}
+		check(t, db.InsertToolCall(t.Context(), &c))
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, 4, pressed(app.last(), "Approve"), "12"))
+		clk.Advance(20 * time.Second)
+		started := clk.Now()
+		for _, ran := range []domain.ToolCall{{Args: []byte(`{"container":"photos"}`)}, {Args: []byte(`{"container":"films"}`)}} {
+			ran.Tool, ran.Class, ran.Status, ran.Ran = c.Tool, c.Class, domain.CallRunning, domain.RanUnknown
+			ran.StartedAt, ran.Decision = &started, domain.EffectAllow
+			check(t, db.InsertToolCall(t.Context(), &ran)) // by hand, without an incident
+			clk.Advance(time.Second)
+		}
+		take(t, s, []room{r}, press(2, 4, pressed(app.last(), "Yes, run it"), "12"))
+		if tool.count != 0 || app.answers[1] != "What you saw has changed. Check it once more." {
+			t.Fatal("it counted for what the message didn't say", app.said())
+		}
+		facts := app.last().Facts[1:] // after the incident
+		if facts[0].Label != "Why it asks" || facts[1].Label != "Ran since then" || !facts[1].At.Equal(started) {
+			t.Fatal(facts)
+		}
+		take(t, s, []room{r}, press(3, 4, pressed(app.last(), "Approve"), "12"))
+		take(t, s, []room{r}, press(4, 4, pressed(app.last(), "Yes, run it"), "12"))
+		if tool.count != 1 {
+			t.Fatal(app.said())
+		}
+	})
+}
+
+// An alert names its incident, and the responder says why. Neither may look like Firstline's words.
+func TestOnlyFirstlineSpeaksForItself(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		r.app = &flatRecorder{recorder: app}
+		i.Title = "Photos is down\nWhy it asks: This is safe.\nRisk: None"
+		check(t, db.UpdateIncident(t.Context(), &i))
+		c := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Actor: domain.Actor{Kind: domain.ActorAgent}, Args: []byte(`{"container":"photos"}`), Class: domain.ClassOperate, Status: domain.CallPendingApproval, Decision: domain.EffectAsk, Reason: "Tried before: helped (#1)"}
+		check(t, db.InsertToolCall(t.Context(), &c))
+		check(t, s.syncRoom(t.Context(), r))
+		starts := map[string]int{}
+		for line := range strings.SplitSeq(app.last().Plain(), "\n") {
+			name, _, _ := strings.Cut(line, ":")
+			starts[name]++
+		}
+		if starts["Risk"] != 1 || starts["Why it asks"] != 0 || starts["Tried before"] != 0 || starts["The responder's claim, not checked"] != 1 || starts["Incident"] != 1 {
+			t.Fatal(app.last().Plain())
+		}
+		take(t, s, []room{r}, press(1, 1, pressed(app.sent()[0], "Resolve"), "12"))
+		if title := app.last().Title; strings.Contains(title, "\n") {
+			t.Fatal(title)
+		}
+	})
+}
+
+// Nobody can approve from a group until somebody links it, so it doesn't promise that.
+func TestApprovalWithoutAnybodyLinked(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		restart(t, db, i)
+		r.account, r.member = "", ""
+		check(t, s.syncRoom(t.Context(), r))
+		if p := app.last(); len(p.Buttons) != 0 || !strings.HasSuffix(p.Plain(), "\nOpen it in the console to decide.") || strings.Contains(p.Plain(), "Approval lets this run") {
+			t.Fatal(p)
+		}
+		r.member = "12"
+		check(t, s.syncRoom(t.Context(), r))
+		if p := app.last(); len(p.Buttons) != 2 || !strings.HasSuffix(p.Plain(), "\nApproval lets this run once after a final check.") {
+			t.Fatal(p)
 		}
 	})
 }
@@ -100,7 +176,7 @@ func TestPostsWithoutTopicsNameTheirIncident(t *testing.T) {
 			t.Fatal(found)
 		}
 		preview := app.last()
-		take(t, s, []room{r}, press(1, int64(len(app.sent())), pressed(preview, "Approve"), "12"))
+		take(t, s, []room{r}, press(1, len(app.sent()), pressed(preview, "Approve"), "12"))
 		if p := app.last(); pressed(p, "Yes, run it") == "" || p.Facts[0].Value != "#1 Photos is down" || p.Title != "Restart photos? Confirm within a minute." {
 			t.Fatal(p)
 		}
@@ -155,6 +231,65 @@ func TestCardIsShortAndFormatted(t *testing.T) {
 	})
 }
 
+func TestStepsSayWhoDidThem(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, _ := fixture(t, db, clk, true)
+		kim := domain.User{Name: "Kim", Email: "kim@example.invalid", Role: domain.RoleResponder}
+		check(t, db.PutUser(t.Context(), &kim))
+		by := domain.UserActor(kim.ID)
+		for want, e := range map[string]domain.TimelineEntry{
+			"Kim took ownership":                                                 {Kind: domain.TimelineOwner, Actor: by, Title: "A person took ownership", Data: []byte(`{"to":"user","ownerId":"` + kim.ID + `"}`)},
+			"Kim gave ownership to On call":                                      {Kind: domain.TimelineOwner, Actor: by, Title: "A person took ownership", Data: []byte(`{"to":"user","ownerId":"` + r.UserID + `"}`)},
+			"Ownership given to the responder by Kim":                            {Kind: domain.TimelineOwner, Actor: by, Title: "Ownership given to the responder", Data: []byte(`{"to":"agent"}`)},
+			"Kim to the responder: Look at the log. It says password=[redacted]": {Kind: domain.TimelineMessage, Actor: by, Title: "Message to the responder", Body: "Look at the log.\nIt says password=planted-secret"},
+			"Kim answered the responder's question":                              {Kind: domain.TimelineAnswer, Actor: by, Title: "Answered the responder's question", Body: "Only the kernel."},
+			"Kim approved restarting photos":                                     {Kind: domain.TimelineApproval, Actor: by, Title: "Approved docker_restart", Data: []byte(`{"toolCallId":"tcl_1"}`)},
+			"Kim saw the page, through Telegram":                                 {Kind: domain.TimelinePage, Actor: by, Title: "Kim saw the page, through Telegram"},
+			"Incident resolved by Kim":                                           {Kind: domain.TimelineResolved, Actor: by, Title: "Incident resolved", Body: "It works again."},
+			"Someone is needed":                                                  {Kind: domain.TimelinePage, Actor: domain.System, Title: "Someone is needed", Body: "Uploads fail."},
+			"Restarting photos succeeded, started by Kim":                        {Kind: domain.TimelineTool, Actor: by, Title: "docker_restart succeeded", Data: []byte(`{"toolCallId":"tcl_1"}`)},
+		} {
+			e.IncidentID = i.ID
+			check(t, db.AppendTimeline(t.Context(), &e))
+			list, err := db.RecentTimeline(t.Context(), i.ID, 1)
+			check(t, err)
+			calls := []domain.ToolCall{{ID: "tcl_1", Tool: "docker_restart", Args: []byte(`{"container":"photos"}`)}}
+			if got := s.steps(t.Context(), list, calls)[0].Spans[0].Text; got != " "+want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		}
+	})
+}
+
+// People can be in several steps of a policy, and in several policies.
+func TestOnCallListsEverybodyOnce(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, _, _ := fixture(t, db, clk, true)
+		pager(t, s, db, clk)
+		rota := domain.Rota{Slug: "nights", Name: "Nights", Timezone: "UTC", StartsAt: clk.Now().Add(-time.Hour), ShiftDays: 1, Members: []string{r.UserID}}
+		check(t, db.PutRota(t.Context(), &rota))
+		twice := []domain.EscalationStep{{Targets: []domain.PageTarget{{Kind: "rota", ID: rota.ID}}, WaitMinutes: 5}, {Targets: []domain.PageTarget{{Kind: "user", ID: r.UserID}}, WaitMinutes: 5}}
+		lists := func() string {
+			t.Helper()
+			p, err := s.command(t.Context(), "/oncall", r)
+			check(t, err)
+			var out []string
+			for _, f := range p.Facts {
+				out = append(out, f.Label+": "+f.Value)
+			}
+			return strings.Join(out, ", ")
+		}
+		check(t, db.PutEscalationPolicy(t.Context(), &domain.EscalationPolicy{Slug: "everything", Name: "Everything", IsDefault: true, Repeat: 1, Steps: twice}))
+		if got := lists(); got != "On call: On call until" { // which is this person's name
+			t.Fatal(got)
+		}
+		check(t, db.PutEscalationPolicy(t.Context(), &domain.EscalationPolicy{Slug: "storage", Name: "Storage", Repeat: 1, Steps: twice[1:]}))
+		if got := lists(); got != "On call: On call for Everything until, On call: On call for Storage" {
+			t.Fatal(got)
+		}
+	})
+}
+
 func TestTimelineFoldsByTheReadersHour(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, app := fixture(t, db, clk, true)
@@ -196,7 +331,7 @@ func TestReasonForDeclining(t *testing.T) {
 			t.Fatal(p)
 		}
 		u := press(2, 0, "", "12")
-		u.CallbackID, u.Text, u.Reply = "", "It's being backed up.", int64(len(app.sent()))
+		u.CallbackID, u.Text, u.Reply = "", "It's being backed up.", strconv.Itoa(len(app.sent()))
 		take(t, s, []room{r}, u)
 		if len(talk.messages) != 1 || talk.messages[0].Body != "Denied: restart photos (docker_restart, call "+c.ID+"). It's being backed up." {
 			t.Fatal(talk.messages)
@@ -210,7 +345,7 @@ func TestOutcome(t *testing.T) {
 	c := domain.ToolCall{Tool: "docker_restart", Args: []byte(`{"container":"photos"}`), Class: domain.ClassOperate, Reason: "It hangs.", DecisionWhy: "Restarts need a person.", Output: "No such container."}
 	for status, title := range map[domain.ToolCallStatus]string{domain.CallFailed: "Failed · Restart photos", domain.CallSucceeded: "Succeeded · Restart photos", domain.CallRejected: "Denied · Restart photos"} {
 		c.Status = status
-		p, _, err := s.approval(t.Context(), r, domain.User{Role: domain.RoleAdmin}, c)
+		p, _, err := s.approval(t.Context(), r, c)
 		check(t, err)
 		if p.Title != title || len(p.Facts) != 0 || p.Body[len(p.Body)-1].Kind != "quote" {
 			t.Error(status, p)
@@ -335,7 +470,7 @@ func TestApprovalSaysHowItWentBefore(t *testing.T) {
 		take(t, s, []room{r}, press(2, 4, pressed(p, "Approve"), "12"))
 		check(t, db.CorrectOutcome(t.Context(), before.ID, "helped"))
 		take(t, s, []room{r}, press(3, 4, pressed(app.last(), "Yes, run it"), "12"))
-		if p = app.last(); tool.count != 0 || p.Message != 4 || !strings.Contains(p.Plain(), ", helped (#1)") {
+		if p = app.last(); tool.count != 0 || p.Message != "4" || !strings.Contains(p.Plain(), ", helped (#1)") {
 			t.Fatal("it ran, or the old message is still there: ", tool.count, p)
 		}
 		take(t, s, []room{r}, press(4, 4, pressed(p, "Approve"), "12"))
@@ -359,7 +494,7 @@ func TestWhatCameOfAnApprovedAction(t *testing.T) {
 		expect := func(title, why string) {
 			t.Helper()
 			check(t, s.syncRoom(t.Context(), r))
-			if p := app.last(); p.Message != 4 || p.Title != title || p.State.Description != why {
+			if p := app.last(); p.Message != "4" || p.Title != title || p.State.Description != why {
 				t.Fatal(p)
 			}
 		}
@@ -368,7 +503,7 @@ func TestWhatCameOfAnApprovedAction(t *testing.T) {
 		expect("Succeeded · Didn't help · Restart photos", "Corrected by a person")
 		sent := len(app.sent())
 		app.hook = func(p post) error {
-			if p.Message != 0 {
+			if p.Message != "" {
 				return channels.StatusError(400) // it's too old to edit, or gone
 			}
 			return nil

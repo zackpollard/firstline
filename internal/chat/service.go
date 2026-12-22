@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -38,6 +39,7 @@ type Service struct {
 	configured sync.Map // channel ID to the settings its bot was set up with
 	drafts     sync.Map // channel ID to the draft on show
 	approvals  sync.Map // channel ID to the lock on its approvals
+	failing    sync.Map // what was tried in a channel, to when it began to fail
 	replies    sync.WaitGroup
 }
 
@@ -49,6 +51,44 @@ type room struct {
 	rev, address string
 	// account is whose private chat it is, and member the owner's account wherever the chat is.
 	account, name, member string
+	// with are the rooms of the others who get their pages in the same group. An incident has one
+	// topic and one card there, and each of them has their own pages.
+	with []room
+}
+
+func (r room) all() []room { return append([]room{r}, r.with...) }
+
+// shares reports whether two rooms are the same group.
+func (r room) shares(other room) bool {
+	return r.address != "" && r.account == "" && other.account == "" && r.rev == other.rev
+}
+
+// introduce tells the rooms of each group about each other.
+func introduce(rooms []room) {
+	alone := slices.Clone(rooms)
+	for n, r := range alone {
+		for m, other := range alone {
+			if m != n && r.shares(other) {
+				rooms[n].with = append(rooms[n].with, other)
+			}
+		}
+	}
+}
+
+// chats puts the rooms of each group together.
+func chats(rooms []room) [][]room {
+	var out [][]room
+	for _, r := range rooms {
+		if r.address == "" {
+			continue
+		}
+		if n := slices.IndexFunc(out, func(chat []room) bool { return r.shares(chat[0]) }); n >= 0 {
+			out[n] = append(out[n], r)
+		} else {
+			out = append(out, []room{r})
+		}
+	}
+	return out
 }
 
 func (s *Service) Name() string { return "chat" }
@@ -87,6 +127,9 @@ func (s *Service) rooms(ctx context.Context) (map[string][]room, error) {
 			bots[r.bot()] = append(bots[r.bot()], r)
 		}
 	}
+	for _, rooms := range bots {
+		introduce(rooms)
+	}
 	return bots, nil
 }
 
@@ -115,14 +158,22 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	var wg sync.WaitGroup
+	var more atomic.Bool
 	for _, rooms := range bots {
-		for _, r := range rooms {
-			if r.address != "" {
-				wg.Go(func() { s.guard(func() { s.refresh(ctx, r) }) })
-			}
+		for _, chat := range chats(rooms) {
+			wg.Go(func() {
+				s.guard(func() {
+					if s.refresh(ctx, chat) {
+						more.Store(true)
+					}
+				})
+			})
 		}
 	}
 	wg.Wait()
+	if more.Load() {
+		return s.Clock.Now(), nil
+	}
 	return s.Clock.Now().Add(18 * time.Second), nil
 }
 
@@ -137,42 +188,57 @@ func (s *Service) guard(job func()) {
 	job()
 }
 
-func (s *Service) refresh(ctx context.Context, r room) {
-	if err := s.setUp(ctx, r); err != nil {
-		s.problem(ctx, r, err)
-		return
+// patience is how long one chat may take before the others get their next look. A slow one goes
+// on from there.
+const patience = 15 * time.Second
+
+// refresh brings one chat up to date, and reports whether there's more to do at once.
+func (s *Service) refresh(ctx context.Context, rooms []room) (more bool) {
+	chat, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	for _, r := range rooms {
+		s.setUp(chat, r)
 	}
-	if err := s.syncRoom(ctx, r); err != nil {
-		s.problem(ctx, r, err)
-	} else if report, ok := r.app.(channels.FormatReporter); ok && report.FormatProblem() != "" && r.LastError == "" {
-		s.problem(ctx, r, report.FormatProblem())
+	more, err := s.syncRooms(chat, rooms)
+	if err != nil && chat.Err() != nil {
+		return true // that's our own limit, and nothing the app did wrong
 	}
+	for _, r := range rooms {
+		if err != nil {
+			s.fails(ctx, r, "refresh", err)
+			continue
+		}
+		s.works(ctx, r, "refresh")
+		if report, ok := r.app.(channels.FormatReporter); ok && report.FormatProblem() != "" && r.LastError == "" {
+			s.problem(ctx, r, report.FormatProblem())
+		}
+	}
+	return more
 }
 
 // setUp gives the bot its commands and its description, once for each change of the settings.
-// The room works without them, so only having to wait is an error here.
-func (s *Service) setUp(ctx context.Context, r room) error {
+// What can pass by itself is tried again at the next look. The room works without all this.
+func (s *Service) setUp(ctx context.Context, r room) {
 	setup, ok := r.app.(channels.Configurer)
 	if !ok || s.URL == nil {
-		return nil
+		return
 	}
 	user, err := s.DB.User(ctx, r.UserID)
 	if err != nil {
-		return err
+		return
 	}
 	version := id.Hash(r.ConfigEnc) + string(user.Role)
 	if before, _ := s.configured.Load(r.ID); before == version {
-		return nil
+		return
 	}
 	err = setup.Configure(ctx, s.URL.JoinPath("app").String(), user.Role.Can(domain.RoleViewer))
-	if errors.Is(err, channels.StatusError(429)) {
-		return err
+	if _, lasts := advice(err); err != nil && !lasts {
+		return
 	}
 	if err != nil {
 		s.problem(ctx, r, err)
 	}
 	s.configured.Store(r.ID, version)
-	return nil
 }
 
 // errChanged ends work on a room whose channel isn't what it was when the work began.
@@ -180,14 +246,14 @@ var errChanged = errors.New("the channel was switched off or changed")
 
 // write sends a post. The channel is looked up again each time, because its owner can switch
 // it off, or give it another chat, while there's still more to say.
-func (s *Service) write(ctx context.Context, r room, p post) (int64, error) {
+func (s *Service) write(ctx context.Context, r room, p post) (string, error) {
 	if r.address != "" {
 		list, err := s.DB.ChatChannels(ctx)
 		if err != nil {
-			return 0, err
+			return "", err
 		}
 		if !slices.ContainsFunc(list, func(c domain.Channel) bool { return c.ID == r.ID && c.ConfigEnc == r.ConfigEnc }) {
-			return 0, errChanged
+			return "", errChanged
 		}
 	}
 	if p.Kind != "draft" {
@@ -196,28 +262,69 @@ func (s *Service) write(ctx context.Context, r room, p post) (int64, error) {
 	return r.app.Write(ctx, p)
 }
 
-// problem shows on the channel's page what went wrong and what to do about it.
-func (s *Service) problem(ctx context.Context, r room, err error) {
-	if errors.Is(err, errChanged) {
-		return
+// These are about something that can pass by itself.
+const (
+	unreachable = "The chat app could not be reached."
+	limited     = "The chat app asked Firstline to wait."
+	contested   = "Another program is reading this bot. Use a separate bot."
+)
+
+// advice says what's wrong in a chat, and whether it stays so until somebody does something.
+func advice(err error) (why string, lasts bool) {
+	if problem, ok := errors.AsType[channels.ChatProblem](err); ok {
+		return problem.Error(), true
 	}
-	why := "The chat app could not be reached."
 	switch {
 	case errors.Is(err, channels.StatusError(401)):
-		why = "The bot token is no longer valid."
-	case errors.Is(err, channels.StatusError(409)):
-		why = "Another program is reading this bot. Use a separate bot."
+		return "The bot token is no longer valid.", true
 	case errors.Is(err, channels.StatusError(403)):
-		why = "The bot was blocked or removed. Check its permissions."
+		return "The bot was blocked or removed. Check its permissions.", true
 	case errors.Is(err, channels.StatusError(400)):
-		why = "Check the topic and the bot’s permission to manage topics and pin messages."
+		return "The chat app refused a message. Check that the bot may send and pin messages and manage topics.", true
+	case errors.Is(err, channels.StatusError(409)):
+		return contested, false
 	case errors.Is(err, channels.StatusError(429)):
-		why = "The chat app asked Firstline to wait."
+		return limited, false
 	}
-	if problem, ok := errors.AsType[channels.ChatProblem](err); ok {
-		why = problem.Error()
+	return unreachable, false
+}
+
+// problem shows on the channel's page what somebody has to do.
+func (s *Service) problem(ctx context.Context, r room, err error) {
+	why, lasts := advice(err)
+	if !lasts || r.address == "" {
+		return
 	}
-	if r.address != "" && why != r.LastError {
-		_ = s.DB.NoteChannelResult(ctx, r.ID, why, nil)
+	for _, r := range r.all() { // it's the same bot and the same group
+		if why != r.LastError {
+			_ = s.DB.NoteChannelResult(ctx, r.ID, why, nil)
+		}
+	}
+}
+
+// fails is for what's tried again and again. If it can pass by itself, the channel's page only
+// shows it once it has gone on for a minute.
+func (s *Service) fails(ctx context.Context, r room, what string, err error) {
+	why, lasts := advice(err)
+	if lasts || r.address == "" {
+		s.problem(ctx, r, err)
+		return
+	}
+	since, now := time.Time{}, s.Clock.Now()
+	if v, ok := s.failing.Load(what + r.ID); ok {
+		since = v.(time.Time)
+	}
+	switch {
+	case since.IsZero():
+		s.failing.Store(what+r.ID, now)
+	case now.Sub(since) >= time.Minute:
+		_ = s.DB.NoteTrouble(ctx, r.ID, why)
+	}
+}
+
+// works takes back what fails has shown, also before a restart.
+func (s *Service) works(ctx context.Context, r room, what string) {
+	if v, ok := s.failing.Swap(what+r.ID, time.Time{}); r.address != "" && (!ok || !v.(time.Time).IsZero()) {
+		_ = s.DB.EndTrouble(ctx, r.ID, unreachable, limited, contested)
 	}
 }

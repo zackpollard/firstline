@@ -44,7 +44,7 @@ func hash(v any) string { raw, _ := json.Marshal(v); return id.Hash(string(raw))
 
 // fingerprint is what a post says and offers, wherever it stands.
 func fingerprint(p post) string {
-	p.Message, p.Thread, p.Reply = 0, 0, 0
+	p.Message, p.Thread, p.Reply = "", "", ""
 	return hash(p)
 }
 
@@ -87,7 +87,7 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 	}
 	p.Title, p.Text = redact.StoredText(p.Title), redact.StoredText(p.Text)
 	f := r.app.Features()
-	if f.Edit && old.Message != 0 {
+	if f.Edit && old.Message != "" {
 		p.Message = old.Message
 	}
 	var tokens map[string]string
@@ -96,9 +96,9 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 	} else {
 		s.spell(&p, i)
 	}
-	if v.Message, err = s.write(ctx, r, p); ttl != confirmTime && p.Message != 0 && errors.Is(err, channels.StatusError(400)) { // it can't be edited any more
+	if v.Message, err = s.write(ctx, r, p); ttl != confirmTime && p.Message != "" && errors.Is(err, channels.StatusError(400)) { // it can't be edited any more
 		if item == "card" && i.Status.Open() || len(tokens) > 0 {
-			p.Message = 0
+			p.Message = ""
 			v.Message, err = s.write(ctx, r, p)
 		} else { // what only says how something ended isn't worth a new message
 			s.Log.Warn("Could not edit a chat message", "app", r.name, "item", item)
@@ -111,14 +111,19 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 	account := r.account
 	if p.Kind == "approval" || p.Kind == "confirmation" {
 		account = r.member
+		if len(r.with) > 0 && ttl != confirmTime { // decide knows which of them may
+			account = ""
+		}
 	}
-	if err = s.DB.SaveChatPost(ctx, v, account, tokens, ttl); err != nil {
-		return err
-	}
-	if item == "card" && f.Edit && (v.Message != old.Message || !i.Status.Open()) {
-		return s.pin(ctx, r, v.Message, i.Status.Open())
-	}
-	return nil
+	return s.keep(ctx, v, account, tokens, ttl)
+}
+
+// keep remembers a post that was sent. That outlives a shutdown, because a post nobody knows about
+// is sent again.
+func (s *Service) keep(ctx context.Context, v store.ChatPost, account string, tokens map[string]string, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return s.DB.SaveChatPost(ctx, v, account, tokens, ttl)
 }
 
 // arm gives each button a value that works once, and returns what they stand for by its hash.
@@ -154,16 +159,4 @@ func (s *Service) spell(p *post, i domain.Incident) {
 	if s.URL != nil {
 		p.Text += "\n" + s.console(i.Number)
 	}
-}
-
-func (s *Service) pin(ctx context.Context, r room, message int64, open bool) error {
-	kind := "pin"
-	if !open {
-		kind = "unpin"
-	}
-	_, err := s.write(ctx, r, post{Kind: kind, Message: message})
-	if !open && errors.Is(err, channels.StatusError(400)) {
-		return nil // it isn't pinned any more
-	}
-	return err
 }

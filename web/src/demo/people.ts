@@ -308,9 +308,19 @@ export function people(world: World): Pick<Handlers, Operations> {
 			return made;
 		},
 		updateChannel: ({ path, body, user }) => {
-			const channel = world.editable(world.db.channels, path.id);
+			const { config, linkCode, ...rest } = body;
+			const found = world.find(world.db.channels, path.id);
+			// Who a group is linked to isn't in the config files, so that can change.
+			const channel = found.managed && linkCode && !config ? found : world.editable(world.db.channels, path.id);
 			mine(user, channel.userId);
-			const { config, linkCode: _code, ...rest } = body;
+			if (linkCode) {
+				if (user.id !== channel.userId) throw new Refusal(403, 'not allowed');
+				delete channel.unlinked;
+				if (channel.managed) {
+					changed(user, 'channel.put', 'channel', path.id);
+					return channel;
+				}
+			}
 			const switches = config && channel.chatOptions && Object.keys(config).every((k) => k in channel.chatOptions!);
 			if (config && !switches) checkConfig(channel.kind, config);
 			const fresh = config

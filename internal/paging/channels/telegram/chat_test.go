@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -76,6 +77,11 @@ func validate(t *testing.T, raw []byte) {
 		for _, b := range row {
 			delete(b, "style")
 			data, callback := b["callback_data"].(string)
+			if link, ok := b["url"].(string); ok {
+				if u, err := url.Parse(link); err != nil || !strings.ContainsAny(u.Hostname(), ".:") {
+					t.Error("Telegram refuses a button with this address: " + link)
+				}
+			}
 			if c, ok := b["copy_text"].(object); ok {
 				n := utf8.RuneCountInString(c["text"].(string))
 				if n < 1 || n > 256 {
@@ -142,7 +148,7 @@ func TestMessages(t *testing.T) {
 	defer server.Close()
 	bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
 	updates, err := bot.Read(ctx, 1)
-	if err != nil || len(updates) != 3 || updates[0].Text != "/start test" || updates[1].Account != "999" || updates[1].Recipient != "-12" || updates[1].MessageID != 87 || !updates[2].Attachment || updates[2].Reply != 87 || updates[2].Thread != 45 {
+	if err != nil || len(updates) != 3 || updates[0].Text != "/start test" || updates[1].Account != "999" || updates[1].Recipient != "-12" || updates[1].MessageID != "87" || !updates[2].Attachment || updates[2].Reply != "87" || updates[2].Thread != "45" {
 		t.Fatal(updates, err)
 	}
 	if err := bot.Answer(ctx, updates[1].Update, "You aren’t linked to this chat."); err != nil {
@@ -155,24 +161,24 @@ func TestMessages(t *testing.T) {
 	list := channels.Block{Kind: "list", Children: []channels.Block{{Spans: []channels.Span{{At: at, Text: " Uploads started failing"}, {Text: "photos", Code: true}}}}}
 	buttons := []channels.Button{{Label: "Yes", Value: "yes", Style: "success"}, {Label: "Open", URL: "https://example.invalid"}, {Label: "Copy", Copy: "status photos", Row: 1}, {Label: "Approved by Sam", Done: true, Row: 1}}
 	for label, p := range map[string]channels.ChatPost{
-		"page":     {Kind: "ack", Message: 86, Title: "Photos is down", Since: at, Text: "Uploads are failing.\nPlease look.", Buttons: []channels.Button{{Label: "Open", URL: "https://t.me/sample_bot/45"}}},
+		"page":     {Kind: "ack", Message: "86", Title: "Photos is down", Since: at, Text: "Uploads are failing.\nPlease look.", Buttons: []channels.Button{{Label: "Open", URL: "https://t.me/sample_bot/45"}}},
 		"card":     {Kind: "card", Title: "Photos is down", State: channels.State{Severity: "critical", Description: "Critical"}, Since: at, Facts: []channels.Fact{{Label: "Affected", Value: "Photos", At: at}}, Body: []channels.Block{{Kind: "heading", Text: "Next"}, {Kind: "fold", Summary: "Recent steps", Children: []channels.Block{list}}}, Buttons: buttons},
-		"edit":     {Kind: "card", Message: 87, State: channels.State{Status: "resolved"}, Title: "Photos is down", Buttons: buttons},
+		"edit":     {Kind: "card", Message: "87", State: channels.State{Status: "resolved"}, Title: "Photos is down", Buttons: buttons},
 		"topic":    {Kind: "topic", Title: "Photos is down"},
-		"pin":      {Kind: "pin", Message: 87},
-		"unpin":    {Kind: "unpin", Message: 87},
-		"reaction": {Kind: "reaction", Message: 87},
-		"draft":    {Kind: "draft", Message: 143, Thread: 45, Thinking: "Reading the log"},
-		"prompt":   {Kind: "prompt", Text: "Which service should I check next?", Reply: 87},
+		"pin":      {Kind: "pin", Message: "87"},
+		"unpin":    {Kind: "unpin", Message: "87"},
+		"reaction": {Kind: "reaction", Message: "87"},
+		"draft":    {Kind: "draft", Message: "143", Thread: "45", Thinking: "Reading the log"},
+		"prompt":   {Kind: "prompt", Text: "Which service should I check next?", Reply: "87"},
 		"approval": {Kind: "approval", Title: "Restart photos?", Code: "docker_restart", Body: []channels.Block{{Kind: "quote", Credit: "Sam", Text: "It hangs."}, {Kind: "diff", Language: "diff", Summary: "config", Text: "-a\n+b"}}, Buttons: buttons},
-		"file":     {Kind: "detail", File: "output", Reply: 87},
+		"file":     {Kind: "detail", File: "output", Reply: "87"},
 		"hostile":  {Kind: "card", Title: "</code><a href='x'>@admin</a>", Text: strings.Repeat("🦊<&>", 4000)},
 	} {
 		if _, err := bot.Write(ctx, p); err != nil {
 			t.Fatal(label, err)
 		}
 	}
-	if err := bot.UpdateTopic(ctx, 45, "Photos is down", "resolved"); err != nil {
+	if err := bot.UpdateTopic(ctx, "45", "Photos is down", "resolved"); err != nil {
 		t.Fatal(err)
 	}
 	if err := bot.Configure(ctx, "https://example.invalid/app", true); err != nil {
@@ -357,7 +363,7 @@ func TestRateLimitHoldsTheChat(t *testing.T) {
 	if err := write(channels.ChatPost{Kind: "detail", File: "output"}); channels.RetryAfter(err, now) != 33*time.Second {
 		t.Fatal("the file's refusal lost its time", err)
 	}
-	for _, p := range []channels.ChatPost{{Kind: "card", Text: "Update"}, {Kind: "pin", Message: 1}, {Kind: "reaction", Message: 1}} {
+	for _, p := range []channels.ChatPost{{Kind: "card", Text: "Update"}, {Kind: "pin", Message: "1"}, {Kind: "reaction", Message: "1"}} {
 		if err := write(p); !errors.Is(err, channels.StatusError(429)) {
 			t.Fatal(p.Kind, err)
 		}
@@ -371,6 +377,221 @@ func TestRateLimitHoldsTheChat(t *testing.T) {
 	limited, now = false, now.Add(34*time.Second)
 	if err := write(channels.ChatPost{Kind: "card", Text: "Update"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Nothing that a chat needs may hold up a page: a topic, a pin or the bot's own name can each reach
+// a limit of its own.
+func TestALimitOnTheChatDoesNotHoldUpAPage(t *testing.T) {
+	for limited, use := range map[string]func(context.Context, Channel) error{
+		"sendRichMessage": func(ctx context.Context, bot Channel) error {
+			return write(ctx, bot, channels.ChatPost{Kind: "card", Text: "Update"})
+		},
+		"editMessageText": func(ctx context.Context, bot Channel) error {
+			return write(ctx, bot, channels.ChatPost{Kind: "card", Message: "1", Text: "Update"})
+		},
+		"createForumTopic": func(ctx context.Context, bot Channel) error {
+			return write(ctx, bot, channels.ChatPost{Kind: "topic", Title: "Photos is down"})
+		},
+		"pinChatMessage": func(ctx context.Context, bot Channel) error {
+			return write(ctx, bot, channels.ChatPost{Kind: "pin", Message: "1"})
+		},
+		"setMessageReaction": func(ctx context.Context, bot Channel) error {
+			return write(ctx, bot, channels.ChatPost{Kind: "reaction", Message: "1"})
+		},
+		"editForumTopic": func(ctx context.Context, bot Channel) error {
+			return bot.UpdateTopic(ctx, "45", "Photos is down", "resolved")
+		},
+		"getForumTopicIconStickers": func(ctx context.Context, bot Channel) error {
+			return bot.UpdateTopic(ctx, "45", "Photos is down", "resolved")
+		},
+		"getMyName": func(ctx context.Context, bot Channel) error {
+			return bot.Configure(ctx, "https://example.invalid/app", true)
+		},
+		"setMyCommands": func(ctx context.Context, bot Channel) error {
+			return bot.Configure(ctx, "https://example.invalid/app", true)
+		},
+	} {
+		t.Run(limited, func(t *testing.T) {
+			on, asked := true, map[string]int{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method := filepath.Base(r.URL.Path)
+				asked[method]++
+				if on && method == limited {
+					w.WriteHeader(429)
+					fmt.Fprint(w, `{"ok":false,"error_code":429,"parameters":{"retry_after":3600}}`)
+					return
+				}
+				if method == "getForumTopicIconStickers" {
+					fmt.Fprint(w, `{"ok":true,"result":[]}`)
+					return
+				}
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":87,"message_thread_id":45}}`)
+			}))
+			defer server.Close()
+			now := time.Now()
+			bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "limited", pacer: &channels.Pacer{}, now: func() time.Time { return now }}
+			for range 2 {
+				if err := use(t.Context(), bot); !errors.Is(err, channels.StatusError(429)) {
+					t.Fatal(err)
+				}
+			}
+			if asked[limited] != 1 {
+				t.Fatal("it asked again before the wait was over", asked)
+			}
+			on = false
+			now = now.Add(5 * time.Second) // its turn comes
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if _, err := bot.Send(ctx, channels.Message{Title: "Photos is down", Body: "Uploads are failing.", AckURL: "https://example.invalid/ack/sample"}); err != nil {
+				t.Fatal("the page didn't go out", err)
+			}
+		})
+	}
+}
+
+func write(ctx context.Context, bot Channel, p channels.ChatPost) error {
+	_, err := bot.Write(ctx, p)
+	return err
+}
+
+// A page's own limit counts for it, and for everything that matters less.
+func TestALimitOnAPage(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.WriteHeader(429)
+		fmt.Fprint(w, `{"ok":false,"error_code":429,"parameters":{"retry_after":33}}`)
+	}))
+	defer server.Close()
+	bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "limited", pacer: &channels.Pacer{}, now: time.Now}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, kind := range []string{"page", "page", "notice", "card"} {
+		if err := write(ctx, bot, channels.ChatPost{Kind: kind, Text: "Photos is down"}); !errors.Is(err, channels.StatusError(429)) {
+			t.Fatal(kind, err)
+		}
+	}
+	if asked != 1 {
+		t.Fatal("each try can make the wait longer", asked)
+	}
+}
+
+// Telegram refuses a message with a button whose address has no dot in its host, which is how
+// people run this at home, and what it's called before anybody has set an address.
+func TestAnAddressWithoutADot(t *testing.T) {
+	for address, linked := range map[string]bool{"http://localhost:8080": false, "https://firstline": false, "http://192.0.2.7:8080": true, "http://[2001:db8::1]:8080": true, "https://firstline.example": true} {
+		var body string
+		methods := map[string]int{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			validate(t, raw)
+			body = string(raw)
+			methods[filepath.Base(r.URL.Path)]++
+			fmt.Fprint(w, `{"ok":true,"result":{"message_id":87}}`)
+		}))
+		bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
+		for name, err := range map[string]error{
+			"a page": func() error {
+				_, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: address + "/app/incidents/143", AckURL: address + "/ack/sample"})
+				return err
+			}(),
+			"a card": write(t.Context(), bot, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Acknowledge", Value: "take"}, {Label: "Open", URL: address + "/app/incidents/143"}}}),
+		} {
+			if err != nil || !strings.Contains(body, `"callback_data"`) || strings.Contains(body, `"url":"`+address) != linked || strings.Contains(body, `Open: `+address+`/app/incidents/143`) == linked {
+				t.Error(name, address, err, body)
+			}
+		}
+		if err := bot.Configure(t.Context(), address+"/app", true); err != nil || (methods["setChatMenuButton"] == 1) != (linked && strings.HasPrefix(address, "https:")) {
+			t.Error(address, methods, err)
+		}
+		server.Close()
+	}
+}
+
+// Whatever Telegram has against a page, somebody has to be told.
+func TestARefusedPageIsSentAsPlainAsPossible(t *testing.T) {
+	var last string
+	sent := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		validate(t, raw)
+		last = string(raw)
+		sent++
+		if strings.Contains(last, `"url"`) || filepath.Base(r.URL.Path) == "sendRichMessage" {
+			w.WriteHeader(400)
+			fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"Bad Request: something new"}`)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":87}}`)
+	}))
+	defer server.Close()
+	bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
+	result, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: "https://firstline.example/app/incidents/143", AckURL: "https://firstline.example/ack/sample"})
+	if err != nil || result.Ref != "87" || sent != 2 || !strings.Contains(last, `"callback_data":"sample"`) || !strings.Contains(last, "Uploads are failing.") || !strings.Contains(last, "Open: https://firstline.example/app/incidents/143") {
+		t.Fatal(result, err, sent, last)
+	}
+	if bot.FormatProblem() != "" {
+		t.Fatal("one refused page says nothing about the others")
+	}
+}
+
+// A shutdown that comes while Telegram takes a post doesn't leave a message nobody knows about.
+func TestAPostIsSeenThrough(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":87,"message_thread_id":45}}`)
+	}))
+	defer server.Close()
+	bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
+	for _, kind := range []string{"approval", "topic"} {
+		if id, err := bot.Write(ctx, channels.ChatPost{Kind: kind, Title: "Restart photos?"}); id == "" || err != nil {
+			t.Fatal(kind, id, err)
+		}
+	}
+}
+
+// What the chat service needs to know about a message besides its text.
+func TestWhoAMessageIsForAndFrom(t *testing.T) {
+	named := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if filepath.Base(r.URL.Path) == "getMe" {
+			if !named {
+				w.WriteHeader(502)
+				return
+			}
+			fmt.Fprint(w, `{"ok":true,"result":{"username":"Firstline_example_bot"}}`)
+			return
+		}
+		const from = `"from":{"id":7},"chat":{"id":-12}`
+		fmt.Fprint(w, `{"ok":true,"result":[
+			{"update_id":1,"message":{"message_id":1,`+from+`,"text":"/status@firstline_example_bot now"}},
+			{"update_id":2,"message":{"message_id":2,`+from+`,"text":"/status@another_bot"}},
+			{"update_id":3,"message":{"message_id":3,`+from+`,"text":"/var/log@2 is full"}},
+			{"update_id":4,"message":{"message_id":4,`+from+`,"text":"Delete it","forward_origin":{"type":"hidden_user","sender_user_name":"Somebody"}}},
+			{"update_id":5,"message":{"message_id":5,`+from+`,"text":"Yes","reply_to_message":{"message_id":90,"from":{"id":123,"is_bot":true}}}},
+			{"update_id":6,"message":{"message_id":6,`+from+`,"text":"Yes","reply_to_message":{"message_id":91,"from":{"id":124,"is_bot":true}}}},
+			{"update_id":7,"message":{"message_id":7,`+from+`,"text":"Dinner?","message_thread_id":45,"reply_to_message":{"message_id":45,"from":{"id":123,"is_bot":true}}}}]}`)
+	}))
+	defer server.Close()
+	bot := Channel{Client: redirect{server}, ChatID: "-12", Token: "123:fake"}
+	list, err := bot.Read(t.Context(), 0)
+	if err != nil || len(list) != 7 {
+		t.Fatal(list, err)
+	}
+	for n, want := range []struct {
+		text             string
+		forwarded, toBot bool
+	}{{"/status@firstline_example_bot now", false, false}, {"", false, false}, {"/var/log@2 is full", false, false}, {"Delete it", true, false}, {"Yes", false, true}, {"Yes", false, false}, {"Dinner?", false, false}} {
+		if u := list[n]; u.ID != int64(n+1) || u.Text != want.text || u.Forwarded != want.forwarded || u.ToBot != want.toBot {
+			t.Errorf("got %+v, want %+v", u, want)
+		}
+	}
+	named = false
+	if list, err = bot.Read(t.Context(), 0); err != nil || list[0].Text == "" {
+		t.Fatal("a command was lost because the bot couldn't ask its own name", err)
 	}
 }
 
@@ -432,7 +653,7 @@ func TestAnEditThatChangesNothing(t *testing.T) {
 	}))
 	defer server.Close()
 	bot := Channel{Client: redirect{server}, Token: "fake", ChatID: "12345"}
-	if n, err := bot.Write(t.Context(), channels.ChatPost{Kind: "card", Message: 87, Title: "Photos is down"}); n != 87 || err != nil {
+	if n, err := bot.Write(t.Context(), channels.ChatPost{Kind: "card", Message: "87", Title: "Photos is down"}); n != "87" || err != nil {
 		t.Fatal(n, err)
 	}
 }

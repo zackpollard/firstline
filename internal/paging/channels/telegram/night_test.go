@@ -2,6 +2,7 @@ package telegram_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -36,6 +37,45 @@ func TestNight(t *testing.T) {
 		w.takesOver(photos)
 		w.ends(photos, films)
 		w.morningAfter(photos)
+	})
+}
+
+// One chat that hangs, or that has had enough, isn't a reason to leave the others without news. Nor
+// may it hold up the loop for so long that the watchdog thinks it's stuck.
+func TestASlowChatHoldsUpNobody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		photos := w.open("Photos is down", "Photos", domain.SeverityCritical)
+		w.call(photos, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
+		w.pass()
+		w.telegram.slow = alex
+		w.call(photos, "set_summary", `{"summary":"Uploads wait in the queue."}`)
+		start := time.Now()
+		for range 3 {
+			_, err := w.chat.Tick(t.Context())
+			must(t, err)
+		}
+		if took := time.Since(start) / 3; took > 45*time.Second {
+			t.Fatal("one look at the chats took ", took)
+		}
+		w.telegram.find(t, sam, "Uploads wait in the queue.")
+		// It answers again, but takes its time.
+		w.telegram.after = 9 * time.Second
+		for n := range 5 {
+			w.says(photos, fmt.Sprintf("This is step %d.", n))
+		}
+		start = time.Now()
+		_, err := w.chat.Tick(t.Context())
+		must(t, err)
+		if took := time.Since(start); took > 30*time.Second {
+			t.Fatal("one look at a slow chat took ", took)
+		}
+		w.telegram.find(t, sam, "This is step 4.")
+		for range 5 {
+			w.pass()
+		}
+		w.telegram.find(t, alex, "Uploads wait in the queue.")
+		w.telegram.find(t, alex, "This is step 4.")
 	})
 }
 

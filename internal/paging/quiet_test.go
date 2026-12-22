@@ -244,7 +244,7 @@ func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
 		open, err := f.db.OpenQuestions(f.ctx)
 		must(f.t, err)
 		chat := f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
-		say := func(item string, message int64) {
+		say := func(item, message string) {
 			f.t.Helper()
 			must(f.t, f.db.SaveChatPost(f.ctx, store.ChatPost{Channel: chat.ID, Revision: "one", Incident: open[0].IncidentID, Item: item, Message: message}, "", nil, 0))
 		}
@@ -259,7 +259,7 @@ func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
 				f.t.Errorf("%s: %d items, want %d", what, len(items), n)
 			}
 		}
-		say("card", 5)
+		say("card", "5")
 		want("the card of an open incident doesn't have it", f.u, 1)
 		i, err := f.db.Incident(f.ctx, open[0].IncidentID)
 		must(f.t, err)
@@ -268,9 +268,9 @@ func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
 		must(f.t, f.db.UpdateIncident(f.ctx, &i))
 		want("the card has it now", f.u, 0)
 		want("nobody told Bob", other, 1)
-		say("card", 0)
+		say("card", "")
 		want("without a card", f.u, 1)
-		say("question:"+open[0].ID, 6)
+		say("question:"+open[0].ID, "6")
 		want("it has its own message", f.u, 0)
 	})
 }

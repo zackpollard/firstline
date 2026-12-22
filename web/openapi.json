@@ -581,6 +581,10 @@
               "null"
             ]
           },
+          "unlinked": {
+            "description": "A group chat that nobody is linked to yet, so only Acknowledge works there",
+            "type": "boolean"
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -747,6 +751,10 @@
       "ChatLinkRequest": {
         "additionalProperties": false,
         "properties": {
+          "channelId": {
+            "description": "Your own channel, to use its stored token",
+            "type": "string"
+          },
           "code": {
             "maxLength": 64,
             "type": "string"

@@ -112,6 +112,49 @@ describe('channels', () => {
 		});
 	});
 
+	describe('of a group nobody is linked to', () => {
+		const telegram = 'chn_tom_telegram';
+		const only = 'Nobody is linked to this group yet, so only Acknowledge works there.';
+		/** Tom's channel as such a group, as the person given sees it. */
+		async function group(as: string, managed = false) {
+			const demo = await signInToDemo(as);
+			const channel = demo.world.db.channels.find((c) => c.id === telegram)!;
+			Object.assign(channel, { unlinked: true, managed, lastError: '' });
+			render(ChannelList, { userId: 'usr_tom', self: as === 'usr_tom' });
+			await screen.findByText(only);
+			return demo;
+		}
+
+		it.each([
+			['added in the console', false],
+			['from the config files', true]
+		])('links its owner to one %s, without asking for its token', async (_, managed) => {
+			const demo = await group('usr_tom', managed);
+			const requests = vi.spyOn(globalThis, 'fetch');
+			const sent = (method: string) =>
+				requests.mock.calls.map(([request]) => request as Request).filter((request) => request.method === method);
+			screen.getByRole('button', { name: 'Link my account' }).click();
+			const dialog = within(await screen.findByRole('dialog'));
+			expect(dialog.getByText(/what you press and write in Telegram counts as yours/)).toBeTruthy();
+			dialog.getByRole('button', { name: 'Link my account' }).click();
+			await waitFor(() => expect(said()).toEqual(['You are linked to Telegram. Its buttons work for you now.']), {
+				timeout: 4_000
+			});
+			await waitFor(() => expect(screen.queryByText(only)).toBeNull());
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+			expect(sent('POST')[0]!.url).toContain('/channels/link');
+			expect(sent('PUT')).toHaveLength(1);
+			expect(demo.world.db.channels.find((c) => c.id === telegram)).toMatchObject({ name: 'Telegram', managed, enabled: true });
+			demo.stop();
+		});
+
+		it('leaves linking to its owner', async () => {
+			const demo = await group('usr_priya');
+			expect(screen.queryByRole('button', { name: 'Link my account' })).toBeNull();
+			demo.stop();
+		});
+	});
+
 	it('says which test failed and why, and marks the channel', async () => {
 		const demo = await signInToDemo('usr_tom');
 		render(ChannelList, { userId: 'usr_tom', self: true });

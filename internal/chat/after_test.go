@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func sees(t *testing.T, s *Service, r room, app *recorder, texts ...string) post
 		if p.Kind == "card" {
 			card = p
 		}
-		if n >= before && p.Message == 0 {
+		if n >= before && p.Message == "" {
 			t.Fatal("a new message", p)
 		}
 	}
@@ -71,8 +72,8 @@ func sees(t *testing.T, s *Service, r room, app *recorder, texts ...string) post
 	return card
 }
 
-func says(n, reply int64, text string) channels.Incoming {
-	return channels.Incoming{Update: channels.Update{ID: n, MessageID: 900 + n, Recipient: "12", Text: text}, Account: "12", Reply: reply}
+func says(n int64, reply int, text string) channels.Incoming {
+	return channels.Incoming{Update: channels.Update{ID: n, MessageID: strconv.FormatInt(900+n, 10), Recipient: "12", Text: text}, Account: "12", Reply: strconv.Itoa(reply)}
 }
 
 func TestAnsweringTheMorningAfter(t *testing.T) {
@@ -102,13 +103,13 @@ func TestAnsweringTheMorningAfter(t *testing.T) {
 		if prompt.Kind != "prompt" || !strings.Contains(prompt.Plain(), "Is the disk new?") {
 			t.Fatal("it doesn't say what is being answered", prompt)
 		}
-		take(t, s, []room{r}, says(3, int64(len(app.sent())), "It's from March."))
-		card = sees(t, s, r, app, "It's from March.\nOn call", "When you have time")
+		take(t, s, []room{r}, says(3, len(app.sent()), "It's from March."))
+		card = sees(t, s, r, app, "On call: It's from March.", "When you have time")
 		if got := labels(card); got != "1: Yes, 1: No, 1: Other answer" {
 			t.Fatal(got)
 		}
 		take(t, s, []room{r}, says(4, 2, "Only the kernel.")) // there's one left, so it's about that
-		card = sees(t, s, r, app, "\nAnswered\n", "Only the kernel.\nOn call")
+		card = sees(t, s, r, app, "\nAnswered\n", "On call: Only the kernel.")
 		if q, err := db.Question(t.Context(), first.ID); err != nil || q.Answer != "Only the kernel." || q.AnsweredVia != "Example" || len(card.Buttons) != 0 {
 			t.Fatal(q, err, labels(card))
 		}
@@ -133,8 +134,8 @@ func TestAQuietQuestionOutlivesItsIncident(t *testing.T) {
 		if said := app.said(); said != "Answer saved." {
 			t.Fatal(said)
 		}
-		sees(t, s, r, app, "Yes\nOn call")
-		if p := app.last(); p.Kind != "question" || !strings.HasSuffix(p.Plain(), "Did you change anything?\nYes\nOn call") || len(p.Buttons) != 0 {
+		sees(t, s, r, app, "On call: Yes")
+		if p := app.last(); p.Kind != "question" || !strings.HasSuffix(p.Plain(), "Did you change anything?\nOn call: Yes") || len(p.Buttons) != 0 {
 			t.Fatal(p)
 		}
 		if after, err := db.Question(t.Context(), q.ID); err != nil || after.AnsweredBy != r.UserID {
@@ -190,7 +191,7 @@ func TestACardThatIsGoneAfterTheEnd(t *testing.T) {
 		s.Conversation = answering{db: db}
 		check(t, s.syncRoom(t.Context(), r))
 		app.hook = func(p post) error {
-			if p.Message == 2 || p.Kind == "unpin" {
+			if p.Message == "2" || p.Kind == "unpin" {
 				return channels.StatusError(400)
 			}
 			return nil
@@ -204,12 +205,12 @@ func TestACardThatIsGoneAfterTheEnd(t *testing.T) {
 		quietly(t, db, i, "Did you change anything?", "Yes", "No")
 		check(t, s.syncRoom(t.Context(), r))
 		card := app.last()
-		if len(app.sent()) != sent+1 || card.Kind != "card" || card.Message != 0 || pressed(card, "Yes") == "" {
+		if len(app.sent()) != sent+1 || card.Kind != "card" || card.Message != "" || pressed(card, "Yes") == "" {
 			t.Fatal("the question has nowhere to be answered", card)
 		}
-		take(t, s, []room{r}, press(1, int64(sent+1), pressed(card, "Yes"), "12"))
+		take(t, s, []room{r}, press(1, sent+1, pressed(card, "Yes"), "12"))
 		check(t, s.syncRoom(t.Context(), r))
-		if card = app.last(); card.Message != int64(sent+1) || !strings.Contains(card.Plain(), "Yes\nOn call") {
+		if card = app.last(); card.Message != strconv.Itoa(sent+1) || !strings.Contains(card.Plain(), "On call: Yes") {
 			t.Fatal(card)
 		}
 		if ch, err := db.Channel(t.Context(), r.ID); err != nil || ch.LastError != "" {
@@ -226,12 +227,16 @@ func TestAnotherReplicaTakesOverTheCard(t *testing.T) {
 		check(t, s.syncRoom(t.Context(), r))
 		over(t, db, clk, &i)
 		q := quietly(t, db, i, "Did you change anything?", "Yes", "No")
-		ctx, stop := context.WithCancel(t.Context())
-		app.hook = func(post) error { stop(); return nil }
-		if err := s.syncRoom(ctx, r); err == nil {
-			t.Fatal("it was written down")
-		}
-		app.hook = nil
+		app.after = func(post) { panic("the power went out") }
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("it was written down")
+				}
+			}()
+			_ = s.syncRoom(t.Context(), r)
+		}()
+		app.after = nil
 		lost := app.last()
 		next := &Service{DB: db, Clock: clk, Log: s.Log, Ready: s.Ready, Conversation: answering{db: db}}
 		card := sees(t, next, r, app, "Did you change anything?")
@@ -240,7 +245,7 @@ func TestAnotherReplicaTakesOverTheCard(t *testing.T) {
 			t.Fatal("a button that nobody knows of", now, err)
 		}
 		take(t, next, []room{r}, press(2, 2, pressed(card, "No"), "12"))
-		sees(t, next, r, app, "No\nOn call")
+		sees(t, next, r, app, "On call: No")
 		sent := len(app.sent())
 		for _, replica := range []*Service{s, next} {
 			check(t, replica.syncRoom(t.Context(), r))

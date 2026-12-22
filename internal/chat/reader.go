@@ -126,10 +126,13 @@ func (s *Service) poll(ctx context.Context, bot string, rooms []room) (int, erro
 	if err != nil {
 		for _, r := range rooms {
 			if ctx.Err() == nil {
-				s.problem(ctx, r, err)
+				s.fails(ctx, r, "read", err)
 			}
 		}
 		return 0, err
+	}
+	for _, r := range rooms {
+		s.works(ctx, r, "read")
 	}
 	for _, u := range updates {
 		if err := s.consume(ctx, bot, rooms, u); err != nil {
@@ -158,6 +161,7 @@ type response struct {
 	// A post about an incident is kept as item, and its buttons work for ttl.
 	incident, item string
 	ttl            time.Duration
+	confirms       string // what a second press was for, in case it's refused
 }
 
 // consume carries out one update. Its effects are in the database when this returns, together
@@ -183,7 +187,7 @@ func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u chan
 		if err != nil || !ok {
 			return err
 		}
-		if code, start := strings.CutPrefix(u.Text, "/start "); start && u.Account != "" && u.Account == u.Recipient && u.CallbackID == "" {
+		if code, start := strings.CutPrefix(u.Text, "/start "); start && !u.Forwarded && u.Account != "" && u.Account == u.Recipient && u.CallbackID == "" {
 			linked, err := s.DB.FinishLink(ctx, bot, id.Hash(code), u.Account)
 			if linked {
 				out.room = rooms[0]
@@ -191,21 +195,65 @@ func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u chan
 			}
 			return err
 		}
-		from, err := s.identify(ctx, rooms, u)
-		if errors.Is(err, domain.ErrForbidden) {
-			return s.stranger(ctx, &out, bot, rooms[0], u)
+		if ok, err := s.meant(ctx, rooms, u); err != nil || !ok {
+			return err
 		}
+		from, err := s.identify(ctx, rooms, u)
 		if err != nil {
 			return err
 		}
-		out.room = from.rooms[0]
+		if len(from.rooms) > 0 {
+			out.room = from.rooms[0]
+		}
+		unknown := from.unknown()
+		if u.CallbackID != "" && !ours(u.Token) {
+			err := s.acknowledge(ctx, &out, from, u)
+			if unknown == nil || !errors.Is(err, domain.ErrForbidden) {
+				return err
+			}
+		}
+		if errors.Is(unknown, domain.ErrForbidden) {
+			return s.stranger(ctx, &out, bot, rooms[0], from, u)
+		}
+		if unknown != nil {
+			return unknown
+		}
 		return s.handle(ctx, &out, from, u)
 	})
 	if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) || invalid(err) {
-		out = s.refuse(ctx, out.room, u, err)
-		_, err = s.DB.ClaimChatUpdate(ctx, bot, u.ID+1)
+		refused := s.refuse(ctx, out.room, u, err)
+		err = s.DB.Tx(ctx, func(ctx context.Context) error {
+			if _, err := s.DB.ClaimChatUpdate(ctx, bot, u.ID+1); err != nil || out.confirms == "" {
+				return err
+			}
+			// The confirmation can't stay as it is, or a minute later it would say that nobody pressed it.
+			refused.incident = out.incident
+			return s.refusedToo(ctx, &refused, u, out.confirms)
+		})
+		out = refused
 	}
 	return out, err
+}
+
+// ours reports whether a button is one that arm made. The others are those of a page.
+func ours(token string) bool { return len(token) == 45 && strings.HasPrefix(token, "b_") }
+
+// meant reports whether an update is for Firstline. In a group, people also talk to each other.
+func (s *Service) meant(ctx context.Context, rooms []room, u channels.Incoming) (bool, error) {
+	if u.CallbackID != "" || u.ToBot || u.Account == u.Recipient || commandOf(u) != "" {
+		return true, nil
+	}
+	var here []room
+	for _, r := range rooms {
+		if r.address == u.Recipient {
+			if r.account != "" {
+				return true, nil
+			}
+			here = append(here, r)
+		}
+	}
+	_, to, err := s.repliesTo(ctx, here, u)
+	return to.Incident != "", err
 }
 
 func invalid(err error) bool { _, ok := errors.AsType[*domain.InvalidError](err); return ok }
@@ -215,6 +263,18 @@ func invalid(err error) bool { _, ok := errors.AsType[*domain.InvalidError](err)
 type sender struct {
 	user  domain.User
 	rooms []room
+	twice bool // another user has linked the same account
+}
+
+// unknown is why nothing can be done as this sender, except for acknowledging a page.
+func (f sender) unknown() error {
+	if len(f.rooms) == 0 || f.user.ID == "" || f.user.Disabled {
+		return domain.ErrForbidden
+	}
+	if f.twice {
+		return domain.Conflict("Two Firstline accounts use this chat account. Switch the channel off for one of them.")
+	}
+	return nil
 }
 
 func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incoming) (sender, error) {
@@ -236,9 +296,7 @@ func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incomin
 			continue
 		}
 		if own {
-			if from.user.ID != "" && from.user.ID != ch.UserID {
-				return from, domain.ErrForbidden
-			}
+			from.twice = from.twice || from.user.ID != "" && from.user.ID != ch.UserID
 			if from.user, err = s.DB.User(ctx, ch.UserID); err != nil {
 				return from, err
 			}
@@ -249,25 +307,25 @@ func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incomin
 			from.rooms = append(from.rooms, r)
 		}
 	}
-	if len(from.rooms) == 0 || from.user.ID == "" || from.user.Disabled {
-		return from, domain.ErrForbidden
-	}
 	return from, nil
 }
 
-// stranger answers somebody who isn't linked, in private.
-func (s *Service) stranger(ctx context.Context, out *response, bot string, r room, u channels.Incoming) error {
+// stranger answers somebody who isn't linked, in private. From a group that's once a day.
+func (s *Service) stranger(ctx context.Context, out *response, bot string, r room, from sender, u channels.Incoming) error {
 	out.answer = "You aren’t linked to this chat."
+	if len(from.rooms) > 0 && !slices.ContainsFunc(from.rooms, func(r room) bool { return r.member != "" }) {
+		out.answer = "Nobody is linked to this group yet, so only Acknowledge works. Link it on the channel’s page."
+	}
 	if u.Account == "" {
 		return nil
-	}
-	if u.CallbackID == "" {
-		out.room = r
-		out.post = post{Kind: "notice", PrivateTo: u.Account, Text: out.answer}
 	}
 	first, err := s.DB.ClaimChatUpdate(ctx, "unlinked:"+id.Hash(bot+":"+u.Account), 1)
 	if first {
 		s.Log.Info("Unlinked chat account", "app", r.name, "account", id.Hash(u.Account))
+	}
+	if u.CallbackID == "" && (first || u.Account == u.Recipient) {
+		out.room = r
+		out.post = post{Kind: "notice", PrivateTo: u.Account, Text: out.answer}
 	}
 	return err
 }
@@ -299,10 +357,10 @@ func (s *Service) decidedBefore(ctx context.Context, r room, u channels.Incoming
 	if u.CallbackID == "" || r.ID == "" || r.member != u.Account {
 		return ""
 	}
-	posts, _ := s.DB.ChatPosts(ctx, r.ID, r.rev)
-	for _, p := range posts {
+	for _, r := range r.all() {
+		p, _ := s.DB.ChatPostOf(ctx, r.ID, r.rev, u.MessageID)
 		call, ok := strings.CutPrefix(p.Item, "call:")
-		if !ok || p.Message != u.MessageID {
+		if !ok {
 			continue
 		}
 		if c, err := s.DB.ToolCall(ctx, call); err == nil && c.DecidedBy != "" {
@@ -341,7 +399,7 @@ func (s *Service) reply(ctx context.Context, out response) error {
 	if err != nil && strings.HasPrefix(out.item, "call:") {
 		// The confirmation isn't there, so the next refresh may bring back the approval.
 		v := store.ChatPost{Channel: out.room.ID, Revision: out.room.rev, Incident: out.incident, Item: out.item, Message: out.post.Message, Thread: out.post.Thread}
-		err = errors.Join(err, s.DB.SaveChatPost(context.WithoutCancel(ctx), v, "", nil, 0))
+		err = errors.Join(err, s.keep(ctx, v, "", nil, 0))
 	}
 	return err
 }

@@ -58,10 +58,47 @@ func (s *Service) steps(ctx context.Context, entries []domain.TimelineEntry, cal
 				title = before + words.Lower(name[1]) + after
 			}
 		}
-		out = append(out, step(e.CreatedAt, title))
+		out = append(out, step(e.CreatedAt, s.byWhom(ctx, e, title)))
 	}
 	return out
 }
+
+// byWhom says who did a step. Only what was said to the responder is quoted, because it was meant
+// to be read.
+func (s *Service) byWhom(ctx context.Context, e domain.TimelineEntry, title string) string {
+	if e.Actor.Kind != domain.ActorUser {
+		return title
+	}
+	name := s.person(ctx, e.Actor.ID)
+	if strings.Contains(title, name) {
+		return title
+	}
+	switch e.Kind {
+	case domain.TimelineMessage:
+		said := []rune(oneLine(redact.StoredText(e.Body)))
+		if len(said) > longestQuote {
+			said = append(said[:longestQuote-1], '…')
+		}
+		return name + " to the responder: " + string(said)
+	case domain.TimelineOwner:
+		var to struct{ To, OwnerID string }
+		_ = json.Unmarshal(e.Data, &to)
+		switch {
+		case to.To == string(domain.OwnerUser) && to.OwnerID == e.Actor.ID:
+			return name + " took ownership"
+		case to.To == string(domain.OwnerUser):
+			return name + " gave ownership to " + s.person(ctx, to.OwnerID)
+		}
+	case domain.TimelineAnswer, domain.TimelineApproval:
+		return name + " " + words.Lower(title)
+	case domain.TimelineTool:
+		return title + ", started by " + name
+	}
+	return title + " by " + name
+}
+
+// longestQuote is how much of a message a step has room for.
+const longestQuote = 200
 
 // person is who somebody is to the others.
 func (s *Service) person(ctx context.Context, key string) string {
@@ -75,12 +112,16 @@ func (s *Service) person(ctx context.Context, key string) string {
 	return u.Email
 }
 
-func titleOf(i domain.Incident) string { return fmt.Sprintf("#%d %s", i.Number, i.Title) }
+// titleOf is one line, whatever an alert put in its name.
+func titleOf(i domain.Incident) string { return fmt.Sprintf("#%d %s", i.Number, oneLine(i.Title)) }
+
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // about names the incident on a post that isn't in a topic of its own, where several incidents
 // can be open at once.
 func about(v post, i domain.Incident) post {
-	if v.Thread == 0 {
+	if v.Thread == "" {
+		i.Title = domain.Visible(i.Title)
 		v.Facts = append([]channels.Fact{{Label: "Incident", Value: redact.StoredText(titleOf(i))}}, v.Facts...)
 	}
 	return v

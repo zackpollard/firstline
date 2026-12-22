@@ -6,14 +6,24 @@ Only a page makes a sound. Press **Acknowledge** to stop escalation. That tells 
 
 1. Open the verified BotFather chat in Telegram. Send `/newbot`, choose a name and username, and keep the token private. Use a dedicated bot so another reader cannot take its updates.
 2. In Firstline, open **On call → Channels → Add a channel → Telegram**. Enter the token, choose **Link my account**, then follow the link or scan the QR code. Press **Start** in the private chat within ten minutes. Wait for **Linked**, then save and test the channel. The test makes the same sound as a page.
-3. For a group, add the bot and allow it to send and pin messages and manage topics. Use a forum for topics. Link privately first, then enter the group’s numeric chat ID. Each responder links their own account to the same bot. Without topics, reply directly to the incident card.
+3. For a group, add the bot and allow it to send and pin messages and manage topics. Use a forum for topics. Link privately first, then replace the number with the group’s ID. To find that, open the group at web.telegram.org/a. The address ends with the ID, such as `#-1001234567890`. Keep the minus sign. Everybody else who works on incidents in the group links their own account to the same bot, by adding a private chat or the same group as a channel. Without topics, reply directly to the incident card.
 4. Leave **Approve from this chat** off unless you want to make decisions on this device. Anyone with access to your unlocked Telegram account can use your permissions. A group does not inherit the owner’s approval rights.
+
+## A group nobody is linked to
+
+A group can be a channel before anybody has linked their account: from Firstline 0.8 or older, from the config files, or when an admin added it for somebody. Until its owner does, everybody in the group can press **Acknowledge** on a page, and it counts as the person who was paged. No other button works, and the responder doesn’t get what people write there.
+
+If it’s your channel, open **On call → Channels** and press **Link my account** beside it. Then press **Start** in the private chat. Now only you and others who linked their own account can acknowledge there.
+
+## In a group
+
+An incident has one topic and one card in a group, however many people get their pages there. The bot answers when somebody presses a button, sends a command, replies to one of its messages or writes in an incident’s topic. It leaves everything else alone. Somebody who isn’t linked is told so in private, at most once a day.
 
 ## During an incident
 
-**Open** takes you to the topic when available or the console. Read the pinned card, expand recent steps, or ask for **Timeline** or **Last output**. Reply in the topic or to the card to talk to the responder. Send text. Choose an answer or press **Other answer** and reply to the prompt. Answers that are too long for a button are listed with numbers. If somebody deletes an incident’s topic, Firstline makes a new one with a new card.
+**Open** takes you to the topic when available or the console. Read the pinned card, expand recent steps, or ask for **Timeline** or **Last output**. Reply in the topic or to the card to talk to the responder. Send text in your own words, because photos, files and forwarded messages aren’t passed on. Choose an answer or press **Other answer** and reply to the prompt. Answers that are too long for a button are listed with numbers. If somebody deletes an incident’s topic, Firstline makes a new one with a new card.
 
-Read the exact action and its risk before pressing **Approve**. **Why it asks** is Firstline’s own: the rule that asks, and how often the action ran lately. **Tried before** says when exactly this was done for the same kind of incident, and whether it helped. If any of that changes before you press, nothing runs and the message shows how it is now. The quoted reason is the caller’s explanation, which nobody checked. Without topics, the message also names its incident. Confirm with **Yes, run it** within one minute or choose **Back**. Approval covers one run. The message then says how it went and, once that’s known, whether it helped. **Deny** lets you add a reason. Review masked or oversized actions in the console. Repository diffs require an opted-in administrator’s private chat.
+Read the exact action and its risk before pressing **Approve**. **Why it asks** is Firstline’s own: the rule that asks, and how often the action ran lately. **Ran since then** appears when the same action ran after this was asked. **Tried before** says when exactly this was done for the same kind of incident, and whether it helped. If any of that changes before you press, nothing runs and the message shows how it is now. The quoted reason is the caller’s explanation, which nobody checked. Without topics, the message also names its incident. Confirm with **Yes, run it** within one minute or choose **Back**. Approval covers one run. The message then says how it went and, once that’s known, whether it helped. **Deny** lets you add a reason. Review masked or oversized actions in the console. Repository diffs require an opted-in administrator’s private chat.
 
 **Take over**, **Hand back** and **Resolve** ask once more. That message loses its button when you press it, or after a minute.
 

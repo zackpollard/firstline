@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,8 +23,8 @@ func take(t *testing.T, s *Service, rooms []room, u channels.Incoming) {
 	s.replies.Wait()
 }
 
-func press(n, message int64, token, account string) channels.Incoming {
-	return channels.Incoming{Update: channels.Update{ID: n, MessageID: message, Recipient: "12", Token: token, CallbackID: "press"}, Account: account}
+func press(n int64, message int, token, account string) channels.Incoming {
+	return channels.Incoming{Update: channels.Update{ID: n, MessageID: strconv.Itoa(message), Recipient: "12", Token: token, CallbackID: "press"}, Account: account}
 }
 
 func pressed(p post, label string) string {
@@ -128,7 +129,7 @@ func TestSharedGroup(t *testing.T) {
 		if len(talk.answers) != 1 || talk.answers[0] != rooms[1].UserID {
 			t.Fatal("the button on another person's card did nothing", talk.answers, app.said())
 		}
-		u := channels.Incoming{Update: channels.Update{ID: 2, Recipient: "12", Text: "Check the queue"}, Account: "13", Reply: 2}
+		u := channels.Incoming{Update: channels.Update{ID: 2, Recipient: "12", Text: "Check the queue"}, Account: "13", Reply: "2"}
 		take(t, s, rooms, u)
 		if len(talk.messages) != 1 || talk.messages[0].AuthorID != rooms[1].UserID || talk.messages[0].IncidentID != i.ID {
 			t.Fatal("the reply to another person's card was lost", talk.messages, app.last())
@@ -187,7 +188,7 @@ func TestConfirmationIsForWhatWasShown(t *testing.T) {
 				confirm := app.last()
 				change(&i)
 				check(t, db.UpdateIncident(t.Context(), &i))
-				take(t, s, []room{r}, press(2, int64(len(app.sent())), pressed(confirm, "Yes, resolve it"), "12"))
+				take(t, s, []room{r}, press(2, len(app.sent()), pressed(confirm, "Yes, resolve it"), "12"))
 				want := 1
 				if name == "another owner" || name == "reopened" {
 					want = 0
@@ -226,7 +227,7 @@ func TestConfirmationLosesItsButton(t *testing.T) {
 		s, r, _, app := fixture(t, db, clk, true)
 		s.Incidents = &owners{}
 		check(t, s.syncRoom(t.Context(), r))
-		ask := func(n int64, label string) (post, int64) {
+		ask := func(n int64, label string) (post, int) {
 			t.Helper()
 			var card post
 			for _, p := range app.sent() {
@@ -235,13 +236,13 @@ func TestConfirmationLosesItsButton(t *testing.T) {
 				}
 			}
 			take(t, s, []room{r}, press(n, 2, pressed(card, label), "12"))
-			return app.last(), int64(len(app.sent()))
+			return app.last(), len(app.sent())
 		}
 		used, message := ask(1, "Take over")
 		take(t, s, []room{r}, press(2, message, pressed(used, "Yes, take over"), "12"))
-		expect := func(message int64, text string) {
+		expect := func(message int, text string) {
 			t.Helper()
-			if p := app.last(); p.Message != message || p.Title != used.Title || p.Text != text || len(p.Buttons) != 0 {
+			if p := app.last(); p.Message != strconv.Itoa(message) || p.Title != used.Title || p.Text != text || len(p.Buttons) != 0 {
 				t.Fatal(p)
 			}
 		}

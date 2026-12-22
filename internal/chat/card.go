@@ -32,7 +32,7 @@ func (p *pass) overview(ctx context.Context) post {
 	i := p.incident
 	v := post{Kind: "card", Title: titleOf(i), State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}}
 	if i.ResolvedAt != nil {
-		v.State.Description = "Resolved after " + elapsed(i.ResolvedAt.Sub(i.ActiveSince))
+		v.State.Description = "Resolved after " + elapsed(i.ResolvedAt.Sub(i.OpenedAt))
 		v.Body = append(lead(i.Summary, "Rest of the summary"), lead(i.Postmortem, "Rest of the postmortem")...)
 		return v
 	}
@@ -68,6 +68,9 @@ func (p *pass) responder(ctx context.Context) string {
 	if !p.Ready(ctx) {
 		return "Off"
 	}
+	if !p.room.app.Features().Edit {
+		return "On" // what it does right now would be a new card each time
+	}
 	if doing := p.activity(ctx); doing != "" {
 		return doing
 	}
@@ -88,6 +91,9 @@ func (p *pass) owner(ctx context.Context) string {
 }
 
 func (p *pass) recent(ctx context.Context) []block {
+	if !p.room.app.Features().Edit {
+		return nil
+	}
 	entries, err := p.DB.RecentTimeline(ctx, p.incident.ID, 4)
 	if err != nil || len(entries) == 0 {
 		return nil
@@ -104,8 +110,8 @@ func (p *pass) questions(ctx context.Context) error {
 	for _, q := range list {
 		item := "question:" + q.ID
 		open := p.incident.Status.Open()
-		waits := q.Status == domain.QuestionOpen && (open || q.Quiet) && p.user.Role.Can(domain.RoleResponder)
-		if (!waits || !open) && p.posted[item].Message == 0 { // the card has what's asked after the end
+		waits := q.Status == domain.QuestionOpen && (open || q.Quiet) && p.responds
+		if (!waits || !open) && p.posted[item].Message == "" { // the card has what's asked after the end
 			continue
 		}
 		v := about(p.place(post{Kind: "question", Body: formatted(q.Body).Body}), p.incident)

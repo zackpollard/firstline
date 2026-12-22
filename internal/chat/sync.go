@@ -17,46 +17,59 @@ import (
 // errMore means that something was posted, so the room has to be looked at again.
 var errMore = errors.New("more room updates")
 
-// syncRoom brings a room up to date with the database, a few posts at a time.
-func (s *Service) syncRoom(ctx context.Context, r room) error {
+// syncRooms brings the rooms of one chat up to date with the database, a few posts at a time. It
+// reports whether there are more to come.
+func (s *Service) syncRooms(ctx context.Context, rooms []room) (more bool, err error) {
 	for range 6 {
-		err := s.syncOne(ctx, r)
+		err := s.syncOne(ctx, rooms)
 		if errors.Is(err, errChanged) {
-			return nil // the next pass has the new settings
+			return false, nil // the next pass has the new settings
 		}
 		if !errors.Is(err, errMore) {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // pass is one look at an incident in a room, and at what was posted about it before.
 type pass struct {
 	*Service
+	// room is the one that posts. In a group that several people share, the others only have their
+	// own pages.
 	room     room
-	user     domain.User
+	responds bool // somebody the chat belongs to may do more than look
 	incident domain.Incident
 	calls    []domain.ToolCall
 	posted   map[string]store.ChatPost
 }
 
-func (s *Service) syncOne(ctx context.Context, r room) error {
-	incidents, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
-	if err != nil {
-		return err
-	}
-	user, err := s.DB.User(ctx, r.UserID)
-	if err != nil || user.Disabled {
-		return err
-	}
-	var working *post
-	for _, incident := range incidents {
-		p := pass{Service: s, room: r, user: user}
-		if err := p.load(ctx, incident); err != nil {
+func (s *Service) syncOne(ctx context.Context, rooms []room) error {
+	var incidents []string
+	responds := false
+	for _, r := range rooms {
+		paged, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
+		if err != nil {
 			return err
 		}
-		for _, bring := range []func(context.Context) error{p.pages, p.card, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
+		user, err := s.DB.User(ctx, r.UserID)
+		if err != nil {
+			return err
+		}
+		responds = responds || user.Role.Can(domain.RoleResponder)
+		incidents = append(incidents, paged...)
+	}
+	slices.Sort(incidents)
+	incidents = slices.Compact(incidents)
+	slices.Reverse(incidents) // newest first
+	var passes []*pass
+	var working *post
+	for _, incident := range incidents {
+		p := &pass{Service: s, responds: responds}
+		if err := p.load(ctx, rooms, incident); err != nil {
+			return err
+		}
+		for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
 			if err := bring(ctx); err != nil {
 				return err
 			}
@@ -64,12 +77,33 @@ func (s *Service) syncOne(ctx context.Context, r room) error {
 		if working == nil {
 			working = p.working(ctx)
 		}
+		passes = append(passes, p)
 	}
-	s.draft(ctx, r, working)
+	// There can be many pages, and nobody waits for what they say now.
+	for _, p := range passes {
+		for _, r := range rooms {
+			if err := p.pages(ctx, r); err != nil {
+				return err
+			}
+		}
+	}
+	s.draft(ctx, rooms[0], working)
 	return nil
 }
 
-func (p *pass) load(ctx context.Context, incident string) (err error) {
+func (p *pass) load(ctx context.Context, rooms []room, incident string) (err error) {
+	p.room = rooms[0]
+	if len(rooms) > 1 {
+		order, err := p.DB.ChatOrder(ctx, p.room.rev, incident)
+		if err != nil {
+			return err
+		}
+		for _, channel := range slices.Backward(order) {
+			if n := slices.IndexFunc(rooms, func(r room) bool { return r.ID == channel }); n >= 0 {
+				p.room = rooms[n]
+			}
+		}
+	}
 	if p.incident, err = p.DB.Incident(ctx, incident); err != nil {
 		return err
 	}
@@ -81,12 +115,10 @@ func (p *pass) load(ctx context.Context, incident string) (err error) {
 }
 
 func (s *Service) postsOf(ctx context.Context, r room, incident string) (map[string]store.ChatPost, error) {
-	list, err := s.DB.ChatPosts(ctx, r.ID, r.rev)
+	list, err := s.DB.IncidentPosts(ctx, r.ID, r.rev, incident)
 	posts := map[string]store.ChatPost{}
 	for _, v := range list {
-		if v.Incident == incident {
-			posts[v.Item] = v
-		}
+		posts[v.Item] = v
 	}
 	return posts, err
 }
@@ -122,7 +154,6 @@ func (p *pass) send(ctx context.Context, item string, v post) error {
 func (p *pass) failed(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, channels.ErrNoThread):
-		p.problem(ctx, p.room, err)
 		if err := p.DB.ForgetThread(ctx, p.room.ID, p.room.rev, p.incident.ID); err != nil {
 			return err
 		}
@@ -138,51 +169,62 @@ func (p *pass) failed(ctx context.Context, err error) error {
 func (p *pass) place(v post) post {
 	card := p.posted["card"]
 	v.Thread = card.Thread
-	if card.Thread == 0 {
+	if card.Thread == "" {
 		v.Reply = card.Message
 	}
 	return v
 }
 
-// pages keeps the button of each page in step: who acknowledged it, and where its topic is.
-func (p *pass) pages(ctx context.Context) error {
-	if !p.room.app.Features().Edit {
+// pages keeps each page of a room in step: who acknowledged it, where its topic is, and whether
+// it still waits for somebody.
+func (p *pass) pages(ctx context.Context, r room) error {
+	if !r.app.Features().Edit {
 		return nil
 	}
-	acks, err := p.DB.ChatAcks(ctx, p.room.ID, p.room.rev, p.incident.ID)
-	if err != nil {
+	acks, err := p.DB.ChatAcks(ctx, r.ID, r.rev, p.incident.ID)
+	if err != nil || len(acks) == 0 {
 		return err
 	}
+	posted := p.posted
+	if r.ID != p.room.ID {
+		if posted, err = p.postsOf(ctx, r, p.incident.ID); err != nil {
+			return err
+		}
+	}
 	for _, a := range acks {
-		v, ok := p.page(ctx, a)
+		v, ok := p.page(ctx, r, a)
 		item := "page:" + a.ID
-		if !ok || p.posted[item].Fingerprint == fingerprint(v) {
+		if !ok || posted[item].Fingerprint == fingerprint(v) {
 			continue
 		}
-		if _, err = p.write(ctx, p.room, v); err != nil && !errors.Is(err, channels.StatusError(400)) {
+		if _, err = p.write(ctx, r, v); err != nil && !errors.Is(err, channels.StatusError(400)) {
 			return err
 		}
-		saved := store.ChatPost{Channel: p.room.ID, Revision: p.room.rev, Incident: p.incident.ID, Item: item, Message: v.Message, Fingerprint: fingerprint(v)}
-		if err = p.DB.SaveChatPost(ctx, saved, "", nil, 0); err != nil {
+		saved := store.ChatPost{Channel: r.ID, Revision: r.rev, Incident: p.incident.ID, Item: item, Message: v.Message, Fingerprint: fingerprint(v)}
+		if err = p.keep(ctx, saved, "", nil, 0); err != nil {
 			return err
 		}
+		return errMore
 	}
 	return nil
 }
 
-func (p *pass) page(ctx context.Context, a store.ChatAck) (post, bool) {
+func (p *pass) page(ctx context.Context, r room, a store.ChatAck) (post, bool) {
 	i, thread := p.incident, p.posted["card"].Thread
-	message, err := strconv.ParseInt(a.Message, 10, 64)
-	if err != nil || message == 0 {
-		return post{}, false
-	}
-	v := post{Kind: "ack", Message: message, Title: redact.StoredText(a.Title), Text: redact.StoredText(a.Body), Since: i.ActiveSince, State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}}
+	v := post{Kind: "ack", Message: a.Message, Title: redact.StoredText(a.Title), Text: redact.StoredText(a.Body), Since: i.ActiveSince, State: channels.State{Severity: string(i.Severity)}}
 	if a.By != "" {
 		v.Buttons = []button{{Label: "Acknowledged by " + redact.StoredText(p.person(ctx, a.By)), Done: true}}
-	} else if a.Status == "active" || a.Status == "exhausted" {
-		if thread == 0 || p.room.account == "" || p.Paging == nil {
-			return post{}, false // it still has the buttons it was sent with
-		}
+	}
+	switch {
+	case i.ResolvedAt != nil:
+		v.State.Status = string(i.Status)
+		v.Text, v.Body = "", []block{{Text: "Resolved at ", Spans: []span{{At: *i.ResolvedAt, Text: "."}}}}
+	case a.By != "":
+	case a.Over:
+		v.Text = "This no longer waits for you."
+	case thread == "" || r.account == "" || p.Paging == nil:
+		return post{}, false // it still has the buttons it was sent with
+	default:
 		v.Buttons = []button{{Label: "Acknowledge", Style: "primary", Value: p.Paging.PageButton(a.ID)}}
 	}
 	if p.URL != nil {
@@ -199,15 +241,15 @@ func (p *pass) card(ctx context.Context) error {
 	if !p.room.fits(v.Plain()) { // what's folded is in the console too, and what's asked comes last
 		v.Body = slices.DeleteFunc(v.Body, func(b block) bool { return b.Kind == "fold" })
 	}
-	if !p.user.Role.Can(domain.RoleResponder) {
+	if !p.responds {
 		v.Buttons = slices.DeleteFunc(v.Buttons, func(b button) bool { return b.Value != "" })
 	}
 	v.Thread = p.posted["card"].Thread
-	if v.Thread == 0 {
+	if v.Thread == "" {
 		v.Thread = p.posted["topic"].Thread
 	}
 	topics, _ := p.room.app.Preferences()
-	if p.posted["card"].Message == 0 && v.Thread == 0 && topics && p.room.app.Features().Threads && p.incident.Status.Open() {
+	if p.posted["card"].Message == "" && v.Thread == "" && topics && p.room.app.Features().Threads && p.incident.Status.Open() {
 		thread, err := p.write(ctx, p.room, post{Kind: "topic", Title: redact.StoredText(v.Title)})
 		if err != nil {
 			if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
@@ -217,7 +259,7 @@ func (p *pass) card(ctx context.Context) error {
 		}
 		v.Thread = thread
 	}
-	if v.Thread != 0 && p.posted["topic"].Thread == 0 {
+	if v.Thread != "" && p.posted["topic"].Thread == "" {
 		if err := p.saveTopic(ctx, v.Thread, ""); err != nil {
 			return err
 		}
@@ -225,17 +267,46 @@ func (p *pass) card(ctx context.Context) error {
 	return p.send(ctx, "card", v)
 }
 
-func (p *pass) saveTopic(ctx context.Context, thread int64, fingerprint string) error {
+func (p *pass) saveTopic(ctx context.Context, thread, fingerprint string) error {
 	v := store.ChatPost{Channel: p.room.ID, Revision: p.room.rev, Incident: p.incident.ID, Item: "topic", Thread: thread, Fingerprint: fingerprint}
 	p.posted["topic"] = v
-	return p.DB.SaveChatPost(ctx, v, "", nil, 0)
+	return p.keep(ctx, v, "", nil, 0)
+}
+
+// pin keeps the card of an open incident at the top of the chat.
+func (p *pass) pin(ctx context.Context) error {
+	card := p.posted["card"].Message
+	if card == "" || !p.room.app.Features().Edit {
+		return nil
+	}
+	const pinned = "open:"
+	kind, state, before := "pin", pinned+card, p.posted["pin"].Fingerprint
+	if !p.incident.Status.Open() {
+		old, was := strings.CutPrefix(before, pinned)
+		if !was {
+			return nil
+		}
+		kind, card, state = "unpin", old, "closed:"+old
+	}
+	if before == state {
+		return nil
+	}
+	_, err := p.write(ctx, p.room, post{Kind: kind, Message: card})
+	switch {
+	case err == nil, kind == "unpin" && channels.Refused(err): // it isn't pinned any more
+	case channels.Refused(err):
+		p.problem(ctx, p.room, err) // asking for it again and again won't help
+	default:
+		return err
+	}
+	return p.keep(ctx, store.ChatPost{Channel: p.room.ID, Revision: p.room.rev, Incident: p.incident.ID, Item: "pin", Fingerprint: state}, "", nil, 0)
 }
 
 // topic keeps the name and the icon of the incident's topic.
 func (p *pass) topic(ctx context.Context) error {
 	editor, ok := p.room.app.(channels.TopicEditor)
 	thread := p.posted["topic"].Thread
-	if !ok || thread == 0 {
+	if !ok || thread == "" {
 		return nil
 	}
 	title := redact.StoredText(titleOf(p.incident))
@@ -244,6 +315,9 @@ func (p *pass) topic(ctx context.Context) error {
 		return nil
 	}
 	if err := editor.UpdateTopic(ctx, thread, title, string(p.incident.Status)); err != nil {
+		if errors.Is(err, channels.StatusError(429)) {
+			return nil // the name can wait, and the rest needn't wait for it
+		}
 		if errors.Is(err, channels.ErrNoThread) || !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
 			return p.failed(ctx, err)
 		}
@@ -280,7 +354,7 @@ func (p *pass) messages(ctx context.Context) error {
 		return err
 	}
 	for _, m := range list {
-		if m.Direction != domain.FromAgent || m.Kind != domain.MessageText || m.Body == "" || m.CreatedAt.Before(p.incident.ActiveSince) || p.posted["text:"+m.ID].Message != 0 {
+		if m.Direction != domain.FromAgent || m.Kind != domain.MessageText || m.Body == "" || m.CreatedAt.Before(p.incident.ActiveSince) || p.posted["text:"+m.ID].Message != "" {
 			continue
 		}
 		if err := p.send(ctx, "text:"+m.ID, p.place(formatted(m.Body))); err != nil {
@@ -303,10 +377,10 @@ func (p *pass) working(ctx context.Context) *post {
 		doing = "Checking the incident"
 	}
 	thread := p.posted["card"].Thread
-	if thread == 0 { // so it has to say which incident
-		doing = titleOf(p.incident) + ": " + doing
+	if thread == "" { // so it has to say which incident
+		doing = redact.StoredText(titleOf(p.incident)) + ": " + doing
 	}
-	return &post{Kind: "draft", Message: p.incident.Number, Thread: thread, Thinking: doing + "…"}
+	return &post{Kind: "draft", Message: strconv.FormatInt(p.incident.Number, 10), Thread: thread, Thinking: doing + "…"}
 }
 
 // shown is a draft on show, and since when.

@@ -45,7 +45,7 @@ func TestHold(t *testing.T) {
 			defer cancel()
 			return pace.Wait(ctx, "bot", chat, time.Now(), 0, 0, priority)
 		}
-		pace.Hold("bot", "chat", start.Add(40*time.Second))
+		pace.Hold("bot", "chat", start.Add(40*time.Second), Paging)
 		for _, try := range []struct {
 			left     time.Duration
 			priority Priority

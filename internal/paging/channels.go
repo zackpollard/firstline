@@ -23,7 +23,7 @@ type Channels struct{ s *Service }
 
 func (s *Service) Channels() *Channels { return &Channels{s: s} }
 
-func (c *Channels) clean(ch domain.Channel) domain.Channel {
+func (c *Channels) clean(ctx context.Context, ch domain.Channel) domain.Channel {
 	if e, ok := channels.Providers.Lookup(string(ch.Kind)); ok && e.Has("subscription") {
 		// A damaged subscription should still be visible so its owner can remove it.
 		var sub webpush.Subscription
@@ -32,6 +32,7 @@ func (c *Channels) clean(ch domain.Channel) domain.Channel {
 		}
 	}
 	c.chatOptions(&ch)
+	ch.Unlinked = c.unlinked(ctx, ch)
 	ch.ConfigEnc, ch.HookHash = "", nil
 	return ch
 }
@@ -39,7 +40,7 @@ func (c *Channels) clean(ch domain.Channel) domain.Channel {
 func (c *Channels) ForUser(ctx context.Context, userID string) ([]domain.Channel, error) {
 	list, err := c.s.d.Store.Channels(ctx, userID)
 	for n, ch := range list {
-		list[n] = c.clean(ch)
+		list[n] = c.clean(ctx, ch)
 	}
 	return list, err
 }
@@ -67,13 +68,16 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 			if err != nil {
 				return err
 			}
-			if old.Managed {
+			if old.Managed && (ch.LinkCode == "" || len(config) > 0) {
 				return domain.ErrManaged
 			}
 			if old.Kind != ch.Kind || ch.UserID != "" && old.UserID != ch.UserID {
 				return domain.Invalid("kind", "the owner and kind cannot change")
 			}
 			saved = old
+		}
+		if saved.Managed { // who it's linked to isn't in the files
+			return c.link(ctx, by, saved, ch.LinkCode)
 		}
 		saved.Name, saved.Position, saved.Enabled, saved.UrgentOnly = ch.Name, ch.Position, ch.Enabled, ch.UrgentOnly
 		if len(config) > 0 || ch.ID == "" {
@@ -101,23 +105,14 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 			return err
 		}
 		if ch.LinkCode != "" {
-			if by != domain.UserActor(saved.UserID) {
-				return domain.ErrForbidden
-			}
-			app, err := c.s.Chat(ctx, saved)
-			if err != nil {
-				return err
-			}
-			if _, account := app.Address(); account == "" {
-				return c.s.d.Store.LinkGroup(ctx, saved, ChatDestination(app), string(saved.Kind)+":"+id.Hash(app.Account()), id.Hash(ch.LinkCode))
-			}
+			return c.link(ctx, by, saved, ch.LinkCode)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	saved = c.clean(saved)
+	saved = c.clean(ctx, saved)
 	return &saved, nil
 }
 

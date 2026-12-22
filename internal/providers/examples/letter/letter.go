@@ -4,7 +4,6 @@ package letter
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
@@ -37,14 +36,18 @@ func (a app) Read(ctx context.Context, after int64) ([]channels.Incoming, error)
 	err := channels.Post(ctx, a.client, "https://letter.invalid/read", map[string]any{"key": a.key, "offset": after}, &list)
 	return list, err
 }
-func (a app) Write(ctx context.Context, p channels.ChatPost) (int64, error) {
-	var response struct{ ID int64 }
-	text := p.Plain()
-	err := channels.Post(ctx, a.client, "https://letter.invalid/send", map[string]any{"key": a.key, "room": a.room, "text": text, "reply": p.Reply}, &response)
+func (a app) Write(ctx context.Context, p channels.ChatPost) (string, error) {
+	ctx, cancel := channels.SeeThrough(ctx)
+	defer cancel()
+	return a.post(ctx, p.Plain(), p.Reply)
+}
+func (a app) post(ctx context.Context, text, reply string) (string, error) {
+	var response struct{ ID string }
+	err := channels.Post(ctx, a.client, "https://letter.invalid/send", map[string]any{"key": a.key, "room": a.room, "text": text, "reply": reply}, &response)
 	return response.ID, err
 }
 func (a app) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
-	n, err := a.Write(ctx, channels.ChatPost{Kind: "page", Text: m.Linked()})
-	return channels.Result{Ref: fmt.Sprint(n)}, err
+	id, err := a.post(ctx, m.Linked(), "")
+	return channels.Result{Ref: id}, err
 }
 func (app) Answer(context.Context, channels.Update, string) error { return nil }

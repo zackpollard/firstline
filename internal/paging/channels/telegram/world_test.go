@@ -339,6 +339,8 @@ func init() {
 type fakeTelegram struct {
 	t       *testing.T
 	updates chan object
+	slow    string // the chat whose requests are never answered, or only after a while
+	after   time.Duration
 	mu      sync.Mutex
 	next    int64
 	sent    []request
@@ -391,6 +393,13 @@ func (f *fakeTelegram) Do(req *http.Request) (*http.Response, error) {
 	case "getForumTopicIconStickers":
 		result = []object{}
 	default:
+		if f.slow != "" && strings.Contains(string(raw), `"chat_id":"`+f.slow+`"`) {
+			if f.after == 0 {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			time.Sleep(f.after)
+		}
 		id := f.keep(method, req.Header.Get("Content-Type"), raw)
 		result = object{"message_id": id, "message_thread_id": id}
 	}

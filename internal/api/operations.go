@@ -16,9 +16,10 @@ import (
 // Paging ----------------------------------------------------------------------
 
 type chatLinkRequest struct {
-	Kind  string `json:"kind"`
-	Token string `json:"token,omitempty" maxLength:"256"`
-	Code  string `json:"code,omitempty" maxLength:"64"`
+	Kind      string `json:"kind"`
+	Token     string `json:"token,omitempty" maxLength:"256"`
+	ChannelID string `json:"channelId,omitempty" doc:"Your own channel, to use its stored token"`
+	Code      string `json:"code,omitempty" maxLength:"64"`
 }
 type ChatLinkResult struct {
 	Link    string `json:"link"`
@@ -98,7 +99,7 @@ func (a *API) registerPaging() {
 			return nil, err
 		}
 		b := in.Body
-		link, value, err := a.Channels.LinkChat(ctx, u.ID, b.Kind, b.Token, b.Code)
+		link, value, err := a.Channels.LinkChat(ctx, u.ID, core.ChatLink{Kind: b.Kind, Token: b.Token, Code: b.Code, ChannelID: b.ChannelID})
 		if b.Code != "" {
 			return &ChatLinkResult{Account: value}, err
 		}

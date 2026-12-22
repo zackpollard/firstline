@@ -21,20 +21,20 @@ import (
 // handle carries out what somebody pressed, wrote or asked for, as that person.
 func (s *Service) handle(ctx context.Context, out *response, from sender, u channels.Incoming) error {
 	role := from.user.Role
-	command := u.CallbackID == "" && strings.HasPrefix(u.Text, "/")
-	if !role.Can(domain.RoleViewer) || !role.Can(domain.RoleResponder) && !command {
+	name := commandOf(u)
+	if !role.Can(domain.RoleViewer) || !role.Can(domain.RoleResponder) && name == "" {
 		return domain.ErrForbidden
 	}
 	switch {
-	case u.CallbackID != "" && len(u.Token) == 45 && strings.HasPrefix(u.Token, "b_"):
-		return s.button(ctx, out, from, u)
 	case u.CallbackID != "":
-		return s.acknowledge(ctx, out, from, u)
+		return s.button(ctx, out, from, u)
+	case u.Forwarded: // somebody else's words must not count as theirs
+		out.post = said(u, "I can’t pass on a forwarded message. Please write it in your own words.")
+		return nil
 	case u.Attachment:
 		out.post = said(u, "Please send text. I can’t read photos or files.")
 		return nil
-	case command:
-		name, _, _ := strings.Cut(strings.Fields(u.Text)[0], "@")
+	case name != "":
 		var err error
 		out.post, err = s.command(ctx, name, out.room)
 		out.post.Reply, out.post.Thread = u.MessageID, u.Thread
@@ -43,6 +43,21 @@ func (s *Service) handle(ctx context.Context, out *response, from sender, u chan
 		return nil
 	}
 	return s.talk(ctx, out, from, u)
+}
+
+// commandOf is the command that a text starts with. Anything else with a slash, like a path, is
+// just text.
+func commandOf(u channels.Incoming) string {
+	words := strings.Fields(u.Text)
+	if u.CallbackID != "" || u.Forwarded || len(words) == 0 {
+		return ""
+	}
+	name, _, _ := strings.Cut(words[0], "@")
+	switch name {
+	case "/start", "/help", "/status", "/incidents", "/oncall", "/responder":
+		return name
+	}
+	return ""
 }
 
 // said is a short reply to a message.
@@ -69,7 +84,8 @@ func (s *Service) button(ctx context.Context, out *response, from sender, u chan
 
 // acknowledge takes the button of a page. A press can come before the page is recorded as sent,
 // and for a page sent by a version that had no rooms yet. The route brings its message up to
-// date in both cases.
+// date in both cases. Until somebody has linked a group, everybody in it answers for the person
+// who was paged there, like before there was anything to link.
 func (s *Service) acknowledge(ctx context.Context, out *response, from sender, u channels.Incoming) error {
 	d, err := s.DB.DeliveryByAckHash(ctx, id.Hash(u.Token))
 	if err != nil {
@@ -80,7 +96,16 @@ func (s *Service) acknowledge(ctx context.Context, out *response, from sender, u
 		return domain.ErrForbidden
 	}
 	out.room = from.rooms[n]
-	page, err := s.Paging.Ack(ctx, d.PageID, from.user.ID, out.room.name)
+	by := from.user
+	switch unknown := from.unknown(); {
+	case unknown == nil && !by.Role.Can(domain.RoleResponder) && by.ID != d.UserID, by.Disabled:
+		return domain.ErrForbidden // anybody can answer their own page
+	case unknown != nil && out.room.member != "" && out.room.member != u.Account:
+		return domain.ErrForbidden
+	case unknown != nil:
+		by.ID = d.UserID
+	}
+	page, err := s.Paging.Ack(ctx, d.PageID, by.ID, out.room.name)
 	if err != nil {
 		return err
 	}
@@ -103,14 +128,19 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 	}
 	out.room = r
 	kind, key, _ := strings.Cut(to.Item, ":")
-	if kind == "card" {
-		list, err := s.waiting(ctx, to.Incident)
+	if kind != "question" && kind != "prompt" {
+		over, list, err := s.waiting(ctx, to.Incident)
 		if err != nil {
 			return err
 		}
-		if len(list) == 1 {
+		switch {
+		case !over:
+		case len(list) == 0 || kind == "reason":
+			out.post = said(u, "This incident is over, so nobody would read that.")
+			return nil
+		case len(list) == 1:
 			kind, key = "question", list[0].ID
-		} else if len(list) > 1 {
+		default:
 			out.post = said(u, "Several questions wait there. Press the button of the one you mean, or answer in the console.")
 			return nil
 		}
@@ -146,23 +176,17 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 
 // repliesTo finds the post a message replies to, or else the incident whose topic it's in.
 func (s *Service) repliesTo(ctx context.Context, rooms []room, u channels.Incoming) (room, store.ChatPost, error) {
-	var in room
-	var topic store.ChatPost
 	for _, r := range rooms {
-		posts, err := s.DB.ChatPosts(ctx, r.ID, r.rev)
-		if err != nil {
-			return in, topic, err
-		}
-		for _, p := range posts {
-			if u.Reply != 0 && u.Reply == p.Message {
-				return r, p, nil
-			}
-			if u.Thread != 0 && u.Thread == p.Thread {
-				in, topic = r, store.ChatPost{Incident: p.Incident}
-			}
+		if p, err := s.DB.ChatPostOf(ctx, r.ID, r.rev, u.Reply); err != nil || p.Incident != "" {
+			return r, p, err
 		}
 	}
-	return in, topic, nil
+	for _, r := range rooms {
+		if p, err := s.DB.ChatThread(ctx, r.ID, r.rev, u.Thread); err != nil || p.Incident != "" {
+			return r, store.ChatPost{Incident: p.Incident}, err
+		}
+	}
+	return room{}, store.ChatPost{}, nil
 }
 
 // declined says which action a reason is about.
@@ -354,7 +378,7 @@ func (s *Service) askToConfirm(ctx context.Context, out *response, u channels.In
 }
 
 func (s *Service) confirm(ctx context.Context, out *response, user domain.User, u channels.Incoming, verb, shown string) error {
-	out.post = post{}
+	out.post, out.confirms = post{}, verb
 	if err := s.DB.LockIncident(ctx, out.incident); err != nil {
 		return err
 	}
@@ -388,28 +412,55 @@ func (s *Service) confirm(ctx context.Context, out *response, user domain.User, 
 // confirmed takes the button off a confirmation that was used. That it was is stored with the
 // press, so it can't be taken for one that nobody pressed.
 func (s *Service) confirmed(ctx context.Context, out *response, u channels.Incoming, v post, did string) error {
-	posts, err := s.DB.ChatPosts(ctx, out.room.ID, out.room.rev)
+	posted, err := s.DB.ChatPostOf(ctx, out.room.ID, out.room.rev, u.MessageID)
+	if err != nil || !strings.HasPrefix(posted.Item, "confirm:") || !out.room.app.Features().Edit {
+		return err
+	}
+	v.Message, v.Thread, v.Text, v.Buttons = u.MessageID, u.Thread, redact.StoredText(did), nil
+	out.item, out.post, out.ttl = posted.Item, v, keepTime
+	posted.Fingerprint = fingerprint(v)
+	return s.DB.SaveChatPost(ctx, posted, "", nil, 0)
+}
+
+// refusedToo says on a confirmation why the press didn't count.
+func (s *Service) refusedToo(ctx context.Context, out *response, u channels.Incoming, verb string) error {
+	i, err := s.DB.Incident(ctx, out.incident)
 	if err != nil {
 		return err
 	}
-	n := slices.IndexFunc(posts, func(p store.ChatPost) bool { return p.Message == u.MessageID && strings.HasPrefix(p.Item, "confirm:") })
-	if n < 0 || !out.room.app.Features().Edit {
-		return nil
+	why := "Nothing changed. " + out.answer
+	if verb == "resolve" && i.Status.Open() {
+		checks, err := s.DB.FiringIncidentChecks(ctx, i.ID)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, c := range checks {
+			if c.Counts() {
+				names = append(names, c.Name)
+			}
+		}
+		if len(names) > 0 {
+			why = "Not resolved. These checks still fail: " + strings.Join(names, ", ") + ". If they’re wrong, resolve it in the console."
+			out.answer = why
+		}
 	}
-	v.Message, v.Thread, v.Text, v.Buttons = u.MessageID, u.Thread, redact.StoredText(did), nil
-	out.item, out.post, out.ttl = posts[n].Item, v, keepTime
-	posts[n].Fingerprint = fingerprint(v)
-	return s.DB.SaveChatPost(ctx, posts[n], "", nil, 0)
+	return s.confirmed(ctx, out, u, confirmation(verb, i), why)
 }
 
-// decide takes the four buttons of an approval. Only the owner's own account can press them,
-// and only while the call would still do what the message says.
+// decide takes the four buttons of an approval. Only somebody who approves from this chat can press
+// them, with their own account, and only while the call would still do what the message says.
 func (s *Service) decide(ctx context.Context, out *response, user domain.User, u channels.Incoming, verb, call, digest string) error {
 	out.post = post{}
 	r := out.room
-	if r.member == "" || r.member != u.Account || user.ID != r.UserID {
+	_, may, err := s.deciders(ctx, r)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(may, func(d decider) bool { return d.account == u.Account && d.user.ID == user.ID }) {
 		return domain.ErrForbidden
 	}
+	out.room.member = u.Account // so nobody else can confirm it
 	if err := s.DB.LockToolCalls(ctx, out.incident); err != nil {
 		return err
 	}
@@ -424,7 +475,7 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 		out.answer = s.decision(ctx, c)
 		return nil
 	}
-	preview, now, err := s.approval(ctx, r, user, c)
+	preview, now, err := s.approval(ctx, r, c)
 	if err != nil {
 		return err
 	}

@@ -250,7 +250,7 @@ An approval shows the method, address, headers, secret names, destination, body,
 
 ## Work an incident in chat
 
-Under **On call → Channels**, add Telegram. Use a bot dedicated to Firstline. Enter the token and choose **Link my account**. Scan the code or open the link, press **Start**, then save the channel once the number appears. You can also enter your private chat ID. To use a group, complete Start in private and replace the number with the group ID before saving. Others should link their own private channels with the same bot. Group members need their own Firstline accounts.
+Under **On call → Channels**, add Telegram. Use a bot dedicated to Firstline. Enter the token and choose **Link my account**. Scan the code or open the link, press **Start**, then save the channel once the number appears. You can also enter your private chat ID. To use a group, complete Start in private and replace the number with the group ID before saving. Others should link their own private channels with the same bot. Group members need their own Firstline accounts. A group from an older version or from the config files has [nobody linked to it yet](telegram.md#a-group-nobody-is-linked-to), so only **Acknowledge** works there.
 
 Give the bot permission to pin messages and manage topics in a forum group. If group privacy mode prevents the bot from seeing ordinary text, reply directly to its message. Turn off **One topic per incident** to use replies. Telegram can also limit which bots can start topics.
 

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { api, call } from '#lib/api/index.ts';
 import { live } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
@@ -135,4 +135,18 @@ it('copies a line to the end of a runbook as it is now, and offers it no more', 
 	const after = demo.world.db.runbooks.find((r) => r.id === runbook.id)!;
 	expect(after.body).toBe(`Newer words.\n\n${fix}`);
 	expect(books()[0]!.version).toBe(2);
+});
+
+it('stays clear of the bar at the top when a chat links to it', async () => {
+	const scrolled: Element[] = [];
+	const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+		scrolled.push(this);
+	});
+	location.hash = '#learned';
+	await open();
+	expect(scrolled).toEqual([screen.getByRole('region', { name: 'Responder’s runbook' })]);
+	// The bar is 17 high, and more when its text is on two lines.
+	expect(scrolled[0]!.className).toContain('scroll-mt-24');
+	location.hash = '';
+	scroll.mockRestore();
 });

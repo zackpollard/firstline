@@ -155,8 +155,10 @@ func (d Display) problem(fields []Field) string {
 }
 
 type ChatSetup struct {
-	Token    string `json:"token"`
-	Address  string `json:"address"`
+	Token   string `json:"token"`
+	Address string `json:"address"`
+	// Unlinked stands in for the address until somebody has linked their account.
+	Unlinked string `json:"-"`
 	Approval string `json:"approval"`
 	Help     string `json:"help"`
 }

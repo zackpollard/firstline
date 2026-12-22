@@ -163,8 +163,8 @@ type Receipt interface {
 }
 
 type Update struct {
-	ID, MessageID                      int64
-	CallbackID, Token, Recipient, Text string
+	ID                                            int64
+	MessageID, CallbackID, Token, Recipient, Text string
 }
 
 // Inbox is a channel whose account collects answers to every message it sent.

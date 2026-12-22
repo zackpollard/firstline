@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 )
 
 func TestChatConsent(t *testing.T) {
@@ -30,6 +32,76 @@ func TestChatConsent(t *testing.T) {
 			f.t.Fatal(saved)
 		}
 	})
+}
+
+// A group from before there was anything to link, or from the config files, is linked later. That
+// doesn't need its token again.
+func TestLinkingAGroupThatIsThereAlready(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		each(t, func(f *fixture) {
+			owner := f.user("Owner", domain.RoleViewer)
+			ch := f.channel(owner, "telegram", `{"botToken":"123:bot","chatId":"-12"}`)
+			stored, err := f.db.Channel(f.ctx, ch.ID)
+			must(f.t, err)
+			stored.Managed = managed
+			must(f.t, f.db.PutChannel(f.ctx, &stored))
+			asked := ""
+			f.route(func(w http.ResponseWriter, r *http.Request) {
+				asked = r.URL.Path
+				fmt.Fprint(w, `{"ok":true,"result":{"username":"firstline_example_bot"}}`)
+			})
+			unlinked := func(want bool) {
+				f.t.Helper()
+				list, err := f.s.Channels().ForUser(f.ctx, owner.ID)
+				must(f.t, err)
+				if len(list) != 1 || list[0].Unlinked != want || list[0].Summary != "chat -12" {
+					f.t.Fatal(list)
+				}
+			}
+			save := func(by domain.User, code, config string) error {
+				next := ch
+				next.LinkCode = code
+				_, err := f.s.Channels().Update(f.ctx, domain.UserActor(by.ID), next, []byte(config))
+				return err
+			}
+			press := func() string {
+				f.t.Helper()
+				_, code, err := f.s.Channels().LinkChat(f.ctx, owner.ID, core.ChatLink{Kind: "telegram", ChannelID: ch.ID})
+				must(f.t, err)
+				f.clk.Advance(9 * time.Minute)
+				if ok, err := f.db.FinishLink(f.ctx, "telegram:"+id.Hash("123:bot"), id.Hash(code), "55"); err != nil || !ok {
+					f.t.Fatal("the link was over too soon", err)
+				}
+				return code
+			}
+			unlinked(true)
+			if _, _, err := f.s.Channels().LinkChat(f.ctx, f.u.ID, core.ChatLink{Kind: "telegram", ChannelID: ch.ID}); !errors.Is(err, domain.ErrForbidden) {
+				f.t.Fatal("somebody else used its token", err)
+			}
+			code := press()
+			if asked != "/bot123:bot/getMe" {
+				f.t.Fatal(asked)
+			}
+			if err := save(f.u, code, ""); !errors.Is(err, domain.ErrForbidden) {
+				f.t.Fatal("somebody else linked it", err)
+			}
+			f.clk.Advance(50 * time.Minute) // the rest of the form can take a while
+			must(f.t, save(owner, code, ""))
+			unlinked(false)
+			if managed {
+				for _, config := range []string{"", `{"approve":"true"}`} {
+					if err := save(owner, map[bool]string{true: "", false: code}[config == ""], config); !errors.Is(err, domain.ErrManaged) {
+						f.t.Fatal("the files own the rest", err)
+					}
+				}
+			}
+			code = press()
+			f.clk.Advance(time.Hour)
+			if err := save(owner, code, ""); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "too old") {
+				f.t.Fatal("it doesn't say what to do", err)
+			}
+		})
+	}
 }
 
 func TestPageSaysThatItAsksForApproval(t *testing.T) {

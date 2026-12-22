@@ -62,7 +62,8 @@
 </script>
 
 {#if book}
-	<Section title="Responder’s runbook">
+	<!-- The margin keeps it clear of the bar that says what needs someone. -->
+	<Section title="Responder’s runbook" class="scroll-mt-24">
 		<p class="text-sm text-ink-2" {@attach arrive}>
 			Version {book.version} · <Time at={book.at} /> · Experience only. Your runbooks take priority.
 		</p>

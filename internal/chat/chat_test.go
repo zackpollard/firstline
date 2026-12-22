@@ -24,33 +24,37 @@ import (
 )
 
 // recorder is a made-up chat app that keeps what it was given. Hook runs before a post is
-// taken, and can refuse it.
+// taken, and can refuse it. After runs once it's there.
 type recorder struct {
 	channels.Chat
 	full    bool
 	hook    func(post) error
+	after   func(post)
 	mu      sync.Mutex
 	posts   []post
 	answers []string
 }
 
 func (a *recorder) Features() channels.Features {
-	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Commands: a.full, Reactions: a.full}
+	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full}
 }
 func (a *recorder) Preferences() (bool, bool) { return a.full, a.full }
-func (a *recorder) Write(_ context.Context, p post) (int64, error) {
+func (a *recorder) Write(_ context.Context, p post) (string, error) {
 	if a.hook != nil {
 		if err := a.hook(p); err != nil {
-			return 0, err
+			return "", err
 		}
+	}
+	if a.after != nil {
+		defer a.after(p)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.posts = append(a.posts, p)
-	if p.Message != 0 {
+	if p.Message != "" {
 		return p.Message, nil
 	}
-	return int64(len(a.posts)), nil
+	return strconv.Itoa(len(a.posts)), nil
 }
 
 func (a *recorder) Answer(_ context.Context, _ channels.Update, text string) error {
@@ -75,6 +79,12 @@ func (a *recorder) said() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return strings.Join(a.answers, "\n")
+}
+
+// syncRoom is one look at a chat.
+func (s *Service) syncRoom(ctx context.Context, rooms ...room) error {
+	_, err := s.syncRooms(ctx, rooms)
+	return err
 }
 
 func check(t *testing.T, err error) {
@@ -105,7 +115,7 @@ func fixture(t *testing.T, db *store.Store, clk *clock.Fake, full bool) (*Servic
 	d.Status, d.SentAt, d.Attempts = domain.DeliverySent, &now, 1
 	check(t, db.RecordPageDelivery(ctx, d))
 	check(t, db.RouteChat(ctx, d.ID, ch.ID, id.Hash(ch.ConfigEnc)))
-	return &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }}, room{ch, app, id.Hash(ch.ConfigEnc), "12", "12", "Example", "12"}, inc, app
+	return &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }}, room{ch, app, id.Hash(ch.ConfigEnc), "12", "12", "Example", "12", nil}, inc, app
 }
 func TestRoom(t *testing.T) {
 	for _, full := range []bool{true, false} {
@@ -131,7 +141,7 @@ func TestRoom(t *testing.T) {
 					t.Fatalf("got %d posts", len(a.posts))
 				}
 				last := a.posts[len(a.posts)-1]
-				if !strings.Contains(last.Plain(), "499") || full != (last.Message != 0) || full != (len(last.Buttons) > 0) {
+				if !strings.Contains(last.Plain(), "499") || full != (last.Message != "") || full != (len(last.Buttons) > 0) {
 					t.Fatal(last)
 				}
 			})
@@ -142,12 +152,12 @@ func TestPressBindings(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, _ := fixture(t, db, clk, true)
 		ctx := t.Context()
-		v := store.ChatPost{Channel: r.ID, Incident: i.ID, Revision: r.rev, Message: 5, Item: "card"}
+		v := store.ChatPost{Channel: r.ID, Incident: i.ID, Revision: r.rev, Message: "5", Item: "card"}
 		check(t, db.SaveChatPost(ctx, v, "12", map[string]string{"hash": "take", "later": "allow"}, time.Minute))
 		for _, bad := range []struct {
 			rev, account, key string
-			message           int64
-		}{{"other", "12", "hash", 5}, {r.rev, "13", "hash", 5}, {r.rev, "12", "forged", 5}, {r.rev, "12", "hash", 6}} {
+			message           string
+		}{{"other", "12", "hash", "5"}, {r.rev, "13", "hash", "5"}, {r.rev, "12", "forged", "5"}, {r.rev, "12", "hash", "6"}} {
 			if _, _, err := db.TakeChatAction(ctx, r.ID, bad.rev, bad.account, bad.key, bad.message); !errors.Is(err, domain.ErrNotFound) {
 				t.Fatal(err)
 			}
@@ -157,7 +167,7 @@ func TestPressBindings(t *testing.T) {
 		for range 2 {
 			wg.Go(func() {
 				err := s.DB.Tx(ctx, func(ctx context.Context) error {
-					_, _, err := db.TakeChatAction(ctx, r.ID, r.rev, "12", "hash", 5)
+					_, _, err := db.TakeChatAction(ctx, r.ID, r.rev, "12", "hash", "5")
 					return err
 				})
 				if err == nil {
@@ -172,7 +182,7 @@ func TestPressBindings(t *testing.T) {
 			t.Fatal(won.Load())
 		}
 		clk.Advance(time.Minute)
-		if _, _, err := db.TakeChatAction(ctx, r.ID, r.rev, "12", "later", 5); !errors.Is(err, domain.ErrNotFound) {
+		if _, _, err := db.TakeChatAction(ctx, r.ID, r.rev, "12", "later", "5"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatal(err)
 		}
 	})
@@ -191,7 +201,7 @@ func TestCursorAndIdentity(t *testing.T) {
 		check(t, s.syncRoom(ctx, r))
 		c := &conversation{}
 		s.Conversation = c
-		u := channels.Incoming{Update: channels.Update{ID: 1, Recipient: "12", Text: "Check the queue"}, Account: "99", Reply: 2}
+		u := channels.Incoming{Update: channels.Update{ID: 1, Recipient: "12", Text: "Check the queue"}, Account: "99", Reply: "2"}
 		consume := func() { take(t, s, []room{r}, u) }
 		consume()
 		u.Account = "12"
@@ -220,10 +230,10 @@ func TestMaskedAction(t *testing.T) {
 	if safeDiff("diff --git a/file b/file\n password=planted-secret\n+ok") {
 		t.Fatal("secret context shown")
 	}
-	s := Service{}
-	r := room{app: &recorder{full: true}, account: "12", member: "12"}
+	db, clk := storetest.New(t)
+	s, r, _, _ := fixture(t, db, clk, true)
 	for _, args := range []string{`{"password":"planted-secret"}`, `{"data":"` + strings.Repeat("x", 3600) + `"}`} {
-		p, _, err := s.approval(t.Context(), r, domain.User{Role: domain.RoleAdmin}, domain.ToolCall{Tool: "storage__grow", Args: []byte(args), Status: domain.CallPendingApproval})
+		p, _, err := s.approval(t.Context(), r, domain.ToolCall{Tool: "storage__grow", Args: []byte(args), Status: domain.CallPendingApproval})
 		check(t, err)
 		if len(p.Buttons) != 1 || p.Buttons[0].Label != "Deny" || p.Code != "" || strings.Contains(p.Text, "planted-secret") {
 			t.Fatal(p)
@@ -262,8 +272,8 @@ func TestApprovalRoundTrip(t *testing.T) {
 			n++
 			// Each delivery uses a fresh reader, as after a leadership change.
 			reader := Service{DB: db, Tools: tool, Clock: clk, Log: slog.Default()}
-			u := channels.Incoming{Update: channels.Update{ID: n, MessageID: int64(index + 1), Recipient: "12", Token: a.posts[index].Buttons[0].Value, CallbackID: "click"}, Account: account}
-			if a.posts[index].Message != 0 {
+			u := channels.Incoming{Update: channels.Update{ID: n, MessageID: strconv.Itoa(index + 1), Recipient: "12", Token: a.posts[index].Buttons[0].Value, CallbackID: "click"}, Account: account}
+			if a.posts[index].Message != "" {
 				u.MessageID = a.posts[index].Message
 			}
 			take(t, &reader, []room{r}, u)
@@ -273,7 +283,7 @@ func TestApprovalRoundTrip(t *testing.T) {
 			t.Fatal("foreign approval")
 		}
 		click(3, "12")
-		if len(a.posts) != 5 || a.posts[4].Message != 4 || a.posts[4].Buttons[0].Label != "Yes, run it" || a.posts[4].Code != a.posts[3].Code || tool.count != 0 {
+		if len(a.posts) != 5 || a.posts[4].Message != "4" || a.posts[4].Buttons[0].Label != "Yes, run it" || a.posts[4].Code != a.posts[3].Code || tool.count != 0 {
 			t.Fatal("confirmation must repeat the action")
 		}
 		click(4, "12")
@@ -375,7 +385,7 @@ func TestTwoReadersAfterInterruptedUpdate(t *testing.T) {
 		s, r, i, _ := fixture(t, db, clk, false)
 		ctx := t.Context()
 		check(t, s.syncRoom(ctx, r))
-		update := channels.Incoming{Update: channels.Update{ID: 41, Recipient: "12", Text: "Check the queue"}, Account: "12", Reply: 1}
+		update := channels.Incoming{Update: channels.Update{ID: 41, Recipient: "12", Text: "Check the queue"}, Account: "12", Reply: "1"}
 		s.Conversation = transactionalConversation{db: db, fail: true}
 		if err := s.consume(ctx, "shared", []room{r}, update); err == nil {
 			t.Fatal("expected an interrupted transaction")
@@ -423,7 +433,7 @@ func TestConfirmExpiresAcrossReaders(t *testing.T) {
 		}
 		click(1, a.posts[3].Buttons[0])
 		confirm := a.posts[4]
-		if confirm.Message != 4 || confirm.Buttons[1].Label != "Back" {
+		if confirm.Message != "4" || confirm.Buttons[1].Label != "Back" {
 			t.Fatal(confirm)
 		}
 		restarted := Service{DB: db, Clock: clk, Ready: s.Ready, Log: s.Log}
@@ -434,13 +444,13 @@ func TestConfirmExpiresAcrossReaders(t *testing.T) {
 		}
 		clk.Advance(time.Second)
 		check(t, restarted.syncRoom(ctx, r))
-		if len(a.posts) != 6 || a.posts[5].Message != 4 || a.posts[5].Buttons[0].Label != "Approve" {
+		if len(a.posts) != 6 || a.posts[5].Message != "4" || a.posts[5].Buttons[0].Label != "Approve" {
 			t.Fatal("confirmation did not reset")
 		}
 		click(2, confirm.Buttons[0])
 		click(3, a.posts[5].Buttons[0])
 		click(4, a.posts[6].Buttons[1])
-		if a.posts[7].Message != 4 || a.posts[7].Buttons[0].Label != "Approve" {
+		if a.posts[7].Message != "4" || a.posts[7].Buttons[0].Label != "Approve" {
 			t.Fatal("back did not restore the preview")
 		}
 	})
@@ -457,23 +467,23 @@ func (a *richRecorder) Features() channels.Features {
 func (a *richRecorder) Preferences() (bool, bool) { return true, a.enabled }
 func TestLongActionAndSwitch(t *testing.T) {
 	app := &richRecorder{}
-	s := Service{}
-	r := room{app: app, member: "12", account: "12"}
-	user := domain.User{Role: domain.RoleAdmin}
+	db, clk := storetest.New(t)
+	s, r, _, _ := fixture(t, db, clk, true)
+	r.app = app
 	c := domain.ToolCall{Tool: "docker_restart", Args: []byte(`{"container":"photos","note":"` + strings.Repeat("x", 12000) + `"}`), Class: domain.ClassOperate, Reason: "Clear the queue.", Status: domain.CallPendingApproval}
-	preview, _, err := s.approval(t.Context(), r, user, c)
+	preview, _, err := s.approval(t.Context(), r, c)
 	check(t, err)
 	if preview.Code != c.ApprovalAction("") || len(preview.Buttons) != 0 || !strings.Contains(preview.Plain(), "channel settings") {
 		t.Fatal("missing switch guidance or action")
 	}
 	app.enabled = true
-	preview, _, err = s.approval(t.Context(), r, user, c)
+	preview, _, err = s.approval(t.Context(), r, c)
 	check(t, err)
 	if preview.Title != "Restart photos?" || len(preview.Buttons) != 2 || preview.Code != c.ApprovalAction("") || preview.Body[0].Kind != "quote" {
 		t.Fatal("incomplete preview")
 	}
 	c.Args = []byte(`{"note":"` + strings.Repeat("x", 32768) + `"}`)
-	preview, _, err = s.approval(t.Context(), r, user, c)
+	preview, _, err = s.approval(t.Context(), r, c)
 	check(t, err)
 	if preview.Code != "" || len(preview.Buttons) != 1 || preview.Buttons[0].Label != "Deny" {
 		t.Fatal("oversized action can run")

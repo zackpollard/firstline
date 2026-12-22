@@ -2693,6 +2693,8 @@ export interface components {
             summary: string;
             /** Format: date-time */
             testedAt: string | null;
+            /** @description A group chat that nobody is linked to yet, so only Acknowledge works there */
+            unlinked?: boolean;
             /** Format: date-time */
             updatedAt: string;
             /** @description Used only for urgent pages */
@@ -2734,6 +2736,8 @@ export interface components {
             unavailable?: string;
         };
         ChatLinkRequest: {
+            /** @description Your own channel, to use its stored token */
+            channelId?: string;
             code?: string;
             kind: string;
             token?: string;

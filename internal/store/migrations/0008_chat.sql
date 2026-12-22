@@ -14,8 +14,8 @@ CREATE TABLE chat_posts (
     revision TEXT NOT NULL,
     incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
     item TEXT NOT NULL,
-    message BIGINT NOT NULL,
-    thread BIGINT NOT NULL,
+    message TEXT NOT NULL,
+    thread TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     PRIMARY KEY(channel_id,revision,incident_id,item)
 );
@@ -25,7 +25,7 @@ CREATE TABLE chat_actions (
     revision TEXT NOT NULL,
     incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
     account TEXT NOT NULL,
-    message BIGINT NOT NULL,
+    message TEXT NOT NULL,
     action TEXT NOT NULL,
     expires BIGINT NOT NULL
 );

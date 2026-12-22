@@ -17,8 +17,14 @@ import (
 )
 
 // Somebody can upgrade from 0.8.0 while a page waits for an answer. Its button still counts, its
-// text stays, and the chat takes over from there.
+// text stays, and the chat takes over from there. A group isn't linked yet then, so anybody in it can
+// still acknowledge, and the rest waits for the link.
 func TestAPageFromBeforeTheUpgrade(t *testing.T) {
+	t.Run("private", func(t *testing.T) { upgraded(t, "12", "12") })
+	t.Run("group", func(t *testing.T) { upgraded(t, "", "55") })
+}
+
+func upgraded(t *testing.T, account, by string) {
 	at := storetest.Start.Add(-5 * time.Minute)
 	const body = `A person is needed to help with this incident.
 • Waiting for approval: docker_restart on web-1 (operate)
@@ -36,7 +42,7 @@ container: "photos"`
 		ch, err := db.Channel(t.Context(), "chn_1")
 		check(t, err)
 		app := &recorder{full: true}
-		r := room{ch, app, id.Hash(ch.ConfigEnc), "12", "12", "Example", "12"}
+		r := room{ch, app, id.Hash(ch.ConfigEnc), "12", account, "Example", account, nil}
 		s := &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }}
 		pager(t, s, db, clk)
 		check(t, s.syncRoom(t.Context(), r))
@@ -48,7 +54,7 @@ container: "photos"`
 		if page.ID != "pag_1" || page.Body != body+"\n• Uploads fail too." {
 			t.Fatal(page.ID, page.Body)
 		}
-		take(t, s, []room{r}, press(1, 77, "old button", "12"))
+		take(t, s, []room{r}, press(1, 77, "old button", by))
 		if p, err := db.PageState(t.Context(), "pag_1"); err != nil || p.Status != domain.PageAcked || app.said() != "Acknowledged by On call" {
 			t.Fatal("the old button doesn't count", p.Status, app.said(), err)
 		}
@@ -59,10 +65,10 @@ container: "photos"`
 		for _, p := range app.sent() {
 			kinds[p.Kind] = p
 		}
-		if p := kinds["ack"]; p.Message != 77 || !strings.HasPrefix(p.Text, body) || p.Buttons[0].Label != "Acknowledged by On call" {
+		if p := kinds["ack"]; p.Message != "77" || !strings.HasPrefix(p.Text, body) || p.Buttons[0].Label != "Acknowledged by On call" {
 			t.Error("its message still asks", p)
 		}
-		if p := kinds["approval"]; p.Title != "Restart photos on web-1?" || pressed(p, "Approve") == "" {
+		if p := kinds["approval"]; p.Title != "Restart photos on web-1?" || (pressed(p, "Approve") == "") != (account == "") {
 			t.Error("the action can't be approved", p)
 		}
 		if p := kinds["question"]; pressed(p, "Answer") == "" {

@@ -25,3 +25,14 @@ it('counts down and reports Start without another click', async () => {
 	expect(onlink).toHaveBeenCalledWith('123', 'once');
 	expect(screen.queryByRole('link')).toBeNull();
 });
+it('uses the token that a channel has already', async () => {
+	vi.useFakeTimers();
+	post.mockResolvedValueOnce({ link: 'https://example.invalid/start', code: 'once' }).mockResolvedValueOnce({ account: '123' });
+	const onlink = vi.fn();
+	render(ChatLink, { kind: 'telegram', channelId: 'chn_1', help: 'Press Start', onlink });
+	await fireEvent.click(screen.getByRole('button'));
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(post.mock.calls[0]).toEqual(['/api/v1/channels/link', { body: { kind: 'telegram', channelId: 'chn_1' } }]);
+	expect(onlink).toHaveBeenCalledWith('123', 'once');
+	expect(screen.getByRole('status').textContent).toBe('Linked.');
+});

@@ -1,8 +1,17 @@
 <script lang="ts">
 	import { api, call } from '#lib/api/index.ts';
 	import { Button } from '#lib/ui/index.ts';
-	let { kind, token, help, onlink }: { kind: string; token: string; help: string; onlink: (id: string, code: string) => void } =
-		$props();
+
+	interface Props {
+		kind: string;
+		help: string;
+		/** The token that was typed for a channel that isn't saved yet. */
+		token?: string;
+		/** The person's own channel that is there already, to use the token it has. */
+		channelId?: string;
+		onlink: (id: string, code: string) => void;
+	}
+	let { kind, help, token = '', channelId = '', onlink }: Props = $props();
 	let link = $state(''),
 		qr = $state(''),
 		status = $state(''),
@@ -10,7 +19,7 @@
 	let current = 0;
 	let remaining = $state(0);
 	$effect(() => {
-		token;
+		void [token, channelId];
 		return () => {
 			current++;
 			link = '';
@@ -25,7 +34,9 @@
 		busy = true;
 		status = 'Getting a link…';
 		try {
-			const result = await call(api.POST('/api/v1/channels/link', { body: { kind, token } }));
+			const result = await call(
+				api.POST('/api/v1/channels/link', { body: { kind, ...(channelId ? { channelId } : { token }) } })
+			);
 			const image = await (await import('qrcode')).toDataURL(result.link, { width: 160, margin: 4 });
 			if (request !== current) return;
 			link = result.link;
@@ -41,7 +52,7 @@
 				if (request !== current) return;
 				if (check.account) {
 					onlink(check.account, result.code);
-					status = 'Linked. Save this channel to finish.';
+					status = channelId ? 'Linked.' : 'Linked. Save this channel to finish.';
 					return;
 				}
 			}
@@ -51,7 +62,7 @@
 				status =
 					Date.now() >= expires
 						? 'This link expired. Get a new one.'
-						: 'Could not link this account. Check the token and try again.';
+						: `Could not link this account. ${channelId ? 'Try' : 'Check the token and try'} again.`;
 		} finally {
 			if (request === current) {
 				busy = false;
@@ -71,7 +82,7 @@
 			<a class="underline" href={link} target="_blank" rel="noreferrer">Open chat</a>
 		</div>
 	{:else}
-		<Button size="small" disabled={busy || !token.trim()} onclick={connect}>
+		<Button size="small" disabled={busy || !(channelId || token.trim())} onclick={connect}>
 			{status.startsWith('This link expired') ? 'Get a new link' : 'Link my account'}
 		</Button>
 	{/if}

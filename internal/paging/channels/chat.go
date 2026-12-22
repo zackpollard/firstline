@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// Chat is optional. A channel without it only sends pages.
+// Chat is optional. A channel without it only sends pages. The IDs of messages and threads are the
+// provider's own, whatever they look like, and empty where there's none.
 type Chat interface {
 	Account() string
 	CursorLifetime() time.Duration
@@ -18,7 +19,14 @@ type Chat interface {
 	Preferences() (topics, approvals bool)
 
 	Read(context.Context, int64) ([]Incoming, error)
-	Write(context.Context, ChatPost) (int64, error)
+	Write(context.Context, ChatPost) (string, error)
+}
+
+// SeeThrough is for a post that's about to be sent. The provider can have it before its answer is
+// here, so nothing should cut it off: neither a shutdown nor the end of the time for one look at a
+// chat. Otherwise nobody would know about the post, and it would be sent again.
+func SeeThrough(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 }
 
 // Approvals reports whether stored settings let the channel's owner approve from the chat.
@@ -35,15 +43,17 @@ type Configurer interface {
 	Configure(context.Context, string, bool) error
 }
 
-type Features struct{ Rich, Edit, Buttons, Threads, Drafts, Files, Commands, Reactions bool }
+type Features struct{ Rich, Edit, Buttons, Threads, Drafts, Files, Reactions bool }
 type Incoming struct {
 	Update
-	Account       string
-	Thread, Reply int64
-	Attachment    bool
+	Account, Thread, Reply string
+	// Attachment is a photo or a file, and Forwarded a message that somebody else wrote.
+	Attachment, Forwarded bool
+	// ToBot means that it replies to something the bot said.
+	ToBot bool
 }
 type Button struct {
-	Thread            int64
+	Thread            string
 	Label, Value, URL string
 	Copy, Style       string
 	Row               int
@@ -58,13 +68,13 @@ type ChatPost struct {
 
 	Kind, Title, Text, Code, File string
 	Since                         time.Time
-	Message, Thread, Reply        int64
+	Message, Thread, Reply        string
 	Buttons                       []Button
 }
 
 // TopicEditor keeps a thread's title and icon in step with the incident.
 type TopicEditor interface {
-	UpdateTopic(context.Context, int64, string, string) error
+	UpdateTopic(ctx context.Context, thread, name, status string) error
 }
 
 // FormatReporter explains when an adapter has switched to a simpler format.
@@ -101,15 +111,19 @@ type Block struct {
 // moment is a time for an app that can't show it in the reader's own zone.
 const moment = "2 Jan 15:04 UTC"
 
+// Plain is a post as text alone. Nothing sets a title, a fact or somebody's words apart there, so
+// each is one line that starts with what it is. Otherwise a line of an alert's name could pass for
+// one of Firstline's own.
 func (p ChatPost) Plain() string {
-	lines := []string{p.Title, p.State.Description, p.Thinking, p.Code}
+	oneLine := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	lines := []string{oneLine(p.Title), p.State.Description, p.Thinking, p.Code}
 	if !p.Since.IsZero() {
 		lines = append(lines, "Since "+p.Since.UTC().Format(moment))
 	}
 	for _, f := range p.Facts {
-		v := f.Label + ": " + f.Value
+		v := oneLine(f.Label + ": " + f.Value)
 		if !f.At.IsZero() {
-			v = strings.TrimSuffix(v, " ") + " " + f.At.UTC().Format(moment) + f.After
+			v += " " + f.At.UTC().Format(moment) + f.After
 		}
 		lines = append(lines, v)
 	}
@@ -119,15 +133,18 @@ func (p ChatPost) Plain() string {
 		v := b.Text
 		for _, s := range b.Spans {
 			if !s.At.IsZero() {
-				v += s.At.UTC().Format(moment) + " "
+				v += s.At.UTC().Format(moment)
 			}
 			v += s.Text
+		}
+		if b.Credit != "" {
+			v = oneLine(b.Credit + ": " + v)
 		}
 		summary := b.Summary
 		if !b.At.IsZero() {
 			summary += b.At.UTC().Format(moment)
 		}
-		lines = append(lines, summary, v, b.Credit)
+		lines = append(lines, summary, v)
 		for _, child := range b.Children {
 			add(child)
 		}

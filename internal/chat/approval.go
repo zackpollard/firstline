@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -31,10 +32,13 @@ func (p *pass) approvals(ctx context.Context) error {
 	}
 	for _, c := range p.calls {
 		item := "call:" + c.ID
-		if c.Status != domain.CallPendingApproval && p.posted[item].Message == 0 {
+		if c.Status != domain.CallPendingApproval && p.posted[item].Message == "" {
 			continue
 		}
-		v, _, err := p.approval(ctx, p.room, p.user, c)
+		if !p.room.app.Features().Edit && (c.Status == domain.CallApproved || c.Status == domain.CallRunning) {
+			continue // each would be a new message, and what came of it follows
+		}
+		v, _, err := p.approval(ctx, p.room, c)
 		if err != nil {
 			return err
 		}
@@ -54,7 +58,7 @@ func (p *pass) approvals(ctx context.Context) error {
 // and not help.
 func (p *pass) outcomes(ctx context.Context) (map[string]store.Attempt, error) {
 	if !slices.ContainsFunc(p.calls, func(c domain.ToolCall) bool {
-		return c.StartedAt != nil && p.posted["call:"+c.ID].Message != 0
+		return c.StartedAt != nil && p.posted["call:"+c.ID].Message != ""
 	}) {
 		return nil, nil
 	}
@@ -68,31 +72,79 @@ func (p *pass) outcomes(ctx context.Context) (map[string]store.Attempt, error) {
 	return came, err
 }
 
+// decider is somebody who may approve from a chat, with their account there.
+type decider struct {
+	user    domain.User
+	account string
+}
+
+// deciders are the people who linked their account and switched approval on. In a group there can
+// be several.
+func (s *Service) deciders(ctx context.Context, r room) (enabled bool, list []decider, err error) {
+	for _, r := range r.all() {
+		_, on := r.app.Preferences()
+		if !on {
+			continue
+		}
+		enabled = true
+		if r.member == "" {
+			continue
+		}
+		user, err := s.DB.User(ctx, r.UserID)
+		if err != nil {
+			return enabled, nil, err
+		}
+		if user.Role.Can(domain.RoleResponder) {
+			list = append(list, decider{user, r.member})
+		}
+	}
+	return enabled, list, nil
+}
+
+// settings are what a room's approvals rely on.
+func (r room) settings() []string {
+	var list []string
+	for _, r := range r.all() {
+		list = append(list, r.ID+" "+id.Hash(r.ConfigEnc)+" "+r.member)
+	}
+	slices.Sort(list)
+	return list
+}
+
 // approval shows one call, with the buttons this room may offer for it. The digest is over what
 // would run, for whom and through which settings. A button only counts while it's the same.
-func (s *Service) approval(ctx context.Context, r room, user domain.User, c domain.ToolCall) (post, string, error) {
+func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post, string, error) {
 	w, runner, err := s.wordsFor(ctx, c)
 	if err != nil {
 		return post{}, "", err
 	}
 	v := post{Kind: "approval", Title: w.Ask + "?"}
 	var tried []store.Attempt
+	var since *time.Time
 	if c.Status == domain.CallPendingApproval {
 		if tried, err = s.DB.Tried(ctx, c); err != nil {
 			return post{}, "", err
 		}
-		v.Facts = reasons(c, tried)
+		if since, err = s.DB.RanSince(ctx, c); err != nil {
+			return post{}, "", err
+		}
+		if len(tried) > 0 && since != nil && tried[0].At.Equal(*since) {
+			since = nil // that says it, and how it went
+		}
+		v.Facts = reasons(c, tried, since)
 	}
 	if who, reason, ok := strings.Cut(c.ApprovalClaim(), ": "); ok {
 		v.Body = []block{{Kind: "quote", Credit: who, Text: redact.StoredText(reason)}}
 	}
-	_, enabled := r.app.Preferences()
-	allowed := enabled && r.member != "" && user.Role.Can(domain.RoleResponder)
-	exact := false
+	enabled, may, err := s.deciders(ctx, r)
+	if err != nil {
+		return post{}, "", err
+	}
+	allowed, exact := len(may) > 0 && r.app.Features().Buttons, false
 	if c.Tool == "propose_change" {
-		private := r.account != "" && user.Role == domain.RoleAdmin
+		private := r.account != "" && len(may) > 0 && may[0].user.Role == domain.RoleAdmin
 		allowed = allowed && private
-		exact, err = s.showChange(ctx, r, &v, c, private && enabled)
+		exact, err = s.showChange(ctx, r, &v, c, private)
 		if err != nil {
 			return post{}, "", err
 		}
@@ -101,9 +153,11 @@ func (s *Service) approval(ctx context.Context, r room, user domain.User, c doma
 	}
 	switch {
 	case c.Status != domain.CallPendingApproval:
-	case !enabled:
+	case !enabled && r.app.Features().Buttons:
 		v.Body = append(v.Body, block{Text: "Open it in the console to decide. You can turn on approval from this chat in the channel settings."})
-	case c.Tool != "propose_change":
+	case !allowed && c.Tool != "propose_change": // which says so itself
+		v.Body = append(v.Body, block{Text: "Open it in the console to decide."})
+	case exact && c.Tool != "propose_change":
 		v.Body = append(v.Body, block{Text: "Approval lets this run once after a final check."})
 	}
 	if !r.fits(v.Plain()) {
@@ -112,7 +166,7 @@ func (s *Service) approval(ctx context.Context, r room, user domain.User, c doma
 	}
 	// Why it's asked for was stored with the call when it was made, so it can't change. How it went
 	// before can.
-	digest := hash([]any{id.Hash(r.ConfigEnc), r.member, c.ID, c.Tool, c.Args, c.RunnerID, c.Class, c.Reason, store.TriedBefore(tried), v.Code, v.Text, v.Body})
+	digest := hash([]any{r.settings(), c.ID, c.Tool, c.Args, c.RunnerID, c.Class, c.Reason, store.TriedBefore(tried), since, v.Code, v.Text, v.Body})
 	switch {
 	case c.Status != domain.CallPendingApproval:
 		s.showOutcome(ctx, &v, c, w)
@@ -126,10 +180,13 @@ func (s *Service) approval(ctx context.Context, r room, user domain.User, c doma
 
 // reasons are Firstline's own: why it asks, how this went before and what kind of action it is,
 // all that the console shows too. What the responder claims is quoted apart from them.
-func reasons(c domain.ToolCall, tried []store.Attempt) []fact {
+func reasons(c domain.ToolCall, tried []store.Attempt, since *time.Time) []fact {
 	var facts []fact
 	if c.DecisionWhy != "" {
 		facts = append(facts, fact{Label: "Why it asks", Value: redact.StoredText(domain.Visible(c.DecisionWhy))})
+	}
+	if since != nil { // why it asks can have a count in it from before that
+		facts = append(facts, fact{Label: "Ran since then", At: *since})
 	}
 	for n, a := range tried {
 		facts = append(facts, fact{Label: store.TriedLabel(n), At: a.At, After: a.Result()})

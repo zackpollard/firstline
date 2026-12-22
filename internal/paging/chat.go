@@ -3,7 +3,9 @@ package paging
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
@@ -26,21 +28,38 @@ func (s *Service) ChatClient(ctx context.Context, ch domain.Channel, poll bool) 
 	return app, nil
 }
 
-func (c *Channels) LinkChat(ctx context.Context, user, kind, token, code string) (string, string, error) {
-	if code != "" {
-		account, err := c.s.d.Store.LinkedAccount(ctx, user, id.Hash(code))
+// LinkChat returns a link to the user's private chat, with its code. Given the code, it returns the
+// account that pressed Start there, once it has.
+func (c *Channels) LinkChat(ctx context.Context, user string, in core.ChatLink) (link, value string, err error) {
+	if in.Code != "" {
+		account, err := c.s.d.Store.LinkedAccount(ctx, user, id.Hash(in.Code))
 		return "", account, err
 	}
+	kind, token := in.Kind, in.Token
 	e, ok := channels.Providers.Lookup(kind)
 	if !ok || e.Display.Chat == nil {
 		return "", "", domain.ErrForbidden
 	}
 	setup := e.Display.Chat
-	raw, _ := json.Marshal(map[string]string{setup.Token: token, setup.Address: "1"})
+	if in.ChannelID != "" {
+		ch, err := c.s.d.Store.Channel(ctx, in.ChannelID)
+		if err != nil {
+			return "", "", err
+		}
+		if ch.UserID != user || string(ch.Kind) != kind {
+			return "", "", domain.ErrForbidden
+		}
+		var cfg map[string]string
+		if err := c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &cfg); err != nil {
+			return "", "", err
+		}
+		token = cfg[setup.Token]
+	}
+	raw, _ := json.Marshal(map[string]string{setup.Token: token, setup.Address: setup.Unlinked})
 	if err := e.Provider.Validate(raw); err != nil {
 		return "", "", err
 	}
-	code = id.Token("link")
+	code := id.Token("link")
 	digest := id.Hash(code)
 	enc := integration.Seal(c.s.d.Box, "channel/"+digest, "", string(raw))
 	app, err := c.s.Chat(ctx, domain.Channel{ID: digest, ConfigEnc: enc, UserID: user, Kind: domain.ChannelKind(kind)})
@@ -51,11 +70,43 @@ func (c *Channels) LinkChat(ctx context.Context, user, kind, token, code string)
 	if !ok {
 		return "", "", domain.ErrForbidden
 	}
-	link, err := linker.Link(ctx, code)
-	if err != nil {
+	if link, err = linker.Link(ctx, code); err != nil {
 		return "", "", domain.Invalid("token", "the bot could not be reached. Check its token")
 	}
 	return link, code, c.s.d.Store.StartLink(ctx, store.ChatLink{Digest: digest, User: user, Kind: kind, Config: enc, Bot: kind + ":" + id.Hash(app.Account())})
+}
+
+// link makes a group count its owner's own account, which has just pressed Start in private.
+func (c *Channels) link(ctx context.Context, by domain.Actor, ch domain.Channel, code string) error {
+	if by != domain.UserActor(ch.UserID) {
+		return domain.ErrForbidden
+	}
+	app, err := c.s.Chat(ctx, ch)
+	if err != nil {
+		return err
+	}
+	if _, account := app.Address(); account != "" {
+		return nil
+	}
+	err = c.s.d.Store.LinkGroup(ctx, ch, ChatDestination(app), string(ch.Kind)+":"+id.Hash(app.Account()), id.Hash(code))
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Conflict("That link is too old. Link your account again, then save.")
+	}
+	return err
+}
+
+// unlinked reports whether a channel is a group that nobody has linked, like one from before there
+// was anything to link, or one from the config files.
+func (c *Channels) unlinked(ctx context.Context, ch domain.Channel) bool {
+	app, err := c.s.Chat(ctx, ch)
+	if err != nil {
+		return false
+	}
+	if _, account := app.Address(); account != "" {
+		return false
+	}
+	member, err := c.s.d.Store.ChatMember(ctx, ch.ID, ChatDestination(app))
+	return err == nil && member == ""
 }
 
 func (c *Channels) chatConsent(ctx context.Context, by domain.Actor, ch domain.Channel, config json.RawMessage) error {
@@ -106,7 +157,7 @@ func (c *Channels) chatOptions(ch *domain.Channel) {
 			ch.ChatOptions[f.Name] = value
 		}
 	}
-	ch.Summary = "Linked chat " + cfg[e.Display.Chat.Address]
+	ch.Summary = "chat " + cfg[e.Display.Chat.Address]
 }
 
 // Allow just the switches to be edited without asking for the token again.
