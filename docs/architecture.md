@@ -498,7 +498,7 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/api/v1/` | console, tokens | OpenAPI at `/api/openapi.json`. Nothing under `/api/` may be stored by a cache |
 | `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID`. The first thing it sends has an ID too, so nothing is missed by a client that heard no event before it reconnects. Ends after 10 minutes, so a session or token that's gone stops seeing events |
 | `/ingest/{token}` | alert sources | token names the source |
-| `/hb/{token}`, `/ping/{uuid}`, `/ping/{ping key}/{slug}` | jobs | optionally `/start`, `/fail`, `/log` or an exit code from `/0` to `/255`, and `?rid=<UUID>`. With the ping key, `?create=1` makes a heartbeat that isn't there yet, up to 500 monitors. The answers are those of Healthchecks, except 404 for an unknown UUID. `/hb/` takes any method. 600 a minute for each client network, and 60 for each heartbeat |
+| `/hb/{token}`, `/ping/{uuid}`, `/ping/{ping key}/{slug}` | jobs | optionally `/start`, `/fail`, `/log` or an exit code from `/0` to `/255`, and `?rid=<UUID>`. With the ping key, `?create=1` makes a heartbeat that isn't there yet, up to 500 monitors. The answers are those of Healthchecks, except 404 for an unknown UUID. `/hb/` takes any method. 60 a minute for each heartbeat, and 600 for each client network that find nothing |
 | `/ack/{token}` | paged people | signed link |
 | `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |
@@ -560,9 +560,11 @@ Both read `events` after their row in `cursors`, so a new leader carries on wher
 
 **Runs.** `monitor_runs` keeps the newest 50 of each heartbeat. An end closes the open run with the same `rid`, or without one the newest that's open. A run that's still open a grace after its start becomes `unfinished`, and the check fires. The output is masked before it's stored.
 
-**Unknown.** A probe that a runner couldn't do is `unknown`, with the reason. A check that was firing stays that way, because clearing it would announce a recovery that nobody saw. `last_seen_at` decides whether a runner is away. When one was away while a report was due, the heartbeat gets until its next deadline, at most seven days, once for each report (`cut_off_at`).
+**Unknown.** A probe that couldn't be done, because of its runner or because the system refuses pings, makes its check `unknown`, with the reason. `unchecked_since` says since when. A check that was firing stays that way, because clearing it would announce a recovery that nobody saw. An `unknown` row in `alerts` still marks the time for the uptime. `last_seen_at` decides whether a runner is away. While one has been silent since the last report, a late heartbeat waits. When one was away while a report was due, the heartbeat gets until its next deadline, at most seven days, once for each report (`cut_off_at`).
 
-**Derived checks.** A certificate and the connection to a runner have checks of their own in the built-in source, with the key `<monitor id>:certificate` or `<runner id>:connection`. They have no component, open internal incidents and aren't affected by check rules.
+**Derived checks.** A certificate and the connection to a runner have checks of their own in the built-in source, with the key `<monitor id>:certificate` or `<runner id>:connection`. A third, `monitors:unchecked`, fires for what nobody could check for five minutes although no runner is away. They have no component, open internal incidents and aren't affected by check rules. A certificate's check is muted and unmuted with its monitor's. A runner's is suppressed while every component with an unmuted monitor that needs it is in a maintenance window.
+
+**Looking again.** After its first failure a probe looks again after a third of its interval, at least 10 seconds and at most a minute. Any more looks that it needs before it fires come at the interval, so asking for more failures still buys the time that it says.
 
 **Comparing.** An imported monitor has a muted check and `compared_with`, which names it in the tool it came from. The old check is looked up when it's needed, because it may only turn up with its first alert. Unmuting ends the comparison, however it's done.
 

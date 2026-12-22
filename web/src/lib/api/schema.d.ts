@@ -3718,6 +3718,11 @@ export interface components {
             /** Format: int64 */
             timeoutSeconds: number;
             tokenHint: string;
+            /**
+             * Format: date-time
+             * @description Since when nobody could look at it, which lastError explains. Null while it's being checked
+             */
+            uncheckedSince: string | null;
             /** Format: date-time */
             updatedAt: string;
         };

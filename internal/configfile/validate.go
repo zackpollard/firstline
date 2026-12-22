@@ -186,7 +186,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	if x := f.pingKey; x != nil {
 		if x.v = token(x.pos, x.v); x.v != "" {
 			if err := domain.ValidatePingKey(x.v); err != nil {
-				f.bad(x.pos, "Ping key: %v", err)
+				f.bad(x.pos, "Ping %v", err) // the error starts with "key: "
 			}
 		}
 	}

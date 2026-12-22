@@ -22,7 +22,7 @@ import (
 
 const (
 	bodyLimit = 100_000
-	// Room for a whole site that reports at 03:00.
+	// clientLimit is how many addresses a network can try that don't exist.
 	clientLimit    = 600
 	heartbeatLimit = 60
 	// createLimit is how many monitors there can be before a ping no longer makes another.
@@ -55,6 +55,10 @@ func (s *Service) Handler() http.Handler {
 		h.Set("Ping-Body-Limit", strconv.Itoa(bodyLimit))
 		code, answer := http.StatusOK, "OK"
 		created, err := s.ping(w, r)
+		// Only requests that find nothing count here, so they can't take the place of real reports.
+		if errors.Is(err, domain.ErrNotFound) && !s.clients.allow(s.Clock.Now(), s.client(r), clientLimit) {
+			err = errTooMany
+		}
 		switch {
 		case errors.Is(err, errMethod):
 			h.Set("Allow", "GET, HEAD, POST")
@@ -152,9 +156,6 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) (created bool, er
 	if strings.HasPrefix(r.URL.Path, "/ping/") && !get && r.Method != http.MethodPost {
 		return false, errMethod
 	}
-	if !s.clients.allow(s.Clock.Now(), s.client(r), clientLimit) {
-		return false, errTooMany
-	}
 	to, what, err := readAddress(r)
 	if err != nil {
 		return false, err
@@ -210,7 +211,7 @@ func (s *Service) find(ctx context.Context, to address, create bool) (m domain.M
 }
 
 // firstPing makes the heartbeat that a job reports to. It's named after the slug, with a number
-// when a monitor has that name already.
+// when a monitor has that name already, and gets no address of its own, which nobody would see.
 func (s *Service) firstPing(ctx context.Context, slug string) (m domain.Monitor, created bool, err error) {
 	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		created = false
@@ -233,10 +234,10 @@ func (s *Service) firstPing(ctx context.Context, slug string) (m domain.Monitor,
 		for n := 2; slices.ContainsFunc(list, func(other domain.Monitor) bool { return other.Name == name }); n++ {
 			name = fmt.Sprintf("%s %d", slug, n)
 		}
-		made, _, err := s.Create(ctx, domain.System, domain.Monitor{
+		made, err := s.create(ctx, domain.System, domain.Monitor{
 			Kind: domain.MonitorHeartbeat, Name: name, Slug: slug, Enabled: true, IntervalSeconds: 24 * 60 * 60,
 			Config: domain.MonitorConfig{HeartbeatGrace: 60 * 60},
-		}, core.CheckSettings{})
+		}, core.CheckSettings{}, "")
 		if err != nil {
 			return err
 		}

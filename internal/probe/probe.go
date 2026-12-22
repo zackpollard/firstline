@@ -24,17 +24,26 @@ type Options struct {
 	// Headers are the monitor's own with its secrets filled in.
 	Headers map[string]string
 	// Allow refuses hosts and ports that may not be asked, those of redirects included. The port
-	// is empty for a ping, and both are for a DNS check that names no resolver. Nil allows all.
+	// is empty for a ping, and both are for a DNS check that names no resolver. A URL can't hold a
+	// login then either. Nil allows all.
 	Allow func(host, port string) error
 	Now   func() time.Time
 }
+
+// refusal is why nobody looks at an address, which says nothing about it.
+type refusal struct{ error }
 
 func (o Options) allow(host, port string) error {
 	if o.Allow == nil {
 		return nil
 	}
-	return o.Allow(host, port)
+	if err := o.Allow(host, port); err != nil {
+		return refusal{err}
+	}
+	return nil
 }
+
+var ping = outbound.Ping // tests replace it
 
 // Run is one look. The monitor's settings have their defaults filled in already.
 func Run(ctx context.Context, kind domain.MonitorKind, c domain.MonitorConfig, o Options) domain.ProbeResult {
@@ -54,7 +63,7 @@ func Run(ctx context.Context, kind domain.MonitorKind, c domain.MonitorConfig, o
 	case domain.MonitorPing:
 		var trip time.Duration
 		if err = o.allow(c.Hostname, ""); err == nil {
-			trip, err = outbound.Ping(ctx, c.Hostname)
+			trip, err = ping(ctx, c.Hostname)
 		}
 		if err == nil { // without what a lost echo before it cost
 			took = func() time.Duration { return trip }
@@ -65,7 +74,9 @@ func Run(ctx context.Context, kind domain.MonitorKind, c domain.MonitorConfig, o
 		err = errors.New("unsupported monitor type")
 	}
 	result.LatencyMS = took().Milliseconds()
-	if err != nil {
+	if _, refused := errors.AsType[refusal](err); refused || errors.Is(err, outbound.ErrPingRefused) {
+		result.NotChecked = err.Error()
+	} else if err != nil {
 		result.Problem = err.Error()
 	}
 	return result
@@ -89,6 +100,9 @@ func (o Options) tcp(ctx context.Context, address string) error {
 }
 
 func (o Options) allowURL(u *url.URL) error {
+	if o.Allow != nil && u.User != nil {
+		return refusal{errors.New("a check from a runner can't sign in with a URL")}
+	}
 	port := u.Port()
 	if port == "" {
 		port = "80"

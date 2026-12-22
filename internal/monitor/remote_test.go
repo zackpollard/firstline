@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,7 +161,7 @@ func TestARunnerThatDoesNotCheck(t *testing.T) {
 		says(domain.ProbeResult{NotChecked: why})
 		checkState(t, db, m.CheckID, domain.CheckUnknown)
 		saved := reload(t, db, m)
-		if saved.LastError != why || saved.Failures != 0 || !saved.LastRunAt.Equal(*before.LastRunAt) || !saved.NextRunAt.Equal(clk.Now().Add(time.Minute)) {
+		if saved.LastError != why || saved.Failures != 0 || !saved.LastRunAt.Equal(*before.LastRunAt) || !saved.NextRunAt.Equal(clk.Now().Add(20*time.Second)) {
 			t.Errorf("%+v", saved)
 		}
 		if hours, err := db.MonitorHours(t.Context(), m.ID, clk.Now().Add(-time.Hour)); err != nil || len(hours) != 1 || hours[0].Runs != 1 {
@@ -404,4 +405,192 @@ func TestMonitorsThatARunnerCannotCheck(t *testing.T) {
 			t.Error("moved to a runner that was revoked")
 		}
 	})
+}
+
+// A runner can be connected and still check nothing, and so can Firstline. Its connection looks
+// fine then, so something else has to say it.
+func TestMonitorsThatNobodyCanCheck(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		x := newSite(t, db, "attic")
+		x.connect()
+		s.Runners = x
+		r := NewRemote(s)
+		m, _ := add(t, s, x.monitor())
+		says := func() domain.Check {
+			t.Helper()
+			c, err := db.CheckByKey(ctx, domain.BuiltinSourceID, domain.UncheckedKey)
+			if !errors.Is(err, domain.ErrNotFound) {
+				must(t, err)
+			}
+			return c
+		}
+		passes := func(d time.Duration) {
+			t.Helper()
+			for end := clk.Now().Add(d); clk.Now().Before(end); {
+				clk.Advance(10 * time.Second)
+				if x.here.Load() {
+					x.touch()
+				}
+				r.round(t)
+				tick(t, s)
+			}
+		}
+		refuses := func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+			return domain.ProbeResult{NotChecked: "attic didn't check this: the request came too late"}, nil
+		}
+		r.round(t)
+		tick(t, s)
+		x.answer = refuses
+		asked := x.asked.Load()
+		passes(5 * time.Minute)
+		if n := x.asked.Load() - asked; n < 10 {
+			t.Error("one answer that got lost would leave it unwatched for long: asked", n, "times")
+		}
+		if c := says(); c.ID != "" {
+			t.Errorf("too early: %+v", c)
+		}
+		passes(2 * time.Minute)
+		c := says()
+		if c.State != domain.CheckFiring || !c.Counts() || !c.Derived() || !c.Configured || c.EffectiveImpact() != domain.ImpactDegraded || c.Summary != "Web: attic didn't check this: the request came too late" {
+			t.Fatalf("%+v", c)
+		}
+		asked = x.asked.Load()
+		passes(10 * time.Minute)
+		if n := x.asked.Load() - asked; n > 10 {
+			t.Error("asked", n, "times in ten minutes")
+		}
+
+		x.answer = fine
+		passes(time.Minute)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("%+v", c)
+		}
+
+		// While the runner is away, the check for its connection says so. Back again, it has
+		// some catching up to do.
+		x.here.Store(false)
+		passes(20 * time.Minute)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("%+v", c)
+		}
+		x.answer = refuses
+		x.connect()
+		passes(4 * time.Minute)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("%+v", c)
+		}
+		passes(2 * time.Minute)
+		if c = says(); c.State != domain.CheckFiring {
+			t.Errorf("%+v", c)
+		}
+
+		// Nobody wants to hear about one that's muted.
+		own, err := db.Check(ctx, m.CheckID)
+		must(t, err)
+		own.Muted = true
+		must(t, db.ConfigureCheck(ctx, &own))
+		tick(t, s)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("%+v", c)
+		}
+		own.Muted = false
+		must(t, db.ConfigureCheck(ctx, &own))
+
+		// Without its runner it stays unwatched until somebody moves it, or switches it off.
+		must(t, db.DeleteRunner(ctx, x.runner.ID))
+		x.here.Store(false)
+		passes(time.Minute)
+		if c = says(); c.State != domain.CheckFiring || c.Summary != "Web: The runner that checked this was removed" {
+			t.Errorf("%+v", c)
+		}
+		m.Enabled = false
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
+		must(t, err)
+		tick(t, s)
+		if c = says(); c.State != domain.CheckOK {
+			t.Errorf("%+v", c)
+		}
+		if saved := reload(t, db, m); saved.UncheckedSince != nil {
+			t.Errorf("%+v", saved)
+		}
+	})
+}
+
+// A monitor can be given to a runner that's away already, or never came.
+func TestARunnerThatIsAwayAndNeededAlerts(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		x := newSite(t, db, "attic")
+		s.Runners = x
+		add(t, s, x.monitor())
+		for range 10 {
+			tick(t, s)
+			clk.Advance(time.Minute)
+		}
+		checks, err := db.RunnerChecks(t.Context())
+		must(t, err)
+		c := checks[domain.RunnerLink{ID: x.runner.ID}.CheckKey()]
+		if c.State != domain.CheckFiring || c.Summary != "attic has never been connected" {
+			t.Errorf("%+v", c)
+		}
+	})
+}
+
+// What's down stays down while nobody can look. That time says nothing about it though.
+func TestTimeThatNobodyLookedIsNoDowntime(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		x := newSite(t, db, "attic")
+		x.connect()
+		s.Runners = x
+		m, _ := add(t, s, x.monitor())
+		r := NewRemote(s)
+		r.round(t)
+		clk.Advance(9 * 24 * time.Hour)
+		x.touch()
+		x.answer = failing
+		for range 3 {
+			r.round(t)
+			clk.Advance(time.Minute)
+			x.touch()
+			tick(t, s)
+		}
+		checkState(t, db, m.CheckID, domain.CheckFiring)
+		x.here.Store(false)
+		for range 3 * 24 {
+			clk.Advance(time.Minute)
+			tick(t, s)
+			clk.Advance(59 * time.Minute)
+			tick(t, s)
+		}
+		c, err := db.Check(ctx, m.CheckID)
+		must(t, err)
+		if c.State != domain.CheckFiring || c.Summary != "refused" {
+			t.Errorf("%+v", c)
+		}
+		// It's still down when the runner is back, and that counts again.
+		x.connect()
+		r.round(t)
+		clk.Advance(2 * time.Minute)
+		x.touch()
+		x.answer = fine
+		r.round(t)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		u, err := db.MonitorUptime(ctx, m)
+		must(t, err)
+		if *u.Month < 99.9 || *u.Month > 99.97 {
+			t.Error("up", *u.Month, "percent of the month")
+		}
+	})
+}
+
+func failing(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+	return domain.ProbeResult{Problem: "refused"}, nil
+}
+
+func fine(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+	return domain.ProbeResult{LatencyMS: 5}, nil
 }

@@ -18,11 +18,17 @@ Each belongs to a component. That's how an outage gets onto the status page, and
 
 A request to a web address can have headers. Write `{{secret.name}}` for a password or a key and store that under **Settings > Secrets**, because everyone who can sign in can read the rest of a monitor.
 
-**When something doesn't answer,** Firstline looks again sooner than usual: after a third of the interval, which is at least 10 seconds and at most a minute. After two failures in a row the check fires. An incident opens once it has been firing for a minute. So a restart that takes a few seconds goes by unnoticed. You can change both numbers for each monitor.
+**When something doesn't answer,** Firstline looks again sooner than usual: after a third of the interval, which is at least 10 seconds and at most a minute. After two failures in a row the check fires. An incident opens once it has been firing for a minute. So a restart that takes a few seconds goes by unnoticed. You can change both numbers for each monitor. If you ask for more than two failures, only the first extra look comes sooner and the rest come at the usual interval. With five failures and a look every minute, it fires three minutes and 20 seconds after the first.
 
-**Certificates** are checked along with every `https` address. 14 days before one runs out, or with a third of its time left if that's shorter, a check of its own warns you. That opens a minor incident that only you see, and never says that the service is down.
+**Certificates** are checked along with every `https` address. 14 days before one runs out, or with a third of its time left if that's shorter, a check of its own warns you. That opens a minor incident that only you see, and never says that the service is down. Muting a monitor mutes the check of its certificate too.
 
-**Pings in a container** work with Docker's own settings. With the host's network, or in Kubernetes, the system may refuse them, and the monitor then says so. Set the sysctl `net.ipv4.ping_group_range` to `0 2147483647` for the container or the pod.
+**Pings in a container** work with Docker's own settings. With the host's network, or in Kubernetes, the system may refuse them. That says nothing about the host, so the monitor is then [unknown](#when-nobody-can-look), not down. Set the sysctl `net.ipv4.ping_group_range` to `0 2147483647` for the container or the pod.
+
+### When nobody can look
+
+A monitor can end up unable to check: its [runner](#from-a-runner) is away or doesn't allow the address, or the system refuses pings. Its state is then **unknown** and its page says why. That isn't an outage, so the monitor itself opens no incident. What was already down stays down until it has been seen working again, but the time in between doesn't count against it.
+
+You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. When a runner is away, the check for its connection does that, after a minute. Both open a minor incident that only you see.
 
 ## Jobs
 
@@ -78,13 +84,13 @@ Worth knowing:
 | --- | --- |
 | `/hb/{token}` | A heartbeat made in Firstline |
 | `/ping/{uuid}` | The same as in Healthchecks. Jobs that came from there keep the end of their address |
-| `/ping/{ping key}/{slug}` | Every heartbeat that has a slug. With `?create=1` the first report makes the heartbeat, which then expects one each day |
+| `/ping/{ping key}/{slug}` | Every heartbeat that has a slug. With `?create=1` the first report makes the heartbeat, which then expects one each day and has no other address |
 
 There's one ping key for all of them. Make it, or enter the one your jobs use already, with **Ping key** in the menu under **Signals > Monitors**. Firstline shows the key and the address of a heartbeat only once. If one is lost, make a new one.
 
 `/hb/` takes any kind of request, and `/ping/` takes GET, HEAD and POST. The first 100 kB of the body are read, and the last 10 kB are kept, with anything that looks like a credential masked. Each heartbeat has room for its last 50 runs.
 
-The answer is 200, or 201 when the report made the heartbeat. It's 404 for an address that Firstline doesn't know, so `curl -f` fails and you notice. One heartbeat can take 60 reports a minute, and one network can send 600. After that the answer is 429.
+The answer is 200, or 201 when the report made the heartbeat. It's 404 for an address that Firstline doesn't know, so `curl -f` fails and you notice. One heartbeat can take 60 reports a minute, and one network can try 600 addresses that don't exist. After that the answer is 429. Reports to a heartbeat that exists never count towards the second limit, so a broken job can't silence the others.
 
 ## From a runner
 
@@ -99,11 +105,9 @@ network: ["printer.home.example:80", "10.0.0.1:53"]
 
 - A ping is allowed when its host is listed with any port.
 - A DNS name needs the server to ask, and that has to be listed.
-- Requests can only be GET or HEAD, without headers.
+- Requests can only be GET or HEAD, without headers and without a login in the address.
 
-When the runner is away, or doesn't allow the address, the state is **unknown** and the page says why. That isn't an outage, so it opens no incident. What was already down stays down until it has been seen working again.
-
-Each runner in use has a check of its own that fires when the runner has been away for a minute. Otherwise everything behind it would go quiet with nobody told.
+Each runner in use has a check of its own that fires when the runner has been away for a minute. Until it's back, everything behind it is [unknown](#when-nobody-can-look). Maintenance for every component that needs the runner covers this check as well.
 
 ## A site that's cut off
 
@@ -121,7 +125,7 @@ Firstline can read the monitors of Uptime Kuma and Healthchecks. Choose **Move f
 
 1. **Look.** You see what would come in, what will be different, and what can't come in and why. Nothing is added yet.
 2. **Add.** The new monitors run beside the old ones. They're muted, so they open no incidents and aren't on the status page.
-3. **Compare.** **Compare them** shows each one next to what the other tool says. For that, keep the other tool [connected as a source](getting-started.md#3-say-what-checks-it). Give it a week, so that weekly jobs have run too.
+3. **Compare.** **Compare them** shows each one next to what the other tool says. The ones to look at first are those that differ, and those that are down here while the other tool has said nothing. For that, keep the other tool [connected as a source](getting-started.md#3-say-what-checks-it). Give it a week, so that weekly jobs have run too.
 4. **Use them.** Choose the ones that you trust. From then on they count, and the old checks are muted. Any that can't change places yet stay as they are, with the reason.
 5. **Stop the other tool** when nothing is left to compare.
 
@@ -129,7 +133,8 @@ If a source for the other tool is connected, the new monitors take over the comp
 
 **From Uptime Kuma,** choose a copy of its `kuma.db`. Web addresses, keywords, ports, pings, DNS names and push monitors come in.
 
-- Logins, and headers that could hold a key, stay behind. The list names them, and you add them as a stored secret.
+- Logins, and headers that could hold a key, stay behind. The list names them, and you add them as a stored secret. A web address with a key in it doesn't come in at all, because everyone who can sign in could read it.
+- Firstline has no setting for the time between retries. It picks the number of failures that comes closest to how long Uptime Kuma waits, and the list says so if that's a minute or more apart.
 - A push job needs its new address.
 - Uptime Kuma 2 on MariaDB has no such file.
 

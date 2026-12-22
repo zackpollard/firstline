@@ -51,6 +51,17 @@
 			{const certificate = $derived(checks.data?.find((c) => c.externalKey === `${monitor.id}:certificate`))}
 			{const heartbeat = $derived(monitor.kind === 'heartbeat')}
 			{const waiting = $derived(monitor.enabled && !monitor.lastRunAt)}
+			{const firing = $derived(check?.state === 'firing')}
+			{const blind = $derived(firing && !!monitor.uncheckedSince)}
+			{const heading = $derived(
+				blind
+					? 'It was down when it was last checked'
+					: !heartbeat
+						? 'The last check failed'
+						: firing
+							? 'Why it fires'
+							: 'The last run went wrong'
+			)}
 
 			{#snippet actions()}
 				{#if heartbeat}
@@ -125,14 +136,13 @@
 				{#if monitor.managed}<Managed look="notice" />{/if}
 				{#if monitor.enabled && monitor.lastError}
 					<Notice
-						tone={monitor.cutOffAt ? 'work' : check?.state === 'firing' ? 'bad' : 'warn'}
-						title={monitor.cutOffAt || check?.state === 'unknown'
-							? undefined
-							: heartbeat
-								? 'Why it fires'
-								: 'The last check failed'}
+						tone={firing ? 'bad' : monitor.cutOffAt ? 'work' : 'warn'}
+						title={firing || (check?.state === 'ok' && !monitor.cutOffAt) ? heading : undefined}
 					>
-						<span class="wrap-anywhere">{sentence(visible(monitor.lastError))}</span>
+						<span class="wrap-anywhere">
+							{#if blind && check?.summary}{sentence(visible(check.summary))}{/if}
+							{sentence(visible(monitor.lastError))}
+						</span>
 						{#if check?.state === 'ok' && !monitor.cutOffAt}
 							<span class="text-ink-2">
 								That was {monitor.failures === 1 ? 'once' : `${monitor.failures} times in a row`}, and it fires at {monitor.failuresToFire}.

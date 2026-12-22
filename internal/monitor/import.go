@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -296,7 +298,7 @@ func (s *Service) propose(ctx context.Context, kind string, list []importers.Pro
 
 // fit gives a monitor a name and a slug that are free, or says why it can't come in.
 func (s *Service) fit(ctx context.Context, h here, address string, m *domain.Monitor, changed *[]string) (refused string, err error) {
-	if redact.Secrets(m.Config.URL) != m.Config.URL {
+	if holdsKey(m.Config.URL) {
 		return "Its address seems to have a password or a key in it. Add it by hand, with that as a stored secret in a header.", nil
 	}
 	name := strings.Join(strings.Fields(redact.Storable(m.Name)), " ")
@@ -341,6 +343,35 @@ func (s *Service) fit(ctx context.Context, h here, address string, m *domain.Mon
 		m.Slug = ""
 	}
 	return "", nil
+}
+
+var (
+	keyParameter = regexp.MustCompile(`(?i)^(?:auth|code|hash|pass|pin|pw|pwd|sid|sig)$|(?:key|passwd|secret|signature|token)$`)
+	// randomText is what no word looks like: long, or shorter with everything mixed.
+	randomText = regexp.MustCompile(`[A-Za-z0-9]{24,}|(?i:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`)
+	longText   = regexp.MustCompile(`[A-Za-z0-9_-]{16,}`)
+	mixture    = []*regexp.Regexp{regexp.MustCompile(`[a-z]`), regexp.MustCompile(`[A-Z]`), regexp.MustCompile(`[0-9]`)}
+)
+
+// holdsKey reports whether an address has something in it that seems to open a door. It would be
+// shown to everyone who can sign in.
+func holdsKey(address string) bool {
+	if redact.Secrets(address) != address {
+		return true
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return false // validate refuses it
+	}
+	for name, values := range u.Query() {
+		if keyParameter.MatchString(name) && strings.Join(values, "") != "" {
+			return true
+		}
+	}
+	rest := u.Path + "?" + u.RawQuery + "#" + u.Fragment
+	return randomText.MatchString(rest) || slices.ContainsFunc(longText.FindAllString(rest, -1), func(text string) bool {
+		return !slices.ContainsFunc(mixture, func(kind *regexp.Regexp) bool { return !kind.MatchString(text) })
+	})
 }
 
 func alreadyHere(m domain.Monitor) string { return "It's here already, as " + m.Name + "." }

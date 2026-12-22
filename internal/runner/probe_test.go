@@ -17,6 +17,9 @@ import (
 
 func TestMonitorsStayWithinTheNetworkList(t *testing.T) {
 	inside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("it tried to sign in")
+		}
 		if to := r.URL.Query().Get("to"); to != "" {
 			http.Redirect(w, r, to, http.StatusFound)
 		}
@@ -36,6 +39,7 @@ func TestMonitorsStayWithinTheNetworkList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	signedIn := strings.Replace(inside.URL, "://", "://admin:private-value@", 1)
 	get := func(url string) domain.MonitorConfig { return domain.MonitorConfig{URL: url, Method: "GET"} }
 	for name, tc := range map[string]struct {
 		kind                domain.MonitorKind
@@ -52,6 +56,8 @@ func TestMonitorsStayWithinTheNetworkList(t *testing.T) {
 		"other resolver":     {domain.MonitorDNS, domain.MonitorConfig{Hostname: "photos.internal", RecordType: "A", Resolver: other}, "", other + " isn't on the network list"},
 		"ping":               {domain.MonitorPing, domain.MonitorConfig{Hostname: "192.0.2.1"}, "", "192.0.2.1 isn't on the network list"},
 		"headers":            {domain.MonitorHTTP, domain.MonitorConfig{URL: inside.URL, Method: "GET", Headers: map[string]string{"X": "y"}}, "", "headers"},
+		"login":              {domain.MonitorHTTP, get(signedIn), "", "can't sign in"},
+		"redirect to login":  {domain.MonitorHTTP, get(inside.URL + "?to=" + signedIn), "", "can't sign in"},
 		"method":             {domain.MonitorHTTP, domain.MonitorConfig{URL: inside.URL, Method: "DELETE"}, "", "GET or HEAD"},
 	} {
 		r := c.probe(t.Context(), runnerproto.Probe{Kind: tc.kind, Config: tc.config, TimeoutSeconds: 5}, clock.System.Now)

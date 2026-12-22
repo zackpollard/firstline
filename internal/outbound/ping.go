@@ -18,7 +18,8 @@ import (
 	"golang.org/x/net/ipv6"
 )
 
-var errPingRefused = errors.New("this system doesn't let Firstline ping. Set net.ipv4.ping_group_range to 0 2147483647")
+// ErrPingRefused is about this system, and says nothing about the host.
+var ErrPingRefused = errors.New("this system doesn't let Firstline ping. Set net.ipv4.ping_group_range to 0 2147483647")
 
 var listenICMP = icmp.ListenPacket // tests replace it
 
@@ -39,7 +40,7 @@ func Ping(ctx context.Context, host string) (time.Duration, error) {
 	}
 	conn, err := listenICMP(network, local)
 	if errors.Is(err, fs.ErrPermission) {
-		return 0, errPingRefused
+		return 0, ErrPingRefused
 	}
 	if err != nil {
 		return 0, fmt.Errorf("couldn't open a socket to ping: %w", err)

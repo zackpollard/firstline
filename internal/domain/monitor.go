@@ -43,9 +43,13 @@ func (m Monitor) DueAfterEdit(old Monitor, now time.Time) time.Time {
 	if old.LastRunAt == nil || !old.Enabled || !m.Enabled {
 		return m.DueAfter(now)
 	}
-	due := m.DueAfter(*old.LastRunAt)
+	due, instead := m.DueAfter(*old.LastRunAt), m.DueAfter(now)
+	if m.IntervalSeconds == old.IntervalSeconds && m.Config.Schedule == old.Config.Schedule && m.Config.Timezone == old.Config.Timezone {
+		// It waits for the same run as before, so the edit mustn't hide that one.
+		due, instead = old.NextRunAt.Add(m.grace()-old.grace()), old.NextRunAt
+	}
 	if !due.After(now) && old.NextRunAt.After(now) {
-		return m.DueAfter(now)
+		return instead
 	}
 	return due
 }
@@ -70,6 +74,21 @@ func (m Monitor) RunLimit() time.Duration {
 // CountsUnfinished reports whether a run that doesn't end in time is a failure.
 func (m Monitor) CountsUnfinished() bool {
 	return m.Config.IgnoreUnfinished == nil || !*m.Config.IgnoreUnfinished
+}
+
+// RetryAfter is how soon a probe looks again after a failure.
+func (m Monitor) RetryAfter() time.Duration {
+	every := time.Duration(m.IntervalSeconds) * time.Second
+	return min(every, max(every/3, 10*time.Second), time.Minute)
+}
+
+// FiresAfter is how long after the first failure a probe that needs more than one fires. Only the
+// second look is an early one: whoever asks for more failures wants to ride out something longer.
+func (m Monitor) FiresAfter() time.Duration {
+	if m.FailuresToFire < 2 {
+		return 0
+	}
+	return m.RetryAfter() + time.Duration(int64(m.FailuresToFire-2)*m.IntervalSeconds)*time.Second
 }
 
 // CertificateKey is the external key of the check for the monitor's certificate.
@@ -139,6 +158,9 @@ func (r RunnerLink) Away(now time.Time) bool {
 
 // RunnerCheckSuffix ends the external key of the check for a runner's connection.
 const RunnerCheckSuffix = ":connection"
+
+// UncheckedKey is the external key of the check that fires while monitors can't be checked.
+const UncheckedKey = "monitors:unchecked"
 
 func (r RunnerLink) CheckKey() string { return r.ID + RunnerCheckSuffix }
 

@@ -31,6 +31,11 @@ func (s *Store) OpenMonitorRun(ctx context.Context, monitorID, rid string) (doma
 		ORDER BY CASE WHEN rid = ? THEN 0 ELSE 1 END, id DESC LIMIT 1`, monitorID, monitorID, rid, rid, rid)
 }
 
+// LastStartedRun is the newest run that said when it began.
+func (s *Store) LastStartedRun(ctx context.Context, monitorID string) (domain.MonitorRun, error) {
+	return one(ctx, s, scanMonitorRun, `SELECT `+monitorRunCols+` FROM monitor_runs WHERE monitor_id = ? AND started_at IS NOT NULL ORDER BY id DESC LIMIT 1`, monitorID)
+}
+
 // AddMonitorRun notes a new run, and forgets the oldest. One with the same ID that's still going won't
 // report again.
 func (s *Store) AddMonitorRun(ctx context.Context, monitorID string, v domain.MonitorRun) error {
@@ -138,7 +143,8 @@ func (s *Store) MonitorUptime(ctx context.Context, m domain.Monitor) (domain.Mon
 		return domain.MonitorUptime{}, err
 	}
 	// Older versions didn't log everything that changed a check, and forgot what it logged long ago.
-	if n := len(changes); n == 0 || changes[n-1].State != c.State {
+	// What was down when nobody could look any more is an exception: it's still down, and that's over.
+	if n := len(changes); n == 0 || changes[n-1].State != c.State && c.StateSince.After(changes[n-1].At) {
 		changes = append(changes, domain.CheckChange{State: c.State, At: c.StateSince})
 	}
 	return domain.UptimeFrom(changes, now), nil

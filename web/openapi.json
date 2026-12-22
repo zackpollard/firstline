@@ -3563,6 +3563,14 @@
           "tokenHint": {
             "type": "string"
           },
+          "uncheckedSince": {
+            "description": "Since when nobody could look at it, which lastError explains. Null while it's being checked",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -3588,6 +3596,7 @@
           "lastRunAt",
           "nextRunAt",
           "cutOffAt",
+          "uncheckedSince",
           "lastError",
           "lastLatencyMs",
           "createdAt",

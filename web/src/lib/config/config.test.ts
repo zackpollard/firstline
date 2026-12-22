@@ -17,7 +17,7 @@ import {
 	type Kind,
 	type MonitorRow
 } from './monitors.ts';
-import { agreement, stepsOf, stepText, together, took, topOf } from './history.ts';
+import { agreement, milliseconds, stepsOf, stepText, together, took, topOf } from './history.ts';
 import { lastPosition, moved } from './order.ts';
 import {
 	afterSaving,
@@ -386,6 +386,14 @@ describe('monitors', () => {
 		expect(monitorBody(web)).not.toHaveProperty('slug');
 	});
 
+	it('leaves out the warning for a certificate that nobody checks', () => {
+		const web = values('http');
+		Object.assign(web.config, { url: 'https://a.example', certWarnDays: 30 });
+		expect(monitorBody(web).config).toHaveProperty('certWarnDays', 30);
+		for (const change of [{ skipTlsVerify: true }, { url: 'http://a.example' }, { certDaysLeft: 14 }])
+			expect(monitorBody({ ...web, config: { ...web.config, ...change } }).config).not.toHaveProperty('certWarnDays');
+	});
+
 	it('changes nothing else when it is turned off', () => {
 		const config = { hostname: 'a.example', expectRecord: ' v=1 ', headers: {} };
 		const monitor = {
@@ -409,7 +417,10 @@ describe('monitors', () => {
 		expect(at('heartbeat', 86_400)).toBe(
 			'It fires when 1 day and 1 hour pass without a report, or as soon as the job reports a failure.'
 		);
-		expect(at('tcp', 60, 3)).toBe('It looks every minute and fires after 3 failures in a row, so 40 seconds after the first.');
+		expect(at('tcp', 60, 3)).toBe(
+			'It looks every minute and fires after 3 failures in a row, so 1 minute and 20 seconds after the first.'
+		);
+		expect(at('tcp', 60)).toBe('It looks every minute and fires after 2 failures in a row, so 20 seconds after the first.');
 		expect(at('tcp', 3600, 2)).toBe('It looks every hour and fires after 2 failures in a row, so 1 minute after the first.');
 		expect(at('tcp', 300, 1)).toBe('It looks every 5 minutes and fires the first time something is wrong.');
 		expect([each(86_400), each(7 * 86_400), each(90)]).toEqual(['day', '7 days', '90 seconds']);
@@ -482,6 +493,18 @@ describe('the history of a monitor', () => {
 		expect(topOf(stepsOf(hours, '1', now))).toBe(100);
 	});
 
+	it('has a middle to its scale, however fast the answers are', () => {
+		for (const ms of [null, 0, 1]) expect(topOf(stepsOf([hour(0, 60, 0, ms)], '1', now))).toBe(2);
+		expect([0, 0.4, 1, 999, 1400, 12_000].map(milliseconds)).toEqual([
+			'under 1 ms',
+			'under 1 ms',
+			'1 ms',
+			'999 ms',
+			'1.4 s',
+			'12 s'
+		]);
+	});
+
 	it('says how long a run took only when both ends are known', () => {
 		const run = { startedAt: '2026-12-22T03:00:00Z', endedAt: '2026-12-22T03:12:04Z' };
 		expect(took(run)).toBe(724_000);
@@ -497,7 +520,10 @@ describe('the history of a monitor', () => {
 		expect(agreement({ ...c, noReport: true, state: 'unknown' })).toBe('unknown');
 		const { other: _, ...quiet } = c;
 		expect(agreement(quiet)).toBe('quiet');
-		expect(agreement({ ...quiet, state: 'firing' })).toBe('unknown');
+		// Down here while a tool that only tells of trouble says nothing: that's what comparing is for.
+		expect(agreement({ ...quiet, state: 'firing' })).toBe('alone');
+		expect(agreement({ ...c, state: 'firing', other: { ...other, state: 'unknown' } })).toBe('alone');
+		expect(agreement({ ...c, other: { ...other, state: 'firing' } })).toBe('unknown');
 	});
 });
 

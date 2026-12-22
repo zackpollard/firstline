@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		if !at.After(now) {
 			at = now.Add(interval(m))
 			if m.Kind == domain.MonitorHeartbeat {
-				if at, err = s.overdue(ctx, m, on.of(m), now); err != nil {
+				if at, err = s.overdue(ctx, m, on, now); err != nil {
 					errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 				}
 			} else {
@@ -150,10 +151,11 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		return nil, err
 	}
 	if result.NotChecked != "" {
-		m.NextRunAt = now.Add(interval(m))
+		m.UncheckedSince = cmp.Or(m.UncheckedSince, &end)
+		m.NextRunAt = nextProbe(m, now, end)
 		return &m, s.notChecked(ctx, m, claimed, result.NotChecked)
 	}
-	m.LastRunAt, m.LastLatencyMS = &end, &result.LatencyMS
+	m.LastRunAt, m.LastLatencyMS, m.UncheckedSince = &end, &result.LatencyMS, nil
 	tally(&m, end, result.Problem)
 	m.NextRunAt = nextProbe(m, now, end)
 	err = s.Store.Tx(ctx, func(ctx context.Context) error {
@@ -180,15 +182,16 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 	return &m, nil
 }
 
-// nextProbe looks again sooner after a failure, so that an outage shows early and its end too.
-// That stops once it has been firing for five minutes.
+// nextProbe looks again sooner after the first failure and once it fires, so that an outage shows
+// early and its end too. The same goes for an address that nobody could look at. That stops after
+// five minutes.
 func nextProbe(m domain.Monitor, began, ended time.Time) time.Time {
-	next := began.Add(interval(m))
-	wait := min(max(interval(m)/3, 10*time.Second), time.Minute)
-	if m.Failures == 0 || m.Failures >= m.FailuresToFire+int(5*time.Minute/wait) {
-		return next
+	next, wait := began.Add(interval(m)), m.RetryAfter()
+	soon := m.Failures == 1 || m.Failures >= m.FailuresToFire && m.Failures < m.FailuresToFire+int(5*time.Minute/wait)
+	if m.UncheckedSince != nil {
+		soon = ended.Sub(*m.UncheckedSince) < longUnchecked
 	}
-	if sooner := ended.Add(wait); sooner.Before(next) {
+	if sooner := ended.Add(wait); soon && sooner.Before(next) {
 		return sooner
 	}
 	return next
@@ -244,8 +247,12 @@ func (s *Service) certificate(ctx context.Context, m domain.Monitor, cert *domai
 	}
 	c, err := s.Store.CheckByKey(ctx, domain.BuiltinSourceID, sig.ExternalKey)
 	if errors.Is(err, domain.ErrNotFound) {
+		own, err := s.Store.Check(ctx, m.CheckID)
+		if err != nil {
+			return nil, err
+		}
 		made := ownCheck(sig)
-		made.Muted = m.Comparing
+		made.Muted = own.Muted
 		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, &made)
 	}
 	if err != nil || c.State == sig.State && c.Summary == sig.Summary {

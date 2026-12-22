@@ -1,6 +1,7 @@
 <!-- The one key that opens every heartbeat with a slug. Like an address, it's only shown right after it was made. -->
 <script lang="ts">
 	import { api, ApiError, call } from '#lib/api/index.ts';
+	import { pingAddress } from '#lib/config/setup.ts';
 	import { resource } from '#lib/data/index.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
@@ -20,7 +21,6 @@
 	} from '#lib/ui/index.ts';
 
 	const key = resource((signal) => call(api.GET('/api/v1/ping-key', { signal })), { on: ['settings.changed'] });
-	const address = (key: string) => `${location.origin}/ping/${key}/nightly-backup`;
 
 	let made = $state<string>();
 	let own = $state(false);
@@ -54,7 +54,7 @@
 	<p class="max-w-prose">
 		With a ping key, many jobs can report without an address of their own. Each uses the key and the slug of its heartbeat:
 	</p>
-	<CodeBlock code={address(made ?? 'YOUR-PING-KEY')} label="Address with a ping key" wrap copy={false} />
+	<CodeBlock code={pingAddress('nightly-backup', made)} label="Address with a ping key" wrap copy={false} />
 
 	<Loadable from={key} rows={2}>
 		{#snippet children({ hint, createdAt, managed })}

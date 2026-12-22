@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/monitor/importers"
@@ -80,7 +81,7 @@ func (m row) proposal(paused bool) importers.Proposal {
 		Key: m.text("id"), Labels: importers.Labels(m.tags),
 		Monitor: importers.Monitor{
 			Name: m.cells["name"], Enabled: !paused,
-			IntervalSeconds: m.number("interval"), FailuresToFire: int(min(max(m.number("maxretries"), 0), mostFailures-1)) + 1,
+			IntervalSeconds: m.number("interval"),
 		},
 	}
 	if m.text("name") == "" {
@@ -118,7 +119,7 @@ func (m row) proposal(paused bool) importers.Proposal {
 		m.dns(&p, change)
 	case "push":
 		p.Monitor.Kind, p.Monitor.FailuresToFire = importers.Heartbeat, 1
-		p.Monitor.Config.HeartbeatGrace = max(m.number("maxretries"), 0) * cmp.Or(max(m.number("retry_interval"), 0), p.Monitor.IntervalSeconds)
+		p.Monitor.Config.HeartbeatGrace = m.patience()
 		change(true, "Its job has to report to a new address, which you see once it's in.")
 		return p
 	case "group":
@@ -128,14 +129,37 @@ func (m row) proposal(paused bool) importers.Proposal {
 	default:
 		p.Refused = fmt.Sprintf("Firstline has nothing that checks this. Its type is %.30q in Uptime Kuma.", kind)
 	}
-	if m.number("maxretries") >= mostFailures {
-		change(true, "It counts as down after %d failures in a row instead of %d.", mostFailures, m.number("maxretries")+1)
-	}
+	m.failures(&p.Monitor, change)
 	m.timeout(&p, change)
 	return p
 }
 
 type change = func(when bool, format string, args ...any)
+
+// patience is how many seconds after its first failure a monitor counts as down there.
+func (m row) patience() int64 {
+	return max(m.number("maxretries"), 0) * cmp.Or(max(m.number("retry_interval"), 0), max(m.number("interval"), 0))
+}
+
+// failures has it fire after about the same time. There's no interval for retries here.
+func (m row) failures(to *importers.Monitor, change change) {
+	theirs, ours := m.patience(), func() int64 { return int64(to.FiresAfter() / time.Second) }
+	if to.FailuresToFire = 1; theirs == 0 {
+		return
+	}
+	to.FailuresToFire = 2
+	more := (theirs - ours() + to.IntervalSeconds/2) / to.IntervalSeconds
+	to.FailuresToFire += int(min(max(more, 0), mostFailures-2))
+	apart := theirs - ours()
+	change(max(apart, -apart) >= 60, "It counts as down about %s after the first failure instead of %s.", spoken(ours()), spoken(theirs))
+}
+
+func spoken(seconds int64) string {
+	if seconds < 120 {
+		return fmt.Sprintf("%d seconds", seconds)
+	}
+	return fmt.Sprintf("%d minutes", (seconds+30)/60)
+}
 
 func (m row) timeout(p *importers.Proposal, change change) {
 	seconds := m.number("timeout")

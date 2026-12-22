@@ -33,6 +33,20 @@ func (s *Store) MonitorRunners(ctx context.Context) (map[string]string, error) {
 	return out, err
 }
 
+// RunnerComponents returns the components that would lose their monitors with each runner, by
+// runner. A monitor without a component counts as one with an empty ID.
+func (s *Store) RunnerComponents(ctx context.Context) (map[string][]string, error) {
+	pairs, err := all(ctx, s, scanPair, `SELECT m.runner_id, COALESCE(c.component_id, '') FROM monitors m JOIN checks c ON c.id = m.check_id
+			WHERE m.enabled AND NOT c.muted AND m.runner_id IS NOT NULL
+		UNION SELECT p.runner_id, p.id FROM monitors m JOIN checks c ON c.id = m.check_id JOIN components p ON p.id = c.component_id
+			WHERE m.enabled AND NOT c.muted AND m.kind = 'heartbeat' AND p.runner_id IS NOT NULL`)
+	out := map[string][]string{}
+	for _, p := range pairs {
+		out[p[0]] = append(out[p[0]], p[1])
+	}
+	return out, err
+}
+
 // DueOnRunners returns the monitors that these runners should check by now.
 func (s *Store) DueOnRunners(ctx context.Context, runnerIDs []string, now time.Time) ([]domain.Monitor, error) {
 	marks, args := in(runnerIDs)
@@ -44,6 +58,13 @@ func (s *Store) DueOnRunners(ctx context.Context, runnerIDs []string, now time.T
 func (s *Store) StrandedMonitors(ctx context.Context, since time.Time) ([]domain.Monitor, error) {
 	return all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE enabled AND runner_id IS NOT NULL
 		AND runner_id NOT IN (SELECT id FROM runners WHERE revoked_at IS NULL AND last_seen_at > ?) ORDER BY id`, ms(since))
+}
+
+// UncheckedMonitors returns those that nobody has been able to look at since then, or for longer. A
+// muted one is left out, because nobody wants to hear about it.
+func (s *Store) UncheckedMonitors(ctx context.Context, since time.Time) ([]domain.Monitor, error) {
+	return all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE enabled AND unchecked_since <= ?
+		AND check_id IN (SELECT id FROM checks WHERE NOT muted) ORDER BY name`, ms(since))
 }
 
 // RunnerChecks returns the checks for runners' connections, by external key.

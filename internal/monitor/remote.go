@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,8 @@ func (r *Remote) Tick(ctx context.Context) (time.Time, error) {
 type runnersInUse struct {
 	links    map[string]domain.RunnerLink
 	monitors map[string]string
+	// waitedFor are those whose absence keeps somebody from hearing about a monitor.
+	waitedFor map[string]bool
 }
 
 func (r runnersInUse) of(m domain.Monitor) *domain.RunnerLink {
@@ -67,6 +70,7 @@ func (r runnersInUse) of(m domain.Monitor) *domain.RunnerLink {
 }
 
 func (s *Service) runners(ctx context.Context) (r runnersInUse, err error) {
+	r.waitedFor = map[string]bool{}
 	if r.links, err = s.Store.RunnerLinks(ctx); err == nil {
 		r.monitors, err = s.Store.MonitorRunners(ctx)
 	}
@@ -109,7 +113,8 @@ func (s *Service) askRunner(ctx context.Context, m domain.Monitor) (*domain.Moni
 }
 
 // notChecked stores why nobody looked at an address. What's down stays down: unknown would clear
-// the check, and announce a recovery that nobody saw.
+// the check, and announce a recovery that nobody saw. It isn't known to be down any more though, so
+// that time doesn't count for the uptime.
 func (s *Service) notChecked(ctx context.Context, m domain.Monitor, claimed time.Time, why string) error {
 	m.LastError = why
 	return s.Store.Tx(ctx, func(ctx context.Context) error {
@@ -118,17 +123,26 @@ func (s *Service) notChecked(ctx context.Context, m domain.Monitor, claimed time
 			return err
 		}
 		check, err := s.Store.Check(ctx, m.CheckID)
-		if err != nil || check.State == domain.CheckFiring {
+		if err != nil {
+			return err
+		}
+		if check.State == domain.CheckFiring {
+			_, err := s.Store.LogUnknown(ctx, check, why, *m.UncheckedSince)
 			return err
 		}
 		return s.Sink.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{{ExternalKey: m.ID, Name: m.Name, State: domain.CheckUnknown, Summary: why}})
 	})
 }
 
-// settleTime is how long a new leader waits before it calls a runner away.
-const settleTime = 2 * time.Minute
+const (
+	// settleTime is how long a new leader waits before it calls a runner away.
+	settleTime = 2 * time.Minute
+	// longUnchecked is how long nobody can look at an address before somebody hears about it.
+	longUnchecked = 5 * time.Minute
+)
 
-// watchRunners says which monitors aren't checked, and keeps a check for each runner in use.
+// watchRunners says which monitors aren't checked, and keeps a check for each runner in use and one
+// for the monitors that nobody can check although no runner is away.
 func (s *Service) watchRunners(ctx context.Context, on runnersInUse, now time.Time) []error {
 	settled := now.Sub(s.leadingSince) >= settleTime
 	stranded, err := s.Store.StrandedMonitors(ctx, now.Add(-domain.RunnerAway))
@@ -136,19 +150,68 @@ func (s *Service) watchRunners(ctx context.Context, on runnersInUse, now time.Ti
 	for _, m := range stranded {
 		why := on.unreachable(*m.RunnerID, now)
 		link, known := on.links[*m.RunnerID]
-		if why == "" || why == m.LastError || known && !link.Revoked && !settled {
+		if why == "" || why == m.LastError && m.UncheckedSince != nil || known && !link.Revoked && !settled {
 			continue
 		}
 		// It stays due, for when the runner is back.
+		m.UncheckedSince = cmp.Or(m.UncheckedSince, &now)
 		if err := s.notChecked(ctx, m, m.NextRunAt, why); err != nil {
 			errs = append(errs, fmt.Errorf("monitor %s: %w", m.ID, err))
 		}
 	}
-	return append(errs, s.connections(ctx, on, settled, now))
+	return append(errs, s.unchecked(ctx, on, now), s.connections(ctx, on, settled, now))
+}
+
+// unchecked reports the monitors that nobody has been able to look at for a while. For those whose
+// runner is away, the check for its connection does.
+func (s *Service) unchecked(ctx context.Context, on runnersInUse, now time.Time) error {
+	list, err := s.Store.UncheckedMonitors(ctx, now.Add(-longUnchecked))
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, func(m domain.Monitor) bool {
+		link := on.of(m)
+		if m.RunnerID == nil || link == nil || link.Revoked {
+			return false
+		}
+		if link.Away(now) {
+			on.waitedFor[link.ID] = true
+			return true
+		}
+		return link.GapUntil != nil && now.Sub(*link.GapUntil) < longUnchecked // it's catching up
+	})
+	check, err := s.Store.CheckByKey(ctx, domain.BuiltinSourceID, domain.UncheckedKey)
+	missing := errors.Is(err, domain.ErrNotFound)
+	if missing && len(list) == 0 {
+		return nil
+	}
+	if err != nil && !missing {
+		return err
+	}
+	sig := domain.Signal{ExternalKey: domain.UncheckedKey, Name: "Monitors that can't be checked", State: domain.CheckOK, Impact: domain.ImpactDegraded, Summary: "There are none"}
+	if len(list) > 0 {
+		sig.State, sig.Summary = domain.CheckFiring, fmt.Sprintf("%s: %s", list[0].Name, list[0].LastError)
+		if more := len(list) - 1; more > 0 {
+			sig.Summary += fmt.Sprintf(". %d more can't be checked either", more)
+		}
+	}
+	if check.State == sig.State && check.Summary == sig.Summary {
+		return nil
+	}
+	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
+		if missing {
+			made := ownCheck(sig)
+			if err := s.Store.CreateCheck(ctx, &made); err != nil {
+				return err
+			}
+		}
+		return s.Sink.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{sig})
+	})
 }
 
 // connections reports the runners in use that are away. The check for one is made once it's been
-// seen connected, so that one that's long gone doesn't alert.
+// seen connected or somebody waits for it, so that one that's long gone, while the jobs of its site
+// get through without it, doesn't alert.
 func (s *Service) connections(ctx context.Context, on runnersInUse, settled bool, now time.Time) error {
 	checks, err := s.Store.RunnerChecks(ctx)
 	if err != nil {
@@ -164,7 +227,7 @@ func (s *Service) connections(ctx context.Context, on runnersInUse, settled bool
 		check, exists := checks[link.CheckKey()]
 		delete(checks, link.CheckKey())
 		away := link.Away(now)
-		if away && (!exists || !settled) {
+		if away && (!settled || !exists && !on.waitedFor[runnerID]) {
 			continue
 		}
 		sig := domain.Signal{
@@ -172,7 +235,10 @@ func (s *Service) connections(ctx context.Context, on runnersInUse, settled bool
 			Summary: "Connected", Labels: map[string]string{"runner": link.Name},
 		}
 		if away {
-			sig.State, sig.Summary = domain.CheckFiring, fmt.Sprintf("%s hasn't been connected since %s", link.Name, link.LastSeenAt.UTC().Format(timeShown))
+			sig.State, sig.Summary = domain.CheckFiring, link.Name+" has never been connected"
+			if link.LastSeenAt != nil {
+				sig.Summary = fmt.Sprintf("%s hasn't been connected since %s", link.Name, link.LastSeenAt.UTC().Format(timeShown))
+			}
 		}
 		if !exists {
 			made = append(made, ownCheck(sig))

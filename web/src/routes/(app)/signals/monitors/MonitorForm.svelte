@@ -8,6 +8,7 @@
 		monitorBody,
 		monitorValues,
 		recordTypes,
+		securely,
 		usualFailures,
 		usualInterval,
 		whenItFires
@@ -67,7 +68,6 @@
 			? [{ value: start.runnerId, label: 'A runner that was removed' }]
 			: [])
 	]);
-	const secure = $derived(/^\s*https:/i.test(values.config.url) && !values.config.skipTlsVerify);
 
 	const tricky = [
 		'slug',
@@ -233,7 +233,7 @@
 							<Button onclick={() => void (it.values.config.certDaysLeft = null)}>Give it a check of its own</Button>
 						</div>
 					</Field>
-				{:else if secure}
+				{:else if securely(values.config)}
 					<Field
 						name="config.certWarnDays"
 						label="Warn before its certificate expires"

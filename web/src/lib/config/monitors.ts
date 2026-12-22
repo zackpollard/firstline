@@ -108,6 +108,10 @@ export function switched(monitor: Monitor, enabled: boolean): MonitorBody {
 	return { kind, name, config, intervalSeconds, timeoutSeconds, failuresToFire, enabled };
 }
 
+/** Whether an address has a certificate that somebody checks. */
+export const securely = ({ url, skipTlsVerify }: Pick<MonitorValues['config'], 'url' | 'skipTlsVerify'>) =>
+	/^\s*https:/i.test(url) && !skipTlsVerify;
+
 /** The request body, with only the settings that this kind of monitor uses and that aren't empty. */
 export function monitorBody(values: MonitorValues, check?: CheckSettings): MonitorBody {
 	const heartbeat = values.kind === 'heartbeat';
@@ -116,6 +120,8 @@ export function monitorBody(values: MonitorValues, check?: CheckSettings): Monit
 		used[values.kind].flatMap((name): [string, unknown][] => {
 			const value = values.config[name];
 			if (!scheduled && (name === 'schedule' || name === 'timezone')) return [];
+			// The form no longer shows this one then, and the server would refuse it.
+			if (name === 'certWarnDays' && (values.config.certDaysLeft || (value && !securely(values.config)))) return [];
 			// No days at all is how somebody turns the warning off. Left out, the other one stays as it's stored.
 			if ((name === 'certWarnDays' && value === 0) || (name === 'ignoreUnfinished' && value === false)) return [[name, value]];
 			const empty = !value || (Array.isArray(value) ? !value.length : typeof value === 'object' && !Object.keys(value).length);
@@ -182,8 +188,8 @@ export function whenItFires(
 	}
 	const every = `It looks every ${each(interval)}`;
 	if (misses <= 1) return `${every} and fires the first time something is wrong.`;
-	// After a failure it looks again sooner.
-	const after = (misses - 1) * Math.min(interval, 60, Math.max(10, Math.round(interval / 3)));
+	// Only the second look comes sooner.
+	const after = Math.min(interval, 60, Math.max(10, Math.floor(interval / 3))) + (misses - 2) * interval;
 	return `${every} and fires after ${plural(misses, 'failure')} in a row, so ${lengthOf(after)} after the first.`;
 }
 

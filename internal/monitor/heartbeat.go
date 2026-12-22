@@ -120,10 +120,36 @@ func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) e
 		if err != nil || !ok {
 			return err
 		}
+		problem, err := s.whyMissed(ctx, m)
+		if err != nil || problem == "" {
+			return err
+		}
 		m.NextRunAt = next
-		tally(&m, now, noPing(m))
+		tally(&m, now, problem)
 		return s.settle(ctx, m, next)
 	})
+}
+
+// whyMissed is empty when the run that should have reported has failed already for taking too long.
+// One that's still going fails here instead, so that it doesn't count again when its time is up.
+func (s *Service) whyMissed(ctx context.Context, m domain.Monitor) (string, error) {
+	run, err := s.Store.LastStartedRun(ctx, m.ID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+	case err != nil:
+		return "", err
+	case !m.CountsUnfinished() || run.EndedAt != nil || run.StartedAt.Before(m.ExpectedFrom()):
+	case run.State == domain.JobUnfinished:
+		return "", nil
+	case run.State == domain.JobRunning:
+		_, err := s.Store.GiveUpMonitorRun(ctx, run.ID, domain.JobUnfinished)
+		return unfinishedSince(m, *run.StartedAt), err
+	}
+	return noPing(m), nil
+}
+
+func unfinishedSince(m domain.Monitor, started time.Time) string {
+	return fmt.Sprintf("Started %s and hasn't finished", started.In(m.Zone()).Format(timeShown))
 }
 
 // unfinished fails the runs whose time is up, and says when the next one's will be.
@@ -141,13 +167,17 @@ func (s *Service) unfinished(ctx context.Context, on runnersInUse, now time.Time
 		if earliest := s.leadingSince.Add(headStart(m)); at.Before(earliest) {
 			at = earliest
 		}
+		link := on.of(m)
+		if !at.After(now) && unsure(link, at, now) {
+			at = now.Add(quiet)
+		}
 		if at.After(now) {
 			if next.IsZero() || at.Before(next) {
 				next = at
 			}
 			continue
 		}
-		if err := s.giveUp(ctx, run, on.of(m), now); err != nil {
+		if err := s.giveUp(ctx, run, link, now); err != nil {
 			errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 		}
 	}
@@ -177,7 +207,7 @@ func (s *Service) giveUp(ctx context.Context, run store.GoingRun, on *domain.Run
 		if err != nil || !ok || as == domain.JobUnknown {
 			return err
 		}
-		tally(&m, now, fmt.Sprintf("Started %s and hasn't finished", run.StartedAt.In(m.Zone()).Format(timeShown)))
+		tally(&m, now, unfinishedSince(m, run.StartedAt))
 		return s.settle(ctx, m, m.NextRunAt)
 	})
 }

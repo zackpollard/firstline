@@ -116,7 +116,7 @@ monitors:
   - {name: E, kind: ping, slug: e, intervalSeconds: 60, config: {hostname: nas}}
 `, "firstline.yaml:1: A token must be an environment variable", `firstline.yaml:3: Heartbeat "A" needs a slug or a token`, `firstline.yaml:5: Duplicate slug "same"`,
 			`Monitor "D": intervalSeconds`, `Monitor "E": slug`)
-		f.refuse("pingKey: \"${SHORT}\"\n", "Ping key: key")
+		f.refuse("pingKey: \"${SHORT}\"\n", "firstline.yaml:1: Ping key: use 16 to 200 letters")
 		f.refuse("pingKey: \"${HOUSE_PING_KEY}\"\npingKey: \"${HOUSE_PING_KEY}\"\n")
 		f.refuse("pingKey: [a]\n", "firstline.yaml:1")
 	})
@@ -195,6 +195,32 @@ func TestDroppedMonitorsTakeTheirCertificateAlong(t *testing.T) {
 		must(t, err)
 		if len(left) != 2 || left[0].State != domain.CheckUnknown || left[1].State != domain.CheckUnknown {
 			t.Errorf("%+v", left)
+		}
+	})
+}
+
+// The one that the files no longer have stays, because an incident names it, but not with a slug
+// that another one took over.
+func TestASlugMovesOnFromADroppedMonitor(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		f.apply(`monitors:
+  - {name: Old backup, kind: heartbeat, slug: backup, intervalSeconds: 3600}
+  - {name: New backup, kind: heartbeat, slug: new-backup, intervalSeconds: 3600}
+`)
+		old, err := db.HeartbeatBySlug(ctx, "backup")
+		must(t, err)
+		i := domain.Incident{Title: "Backup", Status: domain.IncidentInvestigating}
+		must(t, db.CreateIncident(ctx, &i))
+		must(t, db.JoinIncidentCheck(ctx, i.ID, old.CheckID))
+		text := "monitors: [{name: New backup, kind: heartbeat, slug: backup, intervalSeconds: 3600}]\n"
+		f.apply(text)
+		if m, err := db.HeartbeatBySlug(ctx, "backup"); err != nil || m.Name != "New backup" {
+			t.Error("the slug is with", m.Name, err)
+		}
+		if p := f.apply(text); len(p) != 0 {
+			t.Error("applying again changes", p)
 		}
 	})
 }

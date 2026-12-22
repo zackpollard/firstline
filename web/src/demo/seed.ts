@@ -294,6 +294,7 @@ export function seed(now: number): Db {
 		lastLatencyMs: kind === 'heartbeat' ? null : 4,
 		nextRunAt: soon(40_000),
 		cutOffAt: null,
+		uncheckedSince: null,
 		createdAt: old,
 		updatedAt: at(30 * DAY),
 		...extra

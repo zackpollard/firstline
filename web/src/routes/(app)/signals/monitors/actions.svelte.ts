@@ -41,14 +41,19 @@ export class MonitorActions {
 
 	replaceAddress = async (monitor: Monitor) => {
 		let url = '';
-		const done = await confirm({
-			title: `Replace the address of ${monitor.name}?`,
-			body: 'The old one stops working at once. The job has to call the new one before its next report is due.',
-			action: 'Replace address',
-			danger: true,
-			run: async () => ({ url } = await call(api.POST('/api/v1/monitors/{id}/rotate', at(monitor.id))))
-		});
-		if (!done) return;
+		const replace = async () => ({ url } = await call(api.POST('/api/v1/monitors/{id}/rotate', at(monitor.id))));
+		// One that only has a slug loses nothing.
+		if (!monitor.tokenHint) await replace();
+		else if (
+			!(await confirm({
+				title: `Replace the address of ${monitor.name}?`,
+				body: 'The old one stops working at once. The job has to call the new one before its next report is due.',
+				action: 'Replace address',
+				danger: true,
+				run: replace
+			}))
+		)
+			return;
 		this.setup = { id: monitor.id, url, before: monitor.lastRunAt };
 		await this.reload();
 	};
@@ -96,7 +101,7 @@ export class MonitorActions {
 			...(heartbeat
 				? [
 						{
-							label: 'Replace the address',
+							label: monitor.tokenHint ? 'Replace the address' : 'Give it an address',
 							icon: KeyRound,
 							needs: 'admin' as const,
 							blocked: managed,

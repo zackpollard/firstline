@@ -1,4 +1,4 @@
-<!-- How many monitors still run beside the tool they came from, and how many of them say something else. -->
+<!-- How many monitors still run beside the tool they came from, and how many of them look different there. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { api, call } from '#lib/api/index.ts';
@@ -14,7 +14,7 @@
 	});
 	const list = $derived(comparisons.data ?? []);
 	const tools = $derived(listed([...new Set(list.map((c) => nameOf('importers', c.kind)))]));
-	const differ = $derived(list.filter((c) => agreement(c) === 'differ').length);
+	const differ = $derived(list.filter((c) => ['differ', 'alone'].includes(agreement(c))).length);
 </script>
 
 {#if list.length}
@@ -23,7 +23,7 @@
 		title="{plural(list.length, 'monitor')} still {list.length === 1 ? 'runs' : 'run'} beside {tools}"
 	>
 		{differ
-			? `${differ} of them ${differ === 1 ? 'says' : 'say'} something else than the tool ${differ === 1 ? 'it' : 'they'} came from.`
+			? `${differ} of them ${differ === 1 ? 'looks' : 'look'} different here than in the tool ${differ === 1 ? 'it' : 'they'} came from.`
 			: 'So far none of them disagrees.'}
 		Until you put them to use, they open no incidents.
 		{#snippet actions()}<Button size="small" href={resolve('signals/monitors/comparing')}>Compare them</Button>{/snippet}

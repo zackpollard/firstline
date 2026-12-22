@@ -202,13 +202,29 @@ func TestMonitorUptime(t *testing.T) {
 		clk.Advance(day)
 		wants(100, 100, 40.0/50*100, start)
 
+		// Nobody can look for three days while it's down. It's still down then, but nobody knows.
+		becomes(domain.CheckFiring)
+		clk.Advance(day)
+		c, err := s.Check(ctx, m.CheckID)
+		must(t, err)
+		for range 3 {
+			_, err = s.LogUnknown(ctx, c, "attic isn't connected", clk.Now())
+			must(t, err)
+			clk.Advance(day)
+		}
+		wants(-1, 50, 40.0/51*100, start)
+		becomes(domain.CheckFiring)
+		clk.Advance(day)
+		wants(0, 100.0/3, 40.0/52*100, start)
+		becomes(domain.CheckOK)
+
 		// A year later, what came before no longer counts, but it still says how the year began.
 		clk.Advance(400 * day)
 		becomes(domain.CheckFiring)
 		clk.Advance(12 * time.Hour)
 		year := clk.Now().AddDate(-1, 0, 0)
 		wants(50, 29.5/30*100, 364.5/365*100, year)
-		_, err := s.PruneAlerts(ctx, clk.Now(), clk.Now().AddDate(0, 0, -390))
+		_, err = s.PruneAlerts(ctx, clk.Now(), clk.Now().AddDate(0, 0, -390))
 		must(t, err)
 		wants(50, 29.5/30*100, 364.5/365*100, year)
 		alerts, err := s.Alerts(ctx, 10, m.CheckID)

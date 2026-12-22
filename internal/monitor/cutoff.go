@@ -10,7 +10,7 @@ import (
 
 const (
 	// quiet is how long a runner that renews its connection every 15 seconds is silent before
-	// its site may be cut off. That's enough to wait a moment longer for a report.
+	// its site may be cut off.
 	quiet = 30 * time.Second
 	// longestWait still asks about a job that runs once a month.
 	longestWait = 7 * 24 * time.Hour
@@ -22,6 +22,12 @@ func silent(on *domain.RunnerLink, last, now time.Time) bool {
 	return on != nil && !on.Revoked && on.LastSeenAt != nil && now.Sub(*on.LastSeenAt) > quiet && follows(*on.LastSeenAt, last)
 }
 
+// unsure reports whether the runner hasn't been seen since a report was due, while it's too soon to
+// say that it's silent. A cut that has just begun looks like that.
+func unsure(on *domain.RunnerLink, due, now time.Time) bool {
+	return on != nil && !on.Revoked && on.LastSeenAt != nil && on.LastSeenAt.Before(due) && now.Sub(*on.LastSeenAt) <= quiet
+}
+
 // lost is silent for the last time that the connection was down.
 func lost(on *domain.RunnerLink, last time.Time) bool {
 	return on != nil && !on.Revoked && on.GapFrom != nil && on.GapUntil != nil && follows(*on.GapFrom, last)
@@ -29,11 +35,14 @@ func lost(on *domain.RunnerLink, last time.Time) bool {
 
 func follows(from, last time.Time) bool { return from.After(last.Add(-time.Minute)) }
 
-// overdue decides what a missing report means, and returns when to look again. The link is that
-// of the runner where the job's component runs.
-func (s *Service) overdue(ctx context.Context, m domain.Monitor, on *domain.RunnerLink, now time.Time) (time.Time, error) {
+// overdue decides what a missing report means, and returns when to look again.
+func (s *Service) overdue(ctx context.Context, m domain.Monitor, runners runnersInUse, now time.Time) (time.Time, error) {
+	on := runners.of(m) // the runner where the job's component runs
 	switch {
 	case silent(on, *m.LastRunAt, now):
+		runners.waitedFor[on.ID] = true
+		return now.Add(quiet), nil
+	case unsure(on, m.NextRunAt, now):
 		return now.Add(quiet), nil
 	case m.CutOffAt == nil && lost(on, *m.LastRunAt) && !on.GapUntil.Before(m.ExpectedFrom()):
 		return s.putOff(ctx, m, *on, now)
@@ -55,12 +64,15 @@ func (s *Service) putOff(ctx context.Context, m domain.Monitor, on domain.Runner
 		}
 		due := m.NextRunAt
 		m.NextRunAt, m.CutOffAt = next, &due
-		m.LastError = fmt.Sprintf("The connection to %s was down when this was due. Waiting until %s", on.Name, next.In(m.Zone()).Format(timeShown))
-		if _, err := s.Store.FinishMonitor(ctx, m, next); err != nil {
-			return err
-		}
 		check, err := s.Store.Check(ctx, m.CheckID)
 		if err != nil {
+			return err
+		}
+		firing := check.State == domain.CheckFiring // and that has a reason of its own
+		if !firing {
+			m.LastError = fmt.Sprintf("The connection to %s was down when this was due. Waiting until %s", on.Name, next.In(m.Zone()).Format(timeShown))
+		}
+		if _, err := s.Store.FinishMonitor(ctx, m, next); err != nil || firing {
 			return err
 		}
 		return s.Sink.Record(ctx, domain.BuiltinSourceID, "", []domain.Signal{{ExternalKey: m.ID, Name: m.Name, State: check.State, Summary: m.LastError}})

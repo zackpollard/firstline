@@ -218,6 +218,7 @@ func (a *apply) dropMonitor(ctx context.Context, m domain.Monitor) error {
 		}
 		old := m
 		m.Enabled, m.Managed, c.Managed, c.Configured = false, false, false, true
+		m.Slug = "" // another one can have it
 		return a.saveMonitor(ctx, old, m, c, nil)
 	}
 	if a.remove("monitor "+m.Name, m.ID, false) {

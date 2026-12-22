@@ -29,7 +29,14 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 			...{ intervalSeconds: config.schedule ? 0 : 60, timeoutSeconds: 10, failuresToFire: heartbeat ? 1 : 2, failures: 0 },
 			...{ enabled: true, managed: false, comparing: false, tokenHint: heartbeat ? '…m2Wd' : '' },
 			...{ lastRunAt: at(25 * SEC), lastOkAt: at(25 * SEC), lastError: '', lastLatencyMs: heartbeat ? null : 31 },
-			...{ nextRunAt: soon(35 * SEC), cutOffAt: null, createdAt: at(200 * DAY), updatedAt: at(30 * DAY), ...values }
+			...{
+				nextRunAt: soon(35 * SEC),
+				cutOffAt: null,
+				uncheckedSince: null,
+				createdAt: at(200 * DAY),
+				updatedAt: at(30 * DAY),
+				...values
+			}
 		};
 		db.monitors.push(it);
 		return it;
@@ -187,6 +194,7 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 		{ url: 'http://10.20.3.10:5000/' },
 		{
 			...{ runnerId: 'run_vega', lastRunAt: at(2 * DAY + 3 * HOUR), lastOkAt: at(2 * DAY + 3 * HOUR), lastLatencyMs: 12 },
+			uncheckedSince: at(2 * DAY + 3 * HOUR),
 			lastError: "vega isn't connected, so nothing checks this"
 		}
 	);

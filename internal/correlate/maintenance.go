@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -24,6 +25,15 @@ func (p *pass) dueChecks(ctx context.Context, checks []domain.Check, windows []d
 			}
 		}
 	}
+	windowOf := func(id string) *domain.Maintenance {
+		window := covered[id]
+		for up := range p.graph.upstream(id) {
+			if later(covered[up], window) {
+				window = covered[up]
+			}
+		}
+		return window
+	}
 	var due []dueCheck
 	ended := make(map[string]time.Time)
 	for _, c := range checks {
@@ -31,11 +41,9 @@ func (p *pass) dueChecks(ctx context.Context, checks []domain.Check, windows []d
 			continue
 		}
 		id := componentID(c)
-		window := covered[id]
-		for up := range p.graph.upstream(id) {
-			if later(covered[up], window) {
-				window = covered[up]
-			}
+		window := windowOf(id)
+		if runnerID, ok := strings.CutSuffix(c.ExternalKey, domain.RunnerCheckSuffix); ok && c.Derived() {
+			window = first(p.behind[runnerID], windowOf)
 		}
 		if window != nil || c.SuppressedBy != nil {
 			if err := p.suppress(ctx, &c, window, ended); err != nil {
@@ -58,6 +66,21 @@ func (p *pass) dueChecks(ctx context.Context, checks []domain.Check, windows []d
 		due = append(due, dueCheck{c, at})
 	}
 	return due
+}
+
+// first is the window that's over before the others when each component has one, or nil.
+func first(components []string, windowOf func(string) *domain.Maintenance) *domain.Maintenance {
+	var found *domain.Maintenance
+	for _, id := range components {
+		window := windowOf(id)
+		if window == nil {
+			return nil
+		}
+		if found == nil || later(found, window) {
+			found = window
+		}
+	}
+	return found
 }
 
 func later(a, b *domain.Maintenance) bool {

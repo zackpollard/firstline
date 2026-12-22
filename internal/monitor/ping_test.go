@@ -423,6 +423,9 @@ func TestFirstPingMakesAHeartbeat(t *testing.T) {
 		if made != 1 || m.Name != "photos 2" || m.IntervalSeconds != 86400 || m.Config.HeartbeatGrace != 3600 || !c.Muted || c.State != domain.CheckOK || len(runs(t, db, m)) != 4 {
 			t.Errorf("made %d: %+v %+v", made, m, c)
 		}
+		if m.TokenHint != "" {
+			t.Errorf("it has an address ending in %s that nobody was told", m.TokenHint)
+		}
 		if w := send(t, s, "/ping/"+key+"/new", ""); w.Code != 404 {
 			t.Error("made one without being asked to:", w.Code)
 		}
@@ -453,8 +456,15 @@ func TestPingsAreLimited(t *testing.T) {
 		ping(t, s, "GET", "/ping/"+runA, 404)
 	}
 	ping(t, s, "GET", "/ping/"+runA, 429)
+	// Somebody else at the same address, or behind the same proxy, still gets through.
+	other := heartbeat()
+	other.Name = "Sync"
+	_, second := add(t, s, other)
+	ping(t, s, "GET", second, 200)
+	ping(t, s, "GET", "/ping/"+runA, 429)
 	clk.Advance(time.Minute)
 	ping(t, s, "GET", link, 200)
+	ping(t, s, "GET", "/ping/"+runA, 404)
 	if n := len(runs(t, db, m)); n != 50 {
 		t.Error(n)
 	}
@@ -490,5 +500,62 @@ func TestPingKey(t *testing.T) {
 				t.Error("took", bad)
 			}
 		}
+	})
+}
+
+// It's too late by its schedule and by its start, which is one failure all the same.
+func TestOneHungRunIsOneFailure(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		clk.Set(on(1, 0, 0))
+		s := service(t, db, clk)
+		tick(t, s)
+		for name, late := range map[string]time.Duration{"starts late": 5 * time.Second, "starts early": -10 * time.Second} {
+			clk.Set(on(1, 3, 0))
+			h := heartbeat()
+			h.Name, h.IntervalSeconds, h.FailuresToFire = name, 0, 2
+			h.Config = domain.MonitorConfig{Schedule: "0 3 * * *", HeartbeatGrace: 3600}
+			m, link := add(t, s, h)
+			ping(t, s, "GET", link, 200)
+			for day := 2; day < 4; day++ {
+				clk.Set(on(day, 3, 0).Add(late))
+				ping(t, s, "GET", link+"/start", 200)
+				for _, at := range []time.Duration{-10 * time.Second, 0, 5 * time.Second, time.Hour} {
+					clk.Set(on(day, 4, 0).Add(at))
+					tick(t, s)
+				}
+				saved := reload(t, db, m)
+				if saved.Failures != day-1 || !strings.HasPrefix(saved.LastError, "Started 2026-12-0") || !saved.NextRunAt.Equal(on(day+1, 4, 0)) {
+					t.Errorf("%s: after %d runs that hang: %+v", name, day-1, saved)
+				}
+			}
+			checkState(t, db, m.CheckID, domain.CheckFiring)
+			// The next one doesn't even start.
+			clk.Set(on(4, 4, 0))
+			tick(t, s)
+			if saved := reload(t, db, m); saved.Failures != 3 || !strings.Contains(saved.LastError, "hasn't reported success since") {
+				t.Errorf("%s: %+v", name, saved)
+			}
+			must(t, s.Delete(t.Context(), domain.System, m.ID))
+		}
+	})
+}
+
+// Each start replaces the run before it, which then never runs out of time by itself.
+func TestStartsAloneAreStillMissed(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		h := heartbeat()
+		h.IntervalSeconds, h.Config.HeartbeatGrace = 1800, 3600
+		m, link := add(t, s, h)
+		tick(t, s)
+		ping(t, s, "GET", link, 200)
+		for range 3 {
+			clk.Advance(30 * time.Minute)
+			tick(t, s)
+			if reload(t, db, m).Failures == 0 {
+				ping(t, s, "GET", link+"/start", 200)
+			}
+		}
+		checkState(t, db, m.CheckID, domain.CheckFiring)
 	})
 }

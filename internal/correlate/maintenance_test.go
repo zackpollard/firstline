@@ -130,3 +130,71 @@ func TestSuppressionAndEventCommitTogether(t *testing.T) {
 		}
 	})
 }
+
+// A runner has no component, but its host goes down with the ones that it's there for.
+func TestMaintenanceOfASiteCoversItsRunner(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.must(f.db.EnsureBuiltinSource(f.ctx))
+		r := domain.Runner{Name: "attic", PublicKey: "key"}
+		f.must(f.db.CreateRunner(f.ctx, &r))
+		host := f.component("atlas")
+		web, jobs, elsewhere := f.component("Photos", host), f.component("Backups"), f.component("Mail")
+		monitor := func(name, component string, m domain.Monitor) {
+			f.t.Helper()
+			c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_" + name, Name: name, State: domain.CheckOK}
+			if component != "" {
+				c.ComponentID = &component
+			}
+			c.Muted = component == ""
+			f.must(f.db.CreateCheck(f.ctx, &c))
+			m.ID, m.Name, m.CheckID, m.Enabled, m.IntervalSeconds = c.ExternalKey, name, c.ID, true, 60
+			f.must(f.db.CreateMonitor(f.ctx, m, nil))
+		}
+		backups, err := f.db.Component(f.ctx, jobs)
+		f.must(err)
+		backups.RunnerID = &r.ID
+		f.must(f.db.PutComponent(f.ctx, &backups))
+		monitor("web", web, domain.Monitor{Kind: domain.MonitorHTTP, RunnerID: &r.ID})
+		monitor("backup", jobs, domain.Monitor{Kind: domain.MonitorHeartbeat})
+		monitor("mail", elsewhere, domain.Monitor{Kind: domain.MonitorHTTP})
+		monitor("nobody cares", "", domain.Monitor{Kind: domain.MonitorHTTP, RunnerID: &r.ID})
+		now := f.clk.Now()
+		away := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: domain.RunnerLink{ID: r.ID}.CheckKey(), Name: "Connection to attic", ReportedImpact: domain.ImpactDegraded, State: domain.CheckFiring, BadSince: &now}
+		f.must(f.db.CreateCheck(f.ctx, &away))
+
+		short := f.window(10*time.Minute, jobs)
+		f.window(time.Hour, host)
+		f.tick(5 * time.Minute)
+		f.list(0)
+		if by := f.check(away.ID).SuppressedBy; by == nil || *by != short.ID {
+			f.t.Fatal("suppressed by", by)
+		}
+		f.clk.Set(short.EndsAt) // and from then on, a job could be missed
+		_, err = f.windows.Tick(f.ctx)
+		f.must(err)
+		f.tick(0)
+		f.list(0)
+		f.tick(time.Minute)
+		f.only(domain.IncidentTriggered)
+	})
+}
+
+func TestMaintenanceOfHalfASiteDoesNotCoverItsRunner(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.must(f.db.EnsureBuiltinSource(f.ctx))
+		r := domain.Runner{Name: "attic", PublicKey: "key"}
+		f.must(f.db.CreateRunner(f.ctx, &r))
+		photos := f.component("Photos")
+		for name, component := range map[string]*string{"web": &photos, "printer": nil} {
+			c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_" + name, Name: name, State: domain.CheckOK, ComponentID: component}
+			f.must(f.db.CreateCheck(f.ctx, &c))
+			f.must(f.db.CreateMonitor(f.ctx, domain.Monitor{ID: c.ExternalKey, Kind: domain.MonitorHTTP, Name: name, CheckID: c.ID, Enabled: true, IntervalSeconds: 60, RunnerID: &r.ID}, nil))
+		}
+		now := f.clk.Now()
+		away := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: domain.RunnerLink{ID: r.ID}.CheckKey(), Name: "Connection to attic", ReportedImpact: domain.ImpactDegraded, State: domain.CheckFiring, BadSince: &now}
+		f.must(f.db.CreateCheck(f.ctx, &away))
+		f.window(time.Hour, photos)
+		f.tick(time.Minute)
+		f.only(domain.IncidentTriggered)
+	})
+}

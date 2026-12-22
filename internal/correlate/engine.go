@@ -48,6 +48,7 @@ type pass struct {
 	settings                domain.CorrelationSettings
 	groupSince, reopenSince time.Time
 	graph                   graph
+	behind                  map[string][]string // the components with monitors that need each runner
 	history                 map[string]store.CorrelationHistory
 	groups                  []*group
 	byID                    map[string]*group
@@ -86,6 +87,11 @@ func (p *pass) run(ctx context.Context) error {
 	windows, err := db.Maintenances(ctx, math.MaxInt, domain.MaintenanceActive)
 	if err != nil {
 		return err
+	}
+	if len(windows) > 0 {
+		if p.behind, err = db.RunnerComponents(ctx); err != nil {
+			return err
+		}
 	}
 	checks, err := db.CorrelationChecks(ctx)
 	if err != nil {

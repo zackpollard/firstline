@@ -8,6 +8,10 @@ export const sourceKinds = choices<SourceKind>('sources');
 
 /** Stands in for an address the server no longer knows. */
 export const NO_ADDRESS = 'YOUR-ADDRESS';
+export const NO_KEY = 'YOUR-PING-KEY';
+
+/** Where a job reports with the ping key instead of an address of its own. */
+export const pingAddress = (slug: string, key = NO_KEY) => `${location.origin}/ping/${key}/${slug}`;
 
 export type { Step };
 

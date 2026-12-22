@@ -77,7 +77,7 @@ func TestMonitors(t *testing.T) {
 		changed               []string // how each begins
 	}{
 		{"a web address", "type, url, interval, maxretries, timeout", "'http', 'https://photos.example/', 60, 2, 48", importers.Monitor{
-			Kind: importers.HTTP, IntervalSeconds: 60, TimeoutSeconds: 48, FailuresToFire: 3, Config: importers.Config{URL: "https://photos.example/", Method: "GET"},
+			Kind: importers.HTTP, IntervalSeconds: 60, TimeoutSeconds: 48, FailuresToFire: 4, Config: importers.Config{URL: "https://photos.example/", Method: "GET"},
 		}, nil},
 		{"its details", "type, url, interval, method, ignore_tls, maxredirects, accepted_statuscodes_json", `'http', 'https://nas.example/', 100, 'head', 1, 0, '["200-299","401"]'`, importers.Monitor{
 			Kind: importers.HTTP, IntervalSeconds: 100, TimeoutSeconds: 60, FailuresToFire: 1,
@@ -90,8 +90,20 @@ func TestMonitors(t *testing.T) {
 			Kind: importers.HTTP, IntervalSeconds: 60, TimeoutSeconds: 48, FailuresToFire: 1, Config: importers.Config{URL: "http://a.example/", Method: "GET", ExpectBody: "Welcome"},
 		}, nil},
 		{"many retries", "type, hostname, interval, maxretries, timeout", "'ping', '192.0.2.7', 5, 30, 4", importers.Monitor{
-			Kind: importers.Ping, IntervalSeconds: 10, TimeoutSeconds: 4, FailuresToFire: 20, Config: importers.Config{Hostname: "192.0.2.7"},
-		}, []string{"It's checked every 10 seconds", "It counts as down after 20 failures in a row instead of 31."}},
+			Kind: importers.Ping, IntervalSeconds: 10, TimeoutSeconds: 4, FailuresToFire: 16, Config: importers.Config{Hostname: "192.0.2.7"},
+		}, []string{"It's checked every 10 seconds"}},
+		{"retries of three minutes", "type, hostname, interval, maxretries, retry_interval, timeout", "'ping', '192.0.2.7', 60, 3, 60, 4", importers.Monitor{
+			Kind: importers.Ping, IntervalSeconds: 60, TimeoutSeconds: 4, FailuresToFire: 5, Config: importers.Config{Hostname: "192.0.2.7"},
+		}, nil},
+		{"retries that are quick", "type, hostname, interval, maxretries, retry_interval, timeout", "'ping', '192.0.2.7', 60, 1, 20, 4", importers.Monitor{
+			Kind: importers.Ping, IntervalSeconds: 60, TimeoutSeconds: 4, FailuresToFire: 2, Config: importers.Config{Hostname: "192.0.2.7"},
+		}, nil},
+		{"retries that don't fit", "type, hostname, interval, maxretries, retry_interval, timeout", "'ping', '192.0.2.7', 3600, 5, 60, 4", importers.Monitor{
+			Kind: importers.Ping, IntervalSeconds: 3600, TimeoutSeconds: 4, FailuresToFire: 2, Config: importers.Config{Hostname: "192.0.2.7"},
+		}, []string{"It counts as down about 60 seconds after the first failure instead of 5 minutes."}},
+		{"far too many retries", "type, hostname, interval, maxretries, retry_interval, timeout", "'ping', '192.0.2.7', 60, 1000, 60, 4", importers.Monitor{
+			Kind: importers.Ping, IntervalSeconds: 60, TimeoutSeconds: 4, FailuresToFire: 20, Config: importers.Config{Hostname: "192.0.2.7"},
+		}, []string{"It counts as down about 18 minutes after the first failure instead of 1000 minutes."}},
 		{"a port", "type, hostname, port, interval", "'port', '2001:db8::7', 22, 60", importers.Monitor{
 			Kind: importers.TCP, IntervalSeconds: 60, TimeoutSeconds: 48, FailuresToFire: 1, Config: importers.Config{Address: "[2001:db8::7]:22"},
 		}, nil},

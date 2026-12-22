@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log"
 	"math/big"
 	"net"
@@ -72,7 +73,8 @@ func TestCertificateHasACheckOfItsOwn(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(t, db, clk)
-		must(t, db.ReplaceCheckRules(ctx, []domain.CheckRule{{MatchName: "*", Muted: true}}))
+		public := component(t, db, "photos")
+		must(t, db.ReplaceCheckRules(ctx, []domain.CheckRule{{MatchName: "*", ComponentID: &public}}))
 		status := 200
 		until := time.Now().Add(40 * 24 * time.Hour).UTC().Truncate(time.Second)
 		server := secure(t, until.AddDate(0, 0, -90), until, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
@@ -205,6 +207,22 @@ func TestProbesLookAgainSooner(t *testing.T) {
 	}{
 		{time.Minute, time.Second, 0, time.Minute},
 		{time.Minute, time.Second, 1, 21 * time.Second},
+		{time.Minute, time.Second, 2, time.Minute}, // whoever asks for five failures wants to wait
+		{time.Minute, time.Second, 4, time.Minute},
+		{time.Minute, time.Second, 5, 21 * time.Second},
+	} {
+		m := domain.Monitor{IntervalSeconds: int64(tc.every.Seconds()), FailuresToFire: 5, Failures: tc.failures}
+		if got := nextProbe(m, storetest.Start, storetest.Start.Add(tc.took)).Sub(storetest.Start); got != tc.want {
+			t.Errorf("%+v of five looks again after %s", tc, got)
+		}
+	}
+	for _, tc := range []struct {
+		every, took time.Duration
+		failures    int
+		want        time.Duration
+	}{
+		{time.Minute, time.Second, 0, time.Minute},
+		{time.Minute, time.Second, 1, 21 * time.Second},
 		{time.Minute, 10 * time.Second, 1, 30 * time.Second},
 		{time.Minute, 50 * time.Second, 1, time.Minute},
 		{time.Minute, time.Second, 16, 21 * time.Second}, // firing for less than five minutes
@@ -249,4 +267,72 @@ func TestTheNextLookIsNotSleptThrough(t *testing.T) {
 			t.Error(hours)
 		}
 	})
+}
+
+// Somebody who mutes a monitor doesn't want to hear about its certificate either.
+func TestTheCertificateIsMutedWithItsMonitor(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(t, db, clk)
+		until := time.Now().Add(2 * 24 * time.Hour)
+		clk.Set(time.Now())
+		server := secure(t, until.AddDate(0, 0, -90), until, func(http.ResponseWriter, *http.Request) {})
+		kuma := newOther(t, s, "kuma", "Kuma")
+		kuma.configure(kuma.says("1", "Photos", domain.CheckOK), func(c *domain.Check) { c.Muted = true })
+		m := imported(t, s, "1", web("Photos", server.URL))
+		if m.Comparing || !isMuted(t, db, m.CheckID) {
+			t.Fatalf("%+v", m)
+		}
+		_, err := s.RunNow(ctx, m.ID)
+		must(t, err)
+		certificate, err := db.CheckByKey(ctx, domain.BuiltinSourceID, m.CertificateKey())
+		must(t, err)
+		if certificate.State != domain.CheckFiring || !certificate.Muted {
+			t.Fatalf("%+v", certificate)
+		}
+		c, err := db.Check(ctx, m.CheckID)
+		must(t, err)
+		for _, muted := range []bool{false, true} {
+			c.Muted = muted
+			must(t, db.ConfigureCheck(ctx, &c))
+			if isMuted(t, db, certificate.ID) != muted {
+				t.Error("the certificate isn't the same: muted is", !muted)
+			}
+		}
+		// Muting only the certificate is still possible.
+		c.Muted = false
+		must(t, db.ConfigureCheck(ctx, &c))
+		certificate.Muted = true
+		must(t, db.ConfigureCheck(ctx, &certificate))
+		c.GraceSeconds = new(int64(5))
+		must(t, db.ConfigureCheck(ctx, &c))
+		if !isMuted(t, db, certificate.ID) {
+			t.Error("another change of the monitor had it count again")
+		}
+	})
+}
+
+// Five failures were four minutes before a failed probe looked again sooner.
+func TestMoreFailuresStillMeanMoreTime(t *testing.T) {
+	db, clk := storetest.New(t)
+	s := service(t, db, clk)
+	for failures, want := range map[int]time.Duration{1: 0, 2: 20 * time.Second, 5: 200 * time.Second} {
+		h := domain.Monitor{Name: fmt.Sprint(failures), Kind: domain.MonitorTCP, Enabled: true, IntervalSeconds: 60, FailuresToFire: failures, Config: domain.MonitorConfig{Address: "127.0.0.1:1"}}
+		m, _ := add(t, s, h)
+		began := clk.Now()
+		for {
+			tick(t, s)
+			waitForWorkers(t, s)
+			c, err := db.Check(t.Context(), m.CheckID)
+			must(t, err)
+			if after := clk.Now().Sub(began); c.State == domain.CheckFiring || after > 10*time.Minute {
+				if after != want || m.FiresAfter() != want {
+					t.Errorf("%d failures take %s, want %s", failures, after, want)
+				}
+				break
+			}
+			clk.Advance(time.Second)
+		}
+		must(t, s.Delete(t.Context(), domain.System, m.ID))
+	}
 }

@@ -12,7 +12,7 @@ Any server variable can be given as `NAME_FILE` instead, naming a file that hold
 | `FIRSTLINE_LISTEN` | `:8080` | Address and port to listen on. |
 | `FIRSTLINE_STATUS_HOST` | | Serve the public status page on this host name, and the console on every other one. Without it, the status page is at `/` and the console at `/app/`. |
 | `FIRSTLINE_STATUS_URL` | | The address of the status page people use, when that's a [published copy](../deploy/cloudflare/README.md), such as `https://status.example.com`. It can have a path. Links to pages in emails, webhooks, feeds, `status.json` and the console then lead there. Links to confirm a subscription or unsubscribe still lead to Firstline, so it needs an address of its own that subscribers can reach. |
-| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which the limits on sign-in and on status page sign-ups use. |
+| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which the limits on sign-in, on status page sign-ups and on job reports to unknown addresses use. |
 | `FIRSTLINE_DATA_DIR` | `/data` | Holds the SQLite database, the generated key, Claude Code and its sign-in. |
 | `FIRSTLINE_DATABASE_URL` | `sqlite://<data>/firstline.db` | `sqlite:///path/file.db` or `postgres://user:password@host/db`. |
 | `FIRSTLINE_SECRET_KEY` | generated in the data directory | Seals stored credentials. At least 32 characters. Required with Postgres. If you lose it, stored credentials have to be entered again. |

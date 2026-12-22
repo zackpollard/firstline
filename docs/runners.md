@@ -69,9 +69,9 @@ With `monitors: true`, [monitors](monitoring.md#from-a-runner) can check web add
 
 - A ping is allowed when its host is listed with any port. If the system refuses pings, the monitor says so, and [Monitoring](monitoring.md#what-it-checks) says what to set.
 - A DNS name has to name the server to ask, listed as `10.0.0.1:53`.
-- Requests can only be GET or HEAD, without headers or a body.
+- Requests can only be GET or HEAD, without headers, a login in the address or a body.
 
-Once a monitor or the component of a heartbeat uses a runner, Firstline watches the connection to it. It fires when the runner has been away for a minute.
+Once a monitor or the component of a heartbeat uses a runner, Firstline watches the connection to it. It fires when the runner has been away for a minute. If the runner is connected but refuses or can't do its checks for five minutes, [another check](monitoring.md#when-nobody-can-look) tells you.
 
 ## Host storage and logs
 

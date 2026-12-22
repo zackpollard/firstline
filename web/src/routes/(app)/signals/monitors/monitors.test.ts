@@ -229,6 +229,67 @@ describe('monitors', () => {
 		expect(demo.world.db.checks.find((c) => c.id === 'chk_music-website')!.muted).toBe(true);
 	});
 
+	it('are not said to agree while one is down here and the other tool is silent', async () => {
+		const old = 'chk_dns-resolver';
+		demo.world.db.checks = demo.world.db.checks.filter((c) => c.id !== old);
+		render(Monitors);
+		await screen.findByText(/1 of them looks different here than in the tool it came from/);
+		expect(screen.queryByText(/none of them disagrees/)).toBeNull();
+		cleanup();
+		render(Comparing);
+		const row = await screen.findByRole('rowheader', { name: /^Down here, and nothing heard from there/ });
+		expect(said(row)).toContain('1');
+		expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select DNS resolver' }).checked).toBe(false);
+	});
+
+	it('say what was found last when nobody can check any more', async () => {
+		Object.assign(monitor('Printer'), {
+			uncheckedSince: demo.world.now(),
+			lastError: "juno isn't connected, so nothing checks this"
+		});
+		open('Printer');
+		const notice = (await screen.findByText('It was down when it was last checked')).closest('.border-bad')!;
+		expect(said(notice as HTMLElement)).toContain(
+			"no answer to a ping within 10s. juno isn't connected, so nothing checks this."
+		);
+		expect(screen.queryByText('The last check failed')).toBeNull();
+	});
+
+	it('do not claim to fire when one failure is not enough', async () => {
+		Object.assign(monitor('Search index of Files'), { failures: 1, failuresToFire: 2, lastError: 'job reported a failure' });
+		open('Search index of Files');
+		await screen.findByText('The last run went wrong');
+		await screen.findByText(/That was once, and it fires at 2/);
+		expect(screen.queryByText('Why it fires')).toBeNull();
+	});
+
+	it('go on saying why they fire while a site was cut off', async () => {
+		Object.assign(monitor('Mail archive'), { lastError: 'the job ended with exit code 3' });
+		Object.assign(checkOf('Mail archive'), { state: 'firing', summary: 'the job ended with exit code 3' });
+		open('Mail archive');
+		const why = await screen.findByText('Why it fires');
+		expect(why.closest('.border-bad')).toBeTruthy();
+	});
+
+	it('explain the ping key for a job that has no address of its own', async () => {
+		for (const managed of [false, true]) {
+			Object.assign(monitor('Search index of Files'), { tokenHint: '', slug: 'search-index', managed });
+			open('Search index of Files');
+			(await button('How it reports in')).click();
+			const sheet = await screen.findByRole('dialog', { name: 'Search index of Files: how it reports in' });
+			const text = said(sheet);
+			expect(text).toContain('It reports with the ping key');
+			expect(text).toMatch(/\/usr\/local\/bin\/backup; curl .*\/ping\/YOUR-PING-KEY\/search-index'\/\$\?/);
+			expect(text).not.toMatch(/YOUR-ADDRESS|only shown once|config files/);
+			cleanup();
+		}
+		// One that never had an address loses nothing, so nobody is asked.
+		monitor('Search index of Files').managed = false;
+		render(Monitors);
+		await fromMenu('More for Search index of Files', 'Give it an address');
+		await screen.findByText('Copy the address before you close this');
+	});
+
 	it('says nothing about an old failure once it is off', async () => {
 		Object.assign(monitor('Wiki'), { enabled: false, lastError: 'no such host' });
 		open('Wiki');

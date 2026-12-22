@@ -2,7 +2,7 @@
 <script lang="ts">
 	import type { Monitor } from '#lib/api/index.ts';
 	import { whenItFires, monitorValues } from '#lib/config/monitors.ts';
-	import { heartbeatSetup, heartbeatWays, NO_ADDRESS } from '#lib/config/setup.ts';
+	import { heartbeatSetup, heartbeatWays, NO_ADDRESS, NO_KEY, pingAddress } from '#lib/config/setup.ts';
 	import Steps from '#lib/config/Steps.svelte';
 	import { Button, Glyph, Notice, Time } from '#lib/ui/index.ts';
 
@@ -16,6 +16,8 @@
 		onclose: () => void;
 	}
 	let { monitor, url, before = null, refresh, onreplace, onclose }: Props = $props();
+	/** A file or the job's first report can make a heartbeat that only has a slug. */
+	const byKey = $derived(!url && !monitor.tokenHint && !!monitor.slug);
 	const heard = $derived(monitor.lastRunAt && (!url || monitor.lastRunAt !== before) ? monitor.lastRunAt : undefined);
 </script>
 
@@ -24,6 +26,17 @@
 		<Notice tone="warn" title="Copy the address before you close this">
 			It works like a password. Firstline keeps only a fingerprint, so it can't show it again. If it gets lost, you can replace
 			it.
+		</Notice>
+	{:else if byKey}
+		<Notice title="It reports with the ping key">
+			It has no address of its own. Wherever it says {NO_KEY}, use the key that your jobs share.
+		</Notice>
+	{:else if !monitor.tokenHint}
+		<Notice title="It has no address yet">
+			Give it one, or a slug to report with the ping key.
+			{#snippet actions()}<Button size="small" needs="admin" onclick={() => void onreplace()}>
+					Give it an address
+				</Button>{/snippet}
 		</Notice>
 	{:else if monitor.managed}
 		<Notice title="Its address is in your config files">
@@ -37,7 +50,7 @@
 				</Button>{/snippet}
 		</Notice>
 	{/if}
-	<Steps steps={heartbeatSetup(url, monitor.config.schedule)} choice />
+	<Steps steps={heartbeatSetup(byKey ? pingAddress(monitor.slug) : url, monitor.config.schedule)} choice />
 
 	<section class="border-t-2 border-ink pt-3">
 		<h3 class="text-xl">What can go after the address</h3>
@@ -49,10 +62,10 @@
 				</div>
 			{/each}
 		</dl>
-		{#if monitor.slug}
+		{#if monitor.slug && !byKey}
 			<p class="mt-3">
 				The job can also use the ping key: <code class="font-mono text-sm break-all">
-					{location.origin}/ping/YOUR-PING-KEY/{monitor.slug}
+					{pingAddress(monitor.slug)}
 				</code>
 			</p>
 		{/if}

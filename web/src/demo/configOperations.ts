@@ -238,6 +238,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			lastLatencyMs: looked ? 18 : null,
 			nextRunAt: new Date(Date.now() + ((interval || 86_400) + (body.config.heartbeatGraceSeconds ?? 0)) * 1000).toISOString(),
 			cutOffAt: null,
+			uncheckedSince: null,
 			...stamp()
 		};
 		world.db.monitors.push(monitor);

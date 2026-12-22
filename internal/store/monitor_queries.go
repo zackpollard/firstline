@@ -10,12 +10,12 @@ import (
 )
 
 const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
-	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, last_error, last_latency_ms, created_at, updated_at`
+	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, unchecked_since, last_error, last_latency_ms, created_at, updated_at`
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
 	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.RunnerID, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
 		&m.TokenHint, &m.Enabled, &m.Managed, jsonCol{&m.ComparedWith}, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
-		&m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
+		timePtrCol{&m.UncheckedSince}, &m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
 	m.Comparing = m.ComparedWith != nil
 	return
 }
@@ -70,24 +70,26 @@ func (s *Store) CreateMonitor(ctx context.Context, m domain.Monitor, hash *strin
 	return err
 }
 
-// stopComparing has a monitor whose check is back count like any other, with its certificate's.
-// A probe that's under way doesn't count any more, because it could still make that one muted.
-func (s *Store) stopComparing(ctx context.Context, monitorID string) error {
+// monitorMuted follows a change of a monitor's check: its certificate's does the same, and one that's
+// back is no longer compared with another tool's. A probe that's under way doesn't count any
+// more, because it could still make the certificate's check as it was before.
+func (s *Store) monitorMuted(ctx context.Context, monitorID string, muted bool) error {
 	now := ms(s.clock.Now())
-	n, err := s.exec(ctx, `UPDATE monitors SET compared_with = NULL, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END
-		WHERE id = ? AND compared_with IS NOT NULL`, now, now, monitorID)
+	n, err := s.exec(ctx, `UPDATE monitors SET compared_with = CASE WHEN ? THEN compared_with END, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END
+		WHERE id = ?`, muted, now, now, monitorID)
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = s.exec(ctx, `UPDATE checks SET muted = FALSE WHERE source_id = ? AND external_key = ?`, domain.BuiltinSourceID, domain.Monitor{ID: monitorID}.CertificateKey())
+	_, err = s.exec(ctx, `UPDATE checks SET muted = ? WHERE source_id = ? AND external_key = ?`, muted, domain.BuiltinSourceID, domain.Monitor{ID: monitorID}.CertificateKey())
 	return err
 }
 
 // UpdateMonitor saves a monitor's settings, and has its runs and checks follow them.
 func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), runner_id = ?, interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
-		enabled = ?, failures = ?, next_run_at = ?, cut_off_at = CASE WHEN ? THEN cut_off_at END, updated_at = ? WHERE id = ?`,
-		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
+		enabled = ?, failures = ?, next_run_at = ?, cut_off_at = CASE WHEN ? THEN cut_off_at END,
+		unchecked_since = CASE WHEN ? THEN unchecked_since END, updated_at = ? WHERE id = ?`,
+		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
 		return err
 	}
 	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
@@ -174,9 +176,9 @@ func (s *Store) ClaimMonitor(ctx context.Context, m domain.Monitor, next time.Ti
 
 // FinishMonitor discards a result superseded by a ping, another claim or an edit.
 func (s *Store) FinishMonitor(ctx context.Context, m domain.Monitor, claimed time.Time) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, cut_off_at = ?, failures = ?, last_error = ?, last_latency_ms = ?
+	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, cut_off_at = ?, unchecked_since = ?, failures = ?, last_error = ?, last_latency_ms = ?
 		WHERE id = ? AND enabled AND next_run_at = ? AND updated_at = ?`,
-		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), msPtr(m.CutOffAt), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
+		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), msPtr(m.CutOffAt), msPtr(m.UncheckedSince), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
 	return n == 1, err
 }
 

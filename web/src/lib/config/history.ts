@@ -61,17 +61,18 @@ export function together(steps: readonly Step[]): Pick<Step, 'runs' | 'failures'
 
 /**
  * Where the chart ends: a round number above the averages and nearly all of the peaks. One answer that took ten
- * seconds would otherwise press everything else flat.
+ * seconds would otherwise press everything else flat. Below 2 ms, half of it has no name.
  */
 export function topOf(steps: readonly Step[]): number {
 	const highs = steps.flatMap((s) => (s.high === null ? [] : [s.high])).toSorted((a, b) => a - b);
-	const most = Math.max(...steps.map((s) => s.average ?? 0), highs[Math.floor((highs.length - 1) * 0.95)] ?? 0, 1);
+	const most = Math.max(...steps.map((s) => s.average ?? 0), highs[Math.floor((highs.length - 1) * 0.95)] ?? 0, 2);
 	const unit = 10 ** Math.floor(Math.log10(most));
 	return [1, 2, 5, 10].map((n) => n * unit).find((n) => n >= most)!;
 }
 
-/** "31 ms", "1.4 s". */
-export const milliseconds = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`);
+/** "31 ms", "1.4 s". Times are kept in whole milliseconds, so a machine next door has 0. */
+export const milliseconds = (ms: number) =>
+	ms < 1 ? 'under 1 ms' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`;
 
 /** "Tue 22 Dec, 14:00 to 16:00", or only the days when a step is that long. */
 export function stepDates({ from, to }: Pick<Step, 'from' | 'to'>): string {
@@ -98,15 +99,16 @@ export function stepText(step: Step): string {
 export const took = (run: Pick<MonitorRun, 'startedAt' | 'endedAt'>): number | undefined =>
 	run.startedAt && run.endedAt ? Date.parse(run.endedAt) - Date.parse(run.startedAt) : undefined;
 
-export type Agreement = 'differ' | 'unknown' | 'quiet' | 'agree';
+export type Agreement = 'differ' | 'alone' | 'unknown' | 'quiet' | 'agree';
 
 /**
  * Whether a monitor and the tool it came from say the same. Two different answers need two minutes to count. A tool
- * only tells Firstline when something goes down or comes back, so one that's quiet has nothing to complain about.
+ * only tells Firstline when something goes down or comes back, so one that's quiet has nothing to complain about. A
+ * monitor that's down is then alone with that.
  */
 export function agreement(c: Comparison): Agreement {
 	if (c.differSince) return 'differ';
 	if (c.noReport || c.state === 'unknown') return 'unknown';
-	if (!c.other || c.other.state === 'unknown') return c.state === 'ok' ? 'quiet' : 'unknown';
+	if (!c.other || c.other.state === 'unknown') return c.state === 'ok' ? 'quiet' : 'alone';
 	return c.other.state === c.state ? 'agree' : 'unknown';
 }

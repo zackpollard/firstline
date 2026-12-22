@@ -155,12 +155,16 @@ func (s *Store) CreateCheck(ctx context.Context, c *domain.Check) error {
 // A monitor that's compared with another tool's is muted for as long as that lasts.
 func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
+		was, err := one(ctx, s, scanBool, `SELECT muted FROM checks WHERE id = ?`, c.ID)
+		if err != nil {
+			return err
+		}
 		if err := s.execOne(ctx, `UPDATE checks SET name = ?, component_id = ?, impact = ?, grace_seconds = ?, muted = ?, configured = ?, managed = ? WHERE id = ?`,
 			c.Name, c.ComponentID, c.Impact, c.GraceSeconds, c.Muted, c.Configured, c.Managed, c.ID); err != nil {
 			return err
 		}
-		if c.SourceID == domain.BuiltinSourceID && !c.Muted {
-			if err := s.stopComparing(ctx, c.ExternalKey); err != nil {
+		if c.SourceID == domain.BuiltinSourceID && c.Muted != was {
+			if err := s.monitorMuted(ctx, c.ExternalKey, c.Muted); err != nil {
 				return err
 			}
 		}
@@ -192,20 +196,29 @@ func (s *Store) MarkCheckUnknown(ctx context.Context, checkID string, at time.Ti
 	if err != nil {
 		return err
 	}
-	// A monitor's uptime is what its check logged, and this ends what it said last.
 	if c.SourceID == domain.BuiltinSourceID && c.State != domain.CheckUnknown {
-		last, err := s.LatestAlert(ctx, checkID)
-		if err != nil {
-			return err
-		}
-		if !at.After(last.OccurredAt) {
-			at = last.OccurredAt.Add(time.Millisecond)
-		}
-		if _, err := s.InsertAlert(ctx, &domain.Alert{SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: id.New("unknown"), State: domain.CheckUnknown, Title: c.Name, OccurredAt: at}); err != nil {
+		if at, err = s.LogUnknown(ctx, c, "", at); err != nil {
 			return err
 		}
 	}
 	return s.execOne(ctx, `UPDATE checks SET state = 'unknown', state_since = ?, bad_since = NULL WHERE id = ?`, ms(at), checkID)
+}
+
+// LogUnknown ends what a monitor's check said last, unless that has been done, and returns when. The
+// monitor's uptime is what its check logged. The check itself stays as it is.
+func (s *Store) LogUnknown(ctx context.Context, c domain.Check, why string, at time.Time) (time.Time, error) {
+	last, err := s.LatestAlert(ctx, c.ID)
+	if err != nil {
+		return at, err
+	}
+	if !at.After(last.OccurredAt) {
+		at = last.OccurredAt.Add(time.Millisecond)
+	}
+	if last.State == domain.CheckUnknown {
+		return at, nil
+	}
+	_, err = s.InsertAlert(ctx, &domain.Alert{SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: id.New("unknown"), State: domain.CheckUnknown, Title: c.Name, Summary: why, OccurredAt: at})
+	return at, err
 }
 
 // LinkCheck attaches a check to an incident. ErrConflict means another incident

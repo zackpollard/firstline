@@ -24,7 +24,7 @@
 				call(api.GET('/api/v1/monitors', { signal }))
 			]);
 			const byId = new Map(monitors.map((m) => [m.id, m]));
-			const order: Agreement[] = ['differ', 'unknown', 'agree', 'quiet'];
+			const order: Agreement[] = ['differ', 'alone', 'unknown', 'agree', 'quiet'];
 			return comparisons
 				.flatMap((c): Row[] => {
 					const monitor = byId.get(c.monitorId);
@@ -37,6 +37,7 @@
 
 	const headings: Record<Agreement, string> = {
 		differ: 'They disagree',
+		alone: 'Down here, and nothing heard from there',
 		unknown: "Can't tell yet",
 		agree: 'They agree',
 		quiet: 'Fine here, and nothing heard from there'

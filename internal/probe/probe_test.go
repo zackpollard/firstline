@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/outbound"
 )
 
 func must(t *testing.T, err error) {
@@ -297,11 +299,22 @@ func TestOnlyAllowedAddressesAreAsked(t *testing.T) {
 		{domain.MonitorDNS, domain.MonitorConfig{Hostname: "a.example", RecordType: "A"}, []string{":"}},
 	} {
 		saw = nil
-		if problem := look(t, tc.kind, tc.c, o); problem != "not allowed here" || !slices.Equal(saw, tc.saw) {
-			t.Errorf("%s %+v: %q, asked about %v", tc.kind, tc.c, problem, saw)
+		o.Timeout, o.Now = 5*time.Second, time.Now
+		if r := Run(t.Context(), tc.kind, tc.c, o); r.NotChecked != "not allowed here" || r.Problem != "" || !slices.Equal(saw, tc.saw) {
+			t.Errorf("%s %+v: %+v, asked about %v", tc.kind, tc.c, r, saw)
 		}
 	}
 	if asked != 0 {
 		t.Error("a redirect led to an address that isn't allowed")
+	}
+}
+
+// It says nothing about the host, so that's no outage.
+func TestAPingThatTheSystemForbidsIsNoFailure(t *testing.T) {
+	defer func() { ping = outbound.Ping }()
+	ping = func(context.Context, string) (time.Duration, error) { return 0, outbound.ErrPingRefused }
+	r := Run(t.Context(), domain.MonitorPing, domain.MonitorConfig{Hostname: "127.0.0.1"}, Options{Timeout: time.Second, Now: time.Now})
+	if r.Problem != "" || !strings.Contains(r.NotChecked, "net.ipv4.ping_group_range") {
+		t.Errorf("%+v", r)
 	}
 }

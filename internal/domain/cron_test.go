@@ -178,4 +178,28 @@ func TestDeadlineAfterAnEdit(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
 		}
 	}
+
+	// At 03:40 it's waiting for the run of 03:00. A change that leaves its times alone can't skip that.
+	now := moment(t, "2027-01-02T03:40:00Z")
+	old.NextRunAt = moment(t, "2027-01-02T04:00:00Z")
+	for grace, want := range map[int64]string{1800: "2027-01-02T04:00:00Z", 3000: "2027-01-02T03:50:00Z", 3600: "2027-01-02T04:00:00Z", 7200: "2027-01-02T05:00:00Z"} {
+		m := at("0 3 * * *")
+		m.Config.HeartbeatGrace = grace
+		if got := m.DueAfterEdit(old, now); !got.Equal(moment(t, want)) {
+			t.Errorf("with %d seconds of grace: got %s, want %s", grace, got, want)
+		}
+	}
+	// The same when the deadline had been put off, so that the last report is long ago.
+	longAgo := moment(t, "2026-12-30T03:05:00Z")
+	old.LastRunAt = &longAgo
+	if got := at("0 3 * * *").DueAfterEdit(old, now); !got.Equal(old.NextRunAt) {
+		t.Error("an edit after a cut moves the deadline to", got)
+	}
+	every := Monitor{Enabled: true, IntervalSeconds: 3600, Config: MonitorConfig{HeartbeatGrace: 3600}}
+	every.LastRunAt, every.NextRunAt = new(now.Add(-90*time.Minute)), now.Add(30*time.Minute)
+	shorter := every
+	shorter.Config.HeartbeatGrace = 600
+	if got := shorter.DueAfterEdit(every, now); !got.Equal(every.NextRunAt) {
+		t.Error("an interval's deadline moves to", got)
+	}
 }

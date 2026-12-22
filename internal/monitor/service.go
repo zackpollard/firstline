@@ -52,19 +52,27 @@ func New(d Deps) *Service {
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }
 
 func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor, settings core.CheckSettings) (*domain.Monitor, string, error) {
-	if err := validate(&m); err != nil {
+	if m.Kind != domain.MonitorHeartbeat {
+		made, err := s.create(ctx, by, m, settings, "")
+		return made, "", err
+	}
+	token := id.Token("flhb_")
+	made, err := s.create(ctx, by, m, settings, token)
+	if err != nil {
 		return nil, "", err
 	}
+	return made, s.PublicURL.JoinPath("hb", token).String(), nil
+}
+
+func (s *Service) create(ctx context.Context, by domain.Actor, m domain.Monitor, settings core.CheckSettings, token string) (*domain.Monitor, error) {
+	if err := validate(&m); err != nil {
+		return nil, err
+	}
 	if settings.Impact != nil && !settings.Impact.Valid() {
-		return nil, "", domain.Invalid("impact", "expected none, degraded or outage")
+		return nil, domain.Invalid("impact", "expected none, degraded or outage")
 	}
 	if g := settings.GraceSeconds; g != nil && (*g < 0 || *g > 86400) {
-		return nil, "", domain.Invalid("graceSeconds", "must be between 0 and 86400")
-	}
-	var token, link string
-	if m.Kind == domain.MonitorHeartbeat {
-		token = id.Token("flhb_")
-		link = s.PublicURL.JoinPath("hb", token).String()
+		return nil, domain.Invalid("graceSeconds", "must be between 0 and 86400")
 	}
 	m = s.fresh(m)
 	// A name or slug that's taken waits for whoever holds that monitor, who may want what this has.
@@ -91,9 +99,9 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 		return s.add(ctx, by, "create", &m, c, token)
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return &m, link, nil
+	return &m, nil
 }
 
 // fresh is a new monitor with the settings of m.

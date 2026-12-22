@@ -214,3 +214,145 @@ func TestARunThatEndedWhileTheSiteWasCutOff(t *testing.T) {
 		}
 	})
 }
+
+// The runner renews its connection every 15 seconds, so for a moment nobody can know that it's gone.
+func TestACutThatHasJustBegun(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		n := newNightly(t, db, clk, func(m *domain.Monitor) {
+			m.IntervalSeconds, m.Config = 60, domain.MonitorConfig{HeartbeatGrace: 15}
+		})
+		for i, cut := range []int{0, 14, 15, 29, 30, 44, 45, 59, 60, 74} { // seconds after a report
+			began := on(1, 1+i, 0)
+			clk.Set(began.Add(-time.Minute))
+			n.connect()
+			tick(t, n.s)
+			clk.Set(began)
+			n.reports("")
+			for at := 0; at < 5*60; at += 5 {
+				clk.Set(began.Add(time.Duration(at) * time.Second))
+				if at%15 == 0 && at <= cut {
+					n.touch()
+				}
+				tick(t, n.s)
+				checkState(t, db, n.job.CheckID, domain.CheckOK)
+			}
+		}
+
+		// Connected all the time, it's missed as soon as the runner has been seen.
+		clk.Set(on(1, 20, 0))
+		n.connect()
+		n.reports("")
+		for at := 5; at <= 75; at += 5 {
+			clk.Set(on(1, 20, 0).Add(time.Duration(at) * time.Second))
+			if at%15 == 5 {
+				n.touch()
+			}
+			tick(t, n.s)
+		}
+		checkState(t, db, n.job.CheckID, domain.CheckOK)
+		n.at(on(1, 20, 0).Add(80*time.Second), true)
+		checkState(t, db, n.job.CheckID, domain.CheckFiring)
+	})
+}
+
+func TestARunWhoseTimeIsUpAsTheCutBegins(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		n := newNightly(t, db, clk, nil)
+		n.at(on(1, 3, 0), true)
+		n.reports("")
+		n.at(on(1, 12, 0), true)
+		n.reports("/start")
+		n.at(on(1, 13, 0).Add(-10*time.Second), true)
+		for _, late := range []time.Duration{0, 20 * time.Second, time.Hour} {
+			n.at(on(1, 13, 0).Add(late), false)
+			checkState(t, db, n.job.CheckID, domain.CheckOK)
+		}
+		if run := runs(t, db, n.job)[0]; run.State != domain.JobUnknown {
+			t.Errorf("%+v", run)
+		}
+	})
+}
+
+// What's wrong with a job is still that when its next report can't get through.
+func TestACutDoesNotHideWhyAJobFailed(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		n := newNightly(t, db, clk, nil)
+		n.at(on(1, 3, 5), true)
+		n.reports("/3")
+		n.at(on(2, 2, 0), true)
+		clk.Set(on(2, 6, 0))
+		n.connect()
+		tick(t, n.s)
+		c, err := db.Check(t.Context(), n.job.CheckID)
+		must(t, err)
+		saved := reload(t, db, n.job)
+		if why := "the job ended with exit code 3"; c.State != domain.CheckFiring || c.Summary != why || saved.LastError != why || saved.CutOffAt == nil || !saved.NextRunAt.Equal(on(3, 4, 0)) {
+			t.Errorf("%+v %+v", c, saved)
+		}
+	})
+}
+
+// A job isn't called missed while its runner is away, so that has to be told, also when this
+// version has never seen the runner.
+func TestARunnerThatWasGoneBeforeTheUpgrade(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		clk.Set(on(1, 0, 0))
+		x := newSite(t, db, "attic")
+		p := domain.Component{Slug: "photos", Name: "Photos", RunnerID: &x.runner.ID}
+		must(t, db.PutComponent(ctx, &p))
+		s := service(t, db, clk)
+		s.Runners = x
+		h := heartbeat()
+		h.IntervalSeconds, h.Config = 0, domain.MonitorConfig{Schedule: "0 3 * * *", HeartbeatGrace: 3600}
+		m, link, err := s.Create(ctx, domain.System, h, core.CheckSettings{ComponentID: &p.ID})
+		must(t, err)
+		connection := func() domain.CheckState {
+			t.Helper()
+			checks, err := db.RunnerChecks(ctx)
+			must(t, err)
+			return checks[domain.RunnerLink{ID: x.runner.ID}.CheckKey()].State
+		}
+		x.connect()
+		clk.Set(on(1, 3, 0))
+		ping(t, s, "GET", link, 200)
+		clk.Set(on(1, 12, 0))
+		x.touch()
+		for _, at := range []time.Time{on(1, 13, 0), on(1, 14, 0), on(2, 3, 59)} {
+			clk.Set(at)
+			tick(t, s)
+			if state := connection(); state != "" {
+				t.Fatal("nobody waits for it yet, and its check is", state)
+			}
+		}
+		clk.Set(on(2, 4, 0))
+		tick(t, s)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		if state := connection(); state != domain.CheckFiring {
+			t.Errorf("the job waits for a runner that's away, and the check for that is %q", state)
+		}
+	})
+}
+
+func TestARunnerThatIsLongGoneDoesNotAlert(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		n := newNightly(t, db, clk, nil)
+		checks, err := db.RunnerChecks(t.Context())
+		must(t, err)
+		for _, c := range checks { // as if this version had never seen it
+			must(t, db.DeleteCheck(t.Context(), c.ID))
+		}
+		for day := 2; day < 6; day++ { // its jobs get through without it
+			clk.Set(on(day, 3, 5))
+			n.reports("")
+			tick(t, n.s)
+			clk.Set(on(day, 20, 0))
+			tick(t, n.s)
+		}
+		checks, err = db.RunnerChecks(t.Context())
+		must(t, err)
+		if len(checks) != 0 {
+			t.Errorf("%+v", checks)
+		}
+	})
+}

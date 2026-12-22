@@ -70,18 +70,9 @@ func (c config) probe(ctx context.Context, p runnerproto.Probe, now func() time.
 	case p.Kind == domain.MonitorHTTP && p.Config.Method != "GET" && p.Config.Method != "HEAD":
 		return notChecked("a check from a runner can only use GET or HEAD")
 	}
-	var refused error
-	result := probe.Run(ctx, p.Kind, p.Config, probe.Options{
-		Timeout: time.Duration(min(max(p.TimeoutSeconds, 1), 60)) * time.Second, Now: now,
-		Allow: func(host, port string) error {
-			refused = c.allowsProbe(host, port)
-			return refused
-		},
+	return probe.Run(ctx, p.Kind, p.Config, probe.Options{
+		Timeout: time.Duration(min(max(p.TimeoutSeconds, 1), 60)) * time.Second, Now: now, Allow: c.allowsProbe,
 	})
-	if refused != nil {
-		return notChecked(refused.Error())
-	}
-	return result
 }
 
 func (c config) allowsProbe(host, port string) error {

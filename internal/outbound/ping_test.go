@@ -24,7 +24,7 @@ func TestPing(t *testing.T) {
 			l.Close()
 		}
 		took, err := Ping(ctx, host)
-		if errors.Is(err, errPingRefused) {
+		if errors.Is(err, ErrPingRefused) {
 			t.Skip(err)
 		}
 		if err != nil || took <= 0 || took > time.Second {
