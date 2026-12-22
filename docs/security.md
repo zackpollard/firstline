@@ -15,7 +15,7 @@ If the agent is tricked, the most it can do is what the policy already allows wi
 
 - An approval runs exactly what you were shown. The text comes from the stored call, not from the model, whose own reason is shown apart and labelled.
 - A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when the tool server, script or repository that it covers changes.
-- Only a person signed in to the console can approve. API tokens and other agents can't.
+- Only a person can approve: signed in to the console, or in a chat where they linked their account and [turned approval on](#chat-accounts-and-approvals). API tokens and other agents can't.
 - The agent can't close an incident while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
 
 ## What it reads
