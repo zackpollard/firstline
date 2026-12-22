@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         # Each slow package has a job of its own. Everything else is in the last one.
-        packages: [internal/correlate$, internal/responder$, internal/paging$, internal/tools$, internal/e2e$, rest]
+        packages: [internal/chat$, internal/correlate$, internal/responder$, internal/paging$, internal/tools$, internal/e2e$, rest]
     services:
       postgres:
         image: postgres:18-alpine
@@ -48,7 +48,7 @@ jobs:
           go build -ldflags "-X github.com/zackpollard/firstline/internal/version.Version=$GITHUB_SHA" -o "$RUNNER_TEMP/firstline" ./cmd/firstline
           test "$("$RUNNER_TEMP/firstline" version)" = "$GITHUB_SHA"
       - run: |
-          slow='internal/(correlate|responder|paging|tools|e2e)$'
+          slow='internal/(chat|correlate|responder|paging|tools|e2e)$'
           if [ "$PACKAGES" = rest ]; then list=$(go list ./... | grep -vE "$slow"); else list=$(go list ./... | grep -E "$PACKAGES"); fi
           go test -race $list
         env:
