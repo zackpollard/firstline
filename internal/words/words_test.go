@@ -27,7 +27,7 @@ func TestToolsInPlainWords(t *testing.T) {
 		{"run_command", `{"command":"rm -f /srv/app.lock","expected":"The app starts.","seconds":10}`, false, "Run a script on web-1", "Running a script on web-1"},
 		{"run_command", `{"command":"rm -f /tmp/app.lock","container":"photos-app","expected":"The app starts.","seconds":10}`, false, "Run a script inside photos-app on web-1", "Running a script inside photos-app on web-1"},
 		{"docker_network_connect", `{"container":"photos-app","network":"edge","expected":"It answers."}`, false, "Connect photos-app to the network edge on web-1", "Connecting photos-app to the network edge on web-1"},
-		{"request_scan-library", `{"library":"photos"}`, false, "Request scan library photos through web-1", "Running “request scan library photos” through web-1"},
+		{"request_scan-library", `{"_request":"POST https://photos.example.org/scan","_version":"cccccccc","library":"photos"}`, false, "Request scan library photos through web-1", "Running “request scan library photos” through web-1"},
 		{"zfs_status", `{}`, false, "Look at the storage pools on web-1", "Looking at the storage pools on web-1"},
 		{"script_tidy-logs", `{}`, false, "Run the script tidy-logs on web-1", "Running the script tidy-logs on web-1"},
 		{"propose_change", `{"title":"More workers","repository":"photos","files":["a"]}`, true, "Change files in photos", "Proposing a change to files in photos"},

@@ -44,6 +44,7 @@ const longTarget = 80
 // Of names a call for people who don't know the tools. A tool without a label keeps its name,
 // spelled out, because its owner chose that for it.
 func Of(c domain.ToolCall, runner string) Call {
+	c.ShowRequest() // what's stored with a request isn't what it's about
 	w := Call{labels["toolAsk"][c.Tool], labels["toolDoing"][c.Tool]}
 	on := target(c)
 	script, isScript := strings.CutPrefix(c.Tool, "script_")
