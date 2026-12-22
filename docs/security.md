@@ -66,11 +66,13 @@ Treat script descriptions and argument help as the host owner’s words. Keep se
 
 See [runners](runners.md). Runners dial out, each has its own key, every call is signed by the server, and no call runs twice.
 
+A runner's own file limits what the server can do there, even one that has been broken into. With `monitors: true` in it, the server can find out what the addresses under `network` answer: a monitor can look for any text in an answer, and a DNS check returns records. List only addresses whose answers may be known to whoever controls the server.
+
 ## Accounts and tokens
 
 - Passwords are hashed with Argon2id. Sign-in slows down after failures. With several replicas, each counts on its own.
 - Stored credentials are encrypted with `FIRSTLINE_SECRET_KEY`. Anyone with both the database and that key can read them, so keep them apart in backups if you can.
-- Session, API, runner and link tokens are stored only as hashes. So are the addresses that jobs report to, and the ping key.
+- Session, API, runner and link tokens are stored only as hashes. So are the addresses that jobs report to, and the ping key. The UUID of a job in Healthchecks opens its address once the job has moved here, so an alert about it is stored with a hash of the UUID and without the UUID itself.
 - People who aren't admins can't point their paging channels at private addresses unless you list them in `FIRSTLINE_OUTBOUND_ALLOW`. Admins can: monitors and tool servers are often on private networks.
 
 A token stops working if its creator is disabled, deleted or loses the admin role. The token list shows why. Restoring the account and its admin role restores an unexpired, unrevoked token.

@@ -4,6 +4,7 @@ package probe
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -114,8 +115,14 @@ func (o Options) allowURL(u *url.URL) error {
 }
 
 func (o Options) http(ctx context.Context, c domain.MonitorConfig) (*domain.Certificate, error) {
+	req, err := http.NewRequestWithContext(ctx, c.Method, c.URL, nil)
+	if err != nil {
+		return nil, errors.New("could not create the HTTP request")
+	}
 	client := outbound.Client(outbound.Options{
 		Timeout: o.Timeout, Redirects: true, NoRedirects: c.NoRedirects, SkipTLSVerify: c.SkipTLSVerify, Headers: o.Headers,
+		// Browsers follow these too, and without a login or headers nothing is given away.
+		Downgrades: len(o.Headers) == 0 && req.URL.User == nil,
 	})
 	follow := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
@@ -123,10 +130,6 @@ func (o Options) http(ctx context.Context, c domain.MonitorConfig) (*domain.Cert
 			return err
 		}
 		return o.allowURL(next.URL)
-	}
-	req, err := http.NewRequestWithContext(ctx, c.Method, c.URL, nil)
-	if err != nil {
-		return nil, errors.New("could not create the HTTP request")
 	}
 	if err := o.allowURL(req.URL); err != nil {
 		return nil, err
@@ -152,6 +155,10 @@ func firstCertificate(resp *http.Response) *domain.Certificate {
 	for resp != nil && resp.Request != nil && resp.Request.Response != nil {
 		resp = resp.Request.Response
 	}
+	return certificate(resp)
+}
+
+func certificate(resp *http.Response) *domain.Certificate {
 	if resp == nil || resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
 		return nil
 	}
@@ -164,11 +171,12 @@ func (o Options) answer(resp *http.Response, c domain.MonitorConfig) error {
 		return fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
 	}
 	if c.CertDaysLeft > 0 {
-		if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+		shown := cmp.Or(certificate(resp), firstCertificate(resp)) // it can have sent us on to http
+		if shown == nil {
 			return errors.New("server did not provide a certificate")
 		}
-		if resp.TLS.PeerCertificates[0].NotAfter.Sub(o.Now()) < time.Duration(c.CertDaysLeft)*24*time.Hour {
-			return fmt.Errorf("the certificate expires on %s, in less than %d days", resp.TLS.PeerCertificates[0].NotAfter.UTC().Format(time.DateOnly), c.CertDaysLeft)
+		if shown.NotAfter.Sub(o.Now()) < time.Duration(c.CertDaysLeft)*24*time.Hour {
+			return fmt.Errorf("the certificate expires on %s, in less than %d days", shown.NotAfter.UTC().Format(time.DateOnly), c.CertDaysLeft)
 		}
 	}
 	if c.ExpectBody != "" {

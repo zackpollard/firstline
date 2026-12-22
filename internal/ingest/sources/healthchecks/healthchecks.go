@@ -52,7 +52,8 @@ func parse(_ context.Context, r sources.Request) ([]sources.Signal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []sources.Signal{sig}, nil
+	// Once a job has moved here, its ID opens its address.
+	return []sources.Signal{sources.ByHash(sig, r.Body)}, nil
 }
 
 //go:embed testdata/healthchecks.json

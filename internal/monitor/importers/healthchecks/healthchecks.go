@@ -15,11 +15,10 @@ import (
 	"github.com/zackpollard/firstline/internal/monitor/importers"
 )
 
-const (
-	answerLimit = 20 << 20
-	// longest is how many seconds Firstline waits for a report at most.
-	longest = 31 * 24 * 60 * 60
-)
+// longest is how many seconds Firstline waits for a report at most.
+const longest = 31 * 24 * 60 * 60
+
+var errNoList = errors.New("not a list of checks")
 
 // check is what every version of the API answers with. Older ones leave some of it out.
 type check struct {
@@ -55,21 +54,59 @@ func read(ctx context.Context, r importers.Request) ([]importers.Proposal, error
 	case res.StatusCode != http.StatusOK:
 		return nil, integration.Invalid("address", "answered with status %d. Is this where Healthchecks is?", res.StatusCode)
 	}
-	var answer struct{ Checks *[]check }
-	if err := json.NewDecoder(io.LimitReader(res.Body, answerLimit)).Decode(&answer); err != nil || answer.Checks == nil {
-		if ctx.Err() != nil || errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, integration.Invalid("address", "didn't finish its answer")
-		}
+	answer := &io.LimitedReader{R: res.Body, N: importers.MostText + 1}
+	checks, err := readChecks(answer)
+	switch {
+	case answer.N == 0 || len(checks) > importers.MostEntries:
+		return nil, integration.Invalid("address", "has more than %d checks, or far too much text about them", importers.MostEntries)
+	case ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return nil, integration.Invalid("address", "didn't finish its answer")
+	case err != nil:
 		return nil, integration.Invalid("address", "gave an answer that isn't a list of checks. Is this where Healthchecks is?")
 	}
-	list := make([]importers.Proposal, len(*answer.Checks))
-	for i, c := range *answer.Checks {
+	list := make([]importers.Proposal, len(checks))
+	for i, c := range checks {
 		if c.UniqueKey != "" {
 			return nil, integration.Invalid("key", "can only read, and Healthchecks hides the addresses that jobs report to from it. Enter one that can read and write")
 		}
 		list[i] = c.proposal()
 	}
 	return list, nil
+}
+
+// readChecks takes them one by one, and stops after one too many.
+func readChecks(answer io.Reader) (list []check, err error) {
+	dec := json.NewDecoder(answer)
+	if begin, err := dec.Token(); err != nil || begin != json.Delim('{') {
+		return nil, errNoList
+	}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if name != "checks" {
+			var other json.RawMessage
+			if err := dec.Decode(&other); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if begin, err := dec.Token(); err != nil || begin != json.Delim('[') {
+			return nil, cmp.Or(err, errNoList)
+		}
+		for dec.More() && len(list) <= importers.MostEntries {
+			var c check
+			if err := dec.Decode(&c); err != nil {
+				return nil, err
+			}
+			list = append(list, c)
+		}
+		_, err = dec.Token()
+		return list, err
+	}
+	_, err = dec.Token()
+	return nil, cmp.Or(err, errNoList)
 }
 
 func (c check) proposal() importers.Proposal {

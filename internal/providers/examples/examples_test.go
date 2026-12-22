@@ -126,7 +126,7 @@ func TestBookmarks(t *testing.T) {
 	none(t, importerstest.Problems(bookmarks.Definition(), t.TempDir()))
 	db, clk := storetest.New(t)
 	s := monitor.New(monitor.Deps{Store: db, Clock: clk, DataDir: t.TempDir()})
-	found, err := s.PreviewImportFile(t.Context(), "bookmarks", strings.NewReader("https://photos.example/ Photos\n\nhttps://mail.example/\n"))
+	found, err := s.PreviewImportFile(t.Context(), "bookmarks", strings.NewReader("https://photos.example/ Photos\n\nhttps://mail.example/\n"), -1)
 	if err != nil || len(found) != 2 || found[0].Monitor.Name != "Photos" || found[1].Monitor.Name != "https://mail.example/" {
 		t.Fatal(found, err)
 	}

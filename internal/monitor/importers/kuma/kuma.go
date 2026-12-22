@@ -26,6 +26,10 @@ const (
 	mostTimeout  = 60
 )
 
+// smallCopy also has the changes that are still in the second file. The heartbeats, which can take
+// up gigabytes, stay behind.
+const smallCopy = `sqlite3 kuma.db "ATTACH 'monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;"`
+
 func read(ctx context.Context, r importers.Request) ([]importers.Proposal, error) {
 	rows, err := open(ctx, r.File)
 	if err != nil {
@@ -268,12 +272,16 @@ func Definition() importers.Definition {
 			Capabilities: []integration.Capability{{Name: importers.File}},
 			Display: integration.Display{Guide: &integration.Guide{
 				Steps: []integration.Step{
-					{Say: "Stop Uptime Kuma for a moment, or take the file from a backup. While it runs, its newest changes are in a second file."},
-					{Say: "Copy `kuma.db` from its data folder, which is `/app/data` in its container, and start it again."},
-					{Say: "Choose the copy here. It can be up to 100 MB. If it's larger, clear the statistics in a copy of Uptime Kuma, under **Settings** and **Monitor History**."},
+					{
+						Say:  "In the data folder of Uptime Kuma, which is `/app/data` in its container, run this command. It makes `monitors.db`, a small copy with only the monitors and their tags. Uptime Kuma can go on running.",
+						Code: &integration.Code{Label: "Command", Text: smallCopy},
+					},
+					{Say: "Choose `monitors.db` here. The logins of your monitors are still in it, so delete it afterwards."},
+					{Say: "If you can't run the command, stop Uptime Kuma and choose its `kuma.db`, which can be up to 4 GB. While Uptime Kuma runs, its newest changes are in a second file, `kuma.db-wal`. A copy of `kuma.db` alone can then lack them, and nothing would tell you."},
 				},
 				Test: integration.Step{Say: "You see what would come in before anything is added. Firstline removes the file as soon as it's read."},
 				Notes: []integration.Step{
+					{Say: "If something between you and Firstline refuses a large file, such as a reverse proxy, that has a limit of its own for uploads."},
 					{Say: "Uptime Kuma 2 can also keep its data in MariaDB. There's no such file then, so its monitors can't come in this way."},
 				},
 			}},

@@ -22,6 +22,8 @@ Add a Webhook integration. Use POST, the source URL and this body for both the d
 
 Tags like `host=atlas` also become labels that check rules can match. On an older version, leave the body empty and put the fields in the URL: `?code=$CODE&name=$NAME&slug=$SLUG&status=$STATUS&now=$NOW&tags=$TAGS`. Don't send them as a form body, because Healthchecks doesn't encode values there.
 
+The code is a job's UUID, which also opens [its address in Firstline](../../docs/monitoring.md#moving-from-another-tool) once the job has moved. So the check goes by a hash of it, and the stored message has `[redacted]` in its place. A check from an earlier version is changed to that once, when Firstline starts for the first time after the upgrade.
+
 ## Netdata
 
 Paste this at the end of `health_alarm_notify.conf` on each node that sends alerts, and replace the URL. `alarm-notify.sh test` then sends a warning, a critical and a clear for a check called `test_alarm`.

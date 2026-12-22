@@ -115,17 +115,46 @@ func TestAnswers(t *testing.T) {
 	}
 	readOnly := strings.NewReplacer(`"uuid":"`+uuid+`","ping_url":"https://hc.example/ping/`+uuid+`"`, `"unique_key":"a6c7b0a8a66bed0df66abfdab3c77736861703ee"`).Replace(one(""))
 	for want, answer := range map[string]http.HandlerFunc{
-		"key: can only read":                             give(`{"checks":[` + readOnly + `]}`),
-		"key: Healthchecks doesn't accept it":            status(401),
-		"address: leads to another address":              status(301),
-		"address: answered with status 404":              status(404),
-		"address: gave an answer that isn't a list":      give(`<html>`),
-		"address: gave an answer that isn't a list of c": give(`{"error":"private-value"}`),
-		"address: didn't finish its answer":              give(`{"checks":[`),
+		"key: can only read":                              give(`{"checks":[` + readOnly + `]}`),
+		"key: Healthchecks doesn't accept it":             status(401),
+		"address: leads to another address":               status(301),
+		"address: answered with status 404":               status(404),
+		"address: gave an answer that isn't a list":       give(`<html>`),
+		"address: gave an answer that isn't a list of c":  give(`{"error":"private-value"}`),
+		"address: didn't finish its answer":               give(`{"checks":[`),
+		"address: didn't finish its answer ":              give(`{"checks":[` + one("")[:200]),
+		"address: gave an answer that isn't a list of ch": give(`{"checks":"private-value"}`),
 	} {
 		_, err := ask(t, answer, "/hc")
-		if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "private-value") {
+		if err == nil || !strings.HasPrefix(err.Error(), strings.TrimSpace(want)) || strings.Contains(err.Error(), "private-value") {
 			t.Errorf("want %s: %v", want, err)
 		}
+	}
+}
+
+// An answer can come from anybody, and a short one can stand for far more.
+func TestAnswersWithoutAnEnd(t *testing.T) {
+	forever := func(begin, more string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, begin)
+			for {
+				if _, err := fmt.Fprint(w, strings.Repeat(more, 1000)); err != nil {
+					return
+				}
+			}
+		}
+	}
+	for name, answer := range map[string]http.HandlerFunc{
+		"checks":         forever(`{"checks":[{}`, `,{}`),
+		"a name":         forever(`{"checks":[{"name":"`, "long "),
+		"something else": forever(`{"other":[1`, `,1`),
+		"one too many":   give(`{"checks":[{}` + strings.Repeat(",{}", importers.MostEntries) + `]}`),
+	} {
+		if _, err := ask(t, answer, "/hc"); err == nil || !strings.HasPrefix(err.Error(), "address: has more than 2000 checks, or far too much text") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if list, err := ask(t, give(`{"next":null,"checks":[{}`+strings.Repeat(",{}", importers.MostEntries-1)+`]}`), "/hc"); err != nil || len(list) != importers.MostEntries {
+		t.Error(len(list), err)
 	}
 }

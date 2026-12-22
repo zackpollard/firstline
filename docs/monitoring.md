@@ -18,6 +18,8 @@ Each belongs to a component. That's how an outage gets onto the status page, and
 
 A request to a web address can have headers. Write `{{secret.name}}` for a password or a key and store that under **Settings > Secrets**, because everyone who can sign in can read the rest of a monitor.
 
+Redirects are followed, unless the monitor says not to. One from `https` to `http` counts as a failure when the request has headers or a login, because others on the way could read them from there on. Without either, Firstline follows it like a browser does.
+
 **When something doesn't answer,** Firstline looks again sooner than usual: after a third of the interval, which is at least 10 seconds and at most a minute. After two failures in a row the check fires. An incident opens once it has been firing for a minute. So a restart that takes a few seconds goes by unnoticed. You can change both numbers for each monitor. If you ask for more than two failures, only the first extra look comes sooner and the rest come at the usual interval. With five failures and a look every minute, it fires three minutes and 20 seconds after the first.
 
 **Certificates** are checked along with every `https` address. 14 days before one runs out, or with a quarter of its time left if that's shorter, a check of its own warns you. That opens a minor incident that only you see, and never says that the service is down. A certificate that's renewed when a third of its time is left, as most are, never warns. Muting a monitor mutes the check of its certificate too.
@@ -88,6 +90,8 @@ Worth knowing:
 
 There's one ping key for all of them. Make it, or enter the one your jobs use already, with **Ping key** in the menu under **Signals > Monitors**. Firstline shows the key and the address of a heartbeat only once. If one is lost, make a new one.
 
+Whoever knows an address can report for its job. So Firstline keeps only a hash of it, and masks it in what a job sends, where a script that shows its commands would give it away.
+
 `/hb/` takes any kind of request, and `/ping/` takes GET, HEAD and POST. The first 100 kB of the body are read, and the last 10 kB are kept, with anything that looks like a credential masked. Each heartbeat has room for its last 50 runs.
 
 The answer is 200, or 201 when the report made the heartbeat. It's 404 for an address that Firstline doesn't know, so `curl -f` fails and you notice. One heartbeat can take 60 reports a minute, and one network can try 600 addresses that don't exist. After that the answer is 429. Reports to a heartbeat that exists never count towards the second limit, so a broken job can't silence the others.
@@ -131,7 +135,15 @@ Firstline can read the monitors of Uptime Kuma and Healthchecks. Choose **Move f
 
 If a source for the other tool is connected, the new monitors take over the component, the impact and the grace of its checks.
 
-**From Uptime Kuma,** choose a copy of its `kuma.db`. Web addresses, keywords, ports, pings, DNS names and push monitors come in.
+**From Uptime Kuma,** Firstline reads its database file, `kuma.db`. Web addresses, keywords, ports, pings, DNS names and push monitors come in. The file can have gigabytes of history, so first make a small copy with only the monitors and their tags. Run this in Uptime Kuma's data folder, which is `/app/data` in its container:
+
+```sh
+sqlite3 kuma.db "ATTACH 'monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;"
+```
+
+Uptime Kuma can go on running. Choose the new `monitors.db` in Firstline. The logins of your monitors are still in it, so delete it afterwards.
+
+If you can't run the command, stop Uptime Kuma and choose `kuma.db` itself, which can be up to 4 GB. A copy made while it runs can lack the newest changes, and nothing would tell you: they're in a second file, `kuma.db-wal`, until Uptime Kuma moves them over. A reverse proxy in front of Firstline can have a lower limit for uploads.
 
 - Logins, and headers that could hold a key, stay behind. The list names them, and you add them as a stored secret. A web address with a key in it doesn't come in at all, because everyone who can sign in could read it.
 - Firstline has no setting for the time between retries. It picks the number of failures that comes closest to how long Uptime Kuma waits, and the list says so if that's a minute or more apart.
@@ -140,6 +152,7 @@ If a source for the other tool is connected, the new monitors take over the comp
 
 **From Healthchecks,** enter its address and an API key that can read and write. Every check of the project comes in with its UUID and its slug. A job's address stays the same apart from the host. If the old host name can point at Firstline, you don't have to touch the jobs at all.
 
+- From then on a job's UUID opens its address here. So Firstline shows it only to whoever brings the job in, and a check from Healthchecks goes by a hash of it. A job without a name is called something like *Job without a name (3f9c21ab)*. If a rule or runbook in your config files names one by its UUID, write that name instead.
 - With a ping key and slugs, enter the same key in Firstline. There's only one, so the jobs of a second project need theirs changed.
 - For an address nobody knows, Firstline answers 404. The hosted Healthchecks answers 200.
 - Reports by email, and schedules for systemd (`OnCalendar`), don't come in.

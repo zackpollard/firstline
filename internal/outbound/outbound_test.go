@@ -107,6 +107,23 @@ func TestRedirects(t *testing.T) {
 	}
 }
 
+func TestRedirectsFromHTTPSToHTTP(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
+	defer secure.Close()
+	for o, followed := range map[*Options]bool{
+		{Redirects: true}:                   false,
+		{Redirects: true, Downgrades: true}: true,
+		{Downgrades: true}:                  false, // it's another origin
+	} {
+		o.SkipTLSVerify = true
+		if _, err := get(t, Client(*o), secure.URL); (err == nil) != followed {
+			t.Errorf("%+v: %v", *o, err)
+		}
+	}
+}
+
 func TestOnlyHTTP(t *testing.T) {
 	if _, err := get(t, Client(Options{}), "file:///etc/passwd"); err == nil {
 		t.Fatal("opened a file URL")

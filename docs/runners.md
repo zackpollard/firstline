@@ -2,7 +2,7 @@
 
 A runner is a small program on each host the responder should reach. It connects out to Firstline, so it needs no open port, and Firstline needs no SSH key for the host.
 
-Two things decide what can happen on a host. Firstline's [policy](responder.md#policy) says what the responder may ask for. The runner's own file, on the host, says what's possible there at all. The runner checks its file whatever Firstline says, so even a Firstline that has been broken into can't go beyond it.
+Two things decide what can happen on a host. Firstline's [policy](responder.md#policy) says what the responder may ask for. The runner's own file, on the host, says what's possible there at all. The runner checks its file whatever Firstline says, so even a Firstline that has been broken into can't go beyond it. It can use all that the file allows, though, and with [`monitors: true`](#monitors) it can find out more than you may expect.
 
 ## Add a host
 
@@ -70,6 +70,8 @@ With `monitors: true`, [monitors](monitoring.md#from-a-runner) can check web add
 - A ping is allowed when its host is listed with any port. If the system refuses pings, the monitor says so, and [Monitoring](monitoring.md#what-it-checks) says what to set.
 - A DNS name has to name the server to ask, listed as `10.0.0.1:53`.
 - Requests can only be GET or HEAD, without headers, a login in the address or a body.
+
+**With `monitors: true`, the server can find out what those addresses answer.** `http_check` only gives it the status. A monitor can also look for a text in the answer, and by trying one text after another, whoever controls the server can read a whole page. A DNS check returns the records it found. So put nothing on the list whose answer is a secret, such as a status page with a key in it that needs no login. The list is the same for `http_check` and for monitors.
 
 Once a monitor or the component of a heartbeat uses a runner, Firstline watches the connection to it. It fires when the runner has been away for a minute. If the runner is connected but refuses or can't do its checks for five minutes, [another check](monitoring.md#when-nobody-can-look) tells you.
 

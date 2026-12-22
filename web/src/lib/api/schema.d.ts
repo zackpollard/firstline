@@ -1387,7 +1387,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * The same for a tool whose file has the monitors. It can be up to 100 MB, and it's removed when the answer comes
+         * The same for a tool whose file has the monitors. It can be up to 4 GB, and it's removed when the answer comes
          * @description Needs the admin role.
          */
         post: operations["previewImportFile"];

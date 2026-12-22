@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 
@@ -232,6 +234,10 @@ func TestImportedJobs(t *testing.T) {
 		if made[0].URL != "https://fl.example/ping/"+runA || !strings.HasPrefix(made[1].URL, "https://fl.example/hb/flhb_") || made[2].Monitor.Enabled {
 			t.Fatalf("%+v", made)
 		}
+		// The end of its address is kept nowhere, whatever it was brought in by.
+		if key := reload(t, db, made[0].Monitor).ComparedWith.Key; key != id.Hash(runA) {
+			t.Error(key)
+		}
 		for i, link := range []string{made[0].URL, made[1].URL} {
 			ping(t, s, "GET", strings.TrimPrefix(link, "https://fl.example"), 200)
 			m := reload(t, db, made[i].Monitor)
@@ -283,21 +289,39 @@ func TestUploads(t *testing.T) {
 		}
 		return names
 	}
-	for want, file := range map[string]io.Reader{
-		"This isn't Uptime Kuma's kuma.db": strings.NewReader("private-value"),
-		"it's larger than 100 MB":          io.LimitReader(zeros{}, fileLimit+1),
-		"it didn't arrive in full":         io.MultiReader(strings.NewReader("SQLite format 3\x00"), iotest.ErrReader(io.ErrUnexpectedEOF)),
-	} {
-		_, err := s.PreviewImportFile(t.Context(), "kuma", file)
+	refused := func(what, want string, file io.Reader, size int64) {
+		t.Helper()
+		_, err := s.PreviewImportFile(t.Context(), "kuma", file, size)
 		var invalid *domain.InvalidError
-		if !errors.As(err, &invalid) || invalid.Field != "file" || !strings.Contains(invalid.Message, want) {
-			t.Errorf("want %s: %v", want, err)
+		if !errors.As(err, &invalid) || invalid.Field != "file" || !strings.HasPrefix(invalid.Message, want) {
+			t.Errorf("%s: %v", what, err)
 		}
 		if names := left(); len(names) != 0 {
-			t.Error("it leaves", names)
+			t.Error(what, "leaves", names)
 		}
 	}
-	path, err := s.keepUpload(strings.NewReader("private-value"))
+	const smaller = " Firstline only needs the monitors. This makes a small copy with those: sqlite3 kuma.db \"ATTACH "
+	unread := iotest.ErrReader(errors.New("it was read"))
+	refused("another file", "This isn't Uptime Kuma's kuma.db.", strings.NewReader("private-value"), -1)
+	refused("half a file", "It didn't arrive in full.", io.MultiReader(strings.NewReader("SQLite format 3\x00"), iotest.ErrReader(io.ErrUnexpectedEOF)), 1<<20)
+	refused("5 GB", "It's larger than 4 GB."+smaller, unread, 5<<30)
+	refused("a full disk", "There isn't enough free space for it on Firstline's disk."+smaller, iotest.ErrReader(&os.PathError{Op: "write", Path: "/data", Err: syscall.ENOSPC}), -1)
+
+	// None of it stays in memory. A real one has gigabytes.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	refused("64 MB of nothing", "This isn't Uptime Kuma's kuma.db.", io.LimitReader(zeros{}, 64<<20), -1)
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 16<<20 {
+		t.Errorf("it takes %d MB of memory", used>>20)
+	}
+	s.fileLimit = 1 << 20
+	refused("one that doesn't say how large it is", "It's larger than 4 GB."+smaller, zeros{}, -1)
+	s.fileLimit = 1 << 62
+	refused("more than the disk has", "There isn't enough free space for it on Firstline's disk."+smaller, unread, 1<<60)
+	s.fileLimit = fileLimit
+
+	path, err := s.keepUpload(strings.NewReader("private-value"), -1)
 	must(t, err)
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Error(info, err)
@@ -314,7 +338,7 @@ func TestUploads(t *testing.T) {
 	for want, err := range map[string]error{
 		"settings: Uptime Kuma needs its file instead": func() error { _, err := s.PreviewImport(t.Context(), "kuma", nil); return err }(),
 		"file: Healthchecks has none to read": func() error {
-			_, err := s.PreviewImportFile(t.Context(), "healthchecks", strings.NewReader(""))
+			_, err := s.PreviewImportFile(t.Context(), "healthchecks", strings.NewReader(""), 0)
 			return err
 		}(),
 		"settings.key: is required": func() error { _, err := s.PreviewImport(t.Context(), "healthchecks", nil); return err }(),

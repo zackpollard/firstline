@@ -67,6 +67,10 @@ var (
 	authHeader  = regexp.MustCompile(`(?i)(` + start + `authorization\\?["']?[ \t]*[:=][ \t]*(?:\[` + gap + `)?\\?["']?(?:bearer|basic|token)[ \t]+)(?:[^\s"',;\\]|\\/)+`)
 	urlUser     = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s:/"]*:)[^\s"]+@`)
 
+	// pingAddress is one that a job reports to, here or at Healthchecks. A monitor that came from
+	// there still answers to its ID, and a ping key comes before a job's slug.
+	pingAddress = regexp.MustCompile(`(?i)((?:\\?/(?:ping|hb)|\bhc-ping\.com)\\?/)(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9_-]{16,200}(\\?/))`)
+
 	untrustedTag = regexp.MustCompile(`(?i)<` + between + `/?` + between + strings.Join(strings.Split("untrusted", ""), between))
 )
 
@@ -115,6 +119,7 @@ func NumberedText(text string) string {
 func maskAll(text string, hide func(secret string) string) string {
 	text = privateKey.ReplaceAllStringFunc(text, hide)
 	text = urlUser.ReplaceAllString(text, "${1}"+mask+"@")
+	text = pingAddress.ReplaceAllString(text, "${1}"+mask+"${2}")
 	for _, re := range slices.Concat([]*regexp.Regexp{cookie, cookieField, named, namedInJSON, authHeader, flag, shortFlag, assignment}, tokens) {
 		text = maskEach(re, text, hide)
 	}

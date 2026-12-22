@@ -3,11 +3,15 @@ package kuma
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +216,76 @@ func TestOldVersion(t *testing.T) {
 	}
 }
 
+// The command in the guide works while Uptime Kuma runs, and has what a copy of its file lacks then.
+func TestSmallCopy(t *testing.T) {
+	path := made(t, `PRAGMA journal_mode = WAL`, version2, `CREATE TABLE heartbeat (id INTEGER PRIMARY KEY, msg BLOB)`, `INSERT INTO heartbeat (msg) VALUES (ZEROBLOB(500000))`,
+		`INSERT INTO monitor (id, name, type, url, headers, parent, active) VALUES (7, 'Shelf', 'group', NULL, NULL, NULL, 0), (9, 'Photos', 'http', 'https://photos.example/', '{"X-Key":"private-value"}', 7, 1)`,
+		`INSERT INTO tag (id, name, color) VALUES (4, 'host', '#fff')`, `INSERT INTO monitor_tag (monitor_id, tag_id, value) VALUES (9, 4, 'atlas')`)
+	docs, err := filepath.Abs("../../../../docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(path))
+	if err := os.Rename(path, "kuma.db"); err != nil {
+		t.Fatal(err)
+	}
+	running, err := sql.Open("sqlite", "kuma.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+	if _, err := running.Exec(`INSERT INTO monitor (id, name, type, hostname, port, interval) VALUES (12, 'Newest', 'port', 'nas.example', 22, 30)`); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := os.ReadFile("kuma.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("plain.db", plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if list := proposals(t, "plain.db"); len(list) != 2 {
+		t.Errorf("the guide says that a plain copy can lack the newest monitor: %+v", list)
+	}
+
+	if guide, err := os.ReadFile(filepath.Join(docs, "monitoring.md")); err != nil || !strings.Contains(string(guide), "\n"+smallCopy+"\n```") {
+		t.Error("docs/monitoring.md has another command", err)
+	}
+	statements, ok := strings.CutPrefix(strings.TrimSuffix(smallCopy, `"`), `sqlite3 kuma.db "`)
+	if !ok {
+		t.Fatal(smallCopy)
+	}
+	if _, err := running.Exec(statements); err != nil {
+		t.Fatal(err)
+	}
+	copies := []string{"monitors.db"}
+	if _, err := exec.LookPath("sqlite3"); err == nil {
+		if err := os.Rename("monitors.db", "first.db"); err != nil {
+			t.Fatal(err)
+		}
+		if said, err := exec.CommandContext(t.Context(), "sh", "-c", smallCopy).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, said)
+		}
+		copies = append(copies, "first.db")
+	}
+	// Once Uptime Kuma has stopped, all of it is in the one file.
+	if _, err := running.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	want := proposals(t, "kuma.db")
+	if len(want) != 3 || want[1].Labels["host"] != "atlas" || want[1].Monitor.Enabled || want[2].Monitor.Name != "Newest" {
+		t.Errorf("%+v", want)
+	}
+	for _, name := range copies {
+		if got := proposals(t, name); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got  %+v\nwant %+v", name, got, want)
+		}
+		if info, err := os.Stat(name); err != nil || info.Size() > 100_000 {
+			t.Error("it isn't small", info, err)
+		}
+	}
+}
+
 // Anybody can have made the file.
 func TestOtherFiles(t *testing.T) {
 	const forever = `WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n) SELECT id, 1 AS monitor_id, 1 AS tag_id, '' AS value, '' AS name FROM n`
@@ -227,7 +301,7 @@ func TestOtherFiles(t *testing.T) {
 		"a view that never ends": {[]string{version2, `DROP TABLE monitor_tag`, `CREATE VIEW monitor_tag AS ` + forever}, "isn't Uptime Kuma's"},
 		"a computed column":      {[]string{strings.Replace(version2, "url TEXT", "url TEXT AS (hex(zeroblob(500000)))", 1)}, "isn't Uptime Kuma's"},
 		"a search index":         {[]string{version2, `DROP TABLE tag`, `CREATE VIRTUAL TABLE tag USING fts5(id, name)`}, "isn't Uptime Kuma's"},
-		"too many monitors":      {[]string{version2, rows(rowLimit + 1)}, "more than 2000 monitors"},
+		"too many monitors":      {[]string{version2, rows(importers.MostEntries + 1)}, "more than 2000 monitors"},
 		"too many tags": {[]string{version2, rows(1), `INSERT INTO tag (name, color) VALUES ('a', '')`,
 			fmt.Sprintf(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d) INSERT INTO monitor_tag (monitor_id, tag_id) SELECT 1, 1 FROM n`, tagLimit+1)}, "far too many tags"},
 		"a record of 2 MB": {[]string{version2, `INSERT INTO monitor (name, type, body) VALUES ('a', 'http', zeroblob(2000000))`}, "couldn't read all of it"},
@@ -245,11 +319,59 @@ func TestOtherFiles(t *testing.T) {
 			}
 		})
 	}
-	if got := proposals(t, made(t, version2, rows(rowLimit))); len(got) != rowLimit {
+	if got := proposals(t, made(t, version2, rows(importers.MostEntries))); len(got) != importers.MostEntries {
 		t.Error(len(got))
 	}
 	if got := proposals(t, made(t, version2)); len(got) != 0 {
 		t.Error(got)
+	}
+}
+
+// In a file that somebody made, one record can be there 2000 times. This one has 10 pages and stands
+// for 800 MB of text.
+func TestOneRecordForAll(t *testing.T) {
+	const long = "REPLACE(HEX(ZEROBLOB(4001)), '00', CHAR(128512))"
+	path := made(t, "PRAGMA page_size = 65536", version2, `INSERT INTO monitor (name, url, type, hostname, keyword, method, headers, conditions, dns_resolve_type, dns_resolve_server, accepted_statuscodes_json, ip_family)
+		VALUES (`+strings.Repeat(long+", ", 11)+long+`)`)
+	db, err := sql.Open("sqlite", "file:"+strings.NewReplacer("#", "%23", "?", "%3f").Replace(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var number int
+	if err := db.QueryRow(`SELECT rootpage FROM sqlite_schema WHERE name = 'monitor'`).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the header of a page with one record come its place and room for more.
+	page := file[(number-1)*65536:]
+	binary.BigEndian.PutUint16(page[3:], importers.MostEntries)
+	for i := range importers.MostEntries {
+		copy(page[8+2*i:], page[8:10])
+	}
+	if err := os.WriteFile(path, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	list, err := read(t.Context(), importers.Request{File: path})
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, errTooMany) || used > 100<<20 {
+		t.Errorf("%d monitors, %v, %d MB", len(list), err, used>>20)
+	}
+}
+
+// A tag is there once, however many monitors have it.
+func TestOneTagForAll(t *testing.T) {
+	const many = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d) `
+	path := made(t, version2, fmt.Sprintf(many+`INSERT INTO monitor (name, type) SELECT 'm', 'ping' FROM n`, importers.MostEntries),
+		`INSERT INTO tag (name, color) VALUES (REPLACE(HEX(ZEROBLOB(200)), '00', CHAR(128512)), '')`,
+		fmt.Sprintf(many+`INSERT INTO monitor_tag (monitor_id, tag_id) SELECT i %% 2000 + 1, 1 FROM n`, tagLimit))
+	if list, err := read(t.Context(), importers.Request{File: path}); !errors.Is(err, errTooMany) {
+		t.Error(len(list), err)
 	}
 }
 

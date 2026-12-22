@@ -1,9 +1,11 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/ingest/sources"
 	"github.com/zackpollard/firstline/internal/ingest/sources/healthchecks"
 	"github.com/zackpollard/firstline/internal/ingest/sources/netdata"
@@ -32,6 +35,9 @@ func fixture(t *testing.T, name string) []byte {
 	return body
 }
 
+// jobID is the one in the fixtures of Healthchecks.
+const jobID = "4ba44ddd-ef10-4208-a451-4a6a52a74fc1"
+
 func TestFixtures(t *testing.T) {
 	for _, tc := range []struct {
 		file      string
@@ -42,8 +48,8 @@ func TestFixtures(t *testing.T) {
 	}{
 		{"kuma.json", "kuma", "17", "Photos", domain.CheckFiring, 321 * time.Millisecond},
 		{"kuma.form", "kuma", "17", "Photos", domain.CheckFiring, 321 * time.Millisecond},
-		{"healthchecks.json", "healthchecks", "4ba44ddd-ef10-4208-a451-4a6a52a74fc1", "Nightly backup", domain.CheckFiring, 0},
-		{"healthchecks.form", "healthchecks", "4ba44ddd-ef10-4208-a451-4a6a52a74fc1", "Nightly backup", domain.CheckOK, 10 * time.Second},
+		{"healthchecks.json", "healthchecks", id.Hash(jobID), "Nightly backup", domain.CheckFiring, 0},
+		{"healthchecks.form", "healthchecks", id.Hash(jobID), "Nightly backup", domain.CheckOK, 10 * time.Second},
 		{"netdata.json", "netdata", "atlas/system.ram/ram_available", "ram_available", domain.CheckFiring, 0},
 		{"netdata.form", "netdata", "atlas/system.ram/ram_available", "ram_available", domain.CheckFiring, 0},
 		{"webhook.json", "webhook", "backup", "Backup", domain.CheckFiring, 0},
@@ -60,6 +66,9 @@ func TestFixtures(t *testing.T) {
 			s := signals[0]
 			if s.ExternalKey != tc.key || s.Name != tc.name || s.State != tc.state || !s.OccurredAt.Equal(storetest.Start.Add(tc.delay)) || s.IdempotencyKey == "" {
 				t.Fatal(s)
+			}
+			if strings.Contains(fmt.Sprint(s), jobID) || tc.kind == "healthchecks" && !strings.Contains(s.Payload, "status") {
+				t.Error("the ID of a job opens its address, and this has it:", s)
 			}
 			if tc.kind != "kuma" && s.Labels["host"] != "atlas" {
 				t.Fatal(s.Labels)
@@ -189,6 +198,21 @@ func TestHealthchecksTemplate(t *testing.T) {
 	signals, err := decode([]byte(body), nil, domain.Source{Kind: "healthchecks"})
 	if err != nil || len(signals) != 1 || signals[0].Name != name || signals[0].Labels["host"] != "atlas" || !signals[0].OccurredAt.Equal(storetest.Start) {
 		t.Fatal(body, signals, err)
+	}
+}
+
+// Without a name, a check would be called what it goes by.
+func TestJobsWithoutAName(t *testing.T) {
+	for code, want := range map[string]domain.Signal{
+		jobID:     {ExternalKey: id.Hash(jobID), Name: "Job without a name (" + id.Hash(jobID)[:8] + ")"},
+		"nightly": {ExternalKey: "nightly"}, // from a script
+	} {
+		for _, name := range []string{"", code} {
+			signals, err := decode([]byte(`{"code":"`+code+`","name":"`+name+`","status":"down"}`), nil, domain.Source{Kind: "healthchecks"})
+			if err != nil || len(signals) != 1 || signals[0].ExternalKey != want.ExternalKey || signals[0].Name != cmp.Or(want.Name, name) {
+				t.Error(signals, err)
+			}
+		}
 	}
 }
 

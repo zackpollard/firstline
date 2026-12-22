@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
 )
 
@@ -25,6 +27,21 @@ const (
 	Degraded = domain.ImpactDegraded
 	NoImpact = domain.ImpactNone
 )
+
+// ByHash is for a tool whose IDs open something, such as the address that a job reports to. A
+// check then goes by the hash of its ID, and neither its name nor the stored message has the ID.
+func ByHash(sig Signal, message []byte) Signal {
+	secret := sig.ExternalKey
+	if !domain.IsUUID(secret) {
+		return sig
+	}
+	sig.ExternalKey = id.Hash(secret)
+	if sig.Name == "" || sig.Name == secret {
+		sig.Name = domain.UnnamedJob(sig.ExternalKey)
+	}
+	sig.Payload = strings.ReplaceAll(string(message), secret, "[redacted]")
+	return sig
+}
 
 // Request is a message to a source.
 type Request struct {

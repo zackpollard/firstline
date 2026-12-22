@@ -3,12 +3,16 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/clock"
@@ -53,6 +57,46 @@ func asBody(t *testing.T, v any) string {
 	raw, err := json.Marshal(v)
 	must(t, err)
 	return string(raw)
+}
+
+// connection notes until when it may be read.
+type connection struct {
+	*httptest.ResponseRecorder
+	until []time.Time
+}
+
+func (c *connection) SetReadDeadline(t time.Time) error { c.until = append(c.until, t); return nil }
+
+// A real kuma.db has gigabytes, which take as long as they take. Somebody who may not upload gets
+// no more than a minute.
+func TestLargeUploads(t *testing.T) {
+	db, clk := storetest.New(t)
+	c := newConsole(db, clk)
+	send := func(role domain.Role, body io.Reader, size int64) *connection {
+		ctx := auth.WithPrincipal(t.Context(), &auth.Principal{User: &domain.User{ID: "ada", Role: role}})
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/monitor-imports/kuma/file", body)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.ContentLength = size
+		w := &connection{ResponseRecorder: httptest.NewRecorder()}
+		c.mux.ServeHTTP(w, req)
+		return w
+	}
+	parts := func() io.Reader { return iotest.OneByteReader(strings.NewReader("not a database")) }
+	if w := send(domain.RoleViewer, parts(), -1); w.Code != 403 || len(w.until) != 1 {
+		t.Error(w.Code, w.until)
+	}
+	w := send(domain.RoleAdmin, parts(), -1)
+	if w.Code != 422 || len(w.until) < 10 || w.until[len(w.until)-1].Before(w.until[0]) || !strings.Contains(w.Body.String(), "isn't Uptime Kuma's") {
+		t.Error(w.Code, w.Body, w.until)
+	}
+	var problem struct {
+		Errors []struct{ Location, Message string }
+	}
+	w = send(domain.RoleAdmin, iotest.ErrReader(errors.New("it was read")), 5<<30)
+	must(t, json.Unmarshal(w.Body.Bytes(), &problem))
+	if w.Code != 422 || len(problem.Errors) != 1 || problem.Errors[0].Location != "body.file" || !strings.HasPrefix(problem.Errors[0].Message, "It's larger than 4 GB.") {
+		t.Error(w.Code, w.Body)
+	}
 }
 
 func TestConsoleMovesMonitorsIn(t *testing.T) {

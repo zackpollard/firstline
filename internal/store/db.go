@@ -149,6 +149,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			if _, err := s.q(ctx).ExecContext(ctx, strings.ReplaceAll(string(body), "{{serial}}", serial)); err != nil {
 				return err
 			}
+			if step := steps[version]; step != nil {
+				if err := step(s, ctx); err != nil {
+					return err
+				}
+			}
 			_, err := s.exec(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, ms(s.clock.Now()))
 			return err
 		})

@@ -96,6 +96,10 @@ type Alert struct {
 	ReceivedAt     time.Time  `json:"receivedAt"`
 }
 
+// UnnamedJob is what a job without a name is called, by the hash of its ID. The ID opens the job's
+// address, so it's no name for it.
+func UnnamedJob(hash string) string { return "Job without a name (" + hash[:8] + ")" }
+
 type MonitorKind string
 
 const (

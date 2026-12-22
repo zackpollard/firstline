@@ -41,7 +41,7 @@ Errors end up in the log, the database and the console, so they mustn't repeat a
 
 `Parse` turns a message into signals. It runs while the database waits, so it calls nobody and gets no way to do so. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards.
 
-- Choose an `ExternalKey` that stays the same for the same thing.
+- Choose an `ExternalKey` that stays the same for the same thing. Everyone who can sign in sees it. If the tool's ID opens something, return the signal through `sources.ByHash`, which leaves only its hash.
 - Return a `Heartbeat` for a test message, since nothing would ever resolve it.
 - Name the headers it needs in `Headers`. It sees no others.
 - `Example` is a real message. Put more of them into `testdata`.
@@ -102,11 +102,12 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 
 `Read` returns everything that another tool watches, as monitors of Firstline. It gets either settings, such as an address and a key, or with the capability `file` the path of an uploaded file. Both are used once and not kept, and it has 30 seconds. It changes nothing in the other tool. Firstline then finds names and slugs that are free, checks the settings, and takes the component, impact and grace from the check that the tool's source has. People see all of that before anything is added. [Monitoring](monitoring.md#moving-from-another-tool) describes it from their side.
 
-- Use the source's `Kind` if there is one, and as the `Key` what the source uses for its `ExternalKey`. That's how the old check is found, and what the new monitor is compared with.
+- Use the source's `Kind` if there is one, and as the `Key` what the source uses for its `ExternalKey`. That's how the old check is found, and what the new monitor is compared with. Firstline hashes a UUID here as well.
 - `Address` is for a job that can go on reporting to the UUID it has.
 - Say in `Changed` what will be different, and in `Refused` why something can't come in. Return those too, so that nobody misses one.
 - Name a login, a key or a header that stays behind, and never show it.
-- A file can come from anywhere. Read only what's needed, with a limit on how much, and leave nothing beside it.
+- A file or an answer can come from anywhere, and a small one can stand for gigabytes. Read only what's needed, stop at `importers.MostEntries` and `importers.MostText` while reading, and leave nothing beside a file.
+- A file can be up to 4 GB. If there's a command that makes a small copy, put it first in the guide as `Code`. Firstline repeats it when a file is too large.
 - Return `integration.Invalid` with the setting or `file`, and say in fixed words what's wrong with it.
 
 ## When a provider is gone

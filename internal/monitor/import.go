@@ -11,9 +11,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -28,8 +31,11 @@ import (
 const (
 	// readTime is how long it may take to read what another tool has.
 	readTime = 30 * time.Second
-	// fileLimit is how large an uploaded file can be.
-	fileLimit = 100 << 20
+	// fileLimit is how large an uploaded file can be. It says so in the guide of every importer, in
+	// the API's description and in the console.
+	fileLimit = 4 << 30
+	// spare is what an upload leaves free on the disk. Firstline's own database can be on it.
+	spare     = 64 << 20
 	nameLimit = 100
 	uploads   = "monitor-import-*"
 )
@@ -64,8 +70,8 @@ func (s *Service) PreviewImport(ctx context.Context, kind string, settings map[s
 }
 
 // PreviewImportFile is PreviewImport for a tool whose file has the monitors. The file is gone
-// when it returns.
-func (s *Service) PreviewImportFile(ctx context.Context, kind string, file io.Reader) ([]core.Proposal, error) {
+// when it returns. The size is what the sender says it is, or -1.
+func (s *Service) PreviewImportFile(ctx context.Context, kind string, file io.Reader, size int64) ([]core.Proposal, error) {
 	d, err := importerOf(kind)
 	if err != nil {
 		return nil, err
@@ -73,13 +79,19 @@ func (s *Service) PreviewImportFile(ctx context.Context, kind string, file io.Re
 	if !d.Has(importers.File) {
 		return nil, domain.Invalid("file", "%s has none to read", d.Name)
 	}
-	path, err := s.keepUpload(file)
+	path, err := s.keepUpload(file, size)
 	if path != "" {
 		defer func() {
 			if err := os.Remove(path); err != nil {
 				s.Log.Error("Could not remove an uploaded file, which can have passwords in it", "path", path, "error", err)
 			}
 		}()
+	}
+	if why, refused := errors.AsType[tooLarge](err); refused {
+		if smaller := d.SmallCopy(); smaller != "" {
+			return nil, domain.Invalid("file", "%s Firstline only needs the monitors. This makes a small copy with those: %s", why, smaller)
+		}
+		return nil, domain.Invalid("file", "%s", why)
 	}
 	if err != nil {
 		return nil, err
@@ -91,25 +103,51 @@ func (s *Service) PreviewImportFile(ctx context.Context, kind string, file io.Re
 	return s.propose(ctx, kind, list)
 }
 
+// tooLarge is why a file can't be kept.
+type tooLarge string
+
+func (t tooLarge) Error() string { return string(t) }
+
+const (
+	overLimit = tooLarge("It's larger than 4 GB.")
+	noRoom    = tooLarge("There isn't enough free space for it on Firstline's disk.")
+)
+
 // keepUpload writes the file where only Firstline can read it. There can be a path with an error.
-func (s *Service) keepUpload(file io.Reader) (string, error) {
+func (s *Service) keepUpload(file io.Reader, size int64) (string, error) {
 	if err := os.MkdirAll(s.DataDir, 0o750); err != nil {
 		return "", err
+	}
+	limit, over := s.fileLimit, overLimit
+	var disk unix.Statfs_t
+	// Some network disks say nothing. Then writing fails when it's full.
+	if unix.Statfs(s.DataDir, &disk) == nil && disk.Blocks > 0 {
+		if free := disk.Bavail * uint64(disk.Bsize); free < uint64(limit)+spare {
+			limit, over = max(0, int64(free)-spare), noRoom
+		}
+	}
+	switch {
+	case size > s.fileLimit:
+		return "", overLimit
+	case size > limit:
+		return "", over
 	}
 	f, err := os.CreateTemp(s.DataDir, uploads)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	n, err := io.Copy(f, io.LimitReader(file, fileLimit+1))
+	n, err := io.Copy(f, io.LimitReader(file, limit+1))
 	var local *os.PathError // the rest is about whoever is sending it
 	switch {
+	case errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) || errors.Is(err, unix.EFBIG):
+		return f.Name(), noRoom
 	case errors.As(err, &local):
 		return f.Name(), err
 	case err != nil:
-		return f.Name(), domain.Invalid("file", "it didn't arrive in full")
-	case n > fileLimit:
-		return f.Name(), domain.Invalid("file", "it's larger than 100 MB")
+		return f.Name(), domain.Invalid("file", "It didn't arrive in full.")
+	case n > limit:
+		return f.Name(), over
 	}
 	return f.Name(), f.Close()
 }
@@ -181,16 +219,26 @@ func (s *Service) tool(ctx context.Context, kind string) (tool, error) {
 	return t, nil
 }
 
+// checkKey is what the other tool's source calls a monitor's check. See sources.ByHash.
+func checkKey(key string) string {
+	if domain.IsUUID(key) {
+		return id.Hash(key)
+	}
+	return key
+}
+
 // oldCheck returns the one that a monitor in the other tool has, or nil. Every installation of Uptime
 // Kuma numbers its monitors from 1, so a number needs the name to go with it, and two that fit
 // are no answer.
 func (s *Service) oldCheck(ctx context.Context, t tool, m domain.ComparedWith) (*domain.Check, error) {
 	var found []domain.Check
+	_, err := strconv.Atoi(m.Key)
+	unique := err != nil
 	for _, c := range t.checks {
 		if m.Key == "" || c.ExternalKey != m.Key {
 			continue
 		}
-		fits := c.Name == m.Name || domain.IsUUID(m.Key)
+		fits := unique || c.Name == m.Name
 		if !fits { // somebody can have given the check another name
 			last, err := s.Store.Alerts(ctx, 1, c.ID)
 			if err != nil {
@@ -278,7 +326,7 @@ func (s *Service) propose(ctx context.Context, kind string, list []importers.Pro
 			continue
 		}
 		in := core.MonitorImport{
-			Key: p.Key, TheirName: theirName, Address: strings.ToLower(p.Address), Labels: p.Labels,
+			Key: checkKey(p.Key), TheirName: theirName, Address: strings.ToLower(p.Address), Labels: p.Labels,
 			Name: m.Name, Kind: m.Kind, Config: m.Config, Slug: m.Slug, Enabled: m.Enabled,
 			IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, FailuresToFire: m.FailuresToFire,
 		}
@@ -409,6 +457,7 @@ func (s *Service) Import(ctx context.Context, by domain.Actor, kind string, list
 }
 
 func (s *Service) bringIn(ctx context.Context, by domain.Actor, h here, in core.MonitorImport) (out core.ImportedMonitor, err error) {
+	in.Key = checkKey(in.Key)
 	m := domain.Monitor{
 		Name: in.Name, Kind: in.Kind, Config: in.Config, Slug: in.Slug, Enabled: in.Enabled,
 		IntervalSeconds: in.IntervalSeconds, TimeoutSeconds: in.TimeoutSeconds, FailuresToFire: in.FailuresToFire,

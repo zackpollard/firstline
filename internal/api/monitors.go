@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-// uploadTime is how long a file can take to arrive.
-const uploadTime = 10 * time.Minute
+// uploadPause is how long an upload can stand still. Gigabytes take a while on a slow line.
+const uploadPause = time.Minute
 
 // ByKind is exported, because huma leaves out what's embedded otherwise.
 type ByKind struct {
@@ -31,13 +32,27 @@ type importSettings struct {
 // has checked who sends it yet.
 type importFile struct {
 	ByKind
-	body io.Reader
+	body upload
+	size int64
 }
 
 func (f *importFile) Resolve(ctx huma.Context) []error {
-	f.body = ctx.BodyReader()
-	_ = ctx.SetReadDeadline(time.Now().Add(uploadTime)) // a test has no connection to set it for
+	r, w := humago.Unwrap(ctx)
+	f.body, f.size = upload{r.Body, http.NewResponseController(w)}, r.ContentLength
+	f.body.wait()
 	return nil
+}
+
+type upload struct {
+	io.Reader
+	conn *http.ResponseController
+}
+
+func (u upload) wait() { _ = u.conn.SetReadDeadline(time.Now().Add(uploadPause)) } // a test has no connection to set it for
+
+func (u upload) Read(p []byte) (int, error) {
+	u.wait()
+	return u.Reader.Read(p)
 }
 
 type monitorImports struct {
@@ -64,8 +79,8 @@ func (a *API) registerMonitorImports() {
 		return a.Monitors.PreviewImport(ctx, in.Kind, in.Body.Settings)
 	})
 	const file = "/monitor-imports/{kind}/file"
-	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, file, "previewImportFile", "The same for a tool whose file has the monitors. It can be up to 100 MB, and it's removed when the answer comes", func(ctx context.Context, in *importFile) ([]core.Proposal, error) {
-		return a.Monitors.PreviewImportFile(ctx, in.Kind, in.body)
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, file, "previewImportFile", "The same for a tool whose file has the monitors. It can be up to 4 GB, and it's removed when the answer comes", func(ctx context.Context, in *importFile) ([]core.Proposal, error) {
+		return a.Monitors.PreviewImportFile(ctx, in.Kind, in.body, in.size)
 	})
 	a.OpenAPI().Paths["/api/v1"+file].Post.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
 		"application/octet-stream": {Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"}},

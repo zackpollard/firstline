@@ -98,6 +98,11 @@ func Postgres(t testing.TB) string {
 
 // Upgraded opens a database of an earlier version, with these rows, in this one.
 func Upgraded(t *testing.T, version int, rows string, check func(t *testing.T, s *store.Store, clk *clock.Fake)) {
+	UpgradedSQL(t, version, rows, func(t *testing.T, s *store.Store, clk *clock.Fake, _ *sql.DB) { check(t, s, clk) })
+}
+
+// UpgradedSQL is Upgraded for a test that also looks at the tables themselves.
+func UpgradedSQL(t *testing.T, version int, rows string, check func(t *testing.T, s *store.Store, clk *clock.Fake, db *sql.DB)) {
 	for _, driver := range []string{"sqlite", "pgx"} {
 		t.Run(driver, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "old.db")
@@ -141,9 +146,55 @@ func Upgraded(t *testing.T, version int, rows string, check func(t *testing.T, s
 			if err = errors.Join(s.Migrate(t.Context()), s.CheckSchema(t.Context())); err != nil {
 				t.Fatal(err)
 			}
-			check(t, s, clk)
+			check(t, s, clk, db)
 		})
 	}
+}
+
+// Dump reads every table, whatever tables there are, with a line for each row.
+func Dump(t testing.TB, db *sql.DB) map[string]string {
+	t.Helper()
+	read := func(query string) (lines []string, err error) {
+		rows, err := db.QueryContext(t.Context(), query)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		columns, err := rows.Columns()
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			row, into, line := make([]sql.NullString, len(columns)), make([]any, len(columns)), make([]string, len(columns))
+			for i := range row {
+				into[i] = &row[i]
+			}
+			if err := rows.Scan(into...); err != nil {
+				return nil, err
+			}
+			for i, v := range row {
+				line[i] = v.String
+			}
+			lines = append(lines, strings.Join(line, "|"))
+		}
+		return lines, rows.Err()
+	}
+	names, err := read(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		names, err = read(`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string]string{}
+	for _, name := range names {
+		lines, err := read("SELECT * FROM " + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables[name] = strings.Join(lines, "\n")
+	}
+	return tables
 }
 
 func open(t testing.TB, databaseURL string, clk clock.Clock) *store.Store {

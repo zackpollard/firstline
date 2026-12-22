@@ -37,6 +37,9 @@ type Options struct {
 	NoLocalNames bool
 	// Redirects follows redirects to other hosts too, without Headers once the host changes.
 	Redirects bool
+	// Downgrades follows them from https to http too. Leave it out when there's anything to
+	// protect in the request or the answer.
+	Downgrades bool
 	// NoRedirects returns redirect responses as they are.
 	NoRedirects   bool
 	SkipTLSVerify bool
@@ -157,7 +160,7 @@ func Client(o Options) *http.Client {
 			if !sameOrigin(req.URL, via[0].URL) && !o.Redirects {
 				return fmt.Errorf("it redirected to another host, %s", req.URL.Host)
 			}
-			if req.URL.Scheme == "http" && via[0].URL.Scheme == "https" {
+			if req.URL.Scheme == "http" && via[0].URL.Scheme == "https" && !o.Downgrades {
 				return errors.New("it redirected from https to http")
 			}
 			return nil

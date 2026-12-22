@@ -15,7 +15,7 @@
 	}
 	let { provider, onfound }: Props = $props();
 
-	const MOST = 100 * 1024 * 1024;
+	const MOST = 4 * 1024 ** 3;
 	const takesFile = $derived(can(provider, 'file'));
 	const guide = $derived(provider.display.guide);
 	let file: File | undefined;
@@ -34,7 +34,13 @@
 				return;
 			}
 			if (!file) throw invalid('file', 'Choose the file.');
-			if (file.size > MOST) throw invalid('file', "It's larger than 100 MB.");
+			if (file.size > MOST) {
+				const smaller = guide?.steps.find((step) => step.code)?.code?.text;
+				throw invalid(
+					'file',
+					`It's larger than 4 GB.${smaller ? ` Firstline only needs the monitors. This makes a small copy with those: ${smaller}` : ''}`
+				);
+			}
 			// A body that's a file goes out as it is, though the types only know text.
 			const sent = file;
 			onfound(

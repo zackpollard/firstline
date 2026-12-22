@@ -37,6 +37,7 @@ type Service struct {
 	slots               chan struct{}
 	clients, heartbeats limiter
 	bodyTime            time.Duration
+	fileLimit           int64
 	// Only Tick uses these. Its context ends with this replica's time as leader, so a new
 	// one gives heartbeats their head start again.
 	term         <-chan struct{}
@@ -46,7 +47,7 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second}
+	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second, fileLimit: fileLimit}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }

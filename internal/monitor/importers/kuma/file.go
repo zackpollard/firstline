@@ -1,6 +1,7 @@
 package kuma
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"io"
@@ -13,19 +14,19 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/monitor/importers"
 )
 
 const (
-	rowLimit = 2000
-	tagLimit = 10 * rowLimit
+	tagLimit = 10 * importers.MostEntries
 	// recordLimit is how many bytes one record can have, whatever it says about itself.
 	recordLimit = 1 << 20
 )
 
 var (
 	errNotKuma = integration.Invalid("file", "This isn't Uptime Kuma's kuma.db.")
-	errTooMany = integration.Invalid("file", "It has more than %d monitors, or far too many tags.", rowLimit)
-	errDamaged = integration.Invalid("file", "Firstline couldn't read all of it. Copy it again while Uptime Kuma isn't running.")
+	errTooMany = integration.Invalid("file", "It has more than %d monitors, or far too many tags or far too much text.", importers.MostEntries)
+	errDamaged = integration.Invalid("file", "Firstline couldn't read all of it. It can be damaged, or copied while Uptime Kuma was writing to it. Make a small copy, as the first step says.")
 )
 
 // wanted are the settings to read, and whether each has to be there. Kuma's first version had
@@ -66,11 +67,12 @@ func open(ctx context.Context, path string) ([]row, error) {
 	if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, recordLimit); err != nil {
 		return nil, errNotKuma
 	}
-	tables, err := query(ctx, conn, 4, `SELECT name FROM sqlite_schema WHERE type = 'table' AND rootpage > 0 AND name IN ('monitor', 'tag', 'monitor_tag')`)
+	file := &reader{conn, importers.MostText}
+	tables, err := file.query(ctx, 4, `SELECT name FROM sqlite_schema WHERE type = 'table' AND rootpage > 0 AND name IN ('monitor', 'tag', 'monitor_tag')`)
 	if err != nil || len(tables) != 3 {
 		return nil, errNotKuma
 	}
-	columns, err := query(ctx, conn, 1000, `SELECT name FROM pragma_table_info('monitor')`)
+	columns, err := file.query(ctx, 1000, `SELECT name FROM pragma_table_info('monitor')`)
 	if err != nil {
 		return nil, errNotKuma
 	}
@@ -93,7 +95,9 @@ func open(ctx context.Context, path string) ([]row, error) {
 			names, parts = append(names, name), append(parts, "CAST(COALESCE("+column+", '') NOT IN ('', 'null') AS TEXT)")
 		}
 	}
-	cells, err := query(ctx, conn, rowLimit, `SELECT `+strings.Join(parts, ", ")+` FROM monitor ORDER BY id`)
+	// Sorting and joining are done here. SQLite would first hold everything, in memory or in files
+	// of its own, and a small copy has no index to do it with.
+	cells, err := file.query(ctx, importers.MostEntries, `SELECT `+strings.Join(parts, ", ")+` FROM monitor`)
 	if err != nil {
 		return nil, err
 	}
@@ -103,20 +107,36 @@ func open(ctx context.Context, path string) ([]row, error) {
 		for n, name := range names {
 			rows[i].cells[name] = values[n]
 		}
-		index[rows[i].text("id")] = i
 	}
-	tags, err := query(ctx, conn, tagLimit, `SELECT CAST(l.monitor_id AS TEXT), SUBSTR(t.name, 1, 200), SUBSTR(COALESCE(l.value, ''), 1, 200) FROM monitor_tag l JOIN tag t ON t.id = l.tag_id ORDER BY l.id`)
+	slices.SortStableFunc(rows, func(a, b row) int { return cmp.Compare(a.number("id"), b.number("id")) })
+	for i, m := range rows {
+		index[m.text("id")] = i
+	}
+	tags, err := file.query(ctx, tagLimit, `SELECT CAST(id AS TEXT), SUBSTR(name, 1, 200) FROM tag`)
 	if err != nil {
 		return nil, err
 	}
+	called := map[string]string{}
 	for _, t := range tags {
-		if i, ok := index[t[0]]; ok {
-			tag := t[1]
-			if t[2] != "" {
-				tag += "=" + t[2]
-			}
-			rows[i].tags = append(rows[i].tags, tag)
+		called[t[0]] = t[1]
+	}
+	links, err := file.query(ctx, tagLimit, `SELECT CAST(monitor_id AS TEXT), CAST(tag_id AS TEXT), SUBSTR(value, 1, 200) FROM monitor_tag`)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range links {
+		i, known := index[l[0]]
+		tag, named := called[l[1]]
+		if !known || !named {
+			continue
 		}
+		if l[2] != "" {
+			tag += "=" + l[2]
+		}
+		if file.left -= len(tag); file.left < 0 { // one tag can be on every monitor
+			return nil, errTooMany
+		}
+		rows[i].tags = append(rows[i].tags, tag)
 	}
 	return rows, nil
 }
@@ -132,9 +152,15 @@ func isSQLite(path string) bool {
 	return err == nil && string(begin) == "SQLite format 3\x00"
 }
 
+// reader counts what's read of a file. Many records in it can be the same few bytes.
+type reader struct {
+	*sql.Conn
+	left int // how many bytes of text there can still be
+}
+
 // query returns every value as text, with nothing for NULL.
-func query(ctx context.Context, conn *sql.Conn, limit int, text string) ([][]string, error) {
-	rows, err := conn.QueryContext(ctx, text+" LIMIT ?", limit+1)
+func (r *reader) query(ctx context.Context, limit int, text string) ([][]string, error) {
+	rows, err := r.QueryContext(ctx, text+" LIMIT ?", limit+1)
 	if err != nil {
 		return nil, errDamaged
 	}
@@ -158,6 +184,10 @@ func query(ctx context.Context, conn *sql.Conn, limit int, text string) ([][]str
 		line := make([]string, len(columns))
 		for i, v := range values {
 			line[i] = strings.ToValidUTF8(v.String, "")
+			r.left -= len(v.String)
+		}
+		if r.left < 0 {
+			return nil, errTooMany
 		}
 		out = append(out, line)
 	}

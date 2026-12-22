@@ -470,6 +470,38 @@ func TestPingsAreLimited(t *testing.T) {
 	}
 }
 
+// Everyone who can sign in sees the output of a job, and what opens its address isn't for them.
+func TestOutputWithTheAddressInIt(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		const key, uuid = "ABCDEFGHIJKLMNOPQRSTUV", "31365bce-8da9-4729-8ff3-aaa71d56b712"
+		_, err := s.SetPingKey(t.Context(), key)
+		must(t, err)
+		h := heartbeat()
+		h.Slug = "backup"
+		bySlug, link := add(t, s, h)
+		token := strings.TrimPrefix(link, "https://fl.example/hb/")
+		made, err := s.Import(t.Context(), domain.System, "healthchecks", []core.MonitorImport{{Address: uuid, Name: "Sync", Kind: domain.MonitorHeartbeat, IntervalSeconds: 60, Enabled: true}})
+		must(t, err)
+		for _, tc := range []struct {
+			path, secret string
+			m            domain.Monitor
+		}{{"/ping/" + key + "/backup", key, bySlug}, {"/hb/" + token, token, bySlug}, {"/ping/" + uuid, uuid, made[0].Monitor}} {
+			clk.Advance(time.Minute)
+			send(t, s, tc.path, "KEY="+tc.secret+" or "+strings.ToUpper(tc.secret)+"\n+ curl https://fl.example"+tc.path+"/start\n+ curl https://fl.example/ping/"+key+"/other\ndone")
+			got := runs(t, db, tc.m)[0].Output
+			for _, secret := range []string{tc.secret, key} {
+				if strings.Contains(strings.ToLower(got), strings.ToLower(secret)) {
+					t.Errorf("%s: %q", tc.path, got)
+				}
+			}
+			if !strings.HasPrefix(got, "KEY=[redacted] or ") || !strings.HasSuffix(got, "/start\n+ curl https://fl.example/ping/[redacted]/other\ndone") {
+				t.Errorf("%s: %q", tc.path, got)
+			}
+		}
+	})
+}
+
 func TestPingKey(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

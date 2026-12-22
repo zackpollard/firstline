@@ -60,6 +60,11 @@ func TestSecretsAreMasked(t *testing.T) {
 		"private key":    {"-----BEGIN OPENSSH PRIVATE KEY-----\nabc\ndef\n-----END OPENSSH PRIVATE KEY-----", "abc"},
 		"cut-off key":    {"-----BEGIN RSA PRIVATE KEY-----\nabcdef", "abcdef"},
 		"own token":      {"curl -H 'x: flt_0123456789abcdefghij'", "flt_0123"},
+		"job by its id":  {"+ curl -fsS https://fl.example/ping/31365bce-8da9-4729-8ff3-aaa71d56b712/0", "31365bce"},
+		"job elsewhere":  {"0 3 * * * backup && curl https://hc-ping.com/31365BCE-8DA9-4729-8FF3-AAA71D56B712", "31365BCE"},
+		"ping key":       {"GET /ping/ABCDEFGHIJ-klmnop_1234/backup/start HTTP/1.1", "ABCDEFGHIJ"},
+		"ping key there": {"https://hc-ping.com/ABCDEFGHIJKLMNOPQRSTUV/backup?create=1", "ABCDEFGHIJ"},
+		"ping in json":   {`{"url":"https:\/\/fl.example\/ping\/ABCDEFGHIJKLMNOPQRSTUV\/backup"}`, "ABCDEFGHIJ"},
 	} {
 		got := Secrets(tc.in)
 		if strings.Contains(got, tc.gone) {
@@ -83,6 +88,10 @@ func TestSecretsLeavesOrdinaryLogsAlone(t *testing.T) {
 		"- name: DB_PASSWORD\n  value:\n- name: PORT",
 		"ssh -P 1234 host",
 		"mkdir -p /srv/photos",
+		"GET /ping/ 200",
+		"GET https://photos.example/api/ping/backup/start 200",
+		"POST /ping/[redacted]/backup 200",
+		"run 31365bce-8da9-4729-8ff3-aaa71d56b712 is done",
 		"docker run -p 8080:80 web",
 		"ssh -p 2222 atlas",
 		"Set-Cookie was missing",

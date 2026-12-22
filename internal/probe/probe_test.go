@@ -262,12 +262,39 @@ func TestCertificateComesFromTheFirstAnswer(t *testing.T) {
 	away := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
 	defer away.Close()
 	c.URL = away.URL
-	if result := Run(t.Context(), domain.MonitorHTTP, c, Options{Timeout: 5 * time.Second, Now: time.Now}); result.Problem == "" || result.Certificate == nil {
+	if result := Run(t.Context(), domain.MonitorHTTP, c, Options{Timeout: 5 * time.Second, Now: time.Now, Headers: map[string]string{"X-Key": "private-value"}}); result.Problem == "" || result.Certificate == nil {
 		t.Error("a redirect that's refused hid the certificate:", result)
 	}
 	c.URL = plain.URL
 	if result := Run(t.Context(), domain.MonitorHTTP, c, Options{Timeout: 5 * time.Second, Now: time.Now}); result.Problem != "" || result.Certificate != nil {
 		t.Error(result)
+	}
+}
+
+// A browser goes along from https to http. With a login or headers in the request, somebody on the
+// way could read what they're for.
+func TestRedirectsToPlainHTTP(t *testing.T) {
+	asked := 0
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("Welcome")) }))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
+	defer secure.Close()
+	signedIn := strings.Replace(secure.URL, "://", "://ada:private-value@", 1)
+	for _, tc := range []struct {
+		name, url string
+		headers   map[string]string
+		problem   string
+	}{
+		{"nothing to protect", secure.URL, nil, ""},
+		{"a header", secure.URL, map[string]string{"X-Key": "private-value"}, "it redirected from https to http"},
+		{"a login", signedIn, nil, "it redirected from https to http"},
+	} {
+		asked = 0
+		c := domain.MonitorConfig{URL: tc.url, SkipTLSVerify: true, ExpectBody: "Welcome", CertDaysLeft: 1}
+		result := Run(t.Context(), domain.MonitorHTTP, c, Options{Timeout: 5 * time.Second, Now: time.Now, Headers: tc.headers})
+		if result.Problem != tc.problem || (asked == 1) != (tc.problem == "") || result.Certificate == nil {
+			t.Errorf("%s: %+v, asked %d times", tc.name, result, asked)
+		}
 	}
 }
 

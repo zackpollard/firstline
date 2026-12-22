@@ -95,13 +95,13 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 
 **Outbound connections** to configured addresses (monitors, channels, webhooks, MCP servers, Git repositories, publish targets) are made only through `outbound`.
 
-- Redirects are followed only to the same scheme, host and port. HTTP monitors may follow others, without the configured headers once the host changes.
+- Redirects are followed only to the same scheme, host and port. HTTP monitors may follow others, without the configured headers once the host changes. A redirect from https to http is refused, except for a monitor that sends neither headers nor a login.
 - A channel owned by someone who isn't an admin can't reach loopback, link-local, private, unspecified or multicast addresses unless the host is listed in `FIRSTLINE_OUTBOUND_ALLOW`. The check is on the resolved IP at the moment of dialling.
 - For channels with a server address the user typed, `last_error` and test results hold a status code or transport error, never response content.
 
 ## 3. Data model
 
-`internal/store/migrations/*.sql` is the schema. The points that matter most:
+`internal/store/migrations/*.sql` is the schema. What SQL can't do on both databases is a step in Go that runs after the file, in the same transaction. Migration 0009 has one that hashes the IDs of jobs in Healthchecks. The points that matter most:
 
 - `checks` hold the current state of every monitored thing. `alerts` are the immutable log of what sources said. Each keeps up to 64 KiB of the request it came in, or only its own entry when the request carried several. `check_rules` map new checks to components before anything breaks.
 - `incidents.number` is the human-facing number. `active_since` is when it opened or last reopened. `timeline` is append-only.

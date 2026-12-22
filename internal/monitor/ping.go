@@ -173,7 +173,7 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) (created bool, er
 	if !m.Enabled { // which isn't a reason for the job to fail
 		return false, nil
 	}
-	what.output = s.readOutput(w, r)
+	what.output = s.readOutput(w, r, to)
 	return created, s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		m, err := s.Store.LockMonitor(ctx, m.ID)
 		if err != nil || !m.Enabled {
@@ -184,11 +184,13 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) (created bool, er
 }
 
 // readOutput takes what arrives in time. A slow or broken body doesn't lose the ping. The server
-// sets another deadline for the next request.
-func (s *Service) readOutput(w http.ResponseWriter, r *http.Request) string {
+// sets another deadline for the next request. A script that shows what it runs also sends the
+// address that it reports to.
+func (s *Service) readOutput(w http.ResponseWriter, r *http.Request, to address) string {
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTime))
 	body, _ := io.ReadAll(io.LimitReader(r.Body, bodyLimit))
-	return redact.StoredText(string(body))
+	own := redact.Spellings(to.key, to.token, strings.ToUpper(to.token))
+	return redact.Secrets(own.Mask(redact.Storable(string(body))))
 }
 
 func (s *Service) find(ctx context.Context, to address, create bool) (m domain.Monitor, created bool, err error) {

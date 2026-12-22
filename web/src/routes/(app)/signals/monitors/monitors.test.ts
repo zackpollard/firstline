@@ -199,8 +199,14 @@ describe('monitors', () => {
 		(await button('Show what would come in')).click();
 		await waitFor(() => expect(screen.getByLabelText('Its file').getAttribute('aria-invalid')).toBe('true'));
 		const input = screen.getByLabelText<HTMLInputElement>('Its file');
-		Object.defineProperty(input, 'files', { value: [new File(['SQLite format 3'], 'kuma.db')] });
-		input.dispatchEvent(new Event('change', { bubbles: true }));
+		const pick = (file: File) => {
+			Object.defineProperty(input, 'files', { value: [file], configurable: true });
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+		};
+		pick(Object.defineProperty(new File([], 'kuma.db'), 'size', { value: 5 * 1024 ** 3 }));
+		(await button('Show what would come in')).click();
+		await screen.findByText(/^It's larger than 4 GB\. .* sqlite3 kuma\.db "ATTACH/);
+		pick(new File(['SQLite format 3'], 'monitors.db'));
 		(await button('Show what would come in')).click();
 		(await button(/^Add \d+ monitors/)).click();
 		const table = await screen.findByRole('table', { name: 'New addresses' });

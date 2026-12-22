@@ -232,43 +232,16 @@ func TestARunOverMCPOnlyDisagrees(t *testing.T) {
 	})
 }
 
-// dump reads every table, whatever tables there are.
 func (s *server) dump() map[string]string {
 	s.t.Helper()
-	driver, dsn, query := "pgx", s.app.cfg.DatabaseURL, `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
+	driver, dsn := "pgx", s.app.cfg.DatabaseURL
 	if path, ok := strings.CutPrefix(dsn, "sqlite://"); ok {
-		driver, dsn, query = "sqlite", "file:"+path+"?_pragma=busy_timeout(10000)", `SELECT name FROM sqlite_master WHERE type = 'table'`
+		driver, dsn = "sqlite", "file:"+path+"?_pragma=busy_timeout(10000)"
 	}
 	db, err := sql.Open(driver, dsn)
 	must(s.t, err)
 	defer db.Close()
-	read := func(query string) (lines []string) {
-		rows, err := db.Query(query)
-		must(s.t, err)
-		defer rows.Close()
-		columns, err := rows.Columns()
-		must(s.t, err)
-		for rows.Next() {
-			row := make([]sql.NullString, len(columns))
-			into := make([]any, len(columns))
-			for i := range row {
-				into[i] = &row[i]
-			}
-			must(s.t, rows.Scan(into...))
-			var line []string
-			for _, v := range row {
-				line = append(line, v.String)
-			}
-			lines = append(lines, strings.Join(line, "|"))
-		}
-		must(s.t, rows.Err())
-		return lines
-	}
-	tables := map[string]string{}
-	for _, name := range read(query) {
-		tables[name] = strings.Join(read("SELECT * FROM "+name), "\n")
-	}
-	return tables
+	return storetest.Dump(s.t, db)
 }
 
 type lockedBuffer struct {

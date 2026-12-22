@@ -26,7 +26,16 @@ const (
 // File is the capability of an importer that reads an uploaded file.
 const File = "file"
 
-// Definition is one kind of tool. When its alerts can come in too, its Kind is that of the
+// What comes from outside can be small and stand for far more. Count while reading, and give up
+// past either of these.
+const (
+	MostEntries = 2000
+	// MostText is how many bytes all the text together can have.
+	MostText = 8 << 20
+)
+
+// Definition is one kind of tool. The guide of one that takes a file begins with the command that
+// makes a small copy of it, if there's one. When its alerts can come in too, its Kind is that of the
 // source, because the new monitors take their component from the source's checks.
 type Definition struct {
 	integration.Info
@@ -36,6 +45,18 @@ type Definition struct {
 	Read func(context.Context, Request) ([]Proposal, error)
 	// Example is complete settings, with "private-value" in each secret.
 	Example map[string]string
+}
+
+// SmallCopy is a command that copies only what's needed out of the tool's file.
+func (d Definition) SmallCopy() string {
+	if d.Display.Guide != nil && d.Has(File) {
+		for _, step := range d.Display.Guide.Steps {
+			if step.Code != nil {
+				return step.Code.Text
+			}
+		}
+	}
+	return ""
 }
 
 type Request struct {

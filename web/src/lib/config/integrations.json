@@ -355,19 +355,26 @@
         "guide": {
           "steps": [
             {
-              "say": "Stop Uptime Kuma for a moment, or take the file from a backup. While it runs, its newest changes are in a second file."
+              "say": "In the data folder of Uptime Kuma, which is `/app/data` in its container, run this command. It makes `monitors.db`, a small copy with only the monitors and their tags. Uptime Kuma can go on running.",
+              "code": {
+                "label": "Command",
+                "text": "sqlite3 kuma.db \"ATTACH 'monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;\""
+              }
             },
             {
-              "say": "Copy `kuma.db` from its data folder, which is `/app/data` in its container, and start it again."
+              "say": "Choose `monitors.db` here. The logins of your monitors are still in it, so delete it afterwards."
             },
             {
-              "say": "Choose the copy here. It can be up to 100 MB. If it's larger, clear the statistics in a copy of Uptime Kuma, under **Settings** and **Monitor History**."
+              "say": "If you can't run the command, stop Uptime Kuma and choose its `kuma.db`, which can be up to 4 GB. While Uptime Kuma runs, its newest changes are in a second file, `kuma.db-wal`. A copy of `kuma.db` alone can then lack them, and nothing would tell you."
             }
           ],
           "test": {
             "say": "You see what would come in before anything is added. Firstline removes the file as soon as it's read."
           },
           "notes": [
+            {
+              "say": "If something between you and Firstline refuses a large file, such as a reverse proxy, that has a limit of its own for uploads."
+            },
             {
               "say": "Uptime Kuma 2 can also keep its data in MariaDB. There's no such file then, so its monitors can't come in this way."
             }
