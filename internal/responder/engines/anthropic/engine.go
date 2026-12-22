@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -112,7 +113,7 @@ func (e *Engine) Turn(ctx context.Context, s engines.Session, inbox <-chan domai
 	}
 	err = c.run(ctx, inbox)
 	if ctx.Err() == nil {
-		e.refusal.Learn(err, e.clock.Now(), e.clock.Now())
+		e.refusal.Learn(err, e.clock.Now(), time.Time{}) // the API doesn't say until when
 	}
 	return c.res, err
 }
