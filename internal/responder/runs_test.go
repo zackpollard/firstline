@@ -258,6 +258,7 @@ func TestResolvingEndsATurnInProgress(t *testing.T) {
 		inc := h.incident()
 		h.tick()
 		token := (<-started).Token
+		h.engine.set(nil) // the review after it would block as well, for as long as one may take
 		h.resolve(inc.ID)
 		h.tick()
 		h.service.Wait() // returns only if the engine was stopped

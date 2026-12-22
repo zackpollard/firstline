@@ -34,6 +34,7 @@ import (
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/status"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/tools"
 	"github.com/zackpollard/firstline/internal/vault"
 )
@@ -81,7 +82,7 @@ func newWorld(t *testing.T, start time.Time) *world {
 	t.Helper()
 	time.Sleep(time.Until(start))
 	ctx, clk, log := t.Context(), clock.System, slog.New(slog.DiscardHandler)
-	db, err := store.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "test.db"), clk)
+	db, err := store.Open(ctx, "sqlite://"+storetest.SQLite(t), clk)
 	must(t, err)
 	t.Cleanup(func() { db.Close() })
 	must(t, db.Migrate(ctx))

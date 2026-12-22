@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,7 +20,7 @@ func EachExec(t *testing.T, fn func(t *testing.T, s *store.Store, clk *clock.Fak
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) {
 		t.Parallel()
-		clk, path := clock.NewFake(Start), filepath.Join(t.TempDir(), "test.db")
+		clk, path := clock.NewFake(Start), SQLite(t)
 		s := open(t, "sqlite://"+path, clk)
 		fn(t, s, clk, direct(t, "sqlite", "file:"+path+"?_pragma=busy_timeout(10000)", false))
 	})

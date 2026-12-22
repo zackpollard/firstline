@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -64,7 +63,7 @@ func each(t *testing.T, fn func(t *testing.T, h *harness)) {
 }
 
 func newSQLite(t *testing.T) *harness {
-	path := filepath.Join(t.TempDir(), "test.db")
+	path := storetest.SQLite(t)
 	return newHarness(t, "sqlite://"+path, "sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
 }
 

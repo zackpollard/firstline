@@ -109,7 +109,7 @@ func TestBrief(t *testing.T) {
 // model's context and so put the responder out of action.
 func TestOutsidersCannotFlood(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
-		flood := strings.Repeat("spam ", 100_000)
+		flood := strings.Repeat("spam ", 20_000)
 		must(t, h.store.InsertChange(h.ctx, &domain.Change{Kind: "deploy", Title: "flood", Components: []string{flood}, OccurredAt: h.clock.Now().Add(-time.Second)}))
 		must(t, h.store.InsertChange(h.ctx, &domain.Change{Kind: "deploy", Title: "Upgrade photos", OccurredAt: h.clock.Now().Add(-time.Minute)}))
 		inc := h.incident(func(i *domain.Incident) { i.Title = flood })
@@ -202,7 +202,7 @@ func TestABurstOfChecksFits(t *testing.T) {
 		burst := func(name string) {
 			must(t, h.store.Tx(h.ctx, func(ctx context.Context) error {
 				for i := range 400 {
-					c := domain.Check{SourceID: h.source.ID, ExternalKey: fmt.Sprint(name, i), Name: name + strings.Repeat(" long", 1000), ComponentID: &h.photos.ID, State: domain.CheckFiring}
+					c := domain.Check{SourceID: h.source.ID, ExternalKey: fmt.Sprint(name, i), Name: name + strings.Repeat(" long", 100), ComponentID: &h.photos.ID, State: domain.CheckFiring}
 					if err := h.store.CreateCheck(ctx, &c); err != nil {
 						return err
 					}

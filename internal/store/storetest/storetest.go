@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +27,43 @@ var Start = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 func New(t testing.TB) (*store.Store, *clock.Fake) {
 	t.Helper()
 	clk := clock.NewFake(Start)
-	return open(t, "sqlite://"+filepath.Join(t.TempDir(), "test.db"), clk), clk
+	return open(t, "sqlite://"+SQLite(t), clk), clk
+}
+
+// migrated is an empty SQLite database with the current schema. Running every migration for
+// every test took half of the time that the tests did.
+var migrated = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "firstline-schema-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "schema.db")
+	s, err := store.Open(context.Background(), "sqlite://"+path, clock.NewFake(Start))
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(s.Migrate(context.Background()), s.Close()); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(path + "-wal"); !errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.New("part of the schema is still in the write-ahead log")
+	}
+	return os.ReadFile(path)
+})
+
+// SQLite returns the path of a fresh, migrated database.
+func SQLite(t testing.TB) string {
+	t.Helper()
+	schema, err := migrated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "test.db")
+	if err := os.WriteFile(path, schema, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // Each runs fn on SQLite, and on Postgres too when FIRSTLINE_TEST_POSTGRES_DSN is set.
