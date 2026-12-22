@@ -19,7 +19,7 @@ Firstline listens to the monitoring you already have. When something breaks, it 
 ## Try it
 
 ```sh
-docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:0.5.0
+docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:0.6.0
 docker logs -f firstline
 ```
 
