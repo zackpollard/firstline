@@ -6,14 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/version"
@@ -42,6 +45,12 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 			if s.limit != runnerproto.DefaultScriptTimeout {
 				v.ScriptTimeoutsMS[name] = s.limit.Milliseconds()
 			}
+		}
+	}
+	if slices.ContainsFunc(v.Tools, domain.IsCommand) {
+		v.CommandRevision = c.revision
+		if slices.Contains(v.Tools, "run_command") {
+			v.CommandUID = strconv.Itoa(os.Geteuid())
 		}
 	}
 	return v, nil
@@ -89,7 +98,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(runnerproto.MaxFrame)
-	advertised := *host
+	ctx, advertised := commandOffer(ctx, host, response.Header.Get("Firstline-Commands") == "1")
 	if response.Header.Get("Firstline-Script-Revisions") != "1" {
 		advertised.ScriptDetails = maps.Clone(host.ScriptDetails)
 		for name, d := range advertised.ScriptDetails {
@@ -141,7 +150,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 			return true, context.Cause(ctx)
 		case <-reload.C:
 			next, err := c.host.capabilities()
-			if err != nil || !slices.Equal(next.Tools, host.Tools) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
+			if err != nil || next.CommandRevision != host.CommandRevision || !slices.Equal(next.Tools, host.Tools) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
 				return true, errConfigChanged
 			}
 		case <-c.ready:
@@ -153,7 +162,11 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 				}
 				delete(sent, m.Ack)
 			case m.Type == "call" && m.Call != nil:
-				c.start(parent, *m.Call)
+				if domain.IsCommand(m.Call.Tool) {
+					c.start(ctx, *m.Call)
+				} else {
+					c.start(parent, *m.Call)
+				}
 			default:
 				return true, errors.New("unexpected core message")
 			}
@@ -223,4 +236,19 @@ func (c *client) resultReady() {
 	case c.ready <- struct{}{}:
 	default:
 	}
+}
+
+// A session without negotiated support neither advertises commands nor accepts them.
+func commandOffer(ctx context.Context, host *runnerproto.Capabilities, supported bool) (context.Context, runnerproto.Capabilities) {
+	advertised := *host
+	if !supported {
+		advertised.Tools = slices.DeleteFunc(slices.Clone(host.Tools), domain.IsCommand)
+		advertised.CommandRevision = ""
+		advertised.CommandUID = ""
+	} else if host.CommandRevision != "" {
+		nonce := id.Token("")
+		advertised.CommandRevision = id.Hash(nonce + host.CommandRevision)
+		ctx = context.WithValue(ctx, commandSession{}, nonce)
+	}
+	return ctx, advertised
 }

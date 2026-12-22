@@ -37,6 +37,8 @@ const (
 func timeLimit(spec domain.ToolSpec) time.Duration {
 	name, class := spec.Name, spec.Class
 	switch {
+	case domain.IsCommand(name):
+		return runnerproto.Timeout(name) + resultMargin
 	case name == propose:
 		return 30 * time.Minute
 	case class == domain.ClassPlatform:

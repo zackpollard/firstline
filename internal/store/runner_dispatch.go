@@ -68,17 +68,36 @@ func (s *Store) RefuseRunnerCall(ctx context.Context, callID, replica string, at
 // is withdrawn.
 func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (claimed bool, err error) {
 	err = s.Tx(ctx, func(ctx context.Context) error {
-		runID, err := one(ctx, s, scanString, `SELECT COALESCE(run_id, '') FROM tool_calls WHERE id=?`, callID)
+		call, err := s.ToolCall(ctx, callID)
+		var runID string
+		if call.RunID != nil {
+			runID = *call.RunID
+		}
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
-		if runID != "" {
+		if runID != "" || domain.IsCommand(call.Tool) {
 			sw, err := s.HoldResponderSwitch(ctx)
 			if err != nil {
 				return err
 			}
 			if sw.Stopped(runID) {
 				return s.WithdrawRunnerCall(ctx, callID, "It didn't run. The responder was switched off from the command line.")
+			}
+		}
+		if domain.IsCommand(call.Tool) {
+			// Recheck at the replica that actually owns the socket.
+			allowed, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls t JOIN incidents i ON t.incident_id=i.id
+ LEFT JOIN responder_runs r ON t.run_id=r.id WHERE t.id=? AND t.status='running'
+ AND t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL
+ AND (t.expires_at IS NULL OR t.expires_at>?) AND i.status<>'resolved' AND i.owner_kind<>'user'
+ AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.created_at>t.requested_at)
+ AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID, ms(s.clock.Now()))
+			if err != nil {
+				return err
+			}
+			if allowed == 0 {
+				return s.WithdrawRunnerCall(ctx, callID, "The approval is no longer valid. The command did not run.")
 			}
 		}
 		n, err := s.exec(ctx, `UPDATE runner_calls SET status='sent',claimed_by=? WHERE id=? AND status='queued' AND deadline_at>?

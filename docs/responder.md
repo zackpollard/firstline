@@ -261,3 +261,9 @@ Use `/status` for incidents and maintenance, `/incidents` for open incidents, `/
 After the incident, the card lists the questions that could wait, and what the review saved. You can still answer there. None of it makes a sound.
 
 Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) before turning them on. Read the repeated action before confirming it. Denying takes one press. You can reply with a reason. Once it's known whether an approved action helped, its message says so. A correction in the incident room changes it too.
+
+## Approving a command
+
+Use a listed tool first, then a named request. When neither can make a repair, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. A newline inside a script appears as `\n`. The reason is the caller’s claim. Check it independently, including how to undo the change.
+
+Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins. A runner reconnect invalidates the proposal. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).

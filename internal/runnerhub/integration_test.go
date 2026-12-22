@@ -166,7 +166,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 		data := t.TempDir()
 		file := filepath.Join(root, "runner.yml")
 		tokenFile := filepath.Join(root, "token")
-		if err := os.WriteFile(file, []byte("containers: [web]\ntools:\n  enable: [docker_restart]\n"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte("commands: {host: true}\ncontainers: [web]\ntools:\n  enable: [docker_restart]\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		token := issue(t, caller, "db")
@@ -185,6 +185,29 @@ func TestCrossReplicaRunner(t *testing.T) {
 		})
 		if *r.ReplicaID != "owner" || r.Version != version.Version {
 			t.Fatal(r)
+		}
+		now := clk.Now()
+		limit := now.Add(time.Minute)
+		incident := domain.Incident{Title: "Command", Status: domain.IncidentInvestigating, Severity: domain.SeverityMajor}
+		if err := s.CreateIncident(ctx, &incident); err != nil {
+			t.Fatal(err)
+		}
+		command := domain.ToolCall{IncidentID: &incident.ID, Tool: "run_command", RunnerID: &r.ID, Actor: domain.UserActor("user"), Class: domain.ClassDangerous,
+			Decision: domain.EffectAsk, DecidedBy: "user", DecidedAt: &now, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &limit,
+			Reason: "check execution", Args: fmt.Appendf(nil, `{"command":"echo ready","expected":"ready","seconds":2,"uid":"%d"}`, os.Geteuid())}
+		if err := s.InsertToolCall(ctx, &command); err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range r.Tools {
+			if spec.Name == command.Tool {
+				if err := s.BindScript(ctx, command, command.RunnerVersion(spec.ScriptRevision)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		result, err := caller.Call(ctx, r.ID, command.ID, command.Tool, command.Args, time.Minute)
+		if err != nil || result.IsError || !strings.Contains(result.Output, "ready") {
+			t.Fatalf("command: %+v %v", result, err)
 		}
 		for i, tc := range []struct {
 			name, args, contains, forbidden string

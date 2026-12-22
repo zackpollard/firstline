@@ -50,6 +50,18 @@ export const platformTools: ToolSpec[] = [
 ];
 
 export const runnerTools: ToolSpec[] = [
+	{
+		name: 'docker_network_connect',
+		class: 'write',
+		description: 'Connect a listed container to a permitted network. A person approves each connection.',
+		schema: schema({
+			container: text('Container name'),
+			containerId: text('Container ID'),
+			image: text('Image ID'),
+			network: text('Network name'),
+			expected: text('Expected result')
+		})
+	},
 	{ name: 'docker_ps', class: 'read', description: 'List containers and their state.', schema: schema({}) },
 	{
 		name: 'docker_logs',

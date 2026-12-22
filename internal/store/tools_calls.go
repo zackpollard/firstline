@@ -147,3 +147,11 @@ func (s *Store) RecentActions(ctx context.Context, tool, runner string) ([]Actio
 WHERE tool=? AND COALESCE(runner_id,'')=? AND ran='yes' AND started_at>=?
 ORDER BY started_at DESC,id DESC`, tool, runner, ms(s.clock.Now().Add(-24*time.Hour)))
 }
+
+// CommandOutstanding is checked under LockToolCalls, after looking for an identical proposal.
+func (s *Store) CommandOutstanding(ctx context.Context, incidentID string) (bool, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls
+ WHERE incident_id=? AND tool IN ('run_command','docker_network_connect')
+ AND status IN ('pending_approval','approved','running')`, incidentID)
+	return n > 0, err
+}

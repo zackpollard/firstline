@@ -117,6 +117,13 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
+		if domain.IsCommand(p.spec.Name) && decision.Effect == domain.EffectAsk {
+			if waiting, err := s.Store.CommandOutstanding(ctx, p.incidentID); err != nil {
+				return err
+			} else if waiting {
+				return domain.Conflict("Wait for the previous command’s result before proposing another.")
+			}
+		}
 		call = s.newCall(caller, p, decision)
 		if p.history != "" && call.Status == domain.CallPendingApproval {
 			call.DecisionWhy += " " + p.history
@@ -126,7 +133,7 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		}
 		call.DecisionWhy = decision.Why // the history is for the approver, and Invoke says who else hears it
 		if p.spec.ScriptRevision != "" {
-			if err := s.Store.BindScript(ctx, call, p.spec.ScriptRevision); err != nil {
+			if err := s.Store.BindScript(ctx, call, call.RunnerVersion(p.spec.ScriptRevision)); err != nil {
 				return err
 			}
 		}
@@ -250,6 +257,15 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
 		Incident: incident, Components: components, Mode: mode, CallID: p.callID, JustFailed: failed,
 	})
+	if err == nil && domain.IsCommand(p.spec.Name) && d.Effect != domain.EffectDeny {
+		if !open {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil
+		}
+		if incident.OwnerKind == domain.OwnerUser {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "A person has taken over this incident."}, nil
+		}
+		return core.PolicyDecision{Effect: domain.EffectAsk, Why: "A person must approve each command."}, nil
+	}
 	if n := p.tool.request; err == nil && n != nil && n.request.Ask != "policy" && d.Effect != domain.EffectDeny {
 		if !open {
 			return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil

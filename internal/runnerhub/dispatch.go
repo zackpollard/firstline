@@ -211,20 +211,28 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 		audit, err := h.d.Store.ToolCall(ctx, row.ID)
 		if err == nil {
 			call.Class = audit.Class
-			if strings.HasPrefix(call.Tool, "script_") {
+			if domain.IsCommand(call.Tool) {
+				call.Reason = audit.Reason
+			}
+			if domain.IsCommand(call.Tool) || strings.HasPrefix(call.Tool, "script_") {
 				revision, err := h.d.Store.CallServerVersion(ctx, row.ID)
 				if err != nil {
 					return err
 				}
 				// The runner takes a call without a revision, because an older core sends none.
-				if revision != call.Revision || audit.Class != offered {
-					if err := h.d.Store.RefuseRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at, "It didn't run. The script on this host changed while the call waited."); err != nil {
+				invalid := revision != audit.RunnerVersion(call.Revision) || audit.Class != offered
+				if domain.IsCommand(call.Tool) {
+					invalid = invalid || revision == "" || audit.DecidedBy == "" || audit.Decision != domain.EffectAsk || audit.Status != domain.CallRunning ||
+						audit.Tool != row.Tool || audit.RunnerID == nil || *audit.RunnerID != row.RunnerID || string(audit.Args) != string(row.Args)
+				}
+				if invalid {
+					if err := h.d.Store.RefuseRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at, "It didn't run. The action or runner changed while the call waited."); err != nil {
 						return err
 					}
 					continue
 				}
 			}
-		} else if !errors.Is(err, domain.ErrNotFound) {
+		} else if domain.IsCommand(call.Tool) || !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
 		call.Sign(key, row.RunnerID)

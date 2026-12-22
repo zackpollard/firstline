@@ -6677,6 +6677,10 @@
             ],
             "type": "string"
           },
+          "commandUid": {
+            "description": "Effective user ID for commands on this runner",
+            "type": "string"
+          },
           "description": {
             "type": "string"
           },

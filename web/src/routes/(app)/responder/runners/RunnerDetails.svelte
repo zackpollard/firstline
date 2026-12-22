@@ -45,6 +45,16 @@
 	]}
 />
 <h3 class="mt-8 text-lg">What the responder can do here</h3>
+<p class="mt-2 text-sm text-ink-2">
+	{#if runner.tools.some((tool) => tool.name === 'run_command')}
+		A person can approve one shell script at a time. It runs with the runner’s own permissions.
+	{:else}
+		This runner doesn’t offer responder-written scripts.
+	{/if}
+	{#if runner.tools.some((tool) => tool.name === 'docker_network_connect')}
+		Each Docker network connection needs separate approval.
+	{/if}
+</p>
 {#if groups.length}
 	{#each groups as { kind, tools } (kind)}
 		<div class="mt-4 border-t border-line pt-3">

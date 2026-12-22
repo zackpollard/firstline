@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -66,6 +67,17 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 	a, err := t.Arguments(call.Args)
 	if err != nil {
 		return "", err
+	}
+	if domain.IsCommand(call.Tool) {
+		if err := checkSession(ctx, c, call); err != nil {
+			return "", err
+		}
+		if call.Tool == "run_command" {
+			if a.String("uid") != strconv.Itoa(os.Geteuid()) {
+				return "", errors.New("the runner user changed")
+			}
+			return runApproved(ctx, a)
+		}
 	}
 	if isScript {
 		// The file may have changed since the core learned this script's timeout.

@@ -4422,6 +4422,8 @@ export interface components {
         ToolSpec: {
             /** @enum {string} */
             class: "platform" | "read" | "operate" | "write" | "dangerous";
+            /** @description Effective user ID for commands on this runner */
+            commandUid?: string;
             description: string;
             name: string;
             schema: unknown;

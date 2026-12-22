@@ -43,6 +43,8 @@ type Identity struct {
 }
 
 type Capabilities struct {
+	CommandUID       string                      `json:"commandUid,omitempty"`
+	CommandRevision  string                      `json:"commandRevision,omitempty"`
 	OS               string                      `json:"os"`
 	Arch             string                      `json:"arch"`
 	Version          string                      `json:"version"`
@@ -65,6 +67,7 @@ type Message struct {
 }
 
 type Call struct {
+	Reason   string           `json:"reason,omitempty"`
 	ID       string           `json:"id"`
 	Tool     string           `json:"tool"`
 	Revision string           `json:"revision,omitempty"`
@@ -126,10 +129,14 @@ func Auth(nonce, runnerID string) []byte {
 
 func (c Call) signed(runnerID string) []byte {
 	digest := sha256.Sum256(c.Args)
+	if domain.IsCommand(c.Tool) {
+		return fields("firstline-command-v1", runnerID, c.ID, c.Tool, string(c.Class), c.Revision, c.Reason, hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
+	}
 	class := string(c.Class)
 	if c.Revision != "" {
 		class += ":" + c.Revision
 	}
+
 	return fields("firstline-runner-call-v1", runnerID, c.ID, c.Tool, class, hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
 }
 

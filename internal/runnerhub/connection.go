@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,18 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 			return nil, errors.New("invalid runner tool name")
 		}
 		if t, ok := runnerproto.Builtins[name]; ok && !seen[name] {
+			if domain.IsCommand(name) {
+				if len(v.CommandRevision) != 64 || !runnerproto.ValidID(v.CommandRevision) {
+					return nil, errors.New("invalid command revision")
+				}
+				t.ScriptRevision = v.CommandRevision
+				if name == "run_command" {
+					if _, err := strconv.ParseUint(v.CommandUID, 10, 32); err != nil {
+						return nil, errors.New("invalid runner user ID")
+					}
+					t.CommandUID = v.CommandUID
+				}
+			}
 			specs = append(specs, t.ToolSpec)
 			seen[name] = true
 		}
@@ -118,6 +131,7 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 }
 
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Firstline-Commands", "1")
 	w.Header().Set("Firstline-Script-Revisions", "1")
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {

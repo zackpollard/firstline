@@ -174,6 +174,9 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	name := call.ActionName(p.runnerName())
 	body := decision.Comment
 	if decision.Grant != nil {
+		if domain.IsCommand(call.Tool) {
+			return domain.Invalid("grant", "approve one command at a time")
+		}
 		if n := p.tool.request; n != nil && n.request.Ask != "policy" {
 			return domain.Invalid("grant", "approve this request only once")
 		}
@@ -378,6 +381,14 @@ func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
 	incident, err := s.incident(ctx, deref(call.IncidentID))
 	if err != nil {
 		return err
+	}
+	if domain.IsCommand(call.Tool) {
+		if incident == nil || incident.OwnerKind == domain.OwnerUser {
+			return refused("the incident is missing or a person has taken over")
+		}
+		if call.Status != domain.CallPendingApproval && s.expired(call) {
+			return refused("the command approval expired")
+		}
 	}
 	if incident != nil && !incident.Status.Open() {
 		return refused("the incident is resolved")

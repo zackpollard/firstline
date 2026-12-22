@@ -107,3 +107,23 @@ It can list and describe workloads and read their logs, in the namespaces under 
 ## If a host is compromised
 
 Choose **Cut off** on the runner in the console. Its connection is cut at once and its key never works again. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.
+
+## Commands that need approval every time
+
+Upgrade the server and runner first. Both features are off by default. Even enabling every tool under `tools.enable` leaves them off. Enable only the part you need.
+
+```yaml
+containers: [app]
+commands:
+  docker: true
+  networks: [edge]
+  host: false
+```
+
+This allows `docker_network_connect` for the named network. The container must also carry the Docker label `firstline.network-connect=true`. Keep that label off Firstline and the runner. A match under `read_only.containers` always refuses the connection. Use `docker_inspect` to get the container’s full `Id` and `Image`. The runner checks both again and asks Docker to connect by ID. It resolves the network name at execution time.
+
+If an app lost its network, first check which network it belongs to. Approve the connection, check the result, then use the existing `docker_restart` only if the app still needs it. To undo the connection, a host operator can run `docker network disconnect edge app`. Start, stop and restart keep their own settings and policy. The runner uses the Docker API so it needs no Docker command line and can check each target. There is no general Docker command or removal tool.
+
+Set `commands.host: true` to offer `run_command`. The default dangerous action rule still denies it. To use it, put an ask rule for this tool before that deny. A person must approve each script, even if a rule would allow it. The runner starts `/bin/sh -c` in `/` as its own user, with only `PATH=/usr/bin:/bin` and `LANG=C` in the initial environment. In a container it runs inside the runner container. Give a limit of 1 to 120 seconds. Output includes the exit code and elapsed time.
+
+The runner kills the process group when the script ends or times out. A program that creates a separate session can survive. Do not approve background services. Do not put secrets in commands. Named requests still run on the server.

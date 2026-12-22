@@ -116,8 +116,20 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		}
 		args["_request"], args["_version"] = summary, n.settings.Versions[n.request.Name]
 	}
+	if name == "run_command" {
+		args["uid"] = p.spec.CommandUID
+	}
 	if p.args, err = canonical(args); err != nil {
 		return prepared{}, err
+	}
+	if domain.IsCommand(name) {
+		if _, err := runnerproto.Builtins[name].Arguments(p.args); err != nil {
+			return prepared{}, err
+		}
+		preview := domain.ToolCall{Tool: name, Class: p.spec.Class, Args: p.args, Reason: p.reason, Actor: caller.Actor}
+		if len(preview.ApprovalText(p.runnerName())) > 3500 {
+			return prepared{}, domain.Invalid("command", "too long to show in full")
+		}
 	}
 	if len(p.args) > maxArgsBytes { // numbers can grow when they're written out
 		return prepared{}, errTooLong

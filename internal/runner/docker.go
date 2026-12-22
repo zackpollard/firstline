@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +47,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	}
 	var found struct {
 		ID     string `json:"Id"`
+		Image  string
 		Name   string
 		Config struct {
 			Tty    bool
@@ -72,6 +75,32 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	}
 	endpoint := "/containers/" + url.PathEscape(found.ID) + "/"
 	switch name {
+	case "docker_network_connect":
+		network := a.String("network")
+		if !slices.Contains(c.Commands.Networks, network) || found.Config.Labels["firstline.network-connect"] != "true" {
+			return "", errDenied
+		}
+		if found.ID != a.String("containerId") || found.Image != a.String("image") {
+			return "", errors.New("the container or image changed since approval")
+		}
+		data, err := h.engineJSON(ctx, "/networks/"+url.PathEscape(network))
+		if err != nil {
+			return "", err
+		}
+		var target struct{ ID, Name string }
+		if json.Unmarshal(data, &target) != nil || target.Name != network || len(target.ID) != 64 || !dockerID.MatchString(target.ID) {
+			return "", errors.New("the Docker Engine did not return the named network")
+		}
+		body, _ := json.Marshal(map[string]string{"Container": found.ID})
+		resp, err := h.engineRequest(ctx, http.MethodPost, "/networks/"+target.ID+"/connect", bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", errors.New("the Docker Engine did not confirm the connection")
+		}
+		return "Connected " + actual + " to " + network, nil
 	case "docker_inspect":
 		return inspect(data, matches(c.ReadOnly.Containers, actual))
 	case "docker_stats":
@@ -136,9 +165,15 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 // engine sends one request to the Docker Engine, which is reachable only through its
 // socket. RoundTrip never follows redirects. The caller closes the body.
 func (h host) engine(ctx context.Context, method, endpoint string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, nil)
+	return h.engineRequest(ctx, method, endpoint, nil)
+}
+func (h host) engineRequest(ctx context.Context, method, endpoint string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+endpoint, body) //nolint:gosec // The transport dials only the configured Unix socket.
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", h.socket)
@@ -260,6 +295,9 @@ func (c config) containers(data []byte) (string, error) {
 func inspect(data []byte, readOnly bool) (string, error) {
 	var v struct {
 		Name       string
+		Networks   []string
+		ID         string `json:"Id,omitempty"`
+		Image      string `json:",omitempty"`
 		Created    string
 		ReadOnly   bool              `json:",omitempty"`
 		Deployment map[string]string `json:",omitempty"`
@@ -279,6 +317,13 @@ func inspect(data []byte, readOnly bool) (string, error) {
 	if err := json.Unmarshal(data, &v); err != nil {
 		return "", err
 	}
+	var network struct {
+		NetworkSettings struct{ Networks map[string]json.RawMessage }
+	}
+	if err := json.Unmarshal(data, &network); err != nil {
+		return "", err
+	}
+	v.Networks = slices.Sorted(maps.Keys(network.NetworkSettings.Networks))
 	v.Created = boundedValue(v.Created, 64)
 	v.ReadOnly = readOnly
 	v.Deployment = map[string]string{}

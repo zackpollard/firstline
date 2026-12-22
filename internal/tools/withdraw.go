@@ -128,12 +128,18 @@ func (s *Service) endGrant(ctx context.Context, g store.ToolGrant, why string) e
 }
 
 func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec) error {
-	if !strings.HasPrefix(call.Tool, scriptPrefix) {
+	if !domain.IsCommand(call.Tool) && !strings.HasPrefix(call.Tool, scriptPrefix) {
 		return nil
 	}
 	v, err := s.Store.CallServerVersion(ctx, call.ID)
 	if err != nil {
 		return err
+	}
+	if domain.IsCommand(call.Tool) {
+		if v != "" && v == call.RunnerVersion(spec.ScriptRevision) {
+			return nil
+		}
+		return refused("the command, runner session or host settings changed")
 	}
 	if v != spec.ScriptRevision {
 		return refused("the script changed")

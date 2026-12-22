@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -9,11 +10,27 @@ import (
 	"unicode"
 )
 
+func IsCommand(name string) bool { return name == "run_command" || name == "docker_network_connect" }
+
+// RunnerVersion binds one command to the words shown and the runner session.
+// Fixed scripts already have their own revision.
+func (c ToolCall) RunnerVersion(revision string) string {
+	if !IsCommand(c.Tool) || revision == "" {
+		return revision
+	}
+	b, _ := json.Marshal([]any{revision, c.ID, c.RunnerID, c.IncidentID, c.RunID, c.Actor, c.Tool, c.Class, string(c.Args), c.Reason})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
 const RequestApproval = "This request needs approval every time."
 
 // ShowRequest leaves a named request only its own arguments, without the preview and the version
 // that are stored with them. Render the approval first. Any other call stays as it is.
 func (c *ToolCall) ShowRequest() {
+	if IsCommand(c.Tool) {
+		c.Once = true
+		return
+	}
 	if !strings.HasPrefix(c.Tool, "request_") || strings.Contains(c.Tool, "__") {
 		return
 	}
@@ -79,6 +96,12 @@ func (c ToolCall) ArgumentLines() string {
 }
 
 func (c ToolCall) ApprovalAction(runner string) string {
+	if c.Tool == "docker_network_connect" {
+		return c.ActionName(runner) + " (write)\nConnect once through the Docker API. Time limit 30 seconds.\n" + c.ArgumentLines()
+	}
+	if c.Tool == "run_command" {
+		return c.ActionName(runner) + " (dangerous)\nRun once as the runner user in / with /bin/sh -c. The limit is in seconds.\n" + c.ArgumentLines()
+	}
 	return fmt.Sprintf("%s (%s)\n%s", c.ActionName(runner), Visible(string(c.Class)), c.ArgumentLines())
 }
 

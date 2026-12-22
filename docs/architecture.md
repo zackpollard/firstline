@@ -554,3 +554,9 @@ Saving the catalog gives each request a version: a hash of its settings, the hos
 A kind of secret store is a provider, and [integrations.md](integrations.md#secret-stores) says how to add one. The defaults of its settings are stored with the rest, so that a version with other defaults doesn't send the login anywhere else.
 
 Each request contributes a tool to the shared registry. The checked arguments, a preview and the version travel together in the stored call. Policy sees only the arguments. At execution, outside the transaction, Firstline checks the version, records each secret and reads it. Because a store can take seconds, it then checks the version, the incident, the run, the responder's switch and policy once more, and sends one request. A call that nobody approved isn't sent if it needs an approval by then. Admin trials use the same execution path. Status text, response headers and transport errors stay out of the result.
+
+## One approval per command
+
+The server advertises command support in the WebSocket handshake. The runner advertises only enabled actions, with a revision derived from a fresh session nonce and the configuration file. The server binds the call, caller, reason, arguments, incident, run and runner to that revision in the existing tool version column. Approval, execution and dispatch compare the binding. The replica with the socket checks the incident and approval before claiming the call. Only one replica can claim it.
+
+The signature includes the reason as well as the usual arguments, class, revision, deadline, runner and call ID. The runner checks the session against freshly loaded settings. A command belongs to that connection and is cancelled on disconnect. The runner records the call ID before execution as for other actions. A lost answer does not authorize another execution.

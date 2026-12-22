@@ -421,6 +421,7 @@ type docker struct {
 type box struct {
 	labels          map[string]string
 	id, state, logs string
+	networks        map[string]any
 	exitCode        int
 	restarts        int
 	startedAt       time.Time
@@ -465,6 +466,20 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 	case "/version":
 		io.WriteString(w, `{"ApiVersion":"1.47","MinAPIVersion":"1.24","Version":"28.0.0"}`)
 		return
+	case "/networks/edge":
+		json.NewEncoder(w).Encode(map[string]string{"Name": "edge", "Id": strings.Repeat("d", 64)})
+		return
+	case "/networks/" + strings.Repeat("d", 64) + "/connect":
+		var body struct{ Container string }
+		app := d.boxes["app"]
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Container != app.id || app.networks == nil || r.Method != "POST" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		app.networks["edge"] = map[string]any{}
+		app.logs = "ERROR edge is reachable but the connection pool is disabled until startup\n"
+		w.WriteHeader(http.StatusOK)
+		return
 	case "/containers/json":
 		list := []any{}
 		for name, b := range d.boxes {
@@ -492,10 +507,10 @@ func (d *docker) serve(w http.ResponseWriter, r *http.Request) {
 			started = b.startedAt.UTC().Format(time.RFC3339Nano)
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"Id": b.id, "Name": "/" + full, "RestartCount": b.restarts,
+			"Image": "sha256:" + strings.Repeat("b", 64), "Id": b.id, "Name": "/" + full, "RestartCount": b.restarts,
 			"State":      map[string]any{"Status": b.state, "Running": b.state == "running", "Restarting": b.state == "restarting", "ExitCode": b.exitCode, "StartedAt": started},
 			"Config":     map[string]any{"Image": "example/" + full + ":1", "Env": []string{"DB_PASSWORD=hunter2hunter2", "PORT=80"}, "Labels": b.labels, "Tty": false},
-			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": map[string]any{}},
+			"HostConfig": map[string]any{"RestartPolicy": map[string]string{"Name": "always"}}, "Mounts": []any{}, "NetworkSettings": map[string]any{"Networks": b.networks},
 		})
 	case "logs":
 		for line := range strings.Lines(b.logs) {

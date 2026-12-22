@@ -34,6 +34,12 @@ type script struct {
 }
 
 type config struct {
+	Commands struct {
+		Host     bool     `yaml:"host"`
+		Docker   bool     `yaml:"docker"`
+		Networks []string `yaml:"networks"`
+	} `yaml:"commands"`
+	revision string
 	Kernel   bool `yaml:"kernel"`
 	ReadOnly struct {
 		Containers []string `yaml:"containers"`
@@ -78,6 +84,7 @@ func loadConfig(file string) (config, error) {
 	if err := c.check(); err != nil {
 		return c, fmt.Errorf("%s: %w", file, err)
 	}
+	c.revision = id.Hash(string(data))
 	return c, nil
 }
 
@@ -173,6 +180,12 @@ func (c config) enabled(name string) bool {
 	if matches(c.Tools.Disable, name) {
 		return false
 	}
+	if name == "docker_network_connect" {
+		return c.Commands.Docker && len(c.Commands.Networks) > 0
+	}
+	if name == "run_command" {
+		return c.Commands.Host
+	}
 	if strings.HasPrefix(name, "script_") {
 		_, ok := c.Scripts[strings.TrimPrefix(name, "script_")]
 		return ok
@@ -243,6 +256,8 @@ func (h host) available(c config, name string) bool {
 		return installed("zpool") || err == nil
 	case "smart_status":
 		return installed("smartctl") && len(c.Paths) > 0
+	case "run_command":
+		return installed("/bin/sh")
 	case "shell":
 		return installed("/bin/sh") && len(c.commands) > 0
 	case "host_info", "processes":

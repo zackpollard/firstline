@@ -57,7 +57,7 @@ func TestTable(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	if len(Builtins) != 27 || counts[domain.ClassRead] != 19 || counts[domain.ClassOperate] != 5 || counts[domain.ClassWrite] != 2 || counts[domain.ClassDangerous] != 1 {
+	if len(Builtins) != 29 || counts[domain.ClassRead] != 19 || counts[domain.ClassOperate] != 5 || counts[domain.ClassWrite] != 3 || counts[domain.ClassDangerous] != 2 {
 		t.Fatal(counts)
 	}
 	for _, name := range []string{"", "UPPER", "a b", "a/b", strings.Repeat("x", 41)} {
@@ -104,5 +104,25 @@ func TestOnlyScriptsUseTheLongDeadline(t *testing.T) {
 	script, ok := Script("job", domain.ClassRead)
 	if !ok || script.Timeout != 5*time.Minute || Timeout(script.Name) != 15*time.Minute || Timeout("docker_restart") != time.Minute || Timeout("host_info") != 5*time.Second {
 		t.Fatal(script)
+	}
+}
+
+func TestCommandSignature(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	call := Call{ID: "one", Tool: "run_command", Reason: "restore service", Revision: strings.Repeat("a", 64), Class: domain.ClassDangerous, Args: []byte(`{"command":"echo ready","expected":"ready","seconds":5}`), Deadline: time.Now().Add(time.Minute)}
+	call.Sign(priv, "runner")
+	if !call.Authentic(pub, "runner") {
+		t.Fatal("valid signature rejected")
+	}
+	for _, change := range []func(*Call){
+		func(c *Call) { c.Reason += "!" },
+		func(c *Call) { c.Revision += "a" },
+		func(c *Call) { c.Args = []byte("{}") },
+	} {
+		other := call
+		change(&other)
+		if other.Authentic(pub, "runner") {
+			t.Fatal("accepted a changed command")
+		}
 	}
 }

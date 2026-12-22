@@ -106,8 +106,32 @@ export function withRooms(db: Db, now: number): Db {
 				...{ actor: priya, runId: null, decisionWhy: 'You ran it yourself, so nobody else had to approve it.' }
 			}
 		),
+		call(
+			59,
+			'docker_network_connect',
+			'run_atlas',
+			{
+				container: 'films',
+				network: 'edge',
+				containerId: 'a1'.repeat(32),
+				image: 'sha256:' + 'b2'.repeat(32),
+				expected: 'Films can reach the proxy again.'
+			},
+			'Connected films to edge',
+			{
+				decision: 'ask',
+				ruleId: 'pol_write',
+				once: true,
+				decisionWhy: 'A person must approve each connection.',
+				reason: 'Films lost its connection to edge when power returned. Disconnect it again to undo this.',
+				decidedBy: priya.id,
+				decidedAt: at(59.1),
+				startedAt: at(59.1),
+				finishedAt: at(59.2)
+			}
+		),
 		call(60, 'docker_restart', 'run_atlas', { container: 'films' }, 'films restarted\n', {
-			...{ actor: priya, runId: null, reason: 'It came up before its disk did.' },
+			...{ actor: priya, runId: null, reason: 'The network is back. Films still needs to reopen its connection.' },
 			decisionWhy: 'You ran it yourself, so nobody else had to approve it.'
 		}),
 		call(
@@ -212,6 +236,9 @@ export function withRooms(db: Db, now: number): Db {
 		),
 		entry(41, 'update', tom, 'Public update edited', '', { updateId: 'upd_139' }),
 		entry(55, 'status', tom, 'Status changed from identified to monitoring', '', { from: 'identified', to: 'monitoring' }),
+		entry(59.2, 'tool', agent, 'Connected films to edge', 'The network is back. Films still needs a restart.', {
+			toolCallId: 'tcl_139_59'
+		}),
 		entry(75, 'postmortem', tom, 'Postmortem published')
 	];
 	const messages = [
