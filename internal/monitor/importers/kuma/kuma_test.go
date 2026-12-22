@@ -226,10 +226,10 @@ func TestSmallCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(filepath.Dir(path))
-	if err := os.Rename(path, "kuma.db"); err != nil {
+	if err := errors.Join(os.Mkdir("data", 0o700), os.Rename(path, "data/kuma.db")); err != nil {
 		t.Fatal(err)
 	}
-	running, err := sql.Open("sqlite", "kuma.db")
+	running, err := sql.Open("sqlite", "data/kuma.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestSmallCopy(t *testing.T) {
 	if _, err := running.Exec(`INSERT INTO monitor (id, name, type, hostname, port, interval) VALUES (12, 'Newest', 'port', 'nas.example', 22, 30)`); err != nil {
 		t.Fatal(err)
 	}
-	plain, err := os.ReadFile("kuma.db")
+	plain, err := os.ReadFile("data/kuma.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,38 +251,36 @@ func TestSmallCopy(t *testing.T) {
 	if guide, err := os.ReadFile(filepath.Join(docs, "monitoring.md")); err != nil || !strings.Contains(string(guide), "\n"+smallCopy+"\n```") {
 		t.Error("docs/monitoring.md has another command", err)
 	}
-	statements, ok := strings.CutPrefix(strings.TrimSuffix(smallCopy, `"`), `sqlite3 kuma.db "`)
-	if !ok {
-		t.Fatal(smallCopy)
+	// A node that only says what it was asked to run shows that a shell passes it on whole.
+	if err := os.WriteFile("node", []byte("#!/bin/sh\nprintf %s \"$2\"\n"), 0o700); err != nil { //nolint:gosec // it has to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "."+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script, err := exec.CommandContext(t.Context(), "sh", "-c", smallCopy).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, opens := strings.Cut(string(script), `('data/kuma.db').exec("`)
+	statements, rest, ok := strings.Cut(rest, `", `)
+	if !opens || !ok || rest != `e => console.log(e || 'Done.'))` {
+		t.Fatal(string(script))
 	}
 	if _, err := running.Exec(statements); err != nil {
 		t.Fatal(err)
-	}
-	copies := []string{"monitors.db"}
-	if _, err := exec.LookPath("sqlite3"); err == nil {
-		if err := os.Rename("monitors.db", "first.db"); err != nil {
-			t.Fatal(err)
-		}
-		if said, err := exec.CommandContext(t.Context(), "sh", "-c", smallCopy).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, said)
-		}
-		copies = append(copies, "first.db")
 	}
 	// Once Uptime Kuma has stopped, all of it is in the one file.
 	if _, err := running.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		t.Fatal(err)
 	}
-	want := proposals(t, "kuma.db")
+	want := proposals(t, "data/kuma.db")
 	if len(want) != 3 || want[1].Labels["host"] != "atlas" || want[1].Monitor.Enabled || want[2].Monitor.Name != "Newest" {
 		t.Errorf("%+v", want)
 	}
-	for _, name := range copies {
-		if got := proposals(t, name); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: got  %+v\nwant %+v", name, got, want)
-		}
-		if info, err := os.Stat(name); err != nil || info.Size() > 100_000 {
-			t.Error("it isn't small", info, err)
-		}
+	if got := proposals(t, "data/monitors.db"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	if info, err := os.Stat("data/monitors.db"); err != nil || info.Size() > 100_000 {
+		t.Error("it isn't small", info, err)
 	}
 }
 

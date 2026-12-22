@@ -135,13 +135,13 @@ Firstline can read the monitors of Uptime Kuma and Healthchecks. Choose **Move f
 
 If a source for the other tool is connected, the new monitors take over the component, the impact and the grace of its checks.
 
-**From Uptime Kuma,** Firstline reads its database file, `kuma.db`. Web addresses, keywords, ports, pings, DNS names and push monitors come in. The file can have gigabytes of history, so first make a small copy with only the monitors and their tags. Run this in Uptime Kuma's data folder, which is `/app/data` in its container:
+**From Uptime Kuma,** Firstline reads its database file, `kuma.db`. Web addresses, keywords, ports, pings, DNS names and push monitors come in. The file can have gigabytes of history, so first make a small copy with only the monitors and their tags. Run this in the folder where Uptime Kuma is installed. In its container that's `/app`, and `docker exec -it -w /app uptime-kuma sh` opens a shell there:
 
 ```sh
-sqlite3 kuma.db "ATTACH 'monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;"
+node -e "new (require('@louislam/sqlite3').Database)('data/kuma.db').exec(\"ATTACH 'data/monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;\", e => console.log(e || 'Done.'))"
 ```
 
-Uptime Kuma can go on running. Choose the new `monitors.db` in Firstline. The logins of your monitors are still in it, so delete it afterwards.
+Uptime Kuma can go on running. The copy is `monitors.db` in its data folder, and `docker cp uptime-kuma:/app/data/monitors.db .` brings it out of the container. Choose it in Firstline. The logins of your monitors are still in it, so delete it in both places afterwards.
 
 If you can't run the command, stop Uptime Kuma and choose `kuma.db` itself, which can be up to 4 GB. A copy made while it runs can lack the newest changes, and nothing would tell you: they're in a second file, `kuma.db-wal`, until Uptime Kuma moves them over. A reverse proxy in front of Firstline can have a lower limit for uploads.
 

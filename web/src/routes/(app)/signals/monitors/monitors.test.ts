@@ -250,7 +250,7 @@ describe('monitors', () => {
 		};
 		pick(Object.defineProperty(new File([], 'kuma.db'), 'size', { value: 5 * 1024 ** 3 }));
 		(await button('Show what would come in')).click();
-		await screen.findByText(/^It's larger than 4 GB\. .* sqlite3 kuma\.db "ATTACH/);
+		await screen.findByText(/^It's larger than 4 GB\. .* node -e "new /);
 		pick(new File(['SQLite format 3'], 'monitors.db'));
 		(await button('Show what would come in')).click();
 		(await button(/^Add \d+ monitors/)).click();

@@ -300,7 +300,7 @@ func TestUploads(t *testing.T) {
 			t.Error(what, "leaves", names)
 		}
 	}
-	const smaller = " Firstline only needs the monitors. This makes a small copy with those: sqlite3 kuma.db \"ATTACH "
+	const smaller = " Firstline only needs the monitors. This makes a small copy with those: node -e \"new "
 	unread := iotest.ErrReader(errors.New("it was read"))
 	refused("another file", "This isn't Uptime Kuma's kuma.db.", strings.NewReader("private-value"), -1)
 	refused("half a file", "It didn't arrive in full.", io.MultiReader(strings.NewReader("SQLite format 3\x00"), iotest.ErrReader(io.ErrUnexpectedEOF)), 1<<20)

@@ -27,8 +27,9 @@ const (
 )
 
 // smallCopy also has the changes that are still in the second file. The heartbeats, which can take
-// up gigabytes, stay behind.
-const smallCopy = `sqlite3 kuma.db "ATTACH 'monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;"`
+// up gigabytes, stay behind. It uses what Uptime Kuma has itself, because some of its images have
+// no sqlite3 command.
+const smallCopy = `node -e "new (require('@louislam/sqlite3').Database)('data/kuma.db').exec(\"ATTACH 'data/monitors.db' AS f; CREATE TABLE f.monitor AS SELECT * FROM monitor; CREATE TABLE f.tag AS SELECT * FROM tag; CREATE TABLE f.monitor_tag AS SELECT * FROM monitor_tag;\", e => console.log(e || 'Done.'))"`
 
 func read(ctx context.Context, r importers.Request) ([]importers.Proposal, error) {
 	rows, err := open(ctx, r.File)
@@ -273,10 +274,10 @@ func Definition() importers.Definition {
 			Display: integration.Display{Guide: &integration.Guide{
 				Steps: []integration.Step{
 					{
-						Say:  "In the data folder of Uptime Kuma, which is `/app/data` in its container, run this command. It makes `monitors.db`, a small copy with only the monitors and their tags. Uptime Kuma can go on running.",
+						Say:  "Run this command in the folder where Uptime Kuma is installed, which is `/app` in its container. It makes `monitors.db` in the `data` folder there, a small copy with only the monitors and their tags. Uptime Kuma can go on running.",
 						Code: &integration.Code{Label: "Command", Text: smallCopy},
 					},
-					{Say: "Choose `monitors.db` here. The logins of your monitors are still in it, so delete it afterwards."},
+					{Say: "Bring `monitors.db` to this device, for example with `docker cp uptime-kuma:/app/data/monitors.db .`, and choose it here. The logins of your monitors are still in it, so delete both copies afterwards."},
 					{Say: "If you can't run the command, stop Uptime Kuma and choose its `kuma.db`, which can be up to 4 GB. While Uptime Kuma runs, its newest changes are in a second file, `kuma.db-wal`. A copy of `kuma.db` alone can then lack them, and nothing would tell you."},
 				},
 				Test: integration.Step{Say: "You see what would come in before anything is added. Firstline removes the file as soon as it's read."},
