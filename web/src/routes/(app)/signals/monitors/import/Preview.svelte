@@ -1,5 +1,6 @@
 <!-- What would come in, what would be different, and what can't. Nothing is added until somebody presses the button. -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { api, call, type ImportedMonitor, type Proposal } from '#lib/api/index.ts';
 	import type { Provider } from '#lib/config/catalog.ts';
@@ -18,12 +19,17 @@
 	let { provider, list, onadded, onback }: Props = $props();
 
 	type Row = Proposal & { id: number };
-	const heading = ({ monitor, changed }: Row) =>
-		!monitor ? "These can't come in" : changed.length ? 'These come in with a difference' : 'These come in as they are';
-	const rank = (row: Row) => (!row.monitor ? 1 : row.changed.length ? 0 : 2);
+	const headings = [
+		'These come in with a difference',
+		'These are paused there, and stay out unless you choose them',
+		"These can't come in",
+		'These come in as they are'
+	];
+	const paused = ({ monitor }: Proposal) => monitor?.enabled === false;
+	const rank = (row: Row) => (!row.monitor ? 2 : paused(row) ? 1 : row.changed.length ? 0 : 3);
 	const rows = $derived(list.map((proposal, id): Row => ({ ...proposal, id })).toSorted((a, b) => rank(a) - rank(b)));
 
-	const left = new SvelteSet<number>();
+	const left = new SvelteSet(untrack(() => list.flatMap((proposal, id) => (paused(proposal) ? [id] : []))));
 	const chosen = $derived(rows.filter((row) => row.monitor && !left.has(row.id)));
 	const possible = $derived(rows.filter((row) => row.monitor));
 
@@ -64,7 +70,9 @@
 {#snippet kind(row: Row)}{row.monitor ? kindName(row.monitor.kind) : ''}{/snippet}
 {#snippet component(row: Row)}
 	{#if row.monitor}
-		{row.check.componentId ? names.component(row.check.componentId) : 'None'}
+		{#if row.check.componentId}
+			<span class="hidden text-ink-2 @max-xl:inline">Belongs to</span> {names.component(row.check.componentId)}
+		{:else}<span class="whitespace-nowrap">No component</span>{/if}
 	{/if}
 {/snippet}
 
@@ -94,12 +102,12 @@
 			{rows}
 			key={(r) => String(r.id)}
 			label="What {provider.name} has"
-			group={heading}
+			group={(row) => headings[rank(row)]!}
 			columns={[
 				{ label: 'Monitor', cell: name, sort: (r) => r.theirName, class: '@xl:w-2/5' },
 				{ label: "What's different", cell: different, narrow: 'label', class: beside },
 				{ label: 'Kind', cell: kind, sort: (r) => r.monitor?.kind ?? '', narrow: 'all' },
-				{ label: 'Belongs to', cell: component, narrow: 'all' }
+				{ label: 'Belongs to', cell: component, narrow: 'label', class: beside }
 			]}
 		/>
 	</Section>

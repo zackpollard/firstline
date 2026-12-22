@@ -322,6 +322,26 @@ func TestUnchangedRunsAreQuiet(t *testing.T) {
 	})
 }
 
+// "Check now" shows what comes back, so it has to say that nobody looked.
+func TestARunSaysWhyNobodyLooked(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s := service(t, db, clk)
+		x := newSite(t, db, "attic")
+		x.connect()
+		s.Runners = x
+		m, _ := add(t, s, x.monitor())
+		for _, result := range []domain.ProbeResult{{Problem: "connection refused"}, {NotChecked: "pings aren't allowed"}} {
+			x.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) { return result, nil }
+			got, err := s.run(t.Context(), reload(t, db, m))
+			must(t, err)
+			if got.LastError != result.Problem+result.NotChecked || (got.UncheckedSince != nil) != (result.NotChecked != "") {
+				t.Errorf("%+v", got)
+			}
+			clk.Advance(time.Minute)
+		}
+	})
+}
+
 // Someone who asked for the run has to hear why there's no result.
 func TestRunOvertakenByAnEditSaysSo(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

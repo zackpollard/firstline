@@ -196,7 +196,7 @@ Errors are always an `ApiError`. `message` is ready to show, `fields` holds fiel
 
 ## Dialogs
 
-- `confirm({ title, body, action, danger, run })` for anything that can't be undone or that people outside notice. The title is a question that names the thing, the button repeats the verb, and the body says what else will happen.
+- `confirm({ title, body, action, danger, run })` for anything that can't be undone or that people outside notice. The title is a question that names the thing, the button repeats the verb, and the body says what else will happen. It's always on top, also of an open sheet.
 - `Dialog` for one short task, `Sheet` for details beside the page. On phones both come up from the bottom.
 - `SecretOnce` for tokens and addresses that the server shows only once. Keep its dialog open until the person closes it.
 

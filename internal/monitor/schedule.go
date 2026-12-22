@@ -154,7 +154,7 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		return nil, err
 	}
 	if result.NotChecked != "" {
-		m.UncheckedSince = cmp.Or(m.UncheckedSince, &end)
+		m.UncheckedSince, m.LastError = cmp.Or(m.UncheckedSince, &end), result.NotChecked
 		m.NextRunAt = nextProbe(m, now, end)
 		return &m, s.notChecked(ctx, m, claimed, result.NotChecked)
 	}

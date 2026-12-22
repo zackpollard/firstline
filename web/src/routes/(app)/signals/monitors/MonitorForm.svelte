@@ -81,6 +81,8 @@
 		'config.resolver',
 		'config.expectRecord'
 	];
+	/** A runner has to be told which DNS server to ask, so that isn't among the options then. */
+	const needsResolver = $derived(it.values.kind === 'dns' && !!it.values.runnerId);
 	const { config } = start;
 	let more = $state(
 		!!(config.expectBody || config.expectStatus.length || Object.keys(config.headers).length || config.method !== 'GET') ||
@@ -89,9 +91,20 @@
 	);
 	// An error must not hide behind a closed fold.
 	$effect(() => {
-		if (tricky.some((field) => it.errors[field])) more = true;
+		if (tricky.some((field) => it.errors[field] && !(needsResolver && field === 'config.resolver'))) more = true;
 	});
 </script>
+
+{#snippet resolver()}
+	<Field
+		name="config.resolver"
+		label="Ask this DNS server"
+		optional={!needsResolver}
+		help={needsResolver ? undefined : "Empty uses the one that Firstline's host uses."}
+	>
+		<Input mono bind:value={it.values.config.resolver} placeholder="192.168.1.1" />
+	</Field>
+{/snippet}
 
 <Form of={it} submit={monitor ? 'Save changes' : 'Add monitor'} ondone={() => ondone(created)} {oncancel}>
 	{#if !monitor}
@@ -133,11 +146,12 @@
 			name="runnerId"
 			label="Check it from"
 			{...values.runnerId && {
-				help: "The runner's own file has to allow it, with monitors: true and the address in its network list."
+				help: `The runner's own file has to allow it, with monitors: true and the ${needsResolver ? 'DNS server' : 'address'} in its network list.`
 			}}
 		>
 			<Select bind:value={it.values.runnerId} options={places} />
 		</Field>
+		{#if needsResolver}{@render resolver()}{/if}
 	{/if}
 
 	{#if values.kind === 'heartbeat'}
@@ -287,14 +301,7 @@
 				<Field name="config.expectRecord" label="Expected answer" optional help="Empty accepts any answer.">
 					<Input mono bind:value={it.values.config.expectRecord} />
 				</Field>
-				<Field
-					name="config.resolver"
-					label="Ask this DNS server"
-					optional
-					help={values.runnerId ? 'A runner needs one named.' : "Empty uses the one that Firstline's host uses."}
-				>
-					<Input mono bind:value={it.values.config.resolver} placeholder="192.168.1.1" />
-				</Field>
+				{#if !needsResolver}{@render resolver()}{/if}
 			{/if}
 		</div>
 	</details>

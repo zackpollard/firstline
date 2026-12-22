@@ -99,9 +99,41 @@ describe('monitors', () => {
 		expect([...from.options].map((o) => o.text)).toEqual(['Firstline itself', 'atlas', 'juno']);
 		from.value = [...from.options].find((o) => o.text === 'juno')!.value;
 		from.dispatchEvent(new Event('change', { bubbles: true }));
-		await within(dialog).findByText(/has to allow it, with monitors: true/);
+		await within(dialog).findByText(/has to allow it, with monitors: true and the address/);
 		within(dialog).getByRole('button', { name: 'Save changes' }).click();
 		await waitFor(() => expect(monitor('Films').runnerId).toBe('run_juno'));
+	});
+
+	it('ask for the DNS server when a runner looks up the name', async () => {
+		render(Monitors);
+		(await button('Add a monitor')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Add a monitor' });
+		within(dialog).getByRole('radio', { name: /^DNS/ }).click();
+		const server = () => within(dialog).findByLabelText(/^Ask this DNS server/);
+		expect((await server()).closest('details')).toBeTruthy();
+		expect(within(dialog).getByText('Ask this DNS server').textContent).toContain('optional');
+		type(within(dialog).getByLabelText('Name'), 'Names at home');
+		type(within(dialog).getByLabelText('Name to look up'), 'files.home.example');
+		const from = within(dialog).getByLabelText<HTMLSelectElement>('Check it from');
+		from.value = [...from.options].find((o) => o.text === 'juno')!.value;
+		from.dispatchEvent(new Event('change', { bubbles: true }));
+		await within(dialog).findByText(/monitors: true and the DNS server in its network list/);
+		expect((await server()).closest('details')).toBeNull();
+		expect(within(dialog).getByText('Ask this DNS server').textContent).not.toContain('optional');
+		within(dialog).getByRole('button', { name: 'Add monitor' }).click();
+		await waitFor(async () => expect((await server()).getAttribute('aria-invalid')).toBe('true'));
+		expect(dialog.querySelector('details')!.open).toBe(false);
+		type(await server(), '10.20.0.53');
+		within(dialog).getByRole('button', { name: 'Add monitor' }).click();
+		await waitFor(() => expect(monitor('Names at home').config.resolver).toBe('10.20.0.53'));
+	});
+
+	it('say when nobody could check, and why', async () => {
+		const [reason, why] = ["this system doesn't let Firstline ping", /^Firstline couldn't check Ping to atlas: this system/];
+		Object.assign(monitor('Ping to atlas'), { uncheckedSince: demo.world.now(), lastError: reason });
+		render(Monitors);
+		await fromMenu('More for Ping to atlas', 'Check now');
+		await waitFor(() => expect(toast.list.map((t) => [t.tone, t.text])).toEqual([['bad', expect.stringMatching(why)]]));
 	});
 
 	it('offer to count unfinished runs only where that is off', async () => {
@@ -176,16 +208,29 @@ describe('monitors', () => {
 
 		const before = demo.world.db.monitors.length;
 		const count = Number(/^(\d+) of/.exec(said(bar))![1]);
+		// What's paused there is left out until somebody chooses it.
+		const restore = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Bring in Restore test' });
+		expect(restore.checked).toBe(false);
+		expect(said(restore.closest('tbody')!)).toMatch(
+			/^These are paused there, and stay out unless you choose them 1 .*switched off/
+		);
+		// On a phone too, it says what each belongs to.
+		const belongs = within(screen.getByText('Dynamic DNS').closest('tr')!).getByText('No component');
+		expect(belongs.closest('td')!.className).not.toContain('@max-xl:hidden');
+		restore.click();
+		await button(`Add ${count + 1} monitors`);
 		(await button('Choose none')).click();
 		await waitFor(() => expect(said(bar)).toMatch(/^0 of/));
 		(await button('Choose all')).click();
-		await button(`Add ${count} monitors`);
+		await button(`Add ${count + 1} monitors`);
 		screen.getByRole('checkbox', { name: 'Bring in Holiday lights' }).click();
-		(await button(`Add ${count - 1} monitors`)).click();
-		await screen.findByText(`${count - 1} monitors came in`);
-		expect(demo.world.db.monitors).toHaveLength(before + count - 1);
+		(await button(`Add ${count} monitors`)).click();
+		await screen.findByText(`${count} monitors came in`);
+		expect(demo.world.db.monitors).toHaveLength(before + count);
 		expect(demo.world.db.monitors.some((m) => m.name === 'Holiday lights')).toBe(false);
-		expect(screen.getByText('https://firstline.harbourlane.example/ping/')).toBeTruthy();
+		screen.getByText(/Compare the two for a week or two, so that weekly jobs have run too/);
+		// It has to be readable on a phone, so it wraps before the button that copies it.
+		expect(screen.getByText('https://firstline.harbourlane.example/ping/').className).toContain('whitespace-pre-wrap');
 		const { comparing, slug, checkId } = monitor('Restore test');
 		expect([comparing, slug]).toEqual([true, 'restore-test']);
 		expect(demo.world.db.checks.find((c) => c.id === checkId)!.muted).toBe(true);
@@ -217,12 +262,14 @@ describe('monitors', () => {
 	it('are put to use when they agree with the other tool, and mute its checks', async () => {
 		render(Comparing);
 		await screen.findByText('2 monitors chosen');
-		expect(screen.getAllByRole('rowheader').map(said)).toEqual(['They disagree 1', "Can't tell yet 1", 'They agree 2']);
+		expect(screen.getAllByRole('rowheader').map(said)).toEqual([
+			...['They disagree 1', 'Down here, and nothing heard from there 1', "Can't tell yet 1", 'They agree 2']
+		]);
 		(await button('Choose none')).click();
 		await screen.findByText('0 monitors chosen');
 		(await button('Choose all')).click();
-		await screen.findByText('4 monitors chosen');
-		screen.getByRole('checkbox', { name: 'Select DNS resolver' }).click();
+		await screen.findByText('5 monitors chosen');
+		for (const name of ['DNS resolver', 'Feeds website']) screen.getByRole('checkbox', { name: `Select ${name}` }).click();
 		(await button('Use these')).click();
 		const dialog = await screen.findByRole('dialog', { name: 'Use 3 monitors?' });
 		within(dialog).getByRole('button', { name: 'Use them' }).click();
@@ -236,8 +283,8 @@ describe('monitors', () => {
 	});
 
 	it('are not said to agree while one is down here and the other tool is silent', async () => {
-		const old = 'chk_dns-resolver';
-		demo.world.db.checks = demo.world.db.checks.filter((c) => c.id !== old);
+		demo.world.db.checks = demo.world.db.checks.filter((c) => c.id !== 'chk_dns-resolver');
+		demo.world.remove(demo.world.db.monitors, monitor('Feeds website').id);
 		render(Monitors);
 		await screen.findByText(/1 of them looks different here than in the tool it came from/);
 		expect(screen.queryByText(/none of them disagrees/)).toBeNull();
@@ -246,6 +293,43 @@ describe('monitors', () => {
 		const row = await screen.findByRole('rowheader', { name: /^Down here, and nothing heard from there/ });
 		expect(said(row)).toContain('1');
 		expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select DNS resolver' }).checked).toBe(false);
+	});
+
+	it('stay chosen or left out as somebody left them, whatever they say later', async () => {
+		render(Comparing);
+		const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name: `Select ${name}` });
+		const boxes = () => ['Music website', 'DNS resolver', 'Recipes website'].map((name) => box(name).checked);
+		await screen.findByText('2 monitors chosen');
+		box('Music website').click();
+		box('DNS resolver').click();
+		await waitFor(() => expect(boxes()).toEqual([false, true, true]));
+
+		const since = new Date(Date.now() - 3_600_000).toISOString();
+		for (const [name, state] of [
+			['Music website', 'firing'],
+			['DNS resolver', 'ok'],
+			['Recipes website', 'firing']
+		] as const)
+			demo.world.patch(demo.world.db.checks, monitor(name).checkId, { state, stateSince: since });
+		demo.world.publish('check.changed');
+		await waitFor(() => expect(said(box('Music website').closest('tbody')!)).toMatch(/^They disagree 2/), { timeout: 20_000 });
+		// Nobody touched the last one, so it goes by what it says.
+		expect(boxes()).toEqual([false, true, false]);
+		await screen.findByText('1 monitor chosen');
+	});
+
+	it('say which of them never show on the status page or open an incident', async () => {
+		render(Comparing);
+		await screen.findByText('2 monitors chosen');
+		for (const name of ['Feeds website', 'Certificate renewal']) screen.getByRole('checkbox', { name: `Select ${name}` }).click();
+		await screen.findByText('4 monitors chosen');
+		(await button('Use these')).click();
+		const dialog = await screen.findByRole('dialog', { name: 'Use 4 monitors?' });
+		await within(dialog).findByText(/^From now on 2 of them open incidents and count for their components/);
+		expect(within(dialog).getAllByRole('listitem').map(said)).toEqual([
+			'Feeds website No component yet. Incidents open, but nothing shows on the status page.',
+			'Certificate renewal Set to have no impact, so no incident opens.'
+		]);
 	});
 
 	it('say what was found last when nobody can check any more', async () => {
@@ -289,8 +373,17 @@ describe('monitors', () => {
 			expect(text).not.toMatch(/YOUR-ADDRESS|only shown once|config files/);
 			cleanup();
 		}
+		// It had an address before it moved to a file, where the slug is enough.
+		Object.assign(monitor('Search index of Files'), { tokenHint: '…m2Wd' });
+		open('Search index of Files');
+		(await button('How it reports in')).click();
+		const text = said(await screen.findByRole('dialog', { name: 'Search index of Files: how it reports in' }));
+		expect(text).toContain('It also has an address of its own, which ends in …m2Wd.');
+		expect(text).toContain('/ping/YOUR-PING-KEY/search-index');
+		expect(text).not.toMatch(/YOUR-ADDRESS|config files/);
+		cleanup();
 		// One that never had an address loses nothing, so nobody is asked.
-		monitor('Search index of Files').managed = false;
+		Object.assign(monitor('Search index of Files'), { tokenHint: '', managed: false });
 		render(Monitors);
 		await fromMenu('More for Search index of Files', 'Give it an address');
 		await screen.findByText('Copy the address before you close this');
@@ -326,6 +419,6 @@ describe('monitors', () => {
 		render(Runners);
 		await fromMenu('More for juno', 'Cut off');
 		const dialog = await screen.findByRole('alertdialog', { name: 'Cut off juno for good?' });
-		expect(said(dialog)).toContain('1 monitor checks from there.');
+		expect(said(dialog)).toContain('2 monitors check from there.');
 	});
 });

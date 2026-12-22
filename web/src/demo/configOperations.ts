@@ -2,7 +2,7 @@ import { glob } from '../lib/glob.ts';
 import { forbiddenPhrase } from '../lib/room/public.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
-import type { Check, Component, Maintenance, Monitor, MonitorBody, MonitorConfig, MonitorRun, Source, User } from './db.ts';
+import type { Check, Component, Maintenance, Monitor, MonitorBody, MonitorRun, Source, User } from './db.ts';
 import type { PingKey } from '../lib/api/index.ts';
 import { free, pause, refuse, secret } from './helpers.ts';
 import { configText, historyOf, lookedAt, proposalsFrom } from './monitors.ts';
@@ -180,7 +180,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 
 	let pingKey: PingKey = { hint: '', createdAt: null, managed: false };
 	const checkMonitor = (
-		m: { name: string; kind: Monitor['kind']; config: MonitorConfig; intervalSeconds?: number; slug?: string },
+		m: Pick<MonitorBody, 'name' | 'kind' | 'config' | 'intervalSeconds' | 'slug' | 'runnerId'>,
 		id?: string
 	) => {
 		const { config } = m;
@@ -203,6 +203,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		}
 		if (m.kind === 'tcp' && !address(config.address)) throw refuse('config.address', 'expected a host and port');
 		if (m.kind === 'dns' && !config.hostname?.trim()) throw refuse('config.hostname', 'is required');
+		if (m.kind === 'dns' && m.runnerId && !config.resolver)
+			throw refuse('config.resolver', 'a check from a runner has to name its resolver');
 		if (m.kind === 'ping' && !/^[^\s/]+$/.test(config.hostname ?? ''))
 			throw refuse('config.hostname', 'expected a name or an address without a port');
 	};
@@ -703,12 +705,13 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return { url: `${ADDRESS}/hb/${value}` };
 		},
 		runMonitor: async ({ path }) => {
-			const { kind, enabled } = world.find(world.db.monitors, path.id);
+			const { kind, enabled, uncheckedSince } = world.find(world.db.monitors, path.id);
 			if (kind === 'heartbeat') throw refuse('kind', 'a heartbeat waits for pings and has nothing to run');
 			if (!enabled) throw new Refusal(409, 'this monitor is turned off');
 			await pause(700);
 			if (world.db.monitors.find((m) => m.id === path.id)?.runnerId === 'run_vega')
 				throw new Refusal(409, "vega isn't connected, so nothing checks this");
+			if (uncheckedSince) return world.find(world.db.monitors, path.id); // still nobody can look
 			const monitor = world.patch(world.db.monitors, path.id, {
 				lastRunAt: world.now(),
 				lastOkAt: world.now(),

@@ -16,8 +16,8 @@
 		onclose: () => void;
 	}
 	let { monitor, url, before = null, refresh, onreplace, onclose }: Props = $props();
-	/** A file or the job's first report can make a heartbeat that only has a slug. */
-	const byKey = $derived(!url && !monitor.tokenHint && !!monitor.slug);
+	/** A file or the job's first report can make a heartbeat that only has a slug. A file needs no token then either. */
+	const byKey = $derived(!url && !!monitor.slug && (monitor.managed || !monitor.tokenHint));
 	const heard = $derived(monitor.lastRunAt && (!url || monitor.lastRunAt !== before) ? monitor.lastRunAt : undefined);
 </script>
 
@@ -29,7 +29,10 @@
 		</Notice>
 	{:else if byKey}
 		<Notice title="It reports with the ping key">
-			It has no address of its own. Wherever it says {NO_KEY}, use the key that your jobs share.
+			Wherever it says {NO_KEY}, use the key that your jobs share.
+			{monitor.tokenHint
+				? `It also has an address of its own, which ends in ${monitor.tokenHint}.`
+				: 'It has no address of its own.'}
 		</Notice>
 	{:else if !monitor.tokenHint}
 		<Notice title="It has no address yet">

@@ -219,6 +219,25 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 		{ url: 'https://10.20.4.2/', skipTlsVerify: true },
 		{ runnerId: 'run_juno', lastLatencyMs: 9 }
 	);
+	const added = at(2 * HOUR + 5 * MIN);
+	const refused = "juno didn't check this: 10.20.4.7:80 isn't on the network list in its configuration";
+	monitor(
+		'water',
+		'http',
+		'Water meter',
+		{ componentId: 'cmp_home-automation', impact: 'degraded', state: 'unknown', stateSince: added, summary: refused },
+		{ url: 'http://10.20.4.7/' },
+		{
+			...{ runnerId: 'run_juno', createdAt: added, updatedAt: added, uncheckedSince: added, lastError: refused },
+			...{ lastRunAt: null, lastOkAt: null, lastLatencyMs: null }
+		}
+	);
+	// Somebody gave it a day before it counts, so there's no incident yet.
+	check('builtin', "Monitors that can't be checked", {
+		...{ externalKey: 'monitors:unchecked', configured: true, reportedImpact: 'degraded', graceSeconds: 86_400 },
+		...{ state: 'firing', stateSince: at(2 * HOUR), badSince: at(2 * HOUR), createdAt: at(90 * DAY) },
+		summary: `Water meter: ${refused}`
+	});
 	monitor(
 		'wiki',
 		'http',
@@ -241,7 +260,7 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 			id: `chk_own-${kind}-${old.externalKey}`
 		};
 	};
-	const comparing = (it: Monitor, kind: string, checkId: string) => {
+	const comparing = (it: Monitor, kind: string, checkId?: string) => {
 		db.comparedWith[it.id] = { kind, checkId };
 		it.comparing = true;
 	};
@@ -281,6 +300,19 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 		'kuma',
 		'chk_dns-resolver'
 	);
+	// Uptime Kuma has said nothing about this one, so there's no old check either.
+	const broken = 'unexpected HTTP status 502';
+	comparing(
+		monitor(
+			'own-feeds',
+			'http',
+			'Feeds website',
+			{ muted: true, createdAt: at(DAY), state: 'firing', stateSince: at(3 * HOUR), summary: broken },
+			{ url: 'https://feeds.harbourlane.example/' },
+			{ ...yesterday, lastError: broken, failures: 184, lastOkAt: at(3 * HOUR + MIN), lastLatencyMs: 22 }
+		),
+		'kuma'
+	);
 	comparing(
 		monitor(
 			'own-renewal',
@@ -318,13 +350,8 @@ const usual: Partial<Record<Monitor['kind'], number>> = { http: 40, tcp: 12, dns
 
 /** What the probes of a monitor found. It's made up from its ID, so it's the same each time it's asked for. */
 function hoursOf(m: Monitor, days: number, now: number): Api.MonitorHour[] {
-	if (m.kind === 'heartbeat') return [];
-	const to =
-		m.lastRunAt && !m.enabled
-			? Date.parse(m.lastRunAt)
-			: m.lastError.includes("isn't connected")
-				? Date.parse(m.lastRunAt!)
-				: now;
+	if (m.kind === 'heartbeat' || !m.lastRunAt) return [];
+	const to = m.enabled && !m.uncheckedSince ? now : Date.parse(m.lastRunAt);
 	const from = Math.max(now - days * DAY, Date.parse(m.createdAt));
 	const base = m.lastLatencyMs ?? usual[m.kind]!;
 	const failing = m.lastError && m.lastOkAt && to === now ? Date.parse(m.lastOkAt) : Infinity;

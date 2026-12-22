@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { api, call, type Comparison, type Monitor } from '#lib/api/index.ts';
 	import { nameOf } from '#lib/config/catalog.ts';
@@ -45,14 +45,10 @@
 	const admin = $derived(session.can('admin'));
 	const beside = $derived(admin ? '@max-xl:pl-7.5!' : '');
 
-	/** What somebody chose otherwise than it was. Whatever agrees is chosen until they say no. */
-	const flipped = new SvelteSet<string>();
-	const chosen = ({ monitor, how }: Row) => !monitor.managed && (how === 'agree' || how === 'quiet') !== flipped.has(monitor.id);
-	function choose(row: Row, on: boolean) {
-		if (on === chosen(row)) return;
-		if (!flipped.delete(row.monitor.id)) flipped.add(row.monitor.id);
-	}
-	const chooseAll = (on: boolean) => both.data?.forEach((row) => choose(row, on && !row.monitor.managed));
+	/** What somebody chose stays as they left it. The rest is chosen for as long as it agrees. */
+	const said = new SvelteMap<string, boolean>();
+	const chosen = ({ monitor, how }: Row) => !monitor.managed && (said.get(monitor.id) ?? (how === 'agree' || how === 'quiet'));
+	const chooseAll = (on: boolean) => both.data?.forEach(({ monitor }) => said.set(monitor.id, on));
 	const selected = $derived((both.data ?? []).filter(chosen).map((row) => row.monitor));
 
 	let using = $state.raw<Monitor[]>();
@@ -66,7 +62,7 @@
 				bare
 				label="Select {monitor.name}"
 				disabled={monitor.managed}
-				bind:checked={() => chosen(row), (on) => choose(row, on)}
+				bind:checked={() => chosen(row), (on) => void said.set(monitor.id, on)}
 				class="relative top-[0.22em] pointer-coarse:-m-2 pointer-coarse:p-2"
 			/>
 		{/if}
@@ -153,12 +149,5 @@
 	{/snippet}
 </Loadable>
 {#if using}
-	<UseMonitors
-		bind:open={() => true, (open) => !open && (using = undefined)}
-		monitors={using}
-		ondone={async () => {
-			flipped.clear();
-			await both.refresh();
-		}}
-	/>
+	<UseMonitors bind:open={() => true, (open) => !open && (using = undefined)} monitors={using} ondone={() => both.refresh()} />
 {/if}

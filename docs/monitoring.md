@@ -127,10 +127,10 @@ Each monitor has a page with its state in words, the share of time that it was u
 
 Firstline can read the monitors of Uptime Kuma and Healthchecks. Choose **Move from another tool** in the menu under **Signals > Monitors**. It changes nothing in the other tool.
 
-1. **Look.** You see what would come in, what will be different, and what can't come in and why. Nothing is added yet.
+1. **Look.** You see what would come in, what will be different, and what can't come in and why. Monitors that are paused there are in a group of their own and stay out unless you choose them. Then they come in switched off. Nothing is added yet.
 2. **Add.** The new monitors run beside the old ones. They're muted, so they open no incidents and aren't on the status page.
-3. **Compare.** **Compare them** shows each one next to what the other tool says. The ones to look at first are those that differ, and those that are down here while the other tool has said nothing. For that, keep the other tool [connected as a source](getting-started.md#3-say-what-checks-it). Give it a week, so that weekly jobs have run too.
-4. **Use them.** Choose the ones that you trust. From then on they count, and the old checks are muted. Any that can't change places yet stay as they are, with the reason.
+3. **Compare.** **Compare them** shows each one next to what the other tool says. The ones to look at first are those that differ, and those that are down here while the other tool has said nothing. For that, keep the other tool [connected as a source](getting-started.md#3-say-what-checks-it). Give it a week or two, so that weekly jobs have run too.
+4. **Use them.** Choose the ones that you trust. From then on they count, and the old checks are muted. One without a component opens incidents but never shows on the status page, so say what it belongs to. Any that can't change places yet stay as they are, with the reason.
 5. **Stop the other tool** when nothing is left to compare.
 
 If a source for the other tool is connected, the new monitors take over the component, the impact and the grace of its checks.

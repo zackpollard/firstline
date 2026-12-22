@@ -31,8 +31,8 @@
 <div class="space-y-10">
 	<Notice tone="ok" title="{plural(added.length, 'monitor')} came in">
 		{#if comparing}
-			{comparing === added.length ? 'They run' : `${comparing} of them run`} beside {provider.name} now. Give it a day, then compare
-			and put them to use.
+			{comparing === added.length ? 'They run' : `${comparing} of them run`} beside {provider.name} now. Compare the two for a week
+			or two, so that weekly jobs have run too. Then put them to use.
 		{:else}They're muted, as they were before.{/if}
 		{#snippet actions()}
 			{#if comparing}<Button size="small" href={resolve('signals/monitors/comparing')}>Compare them</Button>{/if}
@@ -65,7 +65,7 @@
 					Their addresses end the same as before. In each job, put this in front of the ID instead of what's there now. Everything
 					after the ID, such as /start or an exit code, works here too.
 				</p>
-				<CodeBlock code={before} label="Start of the address" />
+				<CodeBlock code={before} label="Start of the address" wrap />
 				<p class="text-ink-2">To compare first, have each job call both.</p>
 			</div>
 			{#if slugs}

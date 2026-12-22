@@ -6,6 +6,7 @@ import { session } from '#lib/session.svelte.ts';
 import Button from './Button.svelte';
 import { confirm } from './confirm.svelte.ts';
 import ConfirmHost from './ConfirmHost.svelte';
+import Sheet from './Sheet.svelte';
 import { toast } from './toast.svelte.ts';
 import UiTestForm from './UiTestForm.svelte';
 import UiTestTable from './UiTestTable.svelte';
@@ -139,6 +140,18 @@ describe('confirm', () => {
 		void second.then(settled);
 		await screen.findByRole('button', { name: 'Publish' });
 		expect(settled).not.toHaveBeenCalled();
+	});
+
+	it('is above a sheet that came after it, with its shade too', async () => {
+		render(ConfirmHost);
+		render(Sheet, { open: true, title: 'How it reports in', children: text('An address') });
+		const sheet = await screen.findByRole('dialog', { name: 'How it reports in' });
+		void confirm({ title: 'Replace the address?', action: 'Replace address' });
+		const question = await screen.findByRole('alertdialog', { name: 'Replace the address?' });
+		// There's no stylesheet here, so the layer is read from the class.
+		const layer = (element: Element) => Number(/(?:^|\s)z-(\d+)/.exec(element.className)![1]);
+		const shade = document.querySelector('[data-alert-dialog-overlay]')!;
+		for (const part of [question, shade]) expect(layer(part)).toBeGreaterThan(layer(sheet));
 	});
 
 	it('does nothing when it is cancelled', async () => {
