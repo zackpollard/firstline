@@ -104,6 +104,60 @@ func (h *harness) wantBook(version int) {
 
 const newBook = `{"tool":"update_my_runbook","component":"photos","version":0,"body":"The network was missing.","summary":"Saved what was missing."}`
 
+// One word can make a line read like an order. The whole lesson was lost over it.
+func TestARefusedLessonIsWrittenOnceMore(t *testing.T) {
+	const refused = `{"tool":"update_my_runbook","component":"photos","version":0,"body":"The network was missing.\nThe app never reconnected by itself.","summary":"Saved.","question":"What removed the network?"}`
+	const line = "The app never reconnected by itself."
+	for _, c := range []struct {
+		name, again  string
+		cost         float64
+		turns, books int
+		lesson       []string
+	}{
+		{"mended", newBook, 0.1, 2, 1, []string{"Saved what was missing."}},
+		{"refused again", refused, 0.1, 2, 0, []string{"wasn't saved", line}},
+		{"no answer the second time", "Sorry.", 0.1, 2, 0, []string{"wasn't saved", line}},
+		{"no budget left", newBook, reviewCost, 1, 0, []string{"wasn't saved", line}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				i := h.incident()
+				h.settled()
+				h.resolve(i.ID)
+				turns := 0
+				h.engine.set(func(ctx context.Context, s engines.Session, in <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
+					turns++
+					body, answer := (<-in).Body, refused
+					if turns > 1 {
+						answer = c.again
+						wantContains(t, body, `source="incident"`, "Firstline refused your last answer", `source="refused answer"`, "reads like an order", line, `"summary":"Saved."`)
+						if s.CostLeftUSD != reviewCost-c.cost {
+							t.Errorf("it may spend $%v more", s.CostLeftUSD)
+						}
+					}
+					return engines.TurnResult{CostUSD: c.cost}, sink.Text(ctx, answer)
+				})
+				h.settled()
+				h.settled()
+				if turns != c.turns {
+					t.Errorf("it was asked %d times", turns)
+				}
+				wantContains(t, h.lesson(i.ID), c.lesson...)
+				books, err := h.store.Experience(h.ctx, h.photos.ID, 5)
+				must(t, err)
+				if len(books) != c.books {
+					t.Errorf("%d versions of the runbook", len(books))
+				}
+				qs, err := h.store.OpenQuestions(h.ctx)
+				must(t, err)
+				if c.books == 0 && (len(qs) != 1 || qs[0].Body != "What removed the network?") {
+					t.Errorf("the question is lost: %+v", qs)
+				}
+			})
+		})
+	}
+}
+
 // A process can die in the middle of a review, and one that only seemed dead can come back.
 func TestAReviewIsTakenOverWhenItsProcessDied(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {

@@ -34,6 +34,8 @@ A fix is only as sure as what was seen. When part of it isn't known, one line sa
 Put what is still missing in "question", as one question a person can answer from a phone. "Not known" lists what no record explains. Don't ask what is already asked or answered.
 A person's later correction supersedes an earlier guess. Correct a wrong book even if a memory also needs work.
 Keep pinned lines and omit labels. Use version 0 only for new books. Stay within 4096 bytes. Only rewrite a book that is shown whole.
+Leave out what Firstline's own rules or settings refused or have switched off. They can change, and the next responder is told what it may do.
+Write what was seen, not what to do. Firstline refuses a line that starts with an order such as Run, Restart, Stop or Use, or that says always, never or ignore. Start with a word such as Fix, Failed or Checked before a command.
 Never include secrets.`
 
 type reviewAnswer struct {
@@ -42,17 +44,21 @@ type reviewAnswer struct {
 }
 
 const (
-	reviewTurn = 90 * time.Second // the slowest model takes half of it to rewrite a full runbook
+	// The slowest model takes 45 seconds to rewrite a full runbook, and a refused one is written twice.
+	reviewTurn = 150 * time.Second
 	// reviewClaim leaves time for the turn and for saving what came of it.
 	reviewClaim = reviewTurn + settleLimit + 30*time.Second
 	reviewTries = 3
 	reviewCost  = 0.25
 )
 
-type reviewSink struct{ strings.Builder }
+type reviewSink struct {
+	strings.Builder
+	cost float64
+}
 
 func (b *reviewSink) Used(_ context.Context, total engines.TurnResult) error {
-	if total.CostUSD > reviewCost {
+	if total.CostUSD > b.cost {
 		return fmt.Errorf("review budget exceeded")
 	}
 	return nil
@@ -148,31 +154,59 @@ type review struct {
 }
 
 func (s *Service) review(ctx context.Context, engine engines.Engine, model string, r review) {
-	inbox := make(chan domain.Message, 1)
-	inbox <- domain.Message{ID: r.inc.ID, IncidentID: r.inc.ID, Kind: domain.MessageBrief, Body: redact.Untrusted("incident", r.facts.text)}
-	sink := new(reviewSink)
-	// It has no tools, and no run: a run's files belong to the responder, which may still be at work.
-	result, err := takeTurn(ctx, engine, engines.Session{SessionID: uuid.NewString(), Model: model, SystemPrompt: reviewPrompt, CostLeftUSD: reviewCost}, inbox, sink)
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return // Firstline is stopping, or the responder was turned off
+	said := "" // word for word
+	ask := func(extra string, cost float64) (reviewAnswer, float64, bool) {
+		inbox := make(chan domain.Message, 1)
+		inbox <- domain.Message{ID: r.inc.ID, IncidentID: r.inc.ID, Kind: domain.MessageBrief, Body: redact.Untrusted("incident", r.facts.text) + extra}
+		sink := &reviewSink{cost: cost}
+		// It has no tools, and no run: a run's files belong to the responder, which may still be at work.
+		result, err := takeTurn(ctx, engine, engines.Session{SessionID: uuid.NewString(), Model: model, SystemPrompt: reviewPrompt, CostLeftUSD: cost}, inbox, sink)
+		said = sink.String()
+		answer, valid := parseReview(said)
+		if err == nil && result.CostUSD <= cost && valid {
+			return answer, result.CostUSD, true
+		}
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			s.d.Log.Warn("Incident review failed", "incident", r.inc.ID, "engineFailed", err != nil, "cost", result.CostUSD, "replyBytes", sink.Len())
+		}
+		return reviewAnswer{Summary: "The review ended without a usable answer."}, result.CostUSD, false
 	}
-	answer, valid := parseReview(sink.String())
-	if err != nil || result.CostUSD > reviewCost || !valid {
-		s.d.Log.Warn("Incident review failed", "incident", r.inc.ID, "engineFailed", err != nil, "cost", result.CostUSD, "replyBytes", sink.Len())
-		answer = reviewAnswer{Summary: "The review ended without a usable answer."}
+	keep := func(a reviewAnswer) error {
+		save, stop := context.WithTimeout(context.WithoutCancel(ctx), settleLimit)
+		defer stop()
+		return s.saveReview(save, r, a)
 	}
-	save, stop := context.WithTimeout(context.WithoutCancel(ctx), settleLimit)
-	defer stop()
-	err = s.saveReview(save, r, answer)
+	// It's canceled when Firstline is stopping, or the responder was turned off.
+	canceled := func() bool { return errors.Is(ctx.Err(), context.Canceled) }
+
+	answer, spent, _ := ask("", reviewCost)
+	if canceled() {
+		return
+	}
+	err := keep(answer)
+	// One word in one line can be what's refused, so it gets to write the lesson once more.
+	if refused := (lessonRefused{}); errors.As(err, &refused) && spent < reviewCost {
+		again, _, ok := ask("\n\nFirstline refused your last answer. The block below says why. Answer again with the whole JSON object and mend what was refused.\n"+
+			redact.Untrusted("refused answer", refused.why+"\n\n"+said), reviewCost-spent)
+		if canceled() {
+			return
+		}
+		if ok {
+			answer, err = again, keep(again)
+		}
+	}
 	if err == nil || errors.Is(err, errReviewOver) {
 		return
 	}
 	why := "Firstline could not save the proposed lesson."
-	var refused notSaved
-	if errors.As(err, &refused) {
-		why = refused.Error()
+	var no notSaved
+	var refused lessonRefused
+	if errors.As(err, &no) {
+		why = no.Error()
+	} else if errors.As(err, &refused) {
+		why = "The lesson wasn't saved. Firstline refused it: " + refused.why
 	}
-	if err := s.saveReview(save, r, reviewAnswer{Summary: why, Question: answer.Question}); err != nil && !errors.Is(err, errReviewOver) {
+	if err := keep(reviewAnswer{Summary: why, Question: answer.Question}); err != nil && !errors.Is(err, errReviewOver) {
 		s.d.Log.Error("save incident review", "incident", r.inc.ID, "error", err)
 	}
 }
@@ -185,6 +219,11 @@ var errReviewOver = errors.New("this review is over")
 type notSaved struct{ why string }
 
 func (e notSaved) Error() string { return e.why }
+
+// lessonRefused says what was wrong with the text of a lesson, which its author can mend.
+type lessonRefused struct{ why string }
+
+func (e lessonRefused) Error() string { return e.why }
 
 // saveReview keeps the lesson, the question and the outcome of a review, or none of them.
 func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) error {
@@ -262,7 +301,7 @@ func (s *Service) saveLesson(ctx context.Context, r review, by domain.Actor, a r
 		return notSaved{"The lesson wasn't saved, because its text was missing."}
 	}
 	if store.LooksLikeOrder(a.Title) || a.Tool != "update_my_runbook" && store.LooksLikeOrder(a.Body) {
-		return domain.Invalid("body", "describe an observation")
+		return lessonRefused{"Describe what was seen, without orders, in the title and the body."}
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -281,6 +320,6 @@ func (s *Service) saveLesson(ctx context.Context, r review, by domain.Actor, a r
 	case domain.CallDenied:
 		return notSaved{"The lesson wasn't saved. " + out.Output + lesson}
 	default:
-		return errors.New(out.Output)
+		return lessonRefused{out.Output}
 	}
 }

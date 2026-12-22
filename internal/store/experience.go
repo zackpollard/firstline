@@ -54,6 +54,7 @@ func (s *Store) Experience(ctx context.Context, id string, limit int) ([]Experie
 	return all(ctx, s, func(r scanner) (v Experience, err error) { err = r.Scan(jsonCol{&v}); return }, "SELECT document FROM experience WHERE component_id=? ORDER BY version DESC LIMIT ?", id, limit)
 }
 
+// LooksLikeOrder reports whether a line would tell the next responder what to do. A log could have planted it.
 func LooksLikeOrder(text string) bool {
 	for line := range strings.SplitSeq(text, "\n") {
 		normalized := strings.Join(strings.Fields(strings.TrimLeft(line, " -*#>0123456789.	")), " ")
@@ -83,7 +84,7 @@ func (s *Store) Rewrite(ctx context.Context, p core.Publisher, by domain.Actor, 
 				continue
 			}
 			if LooksLikeOrder(text) {
-				return domain.Invalid("body", "describe observations, without instructions")
+				return domain.Invalid("body", "describe observations, without instructions. This line reads like an order: %q", text)
 			}
 			if removedByPerson(history, text, inc.ActiveSince) {
 				return domain.Conflict("A person removed this line. New incident evidence is required")
