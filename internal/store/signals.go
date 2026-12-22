@@ -110,7 +110,8 @@ func (s *Store) Checks(ctx context.Context, f CheckFilter) ([]domain.Check, erro
 		query, args = query+` AND state = ?`, append(args, string(f.State))
 	}
 	if f.Unmapped {
-		query += ` AND component_id IS NULL`
+		// Nobody has to map the ones that Firstline makes beside a monitor's own.
+		query += ` AND component_id IS NULL AND NOT (source_id = '` + domain.BuiltinSourceID + `' AND external_key LIKE '%:%')`
 	}
 	if f.Unattached {
 		query += ` AND state = 'firing' AND incident_id IS NULL`
@@ -181,6 +182,23 @@ func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
 // MarkCheckUnknown forgets a check's state, because its source stopped watching or
 // someone said it's wrong.
 func (s *Store) MarkCheckUnknown(ctx context.Context, checkID string, at time.Time) error {
+	c, err := s.Check(ctx, checkID)
+	if err != nil {
+		return err
+	}
+	// A monitor's uptime is what its check logged, and this ends what it said last.
+	if c.SourceID == domain.BuiltinSourceID && c.State != domain.CheckUnknown {
+		last, err := s.LatestAlert(ctx, checkID)
+		if err != nil {
+			return err
+		}
+		if !at.After(last.OccurredAt) {
+			at = last.OccurredAt.Add(time.Millisecond)
+		}
+		if _, err := s.InsertAlert(ctx, &domain.Alert{SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: id.New("unknown"), State: domain.CheckUnknown, Title: c.Name, OccurredAt: at}); err != nil {
+			return err
+		}
+	}
 	return s.execOne(ctx, `UPDATE checks SET state = 'unknown', state_since = ?, bad_since = NULL WHERE id = ?`, ms(at), checkID)
 }
 
@@ -315,6 +333,15 @@ func (s *Store) Alerts(ctx context.Context, limit int, checkIDs ...string) ([]do
 	}, `SELECT id, source_id, check_id, state, title, summary, payload, occurred_at, received_at FROM alerts`+where+` ORDER BY occurred_at DESC, id DESC LIMIT ?`, append(args, limit)...)
 }
 
-func (s *Store) PruneAlerts(ctx context.Context, before time.Time) (int64, error) {
-	return s.exec(ctx, `DELETE FROM alerts WHERE received_at < ?`, ms(before))
+// PruneAlerts forgets old alerts. A monitor's own are kept until monitorsBefore, and so is the
+// last one before that, which says how the time since then began.
+func (s *Store) PruneAlerts(ctx context.Context, before, monitorsBefore time.Time) (int64, error) {
+	n, err := s.exec(ctx, `DELETE FROM alerts WHERE received_at < ? AND source_id <> ?`, ms(before), domain.BuiltinSourceID)
+	if err != nil {
+		return n, err
+	}
+	old, err := s.exec(ctx, `DELETE FROM alerts WHERE source_id = ? AND occurred_at < ? AND EXISTS (SELECT 1 FROM alerts later
+		WHERE later.check_id = alerts.check_id AND later.occurred_at < ? AND (later.occurred_at, later.id) > (alerts.occurred_at, alerts.id))`,
+		domain.BuiltinSourceID, ms(monitorsBefore), ms(monitorsBefore))
+	return n + old, err
 }

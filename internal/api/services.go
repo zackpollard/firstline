@@ -64,10 +64,14 @@ type MonitorService interface {
 	List(ctx context.Context) ([]domain.Monitor, error)
 	// Create returns the monitor and, for heartbeats, the URL to ping.
 	Create(ctx context.Context, by domain.Actor, m domain.Monitor, check core.CheckSettings) (*domain.Monitor, string, error)
-	Update(ctx context.Context, by domain.Actor, m domain.Monitor) (*domain.Monitor, error)
+	// Update keeps the slug when it's nil.
+	Update(ctx context.Context, by domain.Actor, m domain.Monitor, slug *string) (*domain.Monitor, error)
 	Rotate(ctx context.Context, by domain.Actor, monitorID string) (url string, err error)
 	RunNow(ctx context.Context, monitorID string) (*domain.Monitor, error)
 	Delete(ctx context.Context, by domain.Actor, monitorID string) error
+	PingKey(ctx context.Context) (domain.PingKey, error)
+	// SetPingKey makes a key when none is given, and returns it.
+	SetPingKey(ctx context.Context, key string) (string, error)
 }
 
 // ChannelService is paging.Channels.

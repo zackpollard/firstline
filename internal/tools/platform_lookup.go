@@ -20,6 +20,7 @@ const (
 	callsShown    = 20
 	checksShown   = 50
 	alertsShown   = 5
+	runsShown     = 5
 	changesShown  = 50
 	historyShown  = 20
 	historyDays   = 7
@@ -39,7 +40,7 @@ func (s *Service) lookupTools() []platformTool {
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
-			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
+			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. One of Firstline's own also has its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
 			`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"state":{"type":"string","enum":["firing","ok","unknown"]}},"additionalProperties":false}`, s.getChecks),
 		define("list_runners",
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
@@ -342,6 +343,7 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		Labels  map[string]string `json:"labels,omitempty"`
 		URL     string            `json:"url,omitempty"`
 		Alerts  []alertView       `json:"alerts"`
+		Monitor *monitorView      `json:"monitor,omitempty"`
 	}
 	views := []view{}
 	for _, j := range joined {
@@ -357,9 +359,77 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		for _, a := range alerts {
 			v.Alerts = append(v.Alerts, alertView{At: a.OccurredAt, State: string(a.State), Title: a.Title, Summary: a.Summary, Payload: short(a.Payload, 1500)})
 		}
+		if v.Monitor, err = s.monitorOf(ctx, k); err != nil {
+			return answer{}, err
+		}
 		views = append(views, v)
 	}
 	return data(views)
+}
+
+type jobView struct {
+	State    string     `json:"state"`
+	Started  *time.Time `json:"startedAt,omitempty"`
+	Ended    *time.Time `json:"endedAt,omitempty"`
+	ExitCode *int       `json:"exitCode,omitempty"`
+	Output   string     `json:"output,omitempty"`
+}
+
+type monitorView struct {
+	Kind   string               `json:"kind"`
+	Uptime domain.MonitorUptime `json:"uptimePercent"`
+	// Response times are left out for a job.
+	LastMS  *int64    `json:"lastResponseMs,omitempty"`
+	DayMS   *int64    `json:"averageResponseMsLastDay,omitempty"`
+	MonthMS *int64    `json:"averageResponseMsLast30Days,omitempty"`
+	Runs    []jobView `json:"lastRuns,omitempty"`
+}
+
+// monitorOf describes the monitor behind one of Firstline's own checks, or is nil.
+func (s *Service) monitorOf(ctx context.Context, c domain.Check) (*monitorView, error) {
+	if c.SourceID != domain.BuiltinSourceID {
+		return nil, nil
+	}
+	m, err := s.Store.Monitor(ctx, c.ExternalKey)
+	if errors.Is(err, domain.ErrNotFound) { // the check for a certificate
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v := &monitorView{Kind: string(m.Kind), LastMS: m.LastLatencyMS}
+	if v.Uptime, err = s.Store.MonitorUptime(ctx, m); err != nil {
+		return nil, err
+	}
+	now := s.Clock.Now()
+	hours, err := s.Store.MonitorHours(ctx, m.ID, now.AddDate(0, 0, -30))
+	if err != nil {
+		return nil, err
+	}
+	today := slices.IndexFunc(hours, func(h domain.MonitorHour) bool { return h.Hour.After(now.AddDate(0, 0, -1)) })
+	if today >= 0 {
+		v.DayMS = averageMS(hours[today:])
+	}
+	v.MonthMS = averageMS(hours)
+	runs, err := s.Store.MonitorRuns(ctx, m.ID, runsShown)
+	for _, r := range runs {
+		v.Runs = append(v.Runs, jobView{State: string(r.State), Started: r.StartedAt, Ended: r.EndedAt, ExitCode: r.ExitCode, Output: ending(r.Output, 1500)})
+	}
+	return v, err
+}
+
+func averageMS(hours []domain.MonitorHour) *int64 {
+	var total, worked int64
+	for _, h := range hours {
+		if h.AverageMS != nil {
+			n := h.Runs - h.Failures
+			total, worked = total+*h.AverageMS*n, worked+n
+		}
+	}
+	if worked == 0 {
+		return nil
+	}
+	return new(total / worked)
 }
 
 func (s *Service) listRunners(ctx context.Context, _ platformCall, _ none) (answer, error) {
@@ -566,4 +636,13 @@ func short(s string, most int) string {
 		return string(r)
 	}
 	return string(r[:most]) + "…"
+}
+
+// ending keeps the end of a job's output, which was masked before it was stored.
+func ending(s string, most int) string {
+	r := []rune(s)
+	if len(r) <= most {
+		return s
+	}
+	return "…" + string(r[len(r)-most:])
 }

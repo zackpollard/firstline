@@ -137,6 +137,47 @@ func TestGetChecks(t *testing.T) {
 	})
 }
 
+func TestGetChecksKnowsOurOwnMonitors(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		must(t, e.s.EnsureBuiltinSource(bg))
+		add := func(name string, kind domain.MonitorKind) domain.Monitor {
+			c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_" + name, Name: name, State: domain.CheckFiring, StateSince: e.clk.Now()}
+			must(t, e.s.CreateCheck(bg, &c))
+			must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+			m := domain.Monitor{ID: c.ExternalKey, Kind: kind, Name: name, CheckID: c.ID, Enabled: true}
+			must(t, e.s.CreateMonitor(bg, m, nil))
+			return m
+		}
+		web, backup := add("web", domain.MonitorHTTP), add("backup", domain.MonitorHeartbeat)
+		certificate := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: web.CertificateKey(), Name: "z"}
+		must(t, e.s.CreateCheck(bg, &certificate))
+		must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, certificate.ID))
+		must(t, e.s.AddProbe(bg, web.ID, e.clk.Now(), new(int64(10))))
+		e.clk.Advance(48 * time.Hour)
+		must(t, e.s.AddProbe(bg, web.ID, e.clk.Now(), new(int64(400))))
+		must(t, e.s.AddProbe(bg, web.ID, e.clk.Now(), new(int64(600))))
+		must(t, e.s.AddProbe(bg, web.ID, e.clk.Now(), nil))
+		for range 6 {
+			must(t, e.s.AddMonitorRun(bg, backup.ID, domain.MonitorRun{State: domain.JobFailed, EndedAt: new(e.clk.Now()), ExitCode: new(2), Output: strings.Repeat("x", 5000) + "disk full"}))
+		}
+		of := map[string]object{}
+		for _, row := range read[[]object](e, e.agent(), "get_checks", ``) {
+			of[row["name"].(string)], _ = row["monitor"].(object)
+		}
+		if v := of["web"]; v["averageResponseMsLastDay"] != 500.0 || v["averageResponseMsLast30Days"] != 336.0 || v["uptimePercent"].(object)["day"] != 0.0 || v["lastRuns"] != nil {
+			t.Errorf("%v", v)
+		}
+		runs := of["backup"]["lastRuns"].([]any)
+		last := runs[0].(object)
+		if output := last["output"].(string); len(runs) != runsShown || last["exitCode"] != 2.0 || len([]rune(output)) != 1501 || !strings.HasSuffix(output, "disk full") {
+			t.Errorf("%d runs, %v", len(runs), last)
+		}
+		if of["z"] != nil {
+			t.Error("a certificate isn't a monitor:", of["z"])
+		}
+	})
+}
+
 func TestSecretsAtTheStartOfALineAreMasked(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.change(func(i *domain.Incident) {

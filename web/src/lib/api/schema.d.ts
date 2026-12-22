@@ -1405,6 +1405,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitors/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a built-in check saw
+         * @description Needs the viewer role.
+         */
+        get: operations["getMonitorHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/monitors/{id}/rotate": {
         parameters: {
             query?: never;
@@ -1499,6 +1519,30 @@ export interface paths {
          * @description Needs the responder role.
          */
         post: operations["ackPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ping-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The key that opens every heartbeat with a slug
+         * @description Needs the viewer role.
+         */
+        get: operations["getPingKey"];
+        /**
+         * Make or replace the ping key
+         * @description Needs the admin role.
+         */
+        put: operations["setPingKey"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3487,21 +3531,29 @@ export interface components {
             /** Format: int64 */
             failuresToFire: number;
             id: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 0 for a heartbeat with a schedule
+             */
             intervalSeconds: number;
             /** @enum {string} */
-            kind: "heartbeat" | "http" | "tcp" | "dns";
+            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
             lastError: string;
             /** Format: int64 */
             lastLatencyMs: number | null;
             /** Format: date-time */
             lastOkAt: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The last probe, or a heartbeat's last report
+             */
             lastRunAt: string | null;
             managed: boolean;
             name: string;
             /** Format: date-time */
             nextRunAt: string;
+            /** @description A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug} */
+            slug: string;
             /** Format: int64 */
             timeoutSeconds: number;
             tokenHint: string;
@@ -3518,11 +3570,16 @@ export interface components {
              * @description Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest
              */
             failuresToFire?: number;
-            /** Format: int64 */
-            intervalSeconds: number;
+            /**
+             * Format: int64
+             * @description At least 10, and left out for a heartbeat with a schedule
+             */
+            intervalSeconds?: number;
             /** @enum {string} */
-            kind: "heartbeat" | "http" | "tcp" | "dns";
+            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
             name: string;
+            /** @description For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has */
+            slug?: string;
             /**
              * Format: int64
              * @default 10
@@ -3534,9 +3591,14 @@ export interface components {
             address?: string;
             /**
              * Format: int64
-             * @description Fire when the certificate has fewer days left
+             * @description Fire when the certificate has fewer days left. The monitor itself then counts as down, and certWarnDays doesn't apply
              */
             certDaysLeft?: number;
+            /**
+             * Format: int64
+             * @description Days before the certificate expires that a check of its own warns. 14 if left out, or a third of the certificate's lifetime if that's shorter. 0 for never
+             */
+            certWarnDays?: number;
             /** @description Text the response must contain */
             expectBody?: string;
             expectRecord?: string;
@@ -3548,17 +3610,93 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description Extra time before a missing heartbeat fires
+             * @description Extra time before a missing heartbeat fires, and how long a run may take. With a schedule it's an hour if left out
              */
             heartbeatGraceSeconds?: number;
-            /** @description Name to look up for DNS */
+            /** @description Name to look up for DNS, or a name or address to ping */
             hostname?: string;
+            /** @description Don't fire for a run that has started and not finished within the grace */
+            ignoreUnfinished?: boolean;
             method?: string;
             noRedirects?: boolean;
             recordType?: string;
             resolver?: string;
+            /**
+             * @description When a heartbeat's job runs, as five cron fields or a word such as @daily. It takes the place of intervalSeconds
+             * @example 0 3 * * *
+             */
+            schedule?: string;
             skipTlsVerify?: boolean;
+            /**
+             * @description The schedule's time zone. UTC if left out
+             * @example Europe/London
+             */
+            timezone?: string;
             url?: string;
+        };
+        MonitorHistory: {
+            /** @description What its probes found, oldest first. Hours without one are left out */
+            hours: components["schemas"]["MonitorHour"][];
+            /** @description The newest ones it was part of */
+            incidents: components["schemas"]["Incident"][];
+            /** @description What a heartbeat's job reported, newest first */
+            runs: components["schemas"]["MonitorRun"][];
+            uptime: components["schemas"]["MonitorUptime"];
+        };
+        MonitorHour: {
+            /** Format: int64 */
+            averageMs: number | null;
+            /** Format: int64 */
+            failures: number;
+            /** Format: int64 */
+            highMs: number | null;
+            /** Format: date-time */
+            hour: string;
+            /**
+             * Format: int64
+             * @description Times are of the probes that worked, so they're null when none did
+             */
+            lowMs: number | null;
+            /** Format: int64 */
+            runs: number;
+        };
+        MonitorRun: {
+            /** Format: date-time */
+            endedAt: string | null;
+            /** Format: int64 */
+            exitCode: number | null;
+            /** Format: int64 */
+            id: number;
+            /** @description The last 10 kB, without credentials */
+            output?: string;
+            /** @description The ID that the job gave this run */
+            rid?: string;
+            /**
+             * Format: date-time
+             * @description Null when the job only said how it ended
+             */
+            startedAt: string | null;
+            /**
+             * @description unfinished didn't end in time, unknown wasn't watched to its end, and logged is only a note
+             * @enum {string}
+             */
+            state: "running" | "ok" | "failed" | "unfinished" | "unknown" | "logged";
+        };
+        MonitorUptime: {
+            /** Format: double */
+            day: number | null;
+            /**
+             * Format: double
+             * @description The last 30 days
+             */
+            month: number | null;
+            /**
+             * Format: date-time
+             * @description From when on it's known, a year ago at most
+             */
+            since: string | null;
+            /** Format: double */
+            year: number | null;
         };
         NewMemoryLink: {
             /** @enum {string} */
@@ -3570,6 +3708,9 @@ export interface components {
              * @description With supersedes: the version you read of the memory this retires. Tokens have to give it
              */
             version?: number;
+        };
+        NewPingKey: {
+            key: string;
         };
         OnCall: {
             now: components["schemas"]["OnCallNow"][];
@@ -3741,6 +3882,18 @@ export interface components {
         PasswordChange: {
             current: string;
             next: string;
+        };
+        PingKey: {
+            /** Format: date-time */
+            createdAt: string | null;
+            /** @description Its last characters, or empty when there is none */
+            hint: string;
+            /** @description It comes from the config files */
+            managed: boolean;
+        };
+        PingKeyBody: {
+            /** @description One that jobs use already. Left out, it's a new one */
+            key?: string;
         };
         PolicyAnswer: {
             effect: string;
@@ -4626,7 +4779,12 @@ export type MessageBody = components['schemas']['MessageBody'];
 export type Monitor = components['schemas']['Monitor'];
 export type MonitorBody = components['schemas']['MonitorBody'];
 export type MonitorConfig = components['schemas']['MonitorConfig'];
+export type MonitorHistory = components['schemas']['MonitorHistory'];
+export type MonitorHour = components['schemas']['MonitorHour'];
+export type MonitorRun = components['schemas']['MonitorRun'];
+export type MonitorUptime = components['schemas']['MonitorUptime'];
 export type NewMemoryLink = components['schemas']['NewMemoryLink'];
+export type NewPingKey = components['schemas']['NewPingKey'];
 export type OnCall = components['schemas']['OnCall'];
 export type OnCallNow = components['schemas']['OnCallNow'];
 export type OnCallPerson = components['schemas']['OnCallPerson'];
@@ -4642,6 +4800,8 @@ export type PageReason = components['schemas']['PageReason'];
 export type PageTarget = components['schemas']['PageTarget'];
 export type PagingSettings = components['schemas']['PagingSettings'];
 export type PasswordChange = components['schemas']['PasswordChange'];
+export type PingKey = components['schemas']['PingKey'];
+export type PingKeyBody = components['schemas']['PingKeyBody'];
 export type PolicyAnswer = components['schemas']['PolicyAnswer'];
 export type PolicyRule = components['schemas']['PolicyRule'];
 export type PolicyTest = components['schemas']['PolicyTest'];
@@ -7627,6 +7787,40 @@ export interface operations {
             };
         };
     };
+    getMonitorHistory: {
+        parameters: {
+            query?: {
+                /** @description How far back the hours go */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitorHistory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     rotateMonitor: {
         parameters: {
             query?: never;
@@ -7765,6 +7959,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getPingKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PingKey"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    setPingKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PingKeyBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewPingKey"];
                 };
             };
             /** @description Error */

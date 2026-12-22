@@ -65,6 +65,7 @@ type monitor struct {
 	Interval     int64                `json:"intervalSeconds"`
 	Timeout      int64                `json:"timeoutSeconds"`
 	Failures     int                  `json:"failuresToFire"`
+	Slug         string               `json:"slug"`
 	Token        string               `json:"token"`
 	Enabled      *bool                `json:"enabled"`
 }
@@ -78,7 +79,7 @@ func (v monitor) monitor() domain.Monitor {
 		v.Config.ExpectStatus = nil
 	}
 	return domain.Monitor{
-		Kind: v.Kind, Name: v.Name, Config: v.Config, IntervalSeconds: v.Interval, TimeoutSeconds: v.Timeout,
+		Kind: v.Kind, Name: v.Name, Config: v.Config, Slug: v.Slug, IntervalSeconds: v.Interval, TimeoutSeconds: v.Timeout,
 		FailuresToFire: v.Failures, Enabled: enabled(v.Enabled),
 	}
 }

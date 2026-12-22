@@ -38,7 +38,7 @@ func TestBoundedNonblockingTick(t *testing.T) {
 		ctx := t.Context()
 		s := service(t, db, clk)
 		var requests atomic.Int32
-		started := make(chan struct{}, 40)
+		started := make(chan struct{}, 80)
 		release := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests.Add(1)
@@ -48,13 +48,13 @@ func TestBoundedNonblockingTick(t *testing.T) {
 		defer server.Close()
 		unblock := sync.OnceFunc(func() { close(release) })
 		defer unblock()
-		for i := range 20 {
+		for i := range 40 {
 			m := httpMonitor(server.URL)
 			m.Name = fmt.Sprintf("Web %d", i)
 			_, _, err := s.Create(ctx, domain.System, m, core.CheckSettings{})
 			must(t, err)
 		}
-		if cap(s.slots) != 16 {
+		if cap(s.slots) != 32 {
 			t.Fatal("wrong concurrency limit")
 		}
 		done := make(chan error, 1)
@@ -65,7 +65,7 @@ func TestBoundedNonblockingTick(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("Tick waited on the network")
 		}
-		for range 16 {
+		for range 32 {
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
@@ -73,12 +73,12 @@ func TestBoundedNonblockingTick(t *testing.T) {
 			}
 		}
 		tick(t, s)
-		if requests.Load() != 16 {
+		if requests.Load() != 32 {
 			t.Fatal(requests.Load())
 		}
 		unblock()
 		waitForWorkers(t, s)
-		if requests.Load() != 20 {
+		if requests.Load() != 40 {
 			t.Fatal(requests.Load())
 		}
 		list, err := s.List(ctx)
@@ -125,7 +125,7 @@ func TestCompetingLeadersAndStaleResult(t *testing.T) {
 			t.Fatal("probe was not claimed first")
 		}
 		m.Enabled = false
-		_, err = s.Update(ctx, domain.System, *m)
+		_, err = s.Update(ctx, domain.System, *m, nil)
 		must(t, err)
 		unblock()
 		waitForWorkers(t, s)
@@ -335,7 +335,7 @@ func TestRunOvertakenByAnEditSaysSo(t *testing.T) {
 		edit = func() {
 			changed := *m
 			changed.FailuresToFire = 5
-			if _, err := s.Update(ctx, domain.System, changed); err != nil {
+			if _, err := s.Update(ctx, domain.System, changed, nil); err != nil {
 				t.Error(err)
 			}
 		}

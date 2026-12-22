@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 func (a *apply) setSources(ctx context.Context) error {
@@ -17,7 +18,8 @@ func (a *apply) setSources(ctx context.Context) error {
 		return err
 	}
 	existing := index(rows, func(s domain.Source) string { return s.Name })
-	renamed := renames(a, a.files.sources, func(v source) (string, string) { return v.Name, v.Token }, rows, func(s domain.Source) (string, string) { return s.ID, s.Name })
+	renamed := renames(a.files.sources, func(v source) (string, []string) { return v.Name, []string{tokenHash(v.Token)} },
+		rows, func(s domain.Source) (string, []string) { return s.Name, []string{a.hashes[s.ID]} })
 	for _, x := range a.files.sources {
 		v := x.v
 		old, ok := existing[v.Name]
@@ -65,7 +67,7 @@ func (a *apply) setSources(ctx context.Context) error {
 }
 
 func (a *apply) dropSource(ctx context.Context, src domain.Source) error {
-	history, err := a.Store.ConfigChecksInIncidents(ctx, src.ID, "")
+	history, err := a.Store.ConfigSourceInIncidents(ctx, src.ID)
 	if err != nil {
 		return err
 	}
@@ -81,23 +83,39 @@ func (a *apply) dropSource(ctx context.Context, src domain.Source) error {
 	return a.Store.UpdateSource(ctx, &src)
 }
 
-// renames finds objects whose token moved to a new name in the files, and maps the new
+func tokenHash(token string) string {
+	if token == "" {
+		return ""
+	}
+	return id.Hash(token)
+}
+
+// renames finds objects whose token or slug moved to a new name in the files, and maps the new
 // name to the old one. They're the same object, so what they saw stays with them.
-func renames[F, R any](a *apply, files []item[F], key func(F) (name, token string), rows []R, row func(R) (id, name string)) map[string]string {
-	named, byHash := map[string]bool{}, map[string]string{}
+func renames[F, R any](files []item[F], file func(F) (name string, marks []string), rows []R, row func(R) (name string, marks []string)) map[string]string {
+	named, byMark := map[string]bool{}, map[string]string{}
 	for _, x := range files {
-		name, _ := key(x.v)
+		name, _ := file(x.v)
 		named[name] = true
 	}
 	for _, r := range rows {
-		if rowID, name := row(r); !named[name] && a.hashes[rowID] != "" {
-			byHash[a.hashes[rowID]] = name
+		name, marks := row(r)
+		if named[name] {
+			continue
+		}
+		for _, mark := range marks {
+			byMark[mark] = name
 		}
 	}
+	delete(byMark, "")
 	out := map[string]string{}
 	for _, x := range files {
-		if name, token := key(x.v); token != "" && byHash[id.Hash(token)] != "" {
-			out[name] = byHash[id.Hash(token)]
+		name, marks := file(x.v)
+		for _, mark := range marks {
+			if old := byMark[mark]; old != "" {
+				out[name] = old
+				break
+			}
 		}
 	}
 	return out
@@ -116,7 +134,8 @@ func (a *apply) setMonitors(ctx context.Context) error {
 		return err
 	}
 	existing := index(rows, func(m domain.Monitor) string { return m.Name })
-	renamed := renames(a, a.files.monitors, func(v monitor) (string, string) { return v.Name, v.Token }, rows, func(m domain.Monitor) (string, string) { return m.ID, m.Name })
+	renamed := renames(a.files.monitors, func(v monitor) (string, []string) { return v.Name, []string{tokenHash(v.Token), v.Slug} },
+		rows, func(m domain.Monitor) (string, []string) { return m.Name, []string{a.hashes[m.ID], m.Slug} })
 	for _, x := range a.files.monitors {
 		v := x.v
 		old, ok := existing[v.Name]
@@ -135,14 +154,16 @@ func (a *apply) setMonitors(ctx context.Context) error {
 		}
 		want := v.monitor()
 		m := old
-		m.Kind, m.Name, m.Config, m.Enabled, m.Managed = want.Kind, want.Name, want.Config, want.Enabled, true
+		m.Kind, m.Name, m.Config, m.Slug, m.Enabled, m.Managed = want.Kind, want.Name, want.Config, want.Slug, want.Enabled, true
 		m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire = want.IntervalSeconds, want.TimeoutSeconds, want.FailuresToFire
-		m.TokenHint = id.Hint(v.Token)
+		if m.Config.IgnoreUnfinished == nil {
+			m.Config.IgnoreUnfinished = old.Config.IgnoreUnfinished
+		}
 		c := check
 		c.Name, c.Managed, c.ComponentID, c.GraceSeconds, c.Impact, c.Muted = m.Name, true, ref(a.components, v.Component), v.GraceSeconds, v.Impact, v.Muted
 		var hash *string
-		if v.Token != "" {
-			hash = new(id.Hash(v.Token))
+		if v.Token != "" { // without one, jobs that use an old address still get through
+			m.TokenHint, hash = id.Hint(v.Token), new(id.Hash(v.Token))
 		}
 		changed := !reflect.DeepEqual(old, m) || !reflect.DeepEqual(check, c) || hash != nil && a.hashes[m.ID] != *hash
 		if a.change(called("monitor", v.Name, old.Name), m.ID, old.Managed, changed) {
@@ -165,13 +186,12 @@ func (a *apply) setMonitors(ctx context.Context) error {
 
 func saveError(pos position, what string, err error) error {
 	if errors.Is(err, domain.ErrConflict) {
-		return fmt.Errorf("%s:%d: The name or token of %s already belongs to another one: %w", pos.file, pos.line, what, err)
+		return fmt.Errorf("%s:%d: The name, slug or token of %s already belongs to another one: %w", pos.file, pos.line, what, err)
 	}
 	return fmt.Errorf("%s:%d: Save %s: %w", pos.file, pos.line, what, err)
 }
 
-// saveMonitor also sets when the monitor runs next. A heartbeat's deadline still counts
-// from its last ping, because an edit isn't a reason to expect another.
+// saveMonitor also sets when the monitor runs next.
 func (a *apply) saveMonitor(ctx context.Context, old, m domain.Monitor, c domain.Check, hash *string) error {
 	now := a.Clock.Now()
 	m.UpdatedAt, m.NextRunAt = now, now
@@ -179,17 +199,13 @@ func (a *apply) saveMonitor(ctx context.Context, old, m domain.Monitor, c domain
 		m.Failures = 0
 	}
 	if m.Kind == domain.MonitorHeartbeat {
-		from := now
-		if old.LastRunAt != nil && old.Enabled && m.Enabled {
-			from = *old.LastRunAt
-		}
-		m.NextRunAt = from.Add(time.Duration(m.IntervalSeconds+m.Config.HeartbeatGrace) * time.Second)
+		m.NextRunAt = m.DueAfterEdit(old, now)
 	}
 	return a.Store.ConfigPutMonitor(ctx, m, c, hash)
 }
 
 func (a *apply) dropMonitor(ctx context.Context, m domain.Monitor) error {
-	history, err := a.Store.ConfigChecksInIncidents(ctx, "", m.CheckID)
+	history, err := a.Store.MonitorInIncidents(ctx, m.ID, m.CertificateKey())
 	if err != nil {
 		return err
 	}
@@ -204,9 +220,33 @@ func (a *apply) dropMonitor(ctx context.Context, m domain.Monitor) error {
 		return a.saveMonitor(ctx, old, m, c, nil)
 	}
 	if a.remove("monitor "+m.Name, m.ID, false) {
-		return a.Store.DeleteCheck(ctx, m.CheckID)
+		return a.Store.DeleteMonitor(ctx, m)
 	}
 	return a.Store.ConfigReleaseMonitor(ctx, m)
+}
+
+func (a *apply) setPingKey(ctx context.Context) error {
+	current, hash, err := a.Store.PingKey(ctx)
+	if err != nil {
+		return err
+	}
+	if a.pingKey != nil {
+		name := store.PingKeySetting
+		if hash == "" {
+			name = ""
+		}
+		if a.change("ping key", name, current.Managed, hash != id.Hash(a.pingKey.v)) {
+			return a.Store.PutPingKey(ctx, a.pingKey.v, true)
+		}
+		return nil
+	}
+	if !current.Managed {
+		return nil
+	}
+	if a.remove("ping key", store.PingKeySetting, false) {
+		return a.Store.ConfigRemoveSetting(ctx, store.PingKeySetting)
+	}
+	return a.Store.ReleasePingKey(ctx)
 }
 
 func (a *apply) setRules(ctx context.Context) error {

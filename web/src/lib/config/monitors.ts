@@ -11,8 +11,9 @@ export interface MonitorValues {
 	timeoutSeconds: number | null;
 	failuresToFire: number | null;
 	enabled: boolean;
-	config: Required<Omit<MonitorConfig, 'certDaysLeft' | 'heartbeatGraceSeconds'>> & {
+	config: Required<Omit<MonitorConfig, 'certDaysLeft' | 'certWarnDays' | 'heartbeatGraceSeconds'>> & {
 		certDaysLeft: number | null;
+		certWarnDays: number | null;
 		heartbeatGraceSeconds: number | null;
 	};
 }
@@ -25,7 +26,8 @@ export const kinds: { value: Kind; label: string; help: string }[] = [
 	},
 	{ value: 'http', label: 'Website', help: 'Opens an address and checks the answer, and the certificate if you like.' },
 	{ value: 'tcp', label: 'Port', help: 'Checks that something accepts connections, such as a database or SSH.' },
-	{ value: 'dns', label: 'DNS', help: 'Looks up a name and checks that it resolves.' }
+	{ value: 'dns', label: 'DNS', help: 'Looks up a name and checks that it resolves.' },
+	{ value: 'ping', label: 'Ping', help: 'Checks that a machine answers at all.' }
 ];
 
 export const recordTypes = ['A', 'AAAA', 'CNAME', 'MX', 'TXT'].map((value) => ({ value, label: value }));
@@ -49,11 +51,15 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 			noRedirects: config.noRedirects ?? false,
 			skipTlsVerify: config.skipTlsVerify ?? false,
 			certDaysLeft: config.certDaysLeft || null,
+			certWarnDays: config.certWarnDays ?? null,
 			address: config.address ?? '',
 			hostname: config.hostname ?? '',
 			recordType: config.recordType ?? 'A',
 			resolver: config.resolver ?? '',
 			expectRecord: config.expectRecord ?? '',
+			schedule: config.schedule ?? '',
+			timezone: config.timezone ?? '',
+			ignoreUnfinished: config.ignoreUnfinished ?? false,
 			heartbeatGraceSeconds: config.heartbeatGraceSeconds ?? (monitor ? 0 : 3600)
 		}
 	};
@@ -63,10 +69,21 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 export const usualInterval = (kind: Kind) => (kind === 'heartbeat' ? 86_400 : kind === 'dns' ? 300 : 60);
 
 const used: Record<Kind, (keyof MonitorConfig)[]> = {
-	heartbeat: ['heartbeatGraceSeconds'],
-	http: ['url', 'method', 'headers', 'expectStatus', 'expectBody', 'noRedirects', 'skipTlsVerify', 'certDaysLeft'],
+	heartbeat: ['heartbeatGraceSeconds', 'schedule', 'timezone', 'ignoreUnfinished'],
+	http: [
+		'url',
+		'method',
+		'headers',
+		'expectStatus',
+		'expectBody',
+		'noRedirects',
+		'skipTlsVerify',
+		'certDaysLeft',
+		'certWarnDays'
+	],
 	tcp: ['address'],
-	dns: ['hostname', 'recordType', 'resolver', 'expectRecord']
+	dns: ['hostname', 'recordType', 'resolver', 'expectRecord'],
+	ping: ['hostname']
 };
 
 /** A heartbeat has its extra time: once that has passed, waiting for another miss only hides it. Others get a second try. */
@@ -84,8 +101,10 @@ export function switched(monitor: Monitor, enabled: boolean): MonitorBody {
 /** The request body, with only the settings that this kind of monitor uses and that aren't empty. */
 export function monitorBody(values: MonitorValues, check?: CheckSettings): MonitorBody {
 	const config = Object.fromEntries(
-		used[values.kind].flatMap((name) => {
+		used[values.kind].flatMap((name): [string, unknown][] => {
 			const value = values.config[name];
+			// No days at all is how somebody turns the warning off.
+			if (name === 'certWarnDays' && value === 0) return [[name, value]];
 			const empty = !value || (Array.isArray(value) ? !value.length : typeof value === 'object' && !Object.keys(value).length);
 			return empty ? [] : [[name, typeof value === 'string' && !exact.has(name) ? value.trim() : value]];
 		})
@@ -107,13 +126,15 @@ export function target(monitor: Pick<Monitor, 'kind' | 'config' | 'intervalSecon
 	const { config } = monitor;
 	switch (monitor.kind) {
 		case 'heartbeat':
-			return `A ping every ${each(monitor.intervalSeconds)}`;
+			return config.schedule ? `A ping on the schedule ${config.schedule}` : `A ping every ${each(monitor.intervalSeconds)}`;
 		case 'http':
 			return config.url ?? '';
 		case 'tcp':
 			return config.address ?? '';
 		case 'dns':
 			return `${config.recordType ?? 'A'} record of ${config.hostname ?? ''}`;
+		case 'ping':
+			return config.hostname ?? '';
 	}
 }
 
@@ -126,17 +147,24 @@ export function each(seconds: number): string {
 /** In one sentence, when this monitor says that something is wrong. */
 export function whenItFires(values: Pick<MonitorValues, 'kind' | 'intervalSeconds' | 'failuresToFire' | 'config'>): string {
 	const interval = values.intervalSeconds ?? 0;
-	if (!interval) return '';
+	const grace = values.config.heartbeatGraceSeconds ?? 0;
+	const { schedule } = values.config;
+	if (!interval && !schedule) return '';
 	const misses = values.failuresToFire ?? usualFailures(values.kind);
 	if (values.kind === 'heartbeat') {
-		const silence = `It fires when ${lengthOf(interval * misses + (values.config.heartbeatGraceSeconds ?? 0))} pass without a ping`;
+		const silence = !schedule
+			? `It fires when ${lengthOf(interval * misses + grace)} pass without a ping`
+			: misses > 1
+				? `It fires when it misses ${misses} runs of its schedule in a row`
+				: `It fires when a run on its schedule is ${lengthOf(grace)} late`;
 		return misses > 1
 			? `${silence}, or when the job reports ${plural(misses, 'failure')} in a row.`
 			: `${silence}, or as soon as the job reports a failure.`;
 	}
 	const every = `It looks every ${each(interval)}`;
 	if (misses <= 1) return `${every} and fires the first time something is wrong.`;
-	const after = (misses - 1) * interval;
+	// After a failure it looks again sooner.
+	const after = (misses - 1) * Math.min(interval, 60, Math.max(10, Math.round(interval / 3)));
 	return `${every} and fires after ${plural(misses, 'failure')} in a row, so ${lengthOf(after)} after the first.`;
 }
 

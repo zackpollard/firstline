@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Check, CheckRule, Component, Maintenance, Monitor } from '#lib/api/index.ts';
 import { bulkEdit, byTrouble, checkEdit, filterChecks, likelyComponent, readFilter, whyIgnored, writeFilter } from './checks.ts';
 import { branches, outline, reach } from './graph.ts';
-import { each, lengthOf, monitorBody, monitorValues, switched, whenItFires } from './monitors.ts';
+import { each, lengthOf, monitorBody, monitorValues, switched, target, whenItFires, type Kind } from './monitors.ts';
 import { lastPosition, moved } from './order.ts';
 import {
 	afterSaving,
@@ -313,7 +313,7 @@ describe('checks', () => {
 });
 
 describe('monitors', () => {
-	const values = (kind: 'heartbeat' | 'http' | 'tcp' | 'dns') => ({ ...monitorValues(), kind, name: ' Router ' });
+	const values = (kind: Kind) => ({ ...monitorValues(), kind, name: ' Router ' });
 
 	it('sends only what its kind uses', () => {
 		const http = values('http');
@@ -329,6 +329,24 @@ describe('monitors', () => {
 			config: { heartbeatGraceSeconds: 3600 }
 		});
 		expect(monitorBody(values('tcp'), {})).not.toHaveProperty('check');
+		const ping = values('ping');
+		Object.assign(ping.config, { hostname: ' nas ', resolver: '9.9.9.9' });
+		expect(monitorBody(ping).config).toEqual({ hostname: 'nas' });
+	});
+
+	it('keeps the settings that the form does not show', () => {
+		const web = { kind: 'http', name: 'x', config: { url: 'https://a.example', method: 'GET', certWarnDays: 0 } } as Monitor;
+		expect(monitorBody(monitorValues(web)).config).toEqual(web.config);
+		const config = { schedule: '0 3 * * *', timezone: 'Europe/London', heartbeatGraceSeconds: 1800, ignoreUnfinished: true };
+		const job = { kind: 'heartbeat', name: 'x', config, intervalSeconds: 0, failuresToFire: 1 } as Monitor;
+		expect(monitorBody(monitorValues(job))).toMatchObject({ config, intervalSeconds: 0 });
+		expect(target(job)).toBe('A ping on the schedule 0 3 * * *');
+		expect(whenItFires(monitorValues(job))).toBe(
+			'It fires when a run on its schedule is 30 minutes late, or as soon as the job reports a failure.'
+		);
+		expect(whenItFires({ ...monitorValues(job), failuresToFire: 2 })).toBe(
+			'It fires when it misses 2 runs of its schedule in a row, or when the job reports 2 failures in a row.'
+		);
 	});
 
 	it('changes nothing else when it is turned off', () => {
@@ -354,7 +372,8 @@ describe('monitors', () => {
 		expect(at('heartbeat', 86_400)).toBe(
 			'It fires when 1 day and 1 hour pass without a ping, or as soon as the job reports a failure.'
 		);
-		expect(at('tcp', 60, 3)).toBe('It looks every minute and fires after 3 failures in a row, so 2 minutes after the first.');
+		expect(at('tcp', 60, 3)).toBe('It looks every minute and fires after 3 failures in a row, so 40 seconds after the first.');
+		expect(at('tcp', 3600, 2)).toBe('It looks every hour and fires after 2 failures in a row, so 1 minute after the first.');
 		expect(at('tcp', 300, 1)).toBe('It looks every 5 minutes and fires the first time something is wrong.');
 		expect([each(86_400), each(7 * 86_400), each(90)]).toEqual(['day', '7 days', '90 seconds']);
 		expect([lengthOf(0), lengthOf(3725), lengthOf(90_000)]).toEqual(['0 seconds', '1 hour and 2 minutes', '1 day and 1 hour']);

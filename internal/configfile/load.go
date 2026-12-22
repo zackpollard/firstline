@@ -48,6 +48,7 @@ type files struct {
 	sources     []item[source]
 	checks      []item[checkRule]
 	monitors    []item[monitor]
+	pingKey     *item[string]
 	users       []item[user]
 	rotas       []item[rota]
 	escalations []item[escalation]
@@ -172,6 +173,15 @@ func (f *files) load(name, text string) {
 				}
 				x := decode[appConfig](f, name, kv.Value)
 				f.app = &x
+				f.defined = true
+				continue
+			}
+			if key == "pingKey" {
+				if f.pingKey != nil {
+					f.bad(at(name, kv.Key), "There can only be one ping key")
+				}
+				x := decode[string](f, name, kv.Value)
+				f.pingKey = &x
 				f.defined = true
 				continue
 			}

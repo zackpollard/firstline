@@ -67,6 +67,7 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { problem(w, http.StatusNotFound, "no such endpoint") })
 	mux.Handle("/ingest/", s.Ingest)
 	mux.Handle("/hb/", s.Heartbeat)
+	mux.Handle("/ping/", s.Heartbeat)
 	mux.Handle("/ack/", s.Ack)
 	mux.Handle("/hooks/", s.Hooks)
 	mux.Handle("/runner/", s.Runner)

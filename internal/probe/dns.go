@@ -1,4 +1,4 @@
-package monitor
+package probe
 
 import (
 	"context"
@@ -12,8 +12,12 @@ import (
 	"github.com/zackpollard/firstline/internal/outbound"
 )
 
-func dnsProbe(ctx context.Context, c domain.MonitorConfig, o outbound.Options) error {
-	dial := outbound.Dialer(o)
+func (o Options) dns(ctx context.Context, c domain.MonitorConfig) error {
+	host, port, _ := net.SplitHostPort(c.Resolver)
+	if err := o.allow(host, port); err != nil {
+		return err
+	}
+	dial := outbound.Dialer(outbound.Options{Timeout: o.Timeout})
 	var asked atomic.Bool
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		asked.Store(true)

@@ -76,6 +76,7 @@ export function addConfig(db: Db, now: number) {
 			name,
 			checkId,
 			config: {},
+			slug: '',
 			intervalSeconds: 60,
 			timeoutSeconds: 10,
 			failuresToFire: kind === 'heartbeat' ? 1 : 2,

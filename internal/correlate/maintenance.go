@@ -48,7 +48,7 @@ func (p *pass) dueChecks(ctx context.Context, checks []domain.Check, windows []d
 			}
 		}
 		at, ok := c.DueAt(p.settings, p.history[c.ID].LastResolvedAt)
-		if !ok || (id == "" && p.settings.Unmapped == "ignore") {
+		if !ok || (id == "" && p.settings.Unmapped == "ignore" && !c.Derived()) {
 			continue
 		}
 		if at.After(p.now) {

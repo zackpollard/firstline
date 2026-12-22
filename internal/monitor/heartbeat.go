@@ -4,89 +4,175 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/store"
 )
-
-func heartbeatDeadline(m domain.Monitor, from time.Time) time.Time {
-	return from.Add(interval(m) + time.Duration(m.Config.HeartbeatGrace)*time.Second)
-}
 
 // headStart is how long an overdue heartbeat waits once this replica leads. Pings may have
 // been lost while nobody could take them, so leave time for the next one, within reason.
 func headStart(m domain.Monitor) time.Duration {
-	return min(interval(m), 5*time.Minute) + time.Duration(m.Config.HeartbeatGrace)*time.Second
+	wait := 5 * time.Minute
+	if every := interval(m); every > 0 { // a schedule has none
+		wait = min(wait, every)
+	}
+	return wait + time.Duration(m.Config.HeartbeatGrace)*time.Second
 }
 
-func overdue(m domain.Monitor) error {
+const timeShown = "2006-01-02 15:04 MST"
+
+func overdue(m domain.Monitor) string {
 	if m.LastOKAt == nil {
-		return errors.New("the job has never reported success")
+		return "the job has never reported success"
 	}
-	return fmt.Errorf("no successful ping since %s", m.LastOKAt.Format("2006-01-02 15:04 MST"))
+	return "no successful ping since " + m.LastOKAt.In(m.Zone()).Format(timeShown)
 }
 
-func (s *Service) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/hb/{token}", s.ping)
-	mux.HandleFunc("/hb/{token}/{action}", s.ping)
-	return mux
+// report is what a job said. Its state is that of the run, or logged for a note.
+type report struct {
+	rid      string
+	state    domain.JobState
+	exitCode *int
+	output   string
 }
 
-func (s *Service) ping(w http.ResponseWriter, r *http.Request) {
-	action := r.PathValue("action")
-	if action != "" && action != "start" && action != "fail" {
-		http.NotFound(w, r)
-		return
+func (r report) problem() string {
+	switch {
+	case r.state != domain.JobFailed:
+		return ""
+	case r.exitCode != nil:
+		return fmt.Sprintf("the job ended with exit code %d", *r.exitCode)
 	}
-	err := s.Store.Tx(r.Context(), func(ctx context.Context) error {
-		m, err := s.Store.HeartbeatByHash(ctx, id.Hash(r.PathValue("token")))
-		if err != nil {
+	return "job reported a failure"
+}
+
+// report takes in what a job said about itself. The caller holds the monitor.
+func (s *Service) report(ctx context.Context, m domain.Monitor, r report) error {
+	now := s.Clock.Now()
+	before := m.NextRunAt
+	if r.state == domain.JobRunning {
+		if err := s.Store.AddMonitorRun(ctx, m.ID, domain.MonitorRun{RID: r.rid, State: r.state, StartedAt: &now, Output: lastOutput("", r.output)}); err != nil {
 			return err
 		}
-		now := s.Clock.Now()
-		before := m.NextRunAt
-		m.NextRunAt = heartbeatDeadline(m, now)
-		if action == "start" {
-			// The first start arms the deadline. Later ones leave it alone: a job that
-			// starts every time and never finishes has to be missed.
-			if m.LastRunAt != nil {
-				return nil
-			}
-			m.LastRunAt = &now
-			_, err := s.Store.FinishMonitor(ctx, m, before)
-			return err
+		// The first start arms the deadline. Later ones leave it alone: a job that
+		// starts every time and never finishes has to be missed.
+		if m.LastRunAt != nil {
+			return nil
 		}
-		var problem error
-		if action == "fail" {
-			problem = errors.New("job reported a failure")
-		}
-		return s.finish(ctx, &m, before, now, problem)
-	})
-	if errors.Is(err, domain.ErrNotFound) {
-		http.NotFound(w, r)
-		return
+		m.LastRunAt, m.NextRunAt = &now, m.DueAfter(now)
+		_, err := s.Store.FinishMonitor(ctx, m, before)
+		return err
 	}
+	run, err := s.Store.OpenMonitorRun(ctx, m.ID, r.rid)
+	open := err == nil
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	run.Output = lastOutput(run.Output, r.output)
+	if r.state != domain.JobLogged || !open {
+		run.State, run.EndedAt, run.ExitCode = r.state, &now, r.exitCode
+	}
+	if open {
+		err = s.Store.SaveMonitorRun(ctx, run)
+	} else {
+		run.RID = r.rid
+		err = s.Store.AddMonitorRun(ctx, m.ID, run)
+	}
+	if err != nil || r.state == domain.JobLogged {
+		return err
+	}
+	m.LastRunAt, m.NextRunAt = &now, m.DueAfter(now)
+	tally(&m, now, r.problem())
+	return s.settle(ctx, m, before)
+}
+
+func (s *Service) settle(ctx context.Context, m domain.Monitor, claimed time.Time) error {
+	signals, err := s.finish(ctx, m, claimed)
 	if err != nil {
-		s.Log.Error("Could not record heartbeat", "error", err)
-		http.Error(w, "Could not record the heartbeat", http.StatusInternalServerError)
-		return
+		return err
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
+	return s.Sink.Record(ctx, domain.BuiltinSourceID, "", signals)
+}
+
+const outputKept = 10_000
+
+// lastOutput joins what a run said, and keeps the end: that's where a job says what went wrong.
+func lastOutput(before, more string) string {
+	text := strings.Trim(before+"\n"+more, "\n")
+	if len(text) <= outputKept {
+		return text
+	}
+	text = text[len(text)-outputKept:]
+	for !utf8.RuneStart(text[0]) {
+		text = text[1:]
+	}
+	return text
 }
 
 // A missed ping has no external effect. Claim and observation commit together.
 func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) error {
 	return s.Store.Tx(ctx, func(ctx context.Context) error {
-		next := now.Add(interval(m))
+		next := m.DueAfterMiss(now)
 		ok, err := s.Store.ClaimMonitor(ctx, m, next)
 		if err != nil || !ok {
 			return err
 		}
 		m.NextRunAt = next
-		return s.finish(ctx, &m, next, now, overdue(m))
+		tally(&m, now, overdue(m))
+		return s.settle(ctx, m, next)
+	})
+}
+
+// unfinished fails the runs whose time is up, and says when the next one's will be.
+func (s *Service) unfinished(ctx context.Context, now time.Time) (next time.Time, errs []error) {
+	runs, monitors, err := s.Store.GoingMonitorRuns(ctx)
+	if err != nil {
+		return next, []error{err}
+	}
+	for _, run := range runs {
+		m, ok := monitors[run.MonitorID]
+		if !ok || !m.CountsUnfinished() {
+			continue
+		}
+		at := run.StartedAt.Add(m.RunLimit())
+		if earliest := s.leadingSince.Add(headStart(m)); at.Before(earliest) {
+			at = earliest
+		}
+		if at.After(now) {
+			if next.IsZero() || at.Before(next) {
+				next = at
+			}
+			continue
+		}
+		if err := s.giveUp(ctx, run, now); err != nil {
+			errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
+		}
+	}
+	return next, errs
+}
+
+// giveUp leaves the deadline and the last report alone, because the job didn't report.
+func (s *Service) giveUp(ctx context.Context, run store.GoingRun, now time.Time) error {
+	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
+		m, err := s.Store.LockMonitor(ctx, run.MonitorID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// An edit or the job itself may have been faster.
+		if !m.Enabled || !m.CountsUnfinished() || run.StartedAt.Add(m.RunLimit()).After(now) {
+			return nil
+		}
+		ok, err := s.Store.GiveUpMonitorRun(ctx, run.ID)
+		if err != nil || !ok {
+			return err
+		}
+		tally(&m, now, fmt.Sprintf("Started %s and hasn't finished", run.StartedAt.In(m.Zone()).Format(timeShown)))
+		return s.settle(ctx, m, m.NextRunAt)
 	})
 }

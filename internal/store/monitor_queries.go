@@ -2,16 +2,18 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 )
 
-const monitorCols = `id, kind, name, check_id, config, interval_seconds, timeout_seconds, failures_to_fire, failures,
+const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), interval_seconds, timeout_seconds, failures_to_fire, failures,
 	token_hint, enabled, managed, last_ok_at, last_run_at, next_run_at, last_error, last_latency_ms, created_at, updated_at`
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
-	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
+	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
 		&m.TokenHint, &m.Enabled, &m.Managed, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt},
 		&m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
 	return
@@ -38,25 +40,103 @@ func (s *Store) ScheduledMonitors(ctx context.Context, now time.Time) ([]domain.
 }
 
 func (s *Store) Monitor(ctx context.Context, monitorID string) (domain.Monitor, error) {
+	return one(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE id = ?`, monitorID)
+}
+
+// LockMonitor holds the monitor until the transaction ends. Reports of a job and edits take turns
+// that way.
+func (s *Store) LockMonitor(ctx context.Context, monitorID string) (domain.Monitor, error) {
 	return one(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE id = ?`+s.signalRowLock(), monitorID)
 }
 
 func (s *Store) HeartbeatByHash(ctx context.Context, hash string) (domain.Monitor, error) {
-	return one(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE token_hash = ? AND enabled AND kind = 'heartbeat'`+s.signalRowLock(), hash)
+	return one(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE token_hash = ? AND kind = 'heartbeat'`, hash)
+}
+
+func (s *Store) HeartbeatBySlug(ctx context.Context, slug string) (domain.Monitor, error) {
+	return one(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE slug = ? AND kind = 'heartbeat'`, slug)
 }
 
 func (s *Store) CreateMonitor(ctx context.Context, m domain.Monitor, hash *string) error {
-	_, err := s.exec(ctx, `INSERT INTO monitors (id, kind, name, check_id, config, interval_seconds, timeout_seconds, failures_to_fire,
-		token_hash, token_hint, enabled, managed, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.Kind, m.Name, m.CheckID, asJSON(m.Config), m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire,
+	_, err := s.exec(ctx, `INSERT INTO monitors (id, kind, name, check_id, config, slug, interval_seconds, timeout_seconds, failures_to_fire,
+		token_hash, token_hint, enabled, managed, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Kind, m.Name, m.CheckID, asJSON(m.Config), m.Slug, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire,
 		hash, m.TokenHint, m.Enabled, m.Managed, ms(m.NextRunAt), ms(m.CreatedAt), ms(m.UpdatedAt))
 	return err
 }
 
+// UpdateMonitor saves a monitor's settings, and has its runs and checks follow them.
 func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
-	return s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
+	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
 		enabled = ?, failures = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
-		m.Name, asJSON(m.Config), m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), ms(m.UpdatedAt), m.ID)
+		m.Name, asJSON(m.Config), m.Slug, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), ms(m.UpdatedAt), m.ID); err != nil {
+		return err
+	}
+	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
+	if err != nil {
+		return err
+	}
+	cert, watched := checks[m.CertificateKey()]
+	if watched && cert.Labels["monitor"] != m.Name {
+		if _, err := s.exec(ctx, `UPDATE checks SET name = ?, labels = ? WHERE id = ?`, m.CertificateName(), asJSON(m.CertificateLabels()), cert.ID); err != nil {
+			return err
+		}
+	}
+	if watched && !m.WatchesCertificate() {
+		if err := s.dropCertificate(ctx, m, cert); err != nil {
+			return err
+		}
+		delete(checks, m.CertificateKey())
+	}
+	if m.Enabled {
+		return nil
+	}
+	if _, err := s.exec(ctx, `UPDATE monitor_runs SET state = 'unknown' WHERE monitor_id = ? AND state = 'running'`, m.ID); err != nil {
+		return err
+	}
+	for _, c := range checks {
+		if err := s.MarkCheckUnknown(ctx, c.ID, m.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropCertificate removes a check that nothing updates any more, unless an incident's record
+// needs it.
+func (s *Store) dropCertificate(ctx context.Context, m domain.Monitor, cert domain.Check) error {
+	history, err := s.MonitorInIncidents(ctx, m.CertificateKey())
+	if err != nil {
+		return err
+	}
+	if history {
+		return s.MarkCheckUnknown(ctx, cert.ID, m.UpdatedAt)
+	}
+	return s.DeleteCheck(ctx, cert.ID)
+}
+
+// DeleteMonitor removes a monitor with its checks.
+func (s *Store) DeleteMonitor(ctx context.Context, m domain.Monitor) error {
+	return s.Tx(ctx, func(ctx context.Context) error {
+		checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
+		if err != nil {
+			return err
+		}
+		for _, c := range checks {
+			if err := s.DeleteCheck(ctx, c.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MonitorInIncidents reports whether a check with one of these keys is part of an incident's
+// record. Deleting it would take that away.
+func (s *Store) MonitorInIncidents(ctx context.Context, keys ...string) (bool, error) {
+	marks, args := in(keys)
+	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks i JOIN checks c ON c.id = i.check_id WHERE c.source_id = ? AND c.external_key IN `+marks+`)`,
+		append([]any{domain.BuiltinSourceID}, args...)...)
 }
 
 func (s *Store) RenameMonitorCheck(ctx context.Context, checkID, name string) error {
@@ -80,4 +160,33 @@ func (s *Store) FinishMonitor(ctx context.Context, m domain.Monitor, claimed tim
 		WHERE id = ? AND enabled AND next_run_at = ? AND updated_at = ?`,
 		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
 	return n == 1, err
+}
+
+// Ping key --------------------------------------------------------------------
+
+// PingKeySetting is where the ping key is among the settings.
+const PingKeySetting = "ping_key"
+
+type pingKey struct {
+	Hash      string    `json:"hash"`
+	Hint      string    `json:"hint"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// PingKey returns the key that opens every heartbeat with a slug, and its hash. Both are empty
+// when there is none.
+func (s *Store) PingKey(ctx context.Context) (domain.PingKey, string, error) {
+	raw, managed, err := s.Setting(ctx, PingKeySetting)
+	if err != nil || raw == nil {
+		return domain.PingKey{}, "", err
+	}
+	var v pingKey
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return domain.PingKey{}, "", err
+	}
+	return domain.PingKey{Hint: v.Hint, CreatedAt: &v.CreatedAt, Managed: managed}, v.Hash, nil
+}
+
+func (s *Store) PutPingKey(ctx context.Context, key string, managed bool) error {
+	return s.PutSetting(ctx, PingKeySetting, pingKey{Hash: id.Hash(key), Hint: id.Hint(key), CreatedAt: s.clock.Now()}, managed)
 }

@@ -23,7 +23,7 @@ func TestStatusHostServesOnlyPublicPages(t *testing.T) {
 	h := s.Mount(http.NewServeMux())
 	s.Config.StatusHost = "status.example.com:8443"
 	for _, host := range []string{"status.example.com:8443", "status.example.com", "Status.Example.com", "status.example.com:443", "status.example.com.", "status.example.com.:443"} {
-		for _, path := range []string{"/", "/app/", "/api/v1/me", "/api/v1/auth/oidc/start", "/ingest/x", "/hb/x", "/ack/x", "/hooks/x", "/runner/ws", "/mcp", "/metrics"} {
+		for _, path := range []string{"/", "/app/", "/api/v1/me", "/api/v1/auth/oidc/start", "/ingest/x", "/hb/x", "/ping/x", "/ack/x", "/hooks/x", "/runner/ws", "/mcp", "/metrics"} {
 			r := httptest.NewRequest(http.MethodGet, path, nil)
 			r.Host = host
 			w := httptest.NewRecorder()

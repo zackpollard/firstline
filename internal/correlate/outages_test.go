@@ -417,5 +417,14 @@ func TestUnmappedChecks(t *testing.T) {
 			f.t.Fatal("attached ignored check")
 		}
 		f.list(4)
+		// Nobody can map a check that Firstline made beside a monitor's own.
+		f.must(f.db.EnsureBuiltinSource(f.ctx))
+		now := f.clk.Now()
+		derived := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_1:certificate", Name: "G", State: domain.CheckFiring, BadSince: &now, Configured: true, ReportedImpact: domain.ImpactDegraded}
+		f.must(f.db.CreateCheck(f.ctx, &derived))
+		f.tick(time.Minute)
+		if f.check(derived.ID).IncidentID == nil {
+			f.t.Fatal("a certificate that runs out goes unnoticed")
+		}
 	})
 }

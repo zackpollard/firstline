@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zackpollard/firstline/internal/api"
 	"github.com/zackpollard/firstline/internal/bus"
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
@@ -25,8 +24,6 @@ import (
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
 )
-
-var _ api.MonitorService = (*Service)(nil)
 
 type projector struct{}
 
@@ -129,7 +126,7 @@ func TestHeartbeat(t *testing.T) {
 		checkState(t, db, m.CheckID, domain.CheckFiring)
 		alerts, err := db.Alerts(ctx, 10, m.CheckID)
 		must(t, err)
-		if len(alerts) != 4 {
+		if len(alerts) != 6 {
 			t.Fatal(alerts)
 		}
 		rotated, err := s.Rotate(ctx, domain.System, m.ID)
@@ -167,7 +164,7 @@ func TestMonitorEdits(t *testing.T) {
 		}
 		m.Enabled = false
 		m.Name = "Backup reports"
-		edited, err := s.Update(ctx, domain.System, *m)
+		edited, err := s.Update(ctx, domain.System, *m, nil)
 		must(t, err)
 		checkState(t, db, c.ID, domain.CheckUnknown)
 		c, err = db.Check(ctx, c.ID)
@@ -175,7 +172,7 @@ func TestMonitorEdits(t *testing.T) {
 		if edited.CheckID != c.ID || c.Name != m.Name || c.Impact == nil || *c.GraceSeconds != 7 {
 			t.Fatal(edited, c)
 		}
-		ping(t, s, "GET", link, 404)
+		ping(t, s, "GET", link, 200)
 		clk.Advance(time.Hour)
 		tick(t, s)
 		checkState(t, db, c.ID, domain.CheckUnknown)
@@ -183,7 +180,7 @@ func TestMonitorEdits(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.Enabled = true
-		_, err = s.Update(ctx, domain.System, *m)
+		_, err = s.Update(ctx, domain.System, *m, nil)
 		must(t, err)
 		ping(t, s, "POST", link+"/fail", 200)
 		checkState(t, db, c.ID, domain.CheckFiring)
@@ -218,7 +215,7 @@ func TestMonitorEdits(t *testing.T) {
 		must(t, db.CreateCheck(ctx, &check))
 		managed.CheckID = check.ID
 		must(t, db.CreateMonitor(ctx, managed, nil))
-		if _, err := s.Update(ctx, domain.System, managed); !errors.Is(err, domain.ErrManaged) {
+		if _, err := s.Update(ctx, domain.System, managed, nil); !errors.Is(err, domain.ErrManaged) {
 			t.Fatal(err)
 		}
 		if _, err := s.Rotate(ctx, domain.System, managed.ID); !errors.Is(err, domain.ErrManaged) {
@@ -311,7 +308,7 @@ func TestFailureThresholdAndRecovery(t *testing.T) {
 		}
 		alerts, err := db.Alerts(ctx, 20, m.CheckID)
 		must(t, err)
-		if len(alerts) != 4 {
+		if len(alerts) != 6 {
 			t.Fatal(alerts)
 		}
 	})
@@ -367,7 +364,7 @@ func TestFailureBelowTheThresholdIsNotARecovery(t *testing.T) {
 		run(503, domain.CheckFiring)
 		// Someone calms the monitor down in the middle of the outage.
 		m.FailuresToFire = 5
-		_, err = s.Update(ctx, domain.System, *m)
+		_, err = s.Update(ctx, domain.System, *m, nil)
 		must(t, err)
 		run(503, domain.CheckFiring)
 		run(200, domain.CheckOK)
@@ -375,7 +372,7 @@ func TestFailureBelowTheThresholdIsNotARecovery(t *testing.T) {
 		// Nobody knows how a monitor is doing when it's switched back on.
 		for _, on := range []bool{false, true} {
 			m.Enabled = on
-			_, err = s.Update(ctx, domain.System, *m)
+			_, err = s.Update(ctx, domain.System, *m, nil)
 			must(t, err)
 		}
 		run(503, domain.CheckUnknown)

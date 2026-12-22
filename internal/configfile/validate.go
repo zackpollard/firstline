@@ -150,7 +150,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 			f.glob(x.pos, g)
 		}
 	}
-	monitors := map[string]bool{}
+	monitors, slugs := map[string]bool{}, map[string]bool{}
 	for i, x := range f.monitors {
 		v := x.v
 		f.unique(x.field("name"), monitors, "monitor name", v.Name)
@@ -160,10 +160,29 @@ func (f *files) validate(d Deps, runners map[string]string) {
 			f.bad(x.pos, "Monitor %q: %v", v.Name, err)
 		}
 		f.monitors[i].v.Config, f.monitors[i].v.Timeout, f.monitors[i].v.Failures = m.Config, m.TimeoutSeconds, m.FailuresToFire
-		if v.Kind == domain.MonitorHeartbeat {
-			f.monitors[i].v.Token = token(x.field("token"), v.Token)
-		} else if v.Token != "" {
-			f.bad(x.field("token"), "Only heartbeats use tokens")
+		if v.Slug != "" {
+			f.unique(x.field("slug"), slugs, "slug", v.Slug)
+		}
+		switch {
+		case v.Kind != domain.MonitorHeartbeat:
+			if v.Token != "" {
+				f.bad(x.field("token"), "Only heartbeats use tokens")
+			}
+		case v.Token != "":
+			v.Token = token(x.field("token"), v.Token)
+			if domain.IsUUID(v.Token) { // any spelling of it reaches the job's address
+				v.Token = strings.ToLower(v.Token)
+			}
+			f.monitors[i].v.Token = v.Token
+		case v.Slug == "":
+			f.bad(x.pos, "Heartbeat %q needs a slug or a token", v.Name)
+		}
+	}
+	if x := f.pingKey; x != nil {
+		if x.v = token(x.pos, x.v); x.v != "" {
+			if err := domain.ValidatePingKey(x.v); err != nil {
+				f.bad(x.pos, "Ping key: %v", err)
+			}
 		}
 	}
 	f.people(d)

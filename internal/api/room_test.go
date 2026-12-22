@@ -32,6 +32,7 @@ func TestOverviewUnmapped(t *testing.T) {
 			check.SourceID, check.ExternalKey, check.Name = domain.BuiltinSourceID, name, name
 			must(t, db.CreateCheck(ctx, &check))
 		}
+		must(t, db.CreateCheck(ctx, &domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_1:certificate", Name: "Certificate of Web"}))
 		var o Overview
 		c.request(t, domain.RoleViewer, "GET", "/overview", "", 200, &o)
 		if o.Unmapped != 2 {

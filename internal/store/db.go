@@ -382,6 +382,7 @@ var taken = map[string]string{
 	"users_email_key":              "An account already uses this email address.",
 	"sources_name_key":             "A source already has this name.",
 	"monitors_name_key":            "A monitor already has this name.",
+	"monitors_slug_key":            "A heartbeat already uses this slug.",
 	"runners_name_key":             "A runner already has this name.",
 	"component_groups_slug_key":    "A component group already uses this slug.",
 	"components_slug_key":          "A component already uses this slug.",

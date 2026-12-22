@@ -99,7 +99,12 @@ type housekeeping struct {
 	clock    clock.Clock
 }
 
-const eventsKept = 7 * 24 * time.Hour
+const (
+	eventsKept = 7 * 24 * time.Hour
+	// Uptime goes back a year, worked out from the monitors' own alerts.
+	monitorDays = 366
+	uptimeDays  = 400
+)
 
 func (*housekeeping) Name() string    { return "housekeeping" }
 func (*housekeeping) Wakes() []string { return nil }
@@ -114,8 +119,10 @@ func (h *housekeeping) Tick(ctx context.Context) (time.Time, error) {
 	for _, prune := range []func() (int64, error){
 		func() (int64, error) { return h.store.PruneEvents(ctx, now.Add(-eventsKept)) },
 		func() (int64, error) {
-			return h.store.PruneAlerts(ctx, now.Add(-time.Duration(settings.Retention.AlertDays)*day))
+			kept := int(settings.Retention.AlertDays)
+			return h.store.PruneAlerts(ctx, now.AddDate(0, 0, -kept), now.AddDate(0, 0, -max(kept, uptimeDays)))
 		},
+		func() (int64, error) { return h.store.PruneMonitorHours(ctx, now.AddDate(0, 0, -monitorDays)) },
 		func() (int64, error) {
 			return h.store.ClearToolOutput(ctx, now.Add(-time.Duration(settings.Retention.OutputDays)*day))
 		},

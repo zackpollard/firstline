@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -43,11 +44,12 @@ func newConsole(db *store.Store, clk *clock.Fake) console {
 	pub, settings := bus.New(db, log), vault.New(db, nil, nil)
 	projector := status.New(status.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Log: log})
 	d := incident.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log}
+	signals := ingest.New(ingest.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log})
 	mux := http.NewServeMux()
 	a := New(mux, Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log,
 		Incidents: incident.New(d), Maintenance: incident.NewMaintenance(d), Responder: overviewResponder{},
-		Signals:  ingest.New(ingest.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log}),
-		Monitors: monitor.New(monitor.Deps{Store: db, Clock: clk, Publisher: pub, Log: log}),
+		Signals:  signals,
+		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}}),
 	})
 	return console{a, mux}
 }

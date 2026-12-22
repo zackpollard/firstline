@@ -12,6 +12,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/probe"
 )
 
 func setDefaults(m *domain.Monitor) {
@@ -19,6 +20,10 @@ func setDefaults(m *domain.Monitor) {
 	m.FailuresToFire = cmp.Or(m.FailuresToFire, m.Kind.DefaultFailures())
 	c := &m.Config
 	switch m.Kind {
+	case domain.MonitorHeartbeat:
+		if c.Schedule != "" && c.HeartbeatGrace == 0 {
+			c.HeartbeatGrace = 60 * 60
+		}
 	case domain.MonitorHTTP:
 		c.Method = cmp.Or(strings.ToUpper(c.Method), "GET")
 	case domain.MonitorDNS:
@@ -35,7 +40,9 @@ func validate(m *domain.Monitor) error {
 	if strings.TrimSpace(m.Name) == "" {
 		return domain.Invalid("name", "is required")
 	}
-	if m.IntervalSeconds < 10 || m.IntervalSeconds > 2678400 {
+	if scheduled := m.Kind == domain.MonitorHeartbeat && m.Config.Schedule != ""; scheduled && m.IntervalSeconds != 0 {
+		return domain.Invalid("intervalSeconds", "leave it out when there's a schedule")
+	} else if !scheduled && (m.IntervalSeconds < 10 || m.IntervalSeconds > 2678400) {
 		return domain.Invalid("intervalSeconds", "must be between 10 and 2678400")
 	}
 	if m.TimeoutSeconds < 1 || m.TimeoutSeconds > 60 {
@@ -44,9 +51,18 @@ func validate(m *domain.Monitor) error {
 	if m.FailuresToFire < 1 || m.FailuresToFire > 20 {
 		return domain.Invalid("failuresToFire", "must be between 1 and 20")
 	}
+	if m.Slug != "" && m.Kind != domain.MonitorHeartbeat {
+		return domain.Invalid("slug", "only heartbeats have one")
+	}
+	if m.Slug != "" && !slugPattern.MatchString(m.Slug) {
+		return domain.Invalid("slug", "use up to 100 small letters, numbers, dashes and underscores")
+	}
 	c := &m.Config
 	switch m.Kind {
 	case domain.MonitorHeartbeat:
+		if err := validateSchedule(c); err != nil {
+			return err
+		}
 		if c.HeartbeatGrace < 0 || c.HeartbeatGrace > math.MaxInt64/int64(time.Second)-m.IntervalSeconds {
 			return domain.Invalid("config.heartbeatGraceSeconds", "must be a non-negative duration")
 		}
@@ -68,8 +84,29 @@ func validate(m *domain.Monitor) error {
 		if c.Resolver != "" && !validAddress(c.Resolver) {
 			return domain.Invalid("config.resolver", "expected a host with an optional port")
 		}
+	case domain.MonitorPing:
+		if c.Hostname == "" || strings.ContainsAny(c.Hostname, " /\r\n\t") || strings.Contains(c.Hostname, ":") && net.ParseIP(c.Hostname) == nil {
+			return domain.Invalid("config.hostname", "expected a name or an address without a port")
+		}
 	default:
-		return domain.Invalid("kind", "expected heartbeat, http, tcp or dns")
+		return domain.Invalid("kind", "expected heartbeat, http, tcp, dns or ping")
+	}
+	return nil
+}
+
+func validateSchedule(c *domain.MonitorConfig) error {
+	if c.Schedule == "" {
+		if c.Timezone != "" {
+			return domain.Invalid("config.timezone", "only a schedule has a time zone")
+		}
+		return nil
+	}
+	if _, err := domain.ParseSchedule(c.Schedule); err != nil {
+		return domain.Invalid("config.schedule", "%s", err)
+	}
+	// Local would be another zone on every machine.
+	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "Local" {
+		return domain.Invalid("config.timezone", "expected a time zone such as Europe/London")
 	}
 	return nil
 }
@@ -91,6 +128,16 @@ func validateHTTP(c *domain.MonitorConfig) error {
 	if c.CertDaysLeft < 0 || int64(c.CertDaysLeft) > math.MaxInt64/int64(24*time.Hour) || c.CertDaysLeft > 0 && u.Scheme != "https" {
 		return domain.Invalid("config.certDaysLeft", "use a positive number of days with HTTPS")
 	}
+	if days := c.CertWarnDays; days != nil {
+		switch {
+		case *days < 0 || *days > 365:
+			return domain.Invalid("config.certWarnDays", "must be between 0 and 365")
+		case *days > 0 && (u.Scheme != "https" || c.SkipTLSVerify):
+			return domain.Invalid("config.certWarnDays", "needs HTTPS with a certificate that's checked")
+		case c.CertDaysLeft > 0:
+			return domain.Invalid("config.certWarnDays", "use this or certDaysLeft, not both")
+		}
+	}
 	if strings.ContainsAny(c.Method, " \r\n\t") {
 		return domain.Invalid("config.method", "expected an HTTP method")
 	}
@@ -105,19 +152,9 @@ func validateHTTP(c *domain.MonitorConfig) error {
 		}
 	}
 	for _, status := range c.ExpectStatus {
-		if _, _, ok := statusRange(status); !ok {
+		if _, _, ok := probe.StatusRange(status); !ok {
 			return domain.Invalid("config.expectStatus", "expected a status code or range such as 200-299")
 		}
 	}
 	return nil
-}
-
-func statusRange(status string) (int, int, bool) {
-	low, high, both := strings.Cut(status, "-")
-	if !both {
-		high = low
-	}
-	a, err1 := strconv.Atoi(low)
-	b, err2 := strconv.Atoi(high)
-	return a, b, err1 == nil && err2 == nil && a >= 100 && a <= b && b <= 599
 }

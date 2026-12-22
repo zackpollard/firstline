@@ -95,7 +95,7 @@
 			name="config.certDaysLeft"
 			label="Warn before its certificate expires"
 			optional
-			help="In days. It also fires when fewer are left. Empty doesn't look at the date."
+			help="In days. The monitor itself fires when fewer are left. Empty gives the certificate a check of its own."
 		>
 			<Input type="number" min="1" inputmode="numeric" class="w-28!" bind:value={it.values.config.certDaysLeft} />
 		</Field>
@@ -110,20 +110,26 @@
 				<Select bind:value={it.values.config.recordType} options={recordTypes} />
 			</Field>
 		</div>
+	{:else if values.kind === 'ping'}
+		<Field name="config.hostname" label="Name or address"><Input mono bind:value={it.values.config.hostname} /></Field>
 	{/if}
 
-	<Field name="intervalSeconds" label={values.kind === 'heartbeat' ? 'It should report every' : 'Look every'}>
-		<DurationInput
-			in={[1, 60, 3600, 86_400]}
-			bind:value={
-				() => it.values.intervalSeconds,
-				(next) => {
-					if (next !== it.values.intervalSeconds) ownInterval = true;
-					it.values.intervalSeconds = next ?? null;
+	{#if values.config.schedule}
+		<p>It should report on the schedule <code>{values.config.schedule}</code>, {values.config.timezone || 'UTC'}.</p>
+	{:else}
+		<Field name="intervalSeconds" label={values.kind === 'heartbeat' ? 'It should report every' : 'Look every'}>
+			<DurationInput
+				in={[1, 60, 3600, 86_400]}
+				bind:value={
+					() => it.values.intervalSeconds,
+					(next) => {
+						if (next !== it.values.intervalSeconds) ownInterval = true;
+						it.values.intervalSeconds = next ?? null;
+					}
 				}
-			}
-		/>
-	</Field>
+			/>
+		</Field>
+	{/if}
 	{#if values.kind === 'heartbeat'}
 		<Field
 			name="config.heartbeatGraceSeconds"

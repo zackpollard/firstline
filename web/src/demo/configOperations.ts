@@ -3,6 +3,7 @@ import { forbiddenPhrase } from '../lib/room/public.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
 import type { Check, Component, Maintenance, Monitor, MonitorConfig, Source, User } from './db.ts';
+import type { PingKey } from '../lib/api/index.ts';
 import { free, pause, refuse, secret } from './helpers.ts';
 import type { Handlers } from './operations.ts';
 import { uptimeOf } from './uptime.ts';
@@ -36,6 +37,9 @@ type Mine =
 	| 'createMonitor'
 	| 'updateMonitor'
 	| 'rotateMonitor'
+	| 'getMonitorHistory'
+	| 'getPingKey'
+	| 'setPingKey'
 	| 'runMonitor'
 	| 'deleteMonitor'
 	| 'listChanges'
@@ -167,13 +171,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		timer.unref?.();
 	};
 
-	const checkMonitor = (m: {
-		name: string;
-		kind: Monitor['kind'];
-		config: MonitorConfig;
-		intervalSeconds: number;
-		timeoutSeconds: number;
-	}) => {
+	let pingKey: PingKey = { hint: '', createdAt: null, managed: false };
+	const checkMonitor = (m: { name: string; kind: Monitor['kind']; config: MonitorConfig; intervalSeconds?: number }) => {
 		const { config } = m;
 		const address = (text = '') => /^[^\s:]+:\d{1,5}$/.test(text);
 		if (!m.name.trim()) throw refuse('name', 'is required');
@@ -188,6 +187,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		}
 		if (m.kind === 'tcp' && !address(config.address)) throw refuse('config.address', 'expected a host and port');
 		if (m.kind === 'dns' && !config.hostname?.trim()) throw refuse('config.hostname', 'is required');
+		if (m.kind === 'ping' && !/^[^\s/]+$/.test(config.hostname ?? ''))
+			throw refuse('config.hostname', 'expected a name or an address without a port');
 	};
 
 	// Maintenance ---------------------------------------------------------------
@@ -519,7 +520,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			});
 			const { check: _, ...settings } = body;
 			const monitor: Monitor = {
-				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2 },
+				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2, slug: '', intervalSeconds: 0 },
 				...settings,
 				id,
 				checkId: check.id,
@@ -530,7 +531,9 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				lastOkAt: heartbeat ? null : world.now(),
 				lastError: '',
 				lastLatencyMs: heartbeat ? null : 18,
-				nextRunAt: new Date(Date.now() + (body.intervalSeconds + (body.config.heartbeatGraceSeconds ?? 0)) * 1000).toISOString(),
+				nextRunAt: new Date(
+					Date.now() + ((body.intervalSeconds ?? 0) + (body.config.heartbeatGraceSeconds ?? 0)) * 1000
+				).toISOString(),
 				...stamp()
 			};
 			world.db.monitors.push(monitor);
@@ -552,6 +555,19 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			world.publish('check.changed', null, monitor.checkId);
 			world.recompute();
 			return next;
+		},
+		getMonitorHistory: () => ({
+			uptime: { day: null, month: null, year: null, since: null },
+			hours: [],
+			runs: [],
+			incidents: []
+		}),
+		getPingKey: () => pingKey,
+		setPingKey: ({ body, user }) => {
+			const key = body.key || secret('flpk');
+			pingKey = { hint: `…${key.slice(-4)}`, createdAt: world.now(), managed: false };
+			changed(user, 'ping_key.set', 'ping_key', 'ping_key');
+			return { key };
 		},
 		rotateMonitor: ({ path, user }) => {
 			if (world.editable(world.db.monitors, path.id).kind !== 'heartbeat')

@@ -1,9 +1,10 @@
-// Package monitor schedules network checks and accepts heartbeat pings.
+// Package monitor schedules network checks and takes what jobs report about themselves.
 package monitor
 
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"time"
 
@@ -23,11 +24,15 @@ type Deps struct {
 	Clock     clock.Clock
 	Log       *slog.Logger
 	PublicURL *url.URL
+	// Client names who sent a request, for the limit on pings.
+	Client func(*http.Request) string
 }
 
 type Service struct {
 	Deps
-	slots chan struct{}
+	slots               chan struct{}
+	clients, heartbeats limiter
+	bodyTime            time.Duration
 	// Only Tick uses these. Its context ends with this replica's time as leader, so a new
 	// one gives heartbeats their head start again.
 	term         <-chan struct{}
@@ -37,7 +42,7 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, slots: make(chan struct{}, 16)}
+	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }
@@ -54,7 +59,7 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 	}
 	now := s.Clock.Now()
 	m = domain.Monitor{
-		ID: id.New("mon"), Name: m.Name, Kind: m.Kind, Config: m.Config,
+		ID: id.New("mon"), Name: m.Name, Kind: m.Kind, Config: m.Config, Slug: m.Slug,
 		IntervalSeconds: m.IntervalSeconds, TimeoutSeconds: m.TimeoutSeconds, FailuresToFire: m.FailuresToFire,
 		Enabled: m.Enabled, CreatedAt: now, UpdatedAt: now, NextRunAt: now,
 	}
@@ -65,9 +70,10 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 		m.TokenHint = id.Hint(token)
 		hash = new(id.Hash(token))
 		link = s.PublicURL.JoinPath("hb", token).String()
-		m.NextRunAt = heartbeatDeadline(m, now)
+		m.NextRunAt = m.DueAfter(now)
 	}
-	err := s.Store.Tx(ctx, func(ctx context.Context) error {
+	// A name or slug that's taken waits for whoever holds that monitor, who may want what this has.
+	err := s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		c := domain.Check{
 			ExternalKey: m.ID, Name: m.Name, SourceID: domain.BuiltinSourceID,
 			ComponentID: settings.ComponentID, Impact: settings.Impact, GraceSeconds: settings.GraceSeconds,
@@ -112,7 +118,7 @@ func (s *Service) audit(ctx context.Context, by domain.Actor, action string, m d
 
 func (s *Service) edit(ctx context.Context, by domain.Actor, monitorID, action string, fn func(context.Context, *domain.Monitor) error) error {
 	return s.Store.Tx(ctx, func(ctx context.Context) error {
-		m, err := s.Store.Monitor(ctx, monitorID)
+		m, err := s.Store.LockMonitor(ctx, monitorID)
 		if err != nil {
 			return err
 		}
@@ -126,11 +132,19 @@ func (s *Service) edit(ctx context.Context, by domain.Actor, monitorID, action s
 	})
 }
 
-func (s *Service) Update(ctx context.Context, by domain.Actor, in domain.Monitor) (*domain.Monitor, error) {
+// Update keeps the stored slug when slug is nil.
+func (s *Service) Update(ctx context.Context, by domain.Actor, in domain.Monitor, slug *string) (*domain.Monitor, error) {
 	var result *domain.Monitor
 	err := s.edit(ctx, by, in.ID, "update", func(ctx context.Context, m *domain.Monitor) error {
 		if in.Kind != m.Kind {
 			return domain.Invalid("kind", "cannot change the monitor type")
+		}
+		in.Slug = m.Slug
+		if slug != nil {
+			in.Slug = *slug
+		}
+		if in.Config.IgnoreUnfinished == nil {
+			in.Config.IgnoreUnfinished = m.Config.IgnoreUnfinished
 		}
 		if err := validate(&in); err != nil {
 			return err
@@ -141,22 +155,15 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, in domain.Monitor
 				return err
 			}
 		}
-		wasEnabled := m.Enabled
+		old := *m
 		if !in.Enabled {
-			if err := s.Store.MarkCheckUnknown(ctx, m.CheckID, now); err != nil {
-				return err
-			}
 			m.Failures = 0
 		}
-		m.Name, m.Config, m.Enabled = in.Name, in.Config, in.Enabled
+		m.Name, m.Config, m.Slug, m.Enabled = in.Name, in.Config, in.Slug, in.Enabled
 		m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire = in.IntervalSeconds, in.TimeoutSeconds, in.FailuresToFire
 		m.NextRunAt = now
 		if m.Kind == domain.MonitorHeartbeat {
-			from := now
-			if m.LastRunAt != nil && wasEnabled && m.Enabled {
-				from = *m.LastRunAt
-			}
-			m.NextRunAt = heartbeatDeadline(*m, from)
+			m.NextRunAt = m.DueAfterEdit(old, now)
 		}
 		// An edit in the same millisecond must also invalidate in-flight probes.
 		if !now.After(m.UpdatedAt) {
@@ -171,7 +178,7 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, in domain.Monitor
 
 func (s *Service) Delete(ctx context.Context, by domain.Actor, monitorID string) error {
 	return s.edit(ctx, by, monitorID, "delete", func(ctx context.Context, m *domain.Monitor) error {
-		return s.Store.DeleteCheck(ctx, m.CheckID)
+		return s.Store.DeleteMonitor(ctx, *m)
 	})
 }
 

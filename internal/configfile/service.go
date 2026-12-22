@@ -240,7 +240,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err != nil {
 			return err
 		}
-		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.sectionsAndSettings} {
+		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.sectionsAndSettings} {
 			if err := fn(ctx); err != nil {
 				return err
 			}

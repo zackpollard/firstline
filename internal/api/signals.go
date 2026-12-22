@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"path"
 	"slices"
@@ -85,10 +87,11 @@ type checksEdit struct {
 }
 
 type monitorBody struct {
-	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns"`
+	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping"`
 	Name            string               `json:"name" minLength:"1" maxLength:"100"`
 	Config          domain.MonitorConfig `json:"config"`
-	IntervalSeconds int64                `json:"intervalSeconds" minimum:"10" maximum:"2678400"`
+	Slug            *string              `json:"slug,omitempty" maxLength:"100" doc:"For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has"`
+	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400" doc:"At least 10, and left out for a heartbeat with a schedule"`
 	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60" default:"10"`
 	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" doc:"Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest"`
 	Enabled         *bool                `json:"enabled,omitempty"`
@@ -99,6 +102,28 @@ type monitorBody struct {
 type CreatedMonitor struct {
 	Monitor domain.Monitor `json:"monitor"`
 	URL     string         `json:"url,omitempty"`
+}
+
+// MonitorHistory is what a monitor saw.
+type MonitorHistory struct {
+	Uptime    domain.MonitorUptime `json:"uptime"`
+	Hours     []domain.MonitorHour `json:"hours" doc:"What its probes found, oldest first. Hours without one are left out"`
+	Runs      []domain.MonitorRun  `json:"runs" doc:"What a heartbeat's job reported, newest first"`
+	Incidents []domain.Incident    `json:"incidents" doc:"The newest ones it was part of"`
+}
+
+type monitorHistoryInput struct {
+	ByID
+	Days int `query:"days" default:"30" minimum:"1" maximum:"366" doc:"How far back the hours go"`
+}
+
+type pingKeyBody struct {
+	Key string `json:"key,omitempty" maxLength:"200" doc:"One that jobs use already. Left out, it's a new one"`
+}
+
+// NewPingKey carries the ping key, which is shown once.
+type NewPingKey struct {
+	Key string `json:"key"`
 }
 
 func (a *API) registerSignals() {
@@ -234,14 +259,31 @@ func (a *API) registerSignals() {
 		return m
 	}
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors", "createMonitor", "Add a built-in check", func(ctx context.Context, in *Sent[monitorBody]) (CreatedMonitor, error) {
-		m, url, err := a.Monitors.Create(ctx, actor(ctx), monitor(domain.Monitor{}, in.Body), in.Body.Check)
+		var slug string
+		set(&slug, in.Body.Slug)
+		m, url, err := a.Monitors.Create(ctx, actor(ctx), monitor(domain.Monitor{Slug: slug}, in.Body), in.Body.Check)
 		if err != nil {
 			return CreatedMonitor{}, err
 		}
 		return CreatedMonitor{Monitor: *m, URL: url}, nil
 	})
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/monitors/{id}", "updateMonitor", "Change a built-in check", func(ctx context.Context, in *ByIDSent[monitorBody]) (*domain.Monitor, error) {
-		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body))
+		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body), in.Body.Slug)
+	})
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/monitors/{id}/history", "getMonitorHistory", "What a built-in check saw", a.monitorHistory)
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/ping-key", "getPingKey", "The key that opens every heartbeat with a slug", func(ctx context.Context, _ *None) (domain.PingKey, error) {
+		return a.Monitors.PingKey(ctx)
+	})
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/ping-key", "setPingKey", "Make or replace the ping key", func(ctx context.Context, in *Sent[pingKeyBody]) (out NewPingKey, err error) {
+		old, err := a.Monitors.PingKey(ctx)
+		if err != nil {
+			return out, err
+		}
+		err = a.save(ctx, "ping_key.set", "ping_key", func() string { return "ping_key" }, "Ping key", old.Managed, func(ctx context.Context) error {
+			out.Key, err = a.Monitors.SetPingKey(ctx, in.Body.Key)
+			return err
+		})
+		return out, err
 	})
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors/{id}/rotate", "rotateMonitor", "Replace a heartbeat's URL", func(ctx context.Context, in *ByID) (SecretURL, error) {
 		url, err := a.Monitors.Rotate(ctx, actor(ctx), in.ID)
@@ -253,6 +295,31 @@ func (a *API) registerSignals() {
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/monitors/{id}", "deleteMonitor", "Remove a built-in check", func(ctx context.Context, in *ByID) (None, error) {
 		return None{}, a.Monitors.Delete(ctx, actor(ctx), in.ID)
 	})
+}
+
+func (a *API) monitorHistory(ctx context.Context, in *monitorHistoryInput) (out MonitorHistory, err error) {
+	m, err := a.Store.Monitor(ctx, in.ID)
+	if err != nil {
+		return out, err
+	}
+	if out.Uptime, err = a.Store.MonitorUptime(ctx, m); err != nil {
+		return out, err
+	}
+	if out.Hours, err = a.Store.MonitorHours(ctx, m.ID, a.Clock.Now().AddDate(0, 0, -in.Days)); err != nil {
+		return out, err
+	}
+	if out.Runs, err = a.Store.MonitorRuns(ctx, m.ID, math.MaxInt32); err != nil {
+		return out, err
+	}
+	checks := []string{m.CheckID}
+	certificate, err := a.Store.CheckByKey(ctx, domain.BuiltinSourceID, m.CertificateKey())
+	if err == nil {
+		checks = append(checks, certificate.ID)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return out, err
+	}
+	out.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{CheckIDs: checks, Limit: 20})
+	return out, err
 }
 
 func (e checkEdit) onlyMutes() bool {

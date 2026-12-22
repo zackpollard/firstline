@@ -32,10 +32,10 @@ func (s *Store) ConfigComponentHistory(ctx context.Context, key string) (bool, e
 	return history, err
 }
 
-// ConfigChecksInIncidents reports whether any check of a source, or the one check of a
-// monitor, is part of an incident's record. Deleting it would take that away.
-func (s *Store) ConfigChecksInIncidents(ctx context.Context, sourceID, checkID string) (bool, error) {
-	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks ic JOIN checks c ON c.id=ic.check_id WHERE c.source_id=? OR c.id=?)`, sourceID, checkID)
+// ConfigSourceInIncidents reports whether any check of a source is part of an incident's record.
+// Deleting it would take that away.
+func (s *Store) ConfigSourceInIncidents(ctx context.Context, sourceID string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks ic JOIN checks c ON c.id=ic.check_id WHERE c.source_id=?)`, sourceID)
 }
 
 func (s *Store) ConfigRemoveSetting(ctx context.Context, key string) error {
@@ -67,6 +67,11 @@ func (s *Store) ConfigTokenHashes(ctx context.Context) (map[string]string, error
 
 // ConfigPutMonitor saves a monitor and its check. The token is kept when hash is nil.
 func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain.Check, hash *string) error {
+	// Slugs that change places in one apply mustn't clash on the way. The other one gets its new
+	// slug when its turn comes.
+	if _, err := s.exec(ctx, `UPDATE monitors SET slug=NULL WHERE slug=? AND id<>? AND managed`, m.Slug, m.ID); err != nil {
+		return err
+	}
 	if m.ID == "" {
 		if err := s.EnsureBuiltinSource(ctx); err != nil {
 			return err
@@ -82,11 +87,6 @@ func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain
 	if err := s.ConfigureCheck(ctx, &c); err != nil {
 		return err
 	}
-	if !m.Enabled {
-		if err := s.MarkCheckUnknown(ctx, c.ID, m.UpdatedAt); err != nil {
-			return err
-		}
-	}
 	if err := s.UpdateMonitor(ctx, m); err != nil {
 		return err
 	}
@@ -98,6 +98,10 @@ func (s *Store) ConfigReleaseMonitor(ctx context.Context, m domain.Monitor) erro
 		return err
 	}
 	return s.execOne(ctx, `UPDATE monitors SET managed=FALSE WHERE id=?`, m.ID)
+}
+
+func (s *Store) ReleasePingKey(ctx context.Context) error {
+	return s.execOne(ctx, `UPDATE settings SET managed=FALSE WHERE key=?`, PingKeySetting)
 }
 
 // Release only ownership. Other components removed in the same apply may

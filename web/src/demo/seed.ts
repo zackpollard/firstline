@@ -278,6 +278,7 @@ export function seed(now: number): Db {
 		name,
 		checkId,
 		config,
+		slug: '',
 		intervalSeconds: 60,
 		timeoutSeconds: 10,
 		failuresToFire: 2,

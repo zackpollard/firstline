@@ -1,0 +1,206 @@
+package domain
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+func (m Monitor) grace() time.Duration {
+	return time.Duration(m.Config.HeartbeatGrace) * time.Second
+}
+
+// Zone is where a heartbeat's times are read.
+func (m Monitor) Zone() *time.Location {
+	zone, err := time.LoadLocation(m.Config.Timezone)
+	if err != nil {
+		return time.UTC
+	}
+	return zone
+}
+
+// DueAfter is when the next report has to be in after one at t.
+func (m Monitor) DueAfter(t time.Time) time.Time {
+	if m.Config.Schedule == "" {
+		return t.Add(time.Duration(m.IntervalSeconds)*time.Second + m.grace())
+	}
+	schedule, err := ParseSchedule(m.Config.Schedule)
+	if err != nil { // nothing saves one like that
+		return t.Add(24*time.Hour + m.grace())
+	}
+	// Clocks disagree: a job that reports at 02:59:59 for 03:00 has run.
+	return schedule.Next(t.Add(time.Minute).In(m.Zone())).UTC().Add(m.grace())
+}
+
+// DueAfterMiss is the deadline that follows one that passed. It counts from when the report was
+// expected, so that no run is left out when the grace is longer than the time between two.
+func (m Monitor) DueAfterMiss(now time.Time) time.Time { return m.DueAfter(now.Add(-m.grace())) }
+
+// DueAfterEdit is the deadline of a heartbeat that has just changed from old. It still counts
+// from the last report, because an edit isn't a reason to expect another. A deadline that has
+// passed only by the new settings was never one.
+func (m Monitor) DueAfterEdit(old Monitor, now time.Time) time.Time {
+	if old.LastRunAt == nil || !old.Enabled || !m.Enabled {
+		return m.DueAfter(now)
+	}
+	due := m.DueAfter(*old.LastRunAt)
+	if !due.After(now) && old.NextRunAt.After(now) {
+		return m.DueAfter(now)
+	}
+	return due
+}
+
+// RunLimit is how long a run may take.
+func (m Monitor) RunLimit() time.Duration {
+	if m.Config.HeartbeatGrace > 0 {
+		return m.grace()
+	}
+	return time.Duration(m.IntervalSeconds) * time.Second
+}
+
+// CountsUnfinished reports whether a run that doesn't end in time is a failure.
+func (m Monitor) CountsUnfinished() bool {
+	return m.Config.IgnoreUnfinished == nil || !*m.Config.IgnoreUnfinished
+}
+
+// CertificateKey is the external key of the check for the monitor's certificate.
+func (m Monitor) CertificateKey() string { return m.ID + ":certificate" }
+
+func (m Monitor) CertificateName() string { return "Certificate of " + m.Name }
+
+func (m Monitor) CertificateLabels() map[string]string { return map[string]string{"monitor": m.Name} }
+
+// WatchesCertificate reports whether the certificate has a check of its own.
+func (m Monitor) WatchesCertificate() bool {
+	c := m.Config
+	return m.Kind == MonitorHTTP && strings.HasPrefix(strings.ToLower(c.URL), "https:") &&
+		!c.SkipTLSVerify && c.CertDaysLeft == 0 && (c.CertWarnDays == nil || *c.CertWarnDays > 0)
+}
+
+// Certificate is what a server showed.
+type Certificate struct {
+	NotBefore time.Time `json:"notBefore"`
+	NotAfter  time.Time `json:"notAfter"`
+}
+
+const certWarnDays = 14
+
+// Warning is how long before a certificate expires its check fires. One that lives for six days
+// would otherwise always be about to expire.
+func (c MonitorConfig) Warning(cert Certificate) time.Duration {
+	if c.CertWarnDays != nil {
+		return time.Duration(*c.CertWarnDays) * 24 * time.Hour
+	}
+	return min(certWarnDays*24*time.Hour, cert.NotAfter.Sub(cert.NotBefore)/3)
+}
+
+// ProbeResult is what one look at an address found.
+type ProbeResult struct {
+	Problem     string       `json:"problem,omitempty"` // empty when all is well
+	LatencyMS   int64        `json:"latencyMs"`
+	Certificate *Certificate `json:"certificate,omitempty"`
+}
+
+type JobState string
+
+const (
+	JobRunning    JobState = "running"
+	JobOK         JobState = "ok"
+	JobFailed     JobState = "failed"
+	JobUnfinished JobState = "unfinished"
+	JobUnknown    JobState = "unknown"
+	JobLogged     JobState = "logged"
+)
+
+// MonitorRun is one run of a job, as the job told it. Output is untrusted.
+type MonitorRun struct {
+	ID        int64      `json:"id"`
+	RID       string     `json:"rid,omitempty" doc:"The ID that the job gave this run"`
+	State     JobState   `json:"state" enum:"running,ok,failed,unfinished,unknown,logged" doc:"unfinished didn't end in time, unknown wasn't watched to its end, and logged is only a note"`
+	StartedAt *time.Time `json:"startedAt" doc:"Null when the job only said how it ended"`
+	EndedAt   *time.Time `json:"endedAt"`
+	ExitCode  *int       `json:"exitCode"`
+	Output    string     `json:"output,omitempty" doc:"The last 10 kB, without credentials"`
+}
+
+// MonitorHour is what a monitor's probes found in one hour.
+type MonitorHour struct {
+	Hour      time.Time `json:"hour"`
+	Runs      int64     `json:"runs"`
+	Failures  int64     `json:"failures"`
+	LowMS     *int64    `json:"lowMs" doc:"Times are of the probes that worked, so they're null when none did"`
+	AverageMS *int64    `json:"averageMs"`
+	HighMS    *int64    `json:"highMs"`
+}
+
+// MonitorUptime is how much of the time a monitor was fine, in percent. Time in which nobody
+// knew is left out, and all of it is null when nobody ever did.
+type MonitorUptime struct {
+	Day   *float64   `json:"day"`
+	Month *float64   `json:"month" doc:"The last 30 days"`
+	Year  *float64   `json:"year"`
+	Since *time.Time `json:"since" doc:"From when on it's known, a year ago at most"`
+}
+
+// PingKey opens every heartbeat that has a slug.
+type PingKey struct {
+	Hint      string     `json:"hint" doc:"Its last characters, or empty when there is none"`
+	CreatedAt *time.Time `json:"createdAt"`
+	Managed   bool       `json:"managed" doc:"It comes from the config files"`
+}
+
+var (
+	pingKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,200}$`)
+	uuid    = regexp.MustCompile(`^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+)
+
+// IsUUID accepts the form with dashes, which is the one that jobs use.
+func IsUUID(s string) bool { return uuid.MatchString(s) }
+
+// ValidatePingKey refuses a key that's easy to guess, or that would read as a heartbeat's own ID.
+func ValidatePingKey(key string) error {
+	if !pingKey.MatchString(key) || IsUUID(key) {
+		return Invalid("key", "use 16 to 200 letters, numbers, dashes and underscores, but not a UUID")
+	}
+	return nil
+}
+
+// CheckChange is a state that a check took on.
+type CheckChange struct {
+	State CheckState
+	At    time.Time
+}
+
+// UptimeFrom works out how long a check was fine from its changes, oldest first.
+func UptimeFrom(changes []CheckChange, now time.Time) MonitorUptime {
+	var since *time.Time
+	share := func(from time.Time) *float64 {
+		var fine, known time.Duration
+		for i, c := range changes {
+			start, end := c.At, now
+			if i+1 < len(changes) {
+				end = changes[i+1].At
+			}
+			if start.Before(from) {
+				start = from
+			}
+			if c.State == CheckUnknown || !end.After(start) {
+				continue
+			}
+			if since == nil {
+				since = &start
+			}
+			known += end.Sub(start)
+			if c.State == CheckOK {
+				fine += end.Sub(start)
+			}
+		}
+		if known == 0 {
+			return nil
+		}
+		return new(100 * float64(fine) / float64(known))
+	}
+	// The year goes first: it says since when anything is known.
+	year := share(now.AddDate(-1, 0, 0))
+	return MonitorUptime{Day: share(now.AddDate(0, 0, -1)), Month: share(now.AddDate(0, 0, -30)), Year: year, Since: since}
+}

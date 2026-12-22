@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -102,6 +103,7 @@ const (
 	MonitorHTTP      MonitorKind = "http"
 	MonitorTCP       MonitorKind = "tcp"
 	MonitorDNS       MonitorKind = "dns"
+	MonitorPing      MonitorKind = "ping"
 )
 
 // DefaultFailures is how many failures in a row fire a monitor when its settings don't
@@ -123,22 +125,28 @@ type MonitorConfig struct {
 	ExpectBody     string            `json:"expectBody,omitempty" doc:"Text the response must contain"`
 	NoRedirects    bool              `json:"noRedirects,omitempty"`
 	SkipTLSVerify  bool              `json:"skipTlsVerify,omitempty"`
-	CertDaysLeft   int               `json:"certDaysLeft,omitempty" doc:"Fire when the certificate has fewer days left"`
+	CertWarnDays   *int              `json:"certWarnDays,omitempty" minimum:"0" maximum:"365" doc:"Days before the certificate expires that a check of its own warns. 14 if left out, or a third of the certificate's lifetime if that's shorter. 0 for never"`
+	CertDaysLeft   int               `json:"certDaysLeft,omitempty" doc:"Fire when the certificate has fewer days left. The monitor itself then counts as down, and certWarnDays doesn't apply"`
 	Address        string            `json:"address,omitempty" doc:"host:port for TCP"`
-	Hostname       string            `json:"hostname,omitempty" doc:"Name to look up for DNS"`
+	Hostname       string            `json:"hostname,omitempty" doc:"Name to look up for DNS, or a name or address to ping"`
 	RecordType     string            `json:"recordType,omitempty"`
 	Resolver       string            `json:"resolver,omitempty"`
 	ExpectRecord   string            `json:"expectRecord,omitempty"`
-	HeartbeatGrace int64             `json:"heartbeatGraceSeconds,omitempty" doc:"Extra time before a missing heartbeat fires"`
+	Schedule       string            `json:"schedule,omitempty" example:"0 3 * * *" doc:"When a heartbeat's job runs, as five cron fields or a word such as @daily. It takes the place of intervalSeconds"`
+	Timezone       string            `json:"timezone,omitempty" example:"Europe/London" doc:"The schedule's time zone. UTC if left out"`
+	HeartbeatGrace int64             `json:"heartbeatGraceSeconds,omitempty" doc:"Extra time before a missing heartbeat fires, and how long a run may take. With a schedule it's an hour if left out"`
+	// IgnoreUnfinished is what an upgrade sets, so nil keeps what's stored.
+	IgnoreUnfinished *bool `json:"ignoreUnfinished,omitempty" doc:"Don't fire for a run that has started and not finished within the grace"`
 }
 
 type Monitor struct {
 	ID              string        `json:"id"`
-	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns"`
+	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping"`
 	Name            string        `json:"name"`
 	CheckID         string        `json:"checkId"`
 	Config          MonitorConfig `json:"config"`
-	IntervalSeconds int64         `json:"intervalSeconds"`
+	Slug            string        `json:"slug" doc:"A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug}"`
+	IntervalSeconds int64         `json:"intervalSeconds" doc:"0 for a heartbeat with a schedule"`
 	TimeoutSeconds  int64         `json:"timeoutSeconds"`
 	FailuresToFire  int           `json:"failuresToFire"`
 	Failures        int           `json:"failures"`
@@ -146,7 +154,7 @@ type Monitor struct {
 	Enabled         bool          `json:"enabled"`
 	Managed         bool          `json:"managed"`
 	LastOKAt        *time.Time    `json:"lastOkAt"`
-	LastRunAt       *time.Time    `json:"lastRunAt"`
+	LastRunAt       *time.Time    `json:"lastRunAt" doc:"The last probe, or a heartbeat's last report"`
 	NextRunAt       time.Time     `json:"nextRunAt"`
 	LastError       string        `json:"lastError"`
 	LastLatencyMS   *int64        `json:"lastLatencyMs"`
@@ -163,6 +171,12 @@ func (c Check) EffectiveImpact() Impact {
 		return ImpactOutage
 	}
 	return c.ReportedImpact
+}
+
+// Derived reports whether Firstline made the check beside a monitor's own, such as the one for
+// its certificate. The key of a monitor's own check is the monitor's ID.
+func (c Check) Derived() bool {
+	return c.SourceID == BuiltinSourceID && strings.Contains(c.ExternalKey, ":")
 }
 
 // Counts reports whether the check affects components and incidents at all.

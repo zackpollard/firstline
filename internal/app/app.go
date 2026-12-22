@@ -170,8 +170,9 @@ func (a *App) build(c *Core) {
 	incidents := incident.New(incidentDeps)
 	maintenance := incident.NewMaintenance(incidentDeps)
 
+	client := func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) }
 	a.sources = ingest.New(ingest.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
-	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
+	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Client: client})
 	correlator := correlate.New(correlate.Deps{Store: s, Incidents: incidents, Projector: projector, Settings: c.Vault, Publisher: c.Bus, Clock: clk, Log: log})
 
 	var agent *responder.Service
@@ -203,7 +204,7 @@ func (a *App) build(c *Core) {
 
 	subscribers := subscribe.New(subscribe.Deps{
 		Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL, PublishedURL: cfg.StatusURL,
-		Client: func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) },
+		Client: client,
 	})
 	page := statuspage.New(statuspage.Deps{
 		Store: s, Uptime: projector, Settings: c.Vault, Clock: clk, Log: log, BaseURL: statusURL, PublishedURL: cfg.StatusURL,

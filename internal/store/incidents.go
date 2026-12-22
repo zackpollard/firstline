@@ -129,6 +129,7 @@ type IncidentFilter struct {
 	Resolved      bool
 	PublicOnly    bool
 	ComponentID   string
+	CheckIDs      []string
 	ResolvedSince time.Time
 	OpenedSince   time.Time
 	OpenedBefore  time.Time
@@ -152,6 +153,10 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incid
 	}
 	if f.ComponentID != "" {
 		query, args = query+` AND id IN (SELECT incident_id FROM incident_components WHERE component_id = ?)`, append(args, f.ComponentID)
+	}
+	if f.CheckIDs != nil {
+		list, a := in(f.CheckIDs)
+		query, args = query+` AND id IN (SELECT incident_id FROM incident_checks WHERE check_id IN `+list+`)`, append(args, a...)
 	}
 	if !f.ResolvedSince.IsZero() {
 		query, args, order = query+` AND resolved_at >= ?`, append(args, ms(f.ResolvedSince)), `resolved_at DESC, number DESC`
