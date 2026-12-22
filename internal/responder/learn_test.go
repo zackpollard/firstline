@@ -719,6 +719,28 @@ func TestAReviewAsksForWhatIsMissing(t *testing.T) {
 		}); q != "" {
 			t.Errorf("asked %q", q)
 		}
+		// A container that started by itself is worth a question, unless a person wrote something after that.
+		started := func(i domain.Incident) {
+			failed(i)
+			at := h.clock.Now()
+			must(t, h.store.InsertToolCall(h.ctx, &domain.ToolCall{IncidentID: &i.ID, Tool: "docker_inspect", Class: domain.ClassRead, Args: []byte(`{"container":"photos"}`), Actor: domain.AgentActor("run_test"), Status: domain.CallSucceeded,
+				Output: `{"Name":"photos","State":{"StartedAt":"` + at.Format(time.RFC3339Nano) + `"}}`}))
+			h.clock.Advance(12 * time.Second)
+		}
+		if q := ends(`{"summary":"It started again."}`, func(i domain.Incident) {
+			h.say(i.ID, "I put the network back.")
+			h.clock.Advance(time.Second)
+			started(i)
+		}); !strings.Contains(q, "photos started") || strings.Contains(q, "What did?") {
+			t.Errorf("asked %q", q)
+		}
+		if q := ends(`{"summary":"A person restarted it."}`, func(i domain.Incident) {
+			started(i)
+			h.say(i.ID, "I put the network back and then restarted it.")
+		}); q != "" {
+			t.Errorf("asked %q, which was answered already", q)
+		}
+
 		// A person can also fix it before anything was tried. One that just recovers needs no answer.
 		for _, c := range []struct {
 			owned    bool

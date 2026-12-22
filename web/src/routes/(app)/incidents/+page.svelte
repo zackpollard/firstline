@@ -8,7 +8,7 @@
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { duration, listed } from '#lib/format.ts';
 	import { needs } from '#lib/needs/needs.svelte.ts';
-	import { mostPressing } from '#lib/room/incident.ts';
+	import { lasted, mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
 	import { Button, Empty, Loadable, PageHeader, SearchInput, Section, Select, Status, Table, Time } from '#lib/ui/index.ts';
 	import { withPage, type Pages } from './pages.ts';
@@ -72,8 +72,6 @@
 
 	const waitingFor = $derived(new Set(needs.groups.map((group) => group.incidentId)));
 	const affected = (incident: Incident) => listed(incident.components.map((c) => names.component(c.componentId)));
-	const lasted = (incident: Incident) =>
-		incident.resolvedAt ? Date.parse(incident.resolvedAt) - Date.parse(incident.activeSince) : 0;
 </script>
 
 {#snippet title(incident: Incident)}

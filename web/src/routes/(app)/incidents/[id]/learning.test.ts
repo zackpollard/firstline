@@ -82,10 +82,12 @@ it('shows what the review learned in a room that is already open', async () => {
 
 it('asks its quiet questions after the end', async () => {
 	await enter('141', undefined, () => ask('inc_141'));
-	expect(await screen.findByRole('heading', { name: 'Waiting for an answer' })).toBeTruthy();
+	expect(await screen.findByRole('heading', { name: 'When you have time' })).toBeTruthy();
+	expect((await screen.findByRole('link', { name: 'Answer it' })).getAttribute('href')).toBe('#later');
+	expect(screen.queryByText('Needs an answer')).toBeNull();
 	await fireEvent.input(screen.getByLabelText('Your answer'), { target: { value: 'Only the network.' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-	await waitFor(() => expect(screen.queryByRole('heading', { name: 'Waiting for an answer' })).toBeNull());
+	await waitFor(() => expect(screen.queryByRole('heading', { name: 'When you have time' })).toBeNull());
 	expect(demo.world.db.questions.at(-1)).toMatchObject({ status: 'answered', answer: 'Only the network.' });
 });
 

@@ -5,7 +5,8 @@ import type { StoryItem } from './story.ts';
 
 const incident = {
 	summary: 'A disk filled up.',
-	activeSince: '2026-12-20T03:00:00Z',
+	openedAt: '2026-12-20T03:00:00Z',
+	activeSince: '2026-12-20T03:15:00Z', // it came back once
 	resolvedAt: '2026-12-20T03:20:00Z'
 } as Incident;
 const event = (kind: string, title: string, data: object = {}) =>

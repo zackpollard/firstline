@@ -130,11 +130,17 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 
 	var people, found []string
 	told := false
+	var wrote time.Time // when a person last said something
 	for _, v := range entries {
 		text := fmt.Sprintf("%s %s\n%s", clockTime(v.CreatedAt), v.Title, v.Body)
 		switch {
 		case v.Actor.Kind == domain.ActorUser:
-			told = told || !v.CreatedAt.Before(last) && (v.Kind == domain.TimelineMessage || v.Kind == domain.TimelineAnswer || v.Kind == domain.TimelineNote)
+			if v.Kind == domain.TimelineMessage || v.Kind == domain.TimelineAnswer || v.Kind == domain.TimelineNote {
+				told = told || !v.CreatedAt.Before(last)
+				if v.CreatedAt.After(wrote) {
+					wrote = v.CreatedAt
+				}
+			}
 			people = append(people, text)
 		case v.Kind == domain.TimelineNote && v.CreatedAt.After(recovered):
 			found = append(found, "After recovery: "+text)
@@ -182,8 +188,12 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	// What no record explains. A person may know, so this is asked if nothing else is.
 	var unknown, ask []string
 	for _, v := range unexplained {
-		unknown = append(unknown, v+" Nothing here says who or what did that, or if it was needed.")
-		ask = append(ask, v+" Did that belong to the fix?")
+		if wrote.After(v.at) { // whoever knew has had their say, and only a reader can tell if this was in it
+			unknown = append(unknown, v.text+" No action here did that. See if what people wrote explains it.")
+			continue
+		}
+		unknown = append(unknown, v.text+" Nothing here says who or what did that, or if it was needed.")
+		ask = append(ask, v.text+" Did that belong to the fix?")
 	}
 	switch {
 	case worked || told:
@@ -244,14 +254,16 @@ func (s *Service) reviewNotes(ctx context.Context, i domain.Incident, f *factTex
 	return nil
 }
 
+// containerStart is when a container was last started, in words too.
+type containerStart struct {
+	at   time.Time
+	text string
+}
+
 // containerStarts reads when each container last started from what the responder looked up. Only
 // that time is used, no other output. unexplained are those that no action here started.
-func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts, unexplained []string) {
-	type look struct {
-		started time.Time
-		text    string
-	}
-	seen := map[string]look{}
+func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts []string, unexplained []containerStart) {
+	seen := map[string]containerStart{}
 	var names []string
 	for _, c := range calls {
 		var v struct {
@@ -264,18 +276,18 @@ func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts, unexpl
 		if _, ok := seen[v.Name]; !ok {
 			names = append(names, v.Name)
 		}
-		seen[v.Name] = look{v.State.StartedAt, fmt.Sprintf("%s started %s.", short(v.Name, nameLimit), clockTime(v.State.StartedAt))}
+		seen[v.Name] = containerStart{v.State.StartedAt, fmt.Sprintf("%s started %s.", short(v.Name, nameLimit), clockTime(v.State.StartedAt))}
 	}
 	const slack = 10 * time.Second // the host's clock may be a little off
 	for _, name := range names {
 		v := seen[name]
 		starts = append(starts, v.text)
 		known := slices.ContainsFunc(calls, func(c domain.ToolCall) bool {
-			return c.Class.Acts() && c.StartedAt != nil && c.Ran != domain.RanNo && !v.started.Before(c.StartedAt.Add(-slack)) &&
-				(c.FinishedAt == nil || !v.started.After(c.FinishedAt.Add(slack)))
+			return c.Class.Acts() && c.StartedAt != nil && c.Ran != domain.RanNo && !v.at.Before(c.StartedAt.Add(-slack)) &&
+				(c.FinishedAt == nil || !v.at.After(c.FinishedAt.Add(slack)))
 		})
-		if !known && v.started.After(i.ActiveSince) {
-			unexplained = append(unexplained, v.text)
+		if !known && v.at.After(i.ActiveSince) {
+			unexplained = append(unexplained, v)
 		}
 	}
 	return starts, unexplained

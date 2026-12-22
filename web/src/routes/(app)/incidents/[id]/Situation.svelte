@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { duration } from '#lib/format.ts';
+	import { lasted } from '#lib/room/incident.ts';
 	import { BackLink, Button, Elapsed, Glyph, Status, Time } from '#lib/ui/index.ts';
 	import { toneMark } from '#lib/ui/tones.ts';
 	import OwnerDialog from './OwnerDialog.svelte';
@@ -29,7 +30,7 @@
 		<span class="figures">#{incident.number}</span>
 		{#if room.resolved && incident.resolvedAt}
 			resolved <Time at={incident.resolvedAt} /> after
-			<span class="figures">{duration(Date.parse(incident.resolvedAt) - Date.parse(incident.activeSince))}</span>
+			<span class="figures">{duration(lasted(incident))}</span>{#if reopened}, and it came back in between{/if}
 		{:else}
 			{reopened ? 'open again for' : 'open for'}
 			<Elapsed since={incident.activeSince} class="text-ink" />, since

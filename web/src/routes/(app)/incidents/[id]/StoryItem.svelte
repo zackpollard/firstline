@@ -62,7 +62,10 @@
 			<Markdown text={item.question.body} />
 			{#if item.question.status === 'open'}
 				<p class="mt-1 flex flex-wrap items-center gap-x-3">
-					<Status group="questionStatus" value="open" /><a href="#needs" class="link">Answer it</a>
+					{#if item.question.quiet}<span class="text-ink-2">It can wait until you have time.</span><a href="#later" class="link">
+							Answer it
+						</a>
+					{:else}<Status group="questionStatus" value="open" /><a href="#needs" class="link">Answer it</a>{/if}
 				</p>
 			{:else if item.question.status === 'withdrawn'}
 				<p class="mt-1"><Status group="questionStatus" value="withdrawn" /></p>

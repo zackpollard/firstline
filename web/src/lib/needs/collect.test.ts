@@ -30,6 +30,17 @@ describe('collectNeeds', () => {
 		expect(ids([{ kind: 'question', refId: 'q-answered' }])).toEqual(['p1', 'c1']);
 	});
 
+	it('leaves out a question that can wait, but not a page that is still out', () => {
+		const quiet = { ...question('q', 'i1'), quiet: true };
+		expect(collectNeeds({ approvals: [], questions: [quiet], pages: [] })).toEqual([]);
+		const [group] = collectNeeds({
+			approvals: [],
+			questions: [quiet, question('q2', 'i1')],
+			pages: [page('p1', 'i1', [{ kind: 'question', refId: 'q' }])]
+		});
+		expect(group!.needs.map((n) => n.id)).toEqual(['p1', 'q2']);
+	});
+
 	it('puts a page that nobody answered first, then urgent pages, then pages, then the oldest', () => {
 		const groups = collectNeeds({
 			approvals: [call('late', 'i1', '2026-01-01T03:00:00Z'), call('early', 'i2', '2026-01-01T01:00:00Z')],

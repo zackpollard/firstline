@@ -13,6 +13,11 @@ export function mostPressing(incidents: readonly Incident[], waiting: ReadonlySe
 	);
 }
 
+/** How long a resolved incident took, from when it first opened. A short while in between when all was well counts too. */
+export function lasted(incident: Pick<Incident, 'openedAt' | 'resolvedAt'>): number {
+	return incident.resolvedAt ? Date.parse(incident.resolvedAt) - Date.parse(incident.openedAt) : 0;
+}
+
 /**
  * Whether Firstline pages for an incident of this severity when it opens or rises to it. On
  * `auto` that depends on whether the responder could take it instead: without one, major ones page too.

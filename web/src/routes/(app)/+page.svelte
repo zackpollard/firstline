@@ -7,7 +7,7 @@
 	import { duration, listed, plural, visible } from '#lib/format.ts';
 	import { deliveriesOf, headline, incidentOf, needs, reachUnknown } from '#lib/needs/needs.svelte.ts';
 	import { reachNews } from '#lib/needs/reach.ts';
-	import { mostPressing } from '#lib/room/incident.ts';
+	import { lasted, mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { Button, focusIfLost, Glyph, Loadable, Notice, PageTitle, Section, Status, Time, toast } from '#lib/ui/index.ts';
@@ -25,6 +25,11 @@
 	const group = $derived(needs.groups[0]);
 	const waitingFor = $derived(new Set(needs.groups.map((g) => g.incidentId)));
 	const where = $derived(group && incidentOf(group.incidentId));
+
+	/** An older question stays with its incident, so that this list never grows long. */
+	const later = $derived(
+		session.can('responder') ? needs.later.filter((q) => slowClock.now - Date.parse(q.createdAt) < 7 * 24 * 3600_000) : []
+	);
 
 	const pages = $derived(shared.waiting.data?.pages ?? []);
 	/** Pages that got through to nobody. They come before everything else here, because then nobody is coming. */
@@ -199,9 +204,7 @@
 										<span class="min-w-0 flex-1 basis-40 truncate font-medium">{incident.title}</span>
 										<span class="text-sm text-ink-2">
 											{#if incident.resolvedAt}
-												<Time at={incident.resolvedAt} />, after {duration(
-													Date.parse(incident.resolvedAt) - Date.parse(incident.activeSince)
-												)}
+												<Time at={incident.resolvedAt} />, after {duration(lasted(incident))}
 											{/if}
 										</span>
 									</a>
@@ -229,6 +232,24 @@
 											<a href={resolve(gap.to)} class="link font-semibold whitespace-nowrap">{gap.fix}</a>
 										{/if}
 									</p>
+								</li>
+							{/each}
+						</ul>
+					</Section>
+				{/if}
+
+				{#if later.length}
+					<Section title="When you have time" help="The responder would like to know. Your answer helps it next time.">
+						<ul class="divide-y divide-line border-y border-line">
+							{#each later as question (question.id)}
+								{const incident = $derived(incidentOf(question.incidentId))}
+								<li class="py-2.5">
+									<p class="line-clamp-3 wrap-anywhere">{question.body}</p>
+									{#if incident}<p class="mt-1">
+											<a href="{resolve(`incidents/${incident.number}`)}#later" class="link font-semibold">
+												Answer in #{incident.number}
+											</a>
+										</p>{/if}
 								</li>
 							{/each}
 						</ul>

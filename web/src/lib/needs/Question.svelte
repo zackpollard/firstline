@@ -35,5 +35,9 @@
 		</div>
 	{/if}
 	<Field label="Your answer" class="mt-4"><Textarea bind:value={answer} rows={2} /></Field>
-	<div class="mt-3"><Button look="call" needs="responder" disabled={!answer.trim()} onclick={send}>Send answer</Button></div>
+	<div class="mt-3">
+		<Button look={question.quiet ? 'primary' : 'call'} needs="responder" disabled={!answer.trim()} onclick={send}>
+			Send answer
+		</Button>
+	</div>
 </article>

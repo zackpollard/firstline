@@ -1,5 +1,6 @@
 import type { Incident } from '#lib/api/index.ts';
 import { clockTime, duration, shortDate } from '#lib/format.ts';
+import { lasted } from '#lib/room/incident.ts';
 import { word } from '#lib/words.ts';
 import { reference, type StoryItem } from './story.ts';
 
@@ -20,8 +21,8 @@ export function outline(incident: Incident, story: readonly StoryItem[]): string
 			return [`- ${time} Ran \`${item.call.tool}\``];
 		return [];
 	});
-	const lasted = incident.resolvedAt ? Date.parse(incident.resolvedAt) - Date.parse(incident.activeSince) : undefined;
-	const when = `It started on ${shortDate(incident.activeSince)} at ${clockTime(incident.activeSince)}${lasted === undefined ? '' : ` and lasted ${duration(lasted)}`}.`;
+	const length = incident.resolvedAt ? lasted(incident) : undefined;
+	const when = `It started on ${shortDate(incident.openedAt)} at ${clockTime(incident.openedAt)}${length === undefined ? '' : ` and lasted ${duration(length)}`}.`;
 	const happened = [incident.summary.trim(), when].filter(Boolean).join(' ');
 	return `## What happened\n\n${happened}\n\n## Timeline\n\n${lines.join('\n')}\n\n## Why it happened\n\n\n\n## What we change\n\n- `;
 }

@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { live, shared } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
+import { needs } from '#lib/needs/needs.svelte.ts';
 import { signInToDemo } from '../../test-helpers.ts';
 import Overview from './+page.svelte';
 
@@ -33,6 +34,29 @@ describe('the overview', () => {
 		take.click();
 		await waitFor(() => expect(screen.queryByRole('button', { name: /^I've got it/ })).toBeNull());
 		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+	});
+
+	it('keeps a question that can wait apart from what needs you, and for a week', async () => {
+		const { db } = demo.world;
+		const asked = { ...db.questions[0]!, incidentId: 'inc_141', options: [], quiet: true };
+		db.pages = [];
+		db.toolCalls = db.toolCalls.filter((c) => c.status !== 'pending_approval');
+		db.questions = [
+			{
+				...asked,
+				id: 'qst_old',
+				body: 'What was it last month?',
+				createdAt: new Date(Date.now() - 30 * 24 * 3600_000).toISOString()
+			},
+			{ ...asked, id: 'qst_new', body: 'What else did you change?', createdAt: new Date().toISOString() }
+		];
+		render(Overview);
+		expect(await screen.findByRole('heading', { name: 'When you have time' })).toBeTruthy();
+		expect(screen.getByText('What else did you change?')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Answer in #141' }).getAttribute('href')).toBe('/app/incidents/141#later');
+		expect(screen.queryByText('What was it last month?')).toBeNull();
+		expect(screen.queryByText(/needs? you:/)).toBeNull();
+		expect(needs.count).toBe(0);
 	});
 
 	it('leaves the focus alone when someone went on to something else meanwhile', async () => {

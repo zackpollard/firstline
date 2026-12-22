@@ -51,11 +51,14 @@
 	<Section title="What it learned"><p class="wrap-anywhere whitespace-pre-line">{room.room.lesson}</p></Section>
 {/if}
 
-<!-- While it's open, they're with everything else it needs. -->
-{#if room.resolved && room.wondering.length}
-	<Section title="Waiting for an answer">
-		{#each room.wondering as question (question.id)}
-			<Question {question} onanswered={() => void room.refresh()} />
-		{/each}
-	</Section>
+{#if room.wondering.length}
+	<div id="later" class="scroll-mt-24">
+		<Section title="When you have time" help="Your answer helps the responder next time.">
+			<div class="space-y-6">
+				{#each room.wondering as question (question.id)}
+					<Question {question} onanswered={() => void room.refresh()} />
+				{/each}
+			</div>
+		</Section>
+	</div>
 {/if}

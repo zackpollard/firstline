@@ -3,6 +3,7 @@ import type { Check, Incident, IncidentCheck, Page, Question, Run, ToolCall } fr
 import {
 	checksOf,
 	holdsOpen,
+	lasted,
 	mostPressing,
 	openingPages,
 	pagesAt,
@@ -181,4 +182,10 @@ describe('resolvesWhen', () => {
 		expect(resolvesWhen({ ...base, automatic: false })).toMatch(/opened by hand/);
 		expect(resolvesWhen({ ...base, holdResolve: true, ownerKind: 'user' })).toMatch(/asked for here/);
 	});
+});
+
+it('says how long an incident took from when it first opened, also when it came back', () => {
+	const times = { openedAt: '2026-12-20T03:24:18Z', activeSince: '2026-12-20T03:39:18Z', resolvedAt: '2026-12-20T03:48:15Z' };
+	expect(lasted(times)).toBe((23 * 60 + 57) * 1000);
+	expect(lasted({ openedAt: times.openedAt, resolvedAt: null })).toBe(0);
 });

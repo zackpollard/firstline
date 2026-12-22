@@ -21,8 +21,11 @@ export interface NeedGroup {
  *
  * An approval or question that needs an answer also raises a page. That's one thing to do, not two, so
  * a page only counts as a need when it has a reason that nothing else on the list covers.
+ *
+ * A quiet question isn't here. The incident is over or recovering, so it can wait until there's time.
  */
-export function collectNeeds({ approvals, questions, pages }: Waiting): NeedGroup[] {
+export function collectNeeds({ approvals, questions: asked, pages }: Waiting): NeedGroup[] {
+	const questions = asked.filter((question) => !question.quiet);
 	const groups = new Map<string | null, NeedGroup>();
 	const groupOf = (incidentId: string | null) => {
 		const group = groups.get(incidentId) ?? { incidentId, page: undefined, needs: [] };

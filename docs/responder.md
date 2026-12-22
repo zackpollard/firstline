@@ -70,11 +70,11 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 
 These are clues about timing, not proof of cause. Correct an outcome in the incident room. Future briefs, `recall` and approval requests use the correction.
 
-Once every check has recovered, `ask_human` and responder notes wait in **Needs you** without paging, and don't stop the incident from resolving. Ordinary notifications can carry these items. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
+Once every check has recovered, `ask_human` and responder notes wait without paging, and don't stop the incident from resolving. The console lists them under **When you have time**, on the incident and for a week on the overview, and doesn't count them in **Needs you**. Ordinary notifications can carry these items. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
 
 **What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
 
-If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part. It reads your answer the next time something is wrong with the same component.
+If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part, unless you wrote something after it happened. It reads your answer the next time something is wrong with the same component.
 
 ## What Firstline remembers
 
