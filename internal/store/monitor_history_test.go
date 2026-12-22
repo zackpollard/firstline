@@ -81,9 +81,9 @@ func TestReportsFindTheirRun(t *testing.T) {
 		start("")
 		finish(finds("", ""))
 		// The run of an ID can end late, but one without an ID only takes what's still going.
-		gaveUp, err := s.GiveUpMonitorRun(ctx, finds("a", "a").ID)
+		gaveUp, err := s.GiveUpMonitorRun(ctx, finds("a", "a").ID, domain.JobUnfinished)
 		must(t, err)
-		again, err := s.GiveUpMonitorRun(ctx, finds("a", "a").ID)
+		again, err := s.GiveUpMonitorRun(ctx, finds("a", "a").ID, domain.JobUnfinished)
 		must(t, err)
 		if !gaveUp || again {
 			t.Error("gave up", gaveUp, "and again", again)

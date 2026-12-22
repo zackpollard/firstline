@@ -73,12 +73,15 @@ func (s *Store) RevokeRunner(ctx context.Context, runnerID string) error {
 
 // The connection timestamp doubles as a generation. Two logins may share a
 // millisecond, and cleanup from the first must never disconnect the second.
+// A longer absence is noted, because jobs there couldn't report during it.
 func (s *Store) ConnectRunner(ctx context.Context, replica string, v domain.Runner) (time.Time, error) {
 	now := ms(s.clock.Now())
+	away := now - domain.RunnerAway.Milliseconds()
 	return one(ctx, s, func(r scanner) (at time.Time, err error) { err = r.Scan(timeCol{&at}); return },
-		`UPDATE runners SET replica_id=?, connected_at=CASE WHEN connected_at>=? THEN connected_at+1 ELSE ? END,
+		`UPDATE runners SET gap_from=CASE WHEN last_seen_at<=? THEN last_seen_at ELSE gap_from END,gap_until=CASE WHEN last_seen_at<=? THEN ? ELSE gap_until END,
+ replica_id=?, connected_at=CASE WHEN connected_at>=? THEN connected_at+1 ELSE ? END,
  last_seen_at=?,version=?,os=?,arch=?,tools=? WHERE id=? AND public_key=? AND revoked_at IS NULL RETURNING connected_at`,
-		replica, now, now, now, v.Version, v.OS, v.Arch, asJSON(v.Tools), v.ID, v.PublicKey)
+		away, away, now, replica, now, now, now, v.Version, v.OS, v.Arch, asJSON(v.Tools), v.ID, v.PublicKey)
 }
 
 func (s *Store) DisconnectRunner(ctx context.Context, runnerID, replica string, at time.Time) (bool, error) {

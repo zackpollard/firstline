@@ -520,7 +520,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			});
 			const { check: _, ...settings } = body;
 			const monitor: Monitor = {
-				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2, slug: '', intervalSeconds: 0 },
+				...{ enabled: true, failuresToFire: heartbeat ? 1 : 2, slug: '', runnerId: null, intervalSeconds: 0 },
 				...settings,
 				id,
 				checkId: check.id,
@@ -534,6 +534,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				nextRunAt: new Date(
 					Date.now() + ((body.intervalSeconds ?? 0) + (body.config.heartbeatGraceSeconds ?? 0)) * 1000
 				).toISOString(),
+				cutOffAt: null,
 				...stamp()
 			};
 			world.db.monitors.push(monitor);

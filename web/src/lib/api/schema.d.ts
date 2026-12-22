@@ -1455,7 +1455,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Check it now
+         * Check it now. The answer has the result, unless a runner checks it: then it only starts
          * @description Needs the responder role.
          */
         post: operations["runMonitor"];
@@ -3525,6 +3525,11 @@ export interface components {
             config: components["schemas"]["MonitorConfig"];
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description The deadline that a heartbeat was given more time for, because the connection to its component's runner was down. Null again after its next report
+             */
+            cutOffAt: string | null;
             enabled: boolean;
             /** Format: int64 */
             failures: number;
@@ -3538,6 +3543,7 @@ export interface components {
             intervalSeconds: number;
             /** @enum {string} */
             kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
+            /** @description What went wrong last, or why it isn't being checked */
             lastError: string;
             /** Format: int64 */
             lastLatencyMs: number | null;
@@ -3552,6 +3558,8 @@ export interface components {
             name: string;
             /** Format: date-time */
             nextRunAt: string;
+            /** @description The runner that checks it. Null when Firstline does, and for a heartbeat */
+            runnerId: string | null;
             /** @description A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug} */
             slug: string;
             /** Format: int64 */
@@ -3578,6 +3586,8 @@ export interface components {
             /** @enum {string} */
             kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
             name: string;
+            /** @description The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has */
+            runnerId?: string;
             /** @description For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has */
             slug?: string;
             /**

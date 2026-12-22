@@ -122,6 +122,33 @@ monitors:
 	})
 }
 
+func TestAMonitorFromARunner(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		text := "monitors: [{name: Photos, kind: http, runner: attic, intervalSeconds: 60, config: {url: 'http://photos.internal'}}]\n"
+		f.refuse(text, `Unknown runner "attic"`)
+		r := domain.Runner{Name: "attic", PublicKey: "key"}
+		must(t, db.CreateRunner(ctx, &r))
+		f.apply(text)
+		list, err := db.Monitors(ctx)
+		must(t, err)
+		if len(list) != 1 || list[0].RunnerID == nil || *list[0].RunnerID != r.ID {
+			t.Fatalf("%+v", list)
+		}
+		if p := f.apply(text); len(p) != 0 {
+			t.Error("applying again changes", p)
+		}
+		f.refuse("monitors: [{name: Photos, kind: http, runner: attic, intervalSeconds: 60, config: {url: 'http://photos.internal', headers: {A: b}}}]\n", "config.headers")
+		f.apply("monitors: [{name: Photos, kind: http, intervalSeconds: 60, config: {url: 'http://photos.internal'}}]\n")
+		list, err = db.Monitors(ctx)
+		must(t, err)
+		if list[0].RunnerID != nil {
+			t.Error("still checked from the runner")
+		}
+	})
+}
+
 type ignored struct{ core.SignalSink }
 
 func (ignored) Record(context.Context, string, string, []domain.Signal) error { return nil }

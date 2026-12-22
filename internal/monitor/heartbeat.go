@@ -24,7 +24,7 @@ func headStart(m domain.Monitor) time.Duration {
 
 const timeShown = "2006-01-02 15:04 MST"
 
-func overdue(m domain.Monitor) string {
+func noPing(m domain.Monitor) string {
 	if m.LastOKAt == nil {
 		return "the job has never reported success"
 	}
@@ -84,7 +84,7 @@ func (s *Service) report(ctx context.Context, m domain.Monitor, r report) error 
 	if err != nil || r.state == domain.JobLogged {
 		return err
 	}
-	m.LastRunAt, m.NextRunAt = &now, m.DueAfter(now)
+	m.LastRunAt, m.NextRunAt, m.CutOffAt = &now, m.DueAfter(now), nil
 	tally(&m, now, r.problem())
 	return s.settle(ctx, m, before)
 }
@@ -121,13 +121,13 @@ func (s *Service) missed(ctx context.Context, m domain.Monitor, now time.Time) e
 			return err
 		}
 		m.NextRunAt = next
-		tally(&m, now, overdue(m))
+		tally(&m, now, noPing(m))
 		return s.settle(ctx, m, next)
 	})
 }
 
 // unfinished fails the runs whose time is up, and says when the next one's will be.
-func (s *Service) unfinished(ctx context.Context, now time.Time) (next time.Time, errs []error) {
+func (s *Service) unfinished(ctx context.Context, on runnersInUse, now time.Time) (next time.Time, errs []error) {
 	runs, monitors, err := s.Store.GoingMonitorRuns(ctx)
 	if err != nil {
 		return next, []error{err}
@@ -147,15 +147,20 @@ func (s *Service) unfinished(ctx context.Context, now time.Time) (next time.Time
 			}
 			continue
 		}
-		if err := s.giveUp(ctx, run, now); err != nil {
+		if err := s.giveUp(ctx, run, on.of(m), now); err != nil {
 			errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 		}
 	}
 	return next, errs
 }
 
-// giveUp leaves the deadline and the last report alone, because the job didn't report.
-func (s *Service) giveUp(ctx context.Context, run store.GoingRun, now time.Time) error {
+// giveUp leaves the deadline and the last report alone, because the job didn't report. If the
+// connection to its runner was down since it began, the run may have ended without us knowing.
+func (s *Service) giveUp(ctx context.Context, run store.GoingRun, on *domain.RunnerLink, now time.Time) error {
+	as := domain.JobUnfinished
+	if silent(on, run.StartedAt, now) || lost(on, run.StartedAt) {
+		as = domain.JobUnknown
+	}
 	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		m, err := s.Store.LockMonitor(ctx, run.MonitorID)
 		if errors.Is(err, domain.ErrNotFound) {
@@ -168,8 +173,8 @@ func (s *Service) giveUp(ctx context.Context, run store.GoingRun, now time.Time)
 		if !m.Enabled || !m.CountsUnfinished() || run.StartedAt.Add(m.RunLimit()).After(now) {
 			return nil
 		}
-		ok, err := s.Store.GiveUpMonitorRun(ctx, run.ID)
-		if err != nil || !ok {
+		ok, err := s.Store.GiveUpMonitorRun(ctx, run.ID, as)
+		if err != nil || !ok || as == domain.JobUnknown {
 			return err
 		}
 		tally(&m, now, fmt.Sprintf("Started %s and hasn't finished", run.StartedAt.In(m.Zone()).Format(timeShown)))

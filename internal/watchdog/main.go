@@ -99,7 +99,8 @@ type report struct {
 		Failures  int       `json:"failures"`
 		LastError string    `json:"lastError"`
 	} `json:"loops"`
-	Paging string `json:"paging"`
+	Paging   string `json:"paging"`
+	Monitors string `json:"monitors"` // empty from an older server
 }
 
 // A loop runs at least every 30 seconds, so one that hasn't finished for this long is stuck.
@@ -136,6 +137,9 @@ func (w *watch) poll(ctx context.Context) map[string]time.Time {
 	}
 	if r.Paging == "failing" {
 		issues[pagingProblem] = now
+	}
+	if r.Monitors == "late" {
+		issues["Firstline's own monitors are running late"] = now
 	}
 	for _, text := range w.loops(r, resp.Header.Get("Date")) {
 		issues[text] = now

@@ -9,12 +9,12 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), interval_seconds, timeout_seconds, failures_to_fire, failures,
-	token_hint, enabled, managed, last_ok_at, last_run_at, next_run_at, last_error, last_latency_ms, created_at, updated_at`
+const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
+	token_hint, enabled, managed, last_ok_at, last_run_at, next_run_at, cut_off_at, last_error, last_latency_ms, created_at, updated_at`
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
-	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
-		&m.TokenHint, &m.Enabled, &m.Managed, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt},
+	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.RunnerID, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
+		&m.TokenHint, &m.Enabled, &m.Managed, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
 		&m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
 	return
 }
@@ -23,10 +23,10 @@ func (s *Store) Monitors(ctx context.Context) ([]domain.Monitor, error) {
 	return all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors ORDER BY name`)
 }
 
-// ScheduledMonitors returns due monitors and the earliest future wake-up.
-// A heartbeat is armed by its first ping.
+// ScheduledMonitors returns due monitors and the earliest future wake-up, without those that
+// a runner checks. A heartbeat is armed by its first ping.
 func (s *Store) ScheduledMonitors(ctx context.Context, now time.Time) ([]domain.Monitor, time.Time, error) {
-	const scheduled = ` FROM monitors WHERE enabled AND (kind <> 'heartbeat' OR last_run_at IS NOT NULL)`
+	const scheduled = ` FROM monitors WHERE enabled AND runner_id IS NULL AND (kind <> 'heartbeat' OR last_run_at IS NOT NULL)`
 	due, err := all(ctx, s, scanMonitor, `SELECT `+monitorCols+scheduled+` AND next_run_at <= ? ORDER BY next_run_at, id`, ms(now))
 	if err != nil {
 		return nil, time.Time{}, err
@@ -58,18 +58,18 @@ func (s *Store) HeartbeatBySlug(ctx context.Context, slug string) (domain.Monito
 }
 
 func (s *Store) CreateMonitor(ctx context.Context, m domain.Monitor, hash *string) error {
-	_, err := s.exec(ctx, `INSERT INTO monitors (id, kind, name, check_id, config, slug, interval_seconds, timeout_seconds, failures_to_fire,
-		token_hash, token_hint, enabled, managed, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.Kind, m.Name, m.CheckID, asJSON(m.Config), m.Slug, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire,
+	_, err := s.exec(ctx, `INSERT INTO monitors (id, kind, name, check_id, config, slug, runner_id, interval_seconds, timeout_seconds, failures_to_fire,
+		token_hash, token_hint, enabled, managed, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Kind, m.Name, m.CheckID, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire,
 		hash, m.TokenHint, m.Enabled, m.Managed, ms(m.NextRunAt), ms(m.CreatedAt), ms(m.UpdatedAt))
 	return err
 }
 
 // UpdateMonitor saves a monitor's settings, and has its runs and checks follow them.
 func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
-	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
-		enabled = ?, failures = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
-		m.Name, asJSON(m.Config), m.Slug, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), ms(m.UpdatedAt), m.ID); err != nil {
+	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), runner_id = ?, interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
+		enabled = ?, failures = ?, next_run_at = ?, cut_off_at = CASE WHEN ? THEN cut_off_at END, updated_at = ? WHERE id = ?`,
+		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
 		return err
 	}
 	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
@@ -83,7 +83,7 @@ func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 		}
 	}
 	if watched && !m.WatchesCertificate() {
-		if err := s.dropCertificate(ctx, m, cert); err != nil {
+		if err := s.DropDerivedCheck(ctx, cert, m.UpdatedAt); err != nil {
 			return err
 		}
 		delete(checks, m.CertificateKey())
@@ -102,17 +102,17 @@ func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 	return nil
 }
 
-// dropCertificate removes a check that nothing updates any more, unless an incident's record
+// DropDerivedCheck removes a check that nothing updates any more, unless an incident's record
 // needs it.
-func (s *Store) dropCertificate(ctx context.Context, m domain.Monitor, cert domain.Check) error {
-	history, err := s.MonitorInIncidents(ctx, m.CertificateKey())
+func (s *Store) DropDerivedCheck(ctx context.Context, c domain.Check, at time.Time) error {
+	history, err := s.MonitorInIncidents(ctx, c.ExternalKey)
 	if err != nil {
 		return err
 	}
 	if history {
-		return s.MarkCheckUnknown(ctx, cert.ID, m.UpdatedAt)
+		return s.MarkCheckUnknown(ctx, c.ID, at)
 	}
-	return s.DeleteCheck(ctx, cert.ID)
+	return s.DeleteCheck(ctx, c.ID)
 }
 
 // DeleteMonitor removes a monitor with its checks.
@@ -156,9 +156,9 @@ func (s *Store) ClaimMonitor(ctx context.Context, m domain.Monitor, next time.Ti
 
 // FinishMonitor discards a result superseded by a ping, another claim or an edit.
 func (s *Store) FinishMonitor(ctx context.Context, m domain.Monitor, claimed time.Time) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, failures = ?, last_error = ?, last_latency_ms = ?
+	n, err := s.exec(ctx, `UPDATE monitors SET last_ok_at = ?, last_run_at = ?, next_run_at = ?, cut_off_at = ?, failures = ?, last_error = ?, last_latency_ms = ?
 		WHERE id = ? AND enabled AND next_run_at = ? AND updated_at = ?`,
-		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
+		msPtr(m.LastOKAt), msPtr(m.LastRunAt), ms(m.NextRunAt), msPtr(m.CutOffAt), m.Failures, m.LastError, m.LastLatencyMS, m.ID, ms(claimed), ms(m.UpdatedAt))
 	return n == 1, err
 }
 

@@ -146,6 +146,7 @@ type Monitor struct {
 	CheckID         string        `json:"checkId"`
 	Config          MonitorConfig `json:"config"`
 	Slug            string        `json:"slug" doc:"A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug}"`
+	RunnerID        *string       `json:"runnerId" doc:"The runner that checks it. Null when Firstline does, and for a heartbeat"`
 	IntervalSeconds int64         `json:"intervalSeconds" doc:"0 for a heartbeat with a schedule"`
 	TimeoutSeconds  int64         `json:"timeoutSeconds"`
 	FailuresToFire  int           `json:"failuresToFire"`
@@ -156,7 +157,8 @@ type Monitor struct {
 	LastOKAt        *time.Time    `json:"lastOkAt"`
 	LastRunAt       *time.Time    `json:"lastRunAt" doc:"The last probe, or a heartbeat's last report"`
 	NextRunAt       time.Time     `json:"nextRunAt"`
-	LastError       string        `json:"lastError"`
+	CutOffAt        *time.Time    `json:"cutOffAt" doc:"The deadline that a heartbeat was given more time for, because the connection to its component's runner was down. Null again after its next report"`
+	LastError       string        `json:"lastError" doc:"What went wrong last, or why it isn't being checked"`
 	LastLatencyMS   *int64        `json:"lastLatencyMs"`
 	CreatedAt       time.Time     `json:"createdAt"`
 	UpdatedAt       time.Time     `json:"updatedAt"`
@@ -173,8 +175,8 @@ func (c Check) EffectiveImpact() Impact {
 	return c.ReportedImpact
 }
 
-// Derived reports whether Firstline made the check beside a monitor's own, such as the one for
-// its certificate. The key of a monitor's own check is the monitor's ID.
+// Derived reports whether Firstline made the check by itself, for a certificate or a runner's
+// connection. The key of a monitor's own check is the monitor's ID.
 func (c Check) Derived() bool {
 	return c.SourceID == BuiltinSourceID && strings.Contains(c.ExternalKey, ":")
 }

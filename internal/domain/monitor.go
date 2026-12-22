@@ -50,6 +50,15 @@ func (m Monitor) DueAfterEdit(old Monitor, now time.Time) time.Time {
 	return due
 }
 
+// ExpectedFrom is the earliest that the report which the deadline waits for could have come.
+func (m Monitor) ExpectedFrom() time.Time {
+	due := m.NextRunAt.Add(-m.grace())
+	if m.Config.Schedule != "" {
+		return due.Add(-time.Minute)
+	}
+	return due.Add(-m.grace())
+}
+
 // RunLimit is how long a run may take.
 func (m Monitor) RunLimit() time.Duration {
 	if m.Config.HeartbeatGrace > 0 {
@@ -96,10 +105,34 @@ func (c MonitorConfig) Warning(cert Certificate) time.Duration {
 
 // ProbeResult is what one look at an address found.
 type ProbeResult struct {
+	// NotChecked is why nobody looked, so nothing is known about the address.
+	NotChecked  string       `json:"notChecked,omitempty"`
 	Problem     string       `json:"problem,omitempty"` // empty when all is well
 	LatencyMS   int64        `json:"latencyMs"`
 	Certificate *Certificate `json:"certificate,omitempty"`
 }
+
+// RunnerAway is how long a runner can be out of touch before that means anything. After a restart
+// of Firstline they take up to a minute to come back.
+const RunnerAway = time.Minute
+
+// RunnerLink is a runner's connection.
+type RunnerLink struct {
+	ID, Name   string
+	Revoked    bool
+	LastSeenAt *time.Time
+	// The last time that it was away, once that's over.
+	GapFrom, GapUntil *time.Time
+}
+
+func (r RunnerLink) Away(now time.Time) bool {
+	return r.LastSeenAt == nil || now.Sub(*r.LastSeenAt) >= RunnerAway
+}
+
+// RunnerCheckSuffix ends the external key of the check for a runner's connection.
+const RunnerCheckSuffix = ":connection"
+
+func (r RunnerLink) CheckKey() string { return r.ID + RunnerCheckSuffix }
 
 type JobState string
 

@@ -145,6 +145,9 @@ func TestGetChecksKnowsOurOwnMonitors(t *testing.T) {
 			must(t, e.s.CreateCheck(bg, &c))
 			must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
 			m := domain.Monitor{ID: c.ExternalKey, Kind: kind, Name: name, CheckID: c.ID, Enabled: true}
+			if kind == domain.MonitorHTTP {
+				m.RunnerID = &e.web1.ID
+			}
 			must(t, e.s.CreateMonitor(bg, m, nil))
 			return m
 		}
@@ -164,7 +167,7 @@ func TestGetChecksKnowsOurOwnMonitors(t *testing.T) {
 		for _, row := range read[[]object](e, e.agent(), "get_checks", ``) {
 			of[row["name"].(string)], _ = row["monitor"].(object)
 		}
-		if v := of["web"]; v["averageResponseMsLastDay"] != 500.0 || v["averageResponseMsLast30Days"] != 336.0 || v["uptimePercent"].(object)["day"] != 0.0 || v["lastRuns"] != nil {
+		if v := of["web"]; v["averageResponseMsLastDay"] != 500.0 || v["averageResponseMsLast30Days"] != 336.0 || v["uptimePercent"].(object)["day"] != 0.0 || v["lastRuns"] != nil || v["checkedFrom"] != e.web1.Name {
 			t.Errorf("%v", v)
 		}
 		runs := of["backup"]["lastRuns"].([]any)

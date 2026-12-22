@@ -29,6 +29,7 @@ type Health struct {
 
 type State struct {
 	LastOK    time.Time `json:"lastOk"` // until it has finished once, when it started
+	LastEnd   time.Time `json:"-"`      // of any round, failed ones included
 	LastError string    `json:"lastError,omitempty"`
 	Failures  int       `json:"failures"`
 }
@@ -52,7 +53,7 @@ func (h *Health) start(now time.Time, tickers []core.Ticker) {
 	defer h.mu.Unlock()
 	h.seen = map[string]State{}
 	for _, t := range tickers {
-		h.seen[t.Name()] = State{LastOK: now}
+		h.seen[t.Name()] = State{LastOK: now, LastEnd: now}
 	}
 }
 
@@ -61,9 +62,9 @@ func (h *Health) record(name string, now time.Time, err error) int {
 	defer h.mu.Unlock()
 	s := h.seen[name]
 	if err == nil {
-		s = State{LastOK: now}
+		s = State{LastOK: now, LastEnd: now}
 	} else {
-		s.LastError, s.Failures = err.Error(), s.Failures+1
+		s.LastEnd, s.LastError, s.Failures = now, err.Error(), s.Failures+1
 	}
 	h.seen[name] = s
 	return s.Failures

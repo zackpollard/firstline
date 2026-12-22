@@ -64,9 +64,10 @@ type MonitorService interface {
 	List(ctx context.Context) ([]domain.Monitor, error)
 	// Create returns the monitor and, for heartbeats, the URL to ping.
 	Create(ctx context.Context, by domain.Actor, m domain.Monitor, check core.CheckSettings) (*domain.Monitor, string, error)
-	// Update keeps the slug when it's nil.
-	Update(ctx context.Context, by domain.Actor, m domain.Monitor, slug *string) (*domain.Monitor, error)
+	// Update keeps the slug and the runner when they're nil. An empty runner is Firstline itself.
+	Update(ctx context.Context, by domain.Actor, m domain.Monitor, slug, runner *string) (*domain.Monitor, error)
 	Rotate(ctx context.Context, by domain.Actor, monitorID string) (url string, err error)
+	// RunNow returns the result, or only makes the monitor due when a runner checks it.
 	RunNow(ctx context.Context, monitorID string) (*domain.Monitor, error)
 	Delete(ctx context.Context, by domain.Actor, monitorID string) error
 	PingKey(ctx context.Context) (domain.PingKey, error)

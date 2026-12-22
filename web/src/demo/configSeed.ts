@@ -77,6 +77,7 @@ export function addConfig(db: Db, now: number) {
 			checkId,
 			config: {},
 			slug: '',
+			runnerId: null,
 			intervalSeconds: 60,
 			timeoutSeconds: 10,
 			failuresToFire: kind === 'heartbeat' ? 1 : 2,
@@ -89,6 +90,7 @@ export function addConfig(db: Db, now: number) {
 			lastError: '',
 			lastLatencyMs: kind === 'heartbeat' ? null : 31,
 			nextRunAt: soon(35_000),
+			cutOffAt: null,
 			createdAt: old,
 			updatedAt: at(30 * DAY),
 			...values

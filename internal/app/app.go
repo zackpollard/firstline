@@ -73,6 +73,7 @@ type App struct {
 	sources *ingest.Service
 	policy  *policy.Engine
 	hub     *runnerhub.Hub
+	remote  *monitor.Remote
 	files   *configfile.Service
 	chat    *chat.Service
 	paging  *paging.Service
@@ -193,7 +194,8 @@ func (a *App) build(c *Core) {
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
 	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Ready: toolbox.Ready, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
-	runners.Runners = a.hub
+	runners.Runners, monitors.Runners = a.hub, a.hub
+	a.remote = monitor.NewRemote(monitors)
 
 	agent = responder.New(responder.Deps{
 		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Tools: toolbox, Settings: c.Vault, Clock: clk, Log: log,
@@ -236,7 +238,7 @@ func (a *App) build(c *Core) {
 		Console: webui.Handler("/app"), Status: page.Handler(), Subscribe: subscribers.Handler(), OIDC: a.auth.OIDCHandler(),
 		Ingest: a.sources.Handler(), Heartbeat: monitors.Handler(), Ack: a.paging.AckHandler(), Hooks: a.paging.HookHandler(),
 		Runner: a.hub.Handler(), MCP: mcp.NewServer(mcp.ServerDeps{Store: s, Tools: toolbox, Log: log, Version: version.Version}),
-		Watch: a.watch, Metrics: http.HandlerFunc(a.metrics),
+		Watch: a.watch, Alive: a.alive, Metrics: http.HandlerFunc(a.metrics),
 	}
 	a.handler = surface.Mount(mux)
 }
@@ -314,6 +316,10 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 	}
 	run("events", a.bus.Run)
 	run("runners", a.hub.Run)
+	run("checks from runners", func(ctx context.Context) error {
+		loop.Run(ctx, a.clock, a.bus, a.log, loop.NewHealth(), a.remote)
+		return nil
+	})
 	run("presence", a.presence)
 	run("leader", func(ctx context.Context) error { return a.elector.Run(ctx, a.lead) })
 	if a.cfg.ConfigDir != "" {

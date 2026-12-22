@@ -71,6 +71,7 @@ func TestPollingAndRestart(t *testing.T) {
 		{"leader", `{"ok":false,"leader":{"held":false},"paging":"ok"}`, 3 * time.Minute},
 		{"paging", `{"ok":false,"leader":{"held":true},"paging":"failing"}`, 5 * time.Minute},
 		{"loop", `{"ok":false,"leader":{"held":true},"paging":"ok","loops":{"publish":{"failures":1,"lastError":"private details"}}}`, 3 * time.Minute},
+		{"late monitors", `{"ok":false,"leader":{"held":true},"paging":"ok","loops":{},"monitors":"late"}`, 3 * time.Minute},
 		{"invalid", "invalid", 3 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

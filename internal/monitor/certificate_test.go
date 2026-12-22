@@ -126,22 +126,22 @@ func TestCertificateHasACheckOfItsOwn(t *testing.T) {
 
 		// It goes where its monitor goes.
 		m.Name = "Pictures"
-		_, err := s.Update(ctx, domain.System, m, nil)
+		_, err := s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		if c = certificate(); c.Name != "Certificate of Pictures" || c.Labels["monitor"] != "Pictures" || c.State != domain.CheckFiring {
 			t.Errorf("%+v", c)
 		}
 		m.Config.CertWarnDays = new(3)
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		run()
 		checkState(t, db, c.ID, domain.CheckOK)
 		m.Enabled = false
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		checkState(t, db, c.ID, domain.CheckUnknown)
 		m.Enabled, m.Config.CertWarnDays = true, new(0)
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		run()
 		if _, err := db.Check(ctx, c.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -149,7 +149,7 @@ func TestCertificateHasACheckOfItsOwn(t *testing.T) {
 		}
 
 		m.Config.CertWarnDays = nil
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		run()
 		c = certificate()
@@ -177,7 +177,7 @@ func TestACertificateFromAnIncidentStays(t *testing.T) {
 		must(t, db.CreateIncident(ctx, &inc))
 		must(t, db.JoinIncidentCheck(ctx, inc.ID, c.ID))
 		m.Config.CertWarnDays = new(0)
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		checkState(t, db, c.ID, domain.CheckUnknown)
 	})

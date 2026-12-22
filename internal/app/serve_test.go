@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/loop"
 )
 
 // eventually waits for something the background work does.
@@ -148,6 +150,76 @@ func (t stuck) Tick(ctx context.Context) (time.Time, error) {
 	close(t.began)
 	<-ctx.Done()
 	return time.Time{}, ctx.Err()
+}
+
+// A server whose own monitors have stopped looks healthy in every other way.
+func TestStoppedMonitorsAreNoticed(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx := s.t.Context()
+		clk := clock.NewFake(s.app.clock.Now())
+		s.app.clock = clk
+		_, held, err := s.app.store.AcquireLease(ctx, "leader", s.app.replica, time.Hour)
+		must(s.t, err)
+		if !held {
+			s.t.Fatal("another replica leads")
+		}
+		alive := func(want int) {
+			s.t.Helper()
+			if w := s.call("GET", "/healthz", nil, nil); w.Code != want {
+				s.t.Errorf("/healthz says %d, want %d: %s", w.Code, want, w.Body)
+			}
+		}
+		s.call("POST", "/api/v1/monitors", map[string]any{"name": "Web", "kind": "tcp", "config": map[string]any{"address": "192.0.2.1:80"}, "intervalSeconds": 60}, nil)
+
+		clk.Advance(6 * time.Minute)
+		report, err := s.app.watch(httptest.NewRequest("GET", "/watch", nil))
+		must(s.t, err)
+		if report.OK || report.Monitors != "late" {
+			s.t.Errorf("%+v", report)
+		}
+		clk.Advance(10 * time.Minute)
+		alive(200) // another replica may lead, and restarting this one wouldn't help
+		led := clk.Now()
+		s.app.leadingSince.Store(&led)
+		s.app.health = loop.NewHealth()
+		ended := make(chan struct{})
+		work, stop := context.WithCancel(ctx)
+		go func() {
+			defer close(ended)
+			loop.Run(work, clk, s.app.bus, quiet, s.app.health, failing{})
+		}()
+		eventually(s.t, "the loop failed", func() bool { return s.app.health.Snapshot()["monitors"].Failures > 0 })
+		stop()
+		<-ended
+		clk.Advance(9 * time.Minute)
+		alive(200)
+		clk.Advance(2 * time.Minute)
+		alive(503) // it hasn't come back from its last round
+
+		// It goes round again, and nothing comes of it.
+		work, stop = context.WithCancel(ctx)
+		defer stop()
+		seen := s.app.health.Snapshot()["monitors"].LastEnd
+		go loop.Run(work, clk, s.app.bus, quiet, s.app.health, failing{})
+		eventually(s.t, "the loop ran again", func() bool { return s.app.health.Snapshot()["monitors"].LastEnd.After(seen) })
+		alive(503)
+		list, err := s.app.store.Monitors(ctx)
+		must(s.t, err)
+		m, before := list[0], list[0].NextRunAt
+		m.LastRunAt = new(clk.Now())
+		if ok, err := s.app.store.FinishMonitor(ctx, m, before); err != nil || !ok {
+			s.t.Fatal(ok, err)
+		}
+		alive(200)
+	})
+}
+
+type failing struct{}
+
+func (failing) Name() string    { return "monitors" }
+func (failing) Wakes() []string { return nil }
+func (failing) Tick(context.Context) (time.Time, error) {
+	return time.Time{}, errors.New("one bad heartbeat")
 }
 
 // A loop that never finishes its first round has nothing to show for itself, which is the problem.

@@ -156,6 +156,7 @@ func (a *apply) setMonitors(ctx context.Context) error {
 		m := old
 		m.Kind, m.Name, m.Config, m.Slug, m.Enabled, m.Managed = want.Kind, want.Name, want.Config, want.Slug, want.Enabled, true
 		m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire = want.IntervalSeconds, want.TimeoutSeconds, want.FailuresToFire
+		m.RunnerID = ref(a.runners, v.Runner)
 		if m.Config.IgnoreUnfinished == nil {
 			m.Config.IgnoreUnfinished = old.Config.IgnoreUnfinished
 		}

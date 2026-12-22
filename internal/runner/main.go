@@ -42,6 +42,7 @@ type client struct {
 	workers  sync.WaitGroup
 	ready    chan struct{}
 	slots    chan struct{}
+	probes   chan struct{}
 	hung     atomic.Int32 // tools still running after the runner stopped waiting for them
 }
 
@@ -99,7 +100,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 			return errors.New("FIRSTLINE_RUNNER_TOKEN or FIRSTLINE_RUNNER_TOKEN_FILE is required for enrolment")
 		}
 	}
-	c := &client{host: h, url: base, state: s, clock: clock.System, log: log, ready: make(chan struct{}, 1), slots: make(chan struct{}, 8)}
+	c := &client{host: h, url: base, state: s, clock: clock.System, log: log, ready: make(chan struct{}, 1), slots: make(chan struct{}, 8), probes: make(chan struct{}, 8)}
 	return c.run(ctx, token)
 }
 

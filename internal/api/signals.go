@@ -91,6 +91,7 @@ type monitorBody struct {
 	Name            string               `json:"name" minLength:"1" maxLength:"100"`
 	Config          domain.MonitorConfig `json:"config"`
 	Slug            *string              `json:"slug,omitempty" maxLength:"100" doc:"For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has"`
+	RunnerID        *string              `json:"runnerId,omitempty" doc:"The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has"`
 	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400" doc:"At least 10, and left out for a heartbeat with a schedule"`
 	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60" default:"10"`
 	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" doc:"Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest"`
@@ -239,7 +240,7 @@ func (a *API) registerSignals() {
 			return None{}, err
 		}
 		if c.SourceID == domain.BuiltinSourceID {
-			return None{}, domain.Invalid("id", "this check belongs to a monitor; delete the monitor instead")
+			return None{}, domain.Invalid("id", "Firstline keeps this check itself; it goes with the monitor or runner that it belongs to")
 		}
 		if c.IncidentID != nil {
 			return None{}, domain.Invalid("id", "it's part of an open incident; resolve that first")
@@ -259,16 +260,19 @@ func (a *API) registerSignals() {
 		return m
 	}
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors", "createMonitor", "Add a built-in check", func(ctx context.Context, in *Sent[monitorBody]) (CreatedMonitor, error) {
-		var slug string
-		set(&slug, in.Body.Slug)
-		m, url, err := a.Monitors.Create(ctx, actor(ctx), monitor(domain.Monitor{Slug: slug}, in.Body), in.Body.Check)
+		var m domain.Monitor
+		set(&m.Slug, in.Body.Slug)
+		if in.Body.RunnerID != nil && *in.Body.RunnerID != "" {
+			m.RunnerID = in.Body.RunnerID
+		}
+		made, url, err := a.Monitors.Create(ctx, actor(ctx), monitor(m, in.Body), in.Body.Check)
 		if err != nil {
 			return CreatedMonitor{}, err
 		}
-		return CreatedMonitor{Monitor: *m, URL: url}, nil
+		return CreatedMonitor{Monitor: *made, URL: url}, nil
 	})
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodPut, "/monitors/{id}", "updateMonitor", "Change a built-in check", func(ctx context.Context, in *ByIDSent[monitorBody]) (*domain.Monitor, error) {
-		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body), in.Body.Slug)
+		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body), in.Body.Slug, in.Body.RunnerID)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/monitors/{id}/history", "getMonitorHistory", "What a built-in check saw", a.monitorHistory)
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/ping-key", "getPingKey", "The key that opens every heartbeat with a slug", func(ctx context.Context, _ *None) (domain.PingKey, error) {
@@ -289,7 +293,7 @@ func (a *API) registerSignals() {
 		url, err := a.Monitors.Rotate(ctx, actor(ctx), in.ID)
 		return SecretURL{URL: url}, err
 	})
-	handle(a, domain.RoleResponder, tagSignals, http.MethodPost, "/monitors/{id}/run", "runMonitor", "Check it now", func(ctx context.Context, in *ByID) (*domain.Monitor, error) {
+	handle(a, domain.RoleResponder, tagSignals, http.MethodPost, "/monitors/{id}/run", "runMonitor", "Check it now. The answer has the result, unless a runner checks it: then it only starts", func(ctx context.Context, in *ByID) (*domain.Monitor, error) {
 		return a.Monitors.RunNow(ctx, in.ID)
 	})
 	handle(a, domain.RoleAdmin, tagSignals, http.MethodDelete, "/monitors/{id}", "deleteMonitor", "Remove a built-in check", func(ctx context.Context, in *ByID) (None, error) {

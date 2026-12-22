@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Service) Name() string    { return "monitors" }
-func (s *Service) Wakes() []string { return []string{core.EventCheckChanged} }
+func (s *Service) Wakes() []string { return []string{core.EventCheckChanged, core.EventRunnerChanged} }
 
 // commitTime is ample for storing a result once its probe ended. SQLite waits up to
 // 10 seconds for another writer.
@@ -28,6 +28,10 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	on, err := s.runners(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
 	var due []domain.Monitor
 	var errs []error
 	for _, m := range list {
@@ -40,8 +44,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		if !at.After(now) {
 			at = now.Add(interval(m))
 			if m.Kind == domain.MonitorHeartbeat {
-				at = m.DueAfterMiss(now)
-				if err := s.missed(ctx, m, now); err != nil {
+				if at, err = s.overdue(ctx, m, on.of(m), now); err != nil {
 					errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 				}
 			} else {
@@ -52,12 +55,13 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			next = at
 		}
 	}
-	end, unfinished := s.unfinished(ctx, now)
+	end, unfinished := s.unfinished(ctx, on, now)
 	errs = append(errs, unfinished...)
 	if !end.IsZero() && (next.IsZero() || end.Before(next)) {
 		next = end
 	}
-	s.launch(ctx, due)
+	errs = append(errs, s.watchRunners(ctx, on, now)...)
+	s.launch(ctx, s.slots, due)
 	// A probe that fails or outlasts its interval sets its next run when it ends, and nothing
 	// announces that. Monitors that found no free slot are still due too.
 	if soon := now.Add(time.Second); (len(due) > 0 || len(s.slots) > 0) && soon.Before(next) {
@@ -68,17 +72,17 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 
 // launch probes the due monitors in as many free slots as there are. Workers claim
 // just before dialing, so a lost leader leaves queued monitors due.
-func (s *Service) launch(ctx context.Context, due []domain.Monitor) {
+func (s *Service) launch(ctx context.Context, slots chan struct{}, due []domain.Monitor) {
 	jobs := make(chan domain.Monitor, len(due))
 	for _, m := range due {
 		jobs <- m
 	}
 	close(jobs)
-	for i := 0; i < min(len(due), cap(s.slots)); i++ {
+	for range min(len(due), cap(slots)) {
 		select {
-		case s.slots <- struct{}{}:
+		case slots <- struct{}{}:
 			go func() {
-				defer func() { <-s.slots }()
+				defer func() { <-slots }()
 				for m := range jobs {
 					if ctx.Err() != nil {
 						return
@@ -105,6 +109,9 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 	if m.Kind == domain.MonitorHeartbeat {
 		return nil, domain.Invalid("kind", "a heartbeat waits for a ping")
 	}
+	if m.RunnerID != nil {
+		return s.askRunner(ctx, m)
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -118,7 +125,7 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 	now := s.Clock.Now()
 	// A slow probe can outlast its interval. Hold the claim until its result must have
 	// committed, or the next run would discard it. The usual cadence returns with the result.
-	claimed := now.Add(max(interval(m), time.Duration(m.TimeoutSeconds)*time.Second+commitTime))
+	claimed := now.Add(max(interval(m), time.Duration(m.TimeoutSeconds)*time.Second+core.RunnerAnswerTime+commitTime))
 	if claimed.Equal(m.NextRunAt) {
 		claimed = claimed.Add(time.Millisecond)
 	}
@@ -129,10 +136,22 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 	if !ok {
 		return nil, domain.Conflict("This monitor is already being checked.")
 	}
-	result := s.probe(ctx, m)
+	result, err := s.look(ctx, m)
 	end := s.Clock.Now()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if errors.Is(err, core.ErrRunnerGone) { // whoever has the runner next can start at once
+		m.NextRunAt = now
+		_, err := s.Store.FinishMonitor(ctx, m, claimed)
+		return &m, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if result.NotChecked != "" {
+		m.NextRunAt = now.Add(interval(m))
+		return &m, s.notChecked(ctx, m, claimed, result.NotChecked)
 	}
 	m.LastRunAt, m.LastLatencyMS = &end, &result.LatencyMS
 	tally(&m, end, result.Problem)
@@ -225,11 +244,7 @@ func (s *Service) certificate(ctx context.Context, m domain.Monitor, cert *domai
 	}
 	c, err := s.Store.CheckByKey(ctx, domain.BuiltinSourceID, sig.ExternalKey)
 	if errors.Is(err, domain.ErrNotFound) {
-		// Without being configured, a rule for all checks would put it on the status page.
-		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, &domain.Check{
-			SourceID: domain.BuiltinSourceID, ExternalKey: sig.ExternalKey, Name: sig.Name, Labels: sig.Labels,
-			ReportedImpact: sig.Impact, Configured: true,
-		})
+		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, new(ownCheck(sig)))
 	}
 	if err != nil || c.State == sig.State && c.Summary == sig.Summary {
 		return nil, err

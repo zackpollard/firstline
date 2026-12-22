@@ -58,6 +58,11 @@ func validate(m *domain.Monitor) error {
 		return domain.Invalid("slug", "use up to 100 small letters, numbers, dashes and underscores")
 	}
 	c := &m.Config
+	if m.RunnerID != nil {
+		if err := validateFromRunner(m.Kind, c); err != nil {
+			return err
+		}
+	}
 	switch m.Kind {
 	case domain.MonitorHeartbeat:
 		if err := validateSchedule(c); err != nil {
@@ -90,6 +95,21 @@ func validate(m *domain.Monitor) error {
 		}
 	default:
 		return domain.Invalid("kind", "expected heartbeat, http, tcp, dns or ping")
+	}
+	return nil
+}
+
+// validateFromRunner refuses what a runner refuses too.
+func validateFromRunner(kind domain.MonitorKind, c *domain.MonitorConfig) error {
+	switch {
+	case kind == domain.MonitorHeartbeat:
+		return domain.Invalid("runnerId", "a heartbeat isn't checked from anywhere, because its job reports here")
+	case len(c.Headers) > 0:
+		return domain.Invalid("config.headers", "a check from a runner can't send headers yet")
+	case kind == domain.MonitorHTTP && c.Method != "GET" && c.Method != "HEAD":
+		return domain.Invalid("config.method", "a check from a runner can only use GET or HEAD")
+	case kind == domain.MonitorDNS && c.Resolver == "":
+		return domain.Invalid("config.resolver", "a check from a runner has to name its resolver")
 	}
 	return nil
 }

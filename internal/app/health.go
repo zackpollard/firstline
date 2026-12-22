@@ -22,7 +22,7 @@ const loopStale = 3 * time.Minute
 // watch reports for the watchdog. Any replica can answer: another replica leading is
 // healthy too, judged by its lease; loop details are known only to the leader.
 func (a *App) watch(r *http.Request) (api.WatchReport, error) {
-	report := api.WatchReport{Version: version.Version, Loops: a.health.Snapshot(), Paging: "ok"}
+	report := api.WatchReport{Version: version.Version, Loops: a.health.Snapshot(), Paging: "ok", Monitors: "ok"}
 	holder, err := a.store.LeaseHolder(r.Context(), "leader")
 	if err != nil {
 		return report, err
@@ -40,14 +40,42 @@ func (a *App) watch(r *http.Request) (api.WatchReport, error) {
 	if failing {
 		report.Paging = "failing"
 	}
-	report.OK = report.Leader.Held && !failing
 	now := a.clock.Now()
+	late, err := a.store.ProbesLate(r.Context(), now)
+	if err != nil {
+		return report, err
+	}
+	if late {
+		report.Monitors = "late"
+	}
+	report.OK = report.Leader.Held && !failing && !late
 	for _, s := range report.Loops {
 		if idle := now.Sub(s.LastOK); s.Failures > 0 && idle > loopStale || idle > 2*loopStale {
 			report.OK = false
 		}
 	}
 	return report, nil
+}
+
+// monitorsStopped is how long the monitors may stand still before a restart is worth it. A server
+// that's still catching up after a long outage would otherwise be restarted again and again.
+const monitorsStopped = 10 * time.Minute
+
+// alive is false when the monitors have stopped on the leader. One that fails, or that's behind
+// but gets somewhere, is left to the watchdog, because a restart doesn't help it.
+func (a *App) alive(ctx context.Context) bool {
+	since, before := a.leadingSince.Load(), a.clock.Now().Add(-monitorsStopped)
+	if since == nil || since.After(before) {
+		return true
+	}
+	if a.health.Snapshot()["monitors"].LastEnd.Before(before) {
+		return false
+	}
+	// Kubernetes waits a second for the answer, and a slow database isn't a reason to restart.
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	stopped, err := a.store.ProbesStopped(ctx, before)
+	return err != nil || !stopped
 }
 
 func (a *App) metrics(w http.ResponseWriter, r *http.Request) {

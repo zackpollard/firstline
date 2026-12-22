@@ -29,6 +29,8 @@ type connection struct {
 	at       time.Time
 	runner   domain.Runner
 	work     chan struct{} // holds a value while there may be calls to send
+	done     <-chan struct{}
+	probes   probes
 }
 
 func (c *connection) wake() {
@@ -140,6 +142,7 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 		return err
 	}
 	r.OS, r.Arch, r.Version = m.Host.OS, m.Host.Arch, m.Host.Version
+	c.probes.allowed = slices.Contains(m.Host.Tools, runnerproto.Monitors)
 	c.runner = r
 	return h.d.Store.Tx(ctx, func(ctx context.Context) error {
 		at, err := h.d.Store.ConnectRunner(ctx, h.d.ReplicaID, r)
@@ -165,7 +168,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	socket.SetReadLimit(runnerproto.MaxFrame)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	c := &connection{socket: socket, cancel: cancel, work: make(chan struct{}, 1)}
+	c := &connection{socket: socket, cancel: cancel, work: make(chan struct{}, 1), done: ctx.Done()}
 	if err := h.authenticate(ctx, c); err != nil {
 		if errors.Is(err, domain.ErrForbidden) {
 			_ = runnerproto.Write(ctx, socket, runnerproto.Message{Type: "rejected"})
@@ -198,6 +201,10 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	}()
 	for {
 		m, err := runnerproto.Read(ctx, socket)
+		if err == nil && m.Type == runnerproto.TypeProbed && m.Result != nil {
+			c.probes.take(*m.Result)
+			continue
+		}
 		if err != nil || m.Type != "result" || m.Result == nil {
 			return
 		}

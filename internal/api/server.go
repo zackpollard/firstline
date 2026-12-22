@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,7 @@ type Surface struct {
 	MCP       http.Handler
 
 	Watch   func(r *http.Request) (WatchReport, error)
+	Alive   func(ctx context.Context) bool // false when only a restart can help
 	Metrics http.Handler
 }
 
@@ -52,9 +54,10 @@ type WatchReport struct {
 		Held           bool  `json:"held"`
 		HeldForSeconds int64 `json:"heldForSeconds"`
 	} `json:"leader"`
-	Loops   map[string]loop.State `json:"loops"`
-	Paging  string                `json:"paging"` // ok or failing
-	Version string                `json:"version"`
+	Loops    map[string]loop.State `json:"loops"`
+	Paging   string                `json:"paging"`   // ok or failing
+	Monitors string                `json:"monitors"` // ok, or late when checks of ours should have run long ago
+	Version  string                `json:"version"`
 }
 
 // Mount adds the surface to the mux that already has the console operations, and
@@ -72,7 +75,7 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 	mux.Handle("/hooks/", s.Hooks)
 	mux.Handle("/runner/", s.Runner)
 	mux.Handle("/mcp", s.MCP)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	mux.HandleFunc("GET /healthz", s.alive)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /watch", s.watch)
 	mux.HandleFunc("GET /metrics", s.metrics)
@@ -83,7 +86,7 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 	statusOnly := http.NewServeMux()
 	statusOnly.Handle("/subscribe", s.Subscribe)
 	statusOnly.Handle("/subscribe/", s.Subscribe)
-	statusOnly.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	statusOnly.HandleFunc("GET /healthz", s.alive)
 	statusOnly.Handle("/", s.Status)
 
 	signedIn := s.Middleware(mux)
@@ -160,6 +163,14 @@ func problem(w http.ResponseWriter, status int, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "title": http.StatusText(status), "detail": detail})
+}
+
+func (s *Surface) alive(w http.ResponseWriter, r *http.Request) {
+	if !s.Alive(r.Context()) {
+		problem(w, http.StatusServiceUnavailable, "the built-in checks have stopped, and only a restart can help")
+		return
+	}
+	_, _ = w.Write([]byte("ok\n"))
 }
 
 func (s *Surface) ready(w http.ResponseWriter, r *http.Request) {

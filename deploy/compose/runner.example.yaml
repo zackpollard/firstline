@@ -11,11 +11,14 @@ containers: ["*"]
 # Files and folders it may read.
 paths: [/var/log]
 
-# Where http_check and tcp_check may connect.
+# Where http_check, tcp_check and monitors may connect.
 network: ["localhost:8080"]
 
 # Where Firstline's named requests may be sent from here.
 # requests: ["http://app:8080"]
+
+# Let monitors check the addresses above from this host.
+# monitors: true
 
 # With the host journal group in runner.yaml, allow just these logs.
 # read_only:

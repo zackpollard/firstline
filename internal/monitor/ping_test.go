@@ -231,16 +231,16 @@ func TestARunThatNeverEnds(t *testing.T) {
 		// A longer grace counts for the run that's going, and a heartbeat can do without all this.
 		ping(t, s, "GET", link+"/start", 200)
 		m.Config.HeartbeatGrace = 7200
-		_, err := s.Update(ctx, domain.System, m, nil)
+		_, err := s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		clk.Advance(time.Hour)
 		tick(t, s)
 		checkState(t, db, m.CheckID, domain.CheckOK)
 		m.Config.IgnoreUnfinished = new(true)
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		m.Config.IgnoreUnfinished = nil // which keeps it
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		clk.Advance(5 * time.Hour)
 		tick(t, s)
@@ -251,10 +251,10 @@ func TestARunThatNeverEnds(t *testing.T) {
 
 		// Switched off, nobody watches it to its end.
 		m.Enabled = false
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		m.Enabled, m.Config.IgnoreUnfinished = true, new(false)
-		_, err = s.Update(ctx, domain.System, m, nil)
+		_, err = s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		tick(t, s)
 		checkState(t, db, m.CheckID, domain.CheckUnknown)
@@ -319,7 +319,7 @@ func TestSchedule(t *testing.T) {
 		ping(t, s, "GET", link, 200)
 		clk.Set(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC))
 		m.Config.Schedule = "0 10 * * *"
-		edited, err := s.Update(ctx, domain.System, m, nil)
+		edited, err := s.Update(ctx, domain.System, m, nil, nil)
 		must(t, err)
 		if want := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC); !edited.NextRunAt.Equal(want) {
 			t.Error(edited.NextRunAt)

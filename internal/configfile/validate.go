@@ -77,6 +77,12 @@ func (f *files) ref(pos position, known map[string]bool, kind, key string) {
 	}
 }
 
+func (f *files) runner(pos position, known map[string]string, name string) {
+	if name != "" && known[name] == "" {
+		f.bad(pos, "Unknown runner %q", name)
+	}
+}
+
 func (f *files) validate(d Deps, runners map[string]string) {
 	groups, components, sources := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	tokens := map[string]bool{}
@@ -108,9 +114,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		if v.Group != "" {
 			f.ref(x.field("group"), groups, "group", v.Group)
 		}
-		if v.Runner != "" && runners[v.Runner] == "" {
-			f.bad(x.field("runner"), "Unknown runner %q", v.Runner)
-		}
+		f.runner(x.field("runner"), runners, v.Runner)
 		deps[v.Slug] = v.DependsOn
 	}
 	for _, x := range f.components {
@@ -154,6 +158,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	for i, x := range f.monitors {
 		v := x.v
 		f.unique(x.field("name"), monitors, "monitor name", v.Name)
+		f.runner(x.field("runner"), runners, v.Runner)
 		f.check(x.field("component"), components, v.Component, v.Impact, v.GraceSeconds)
 		m := v.monitor()
 		if err := d.ValidateMonitor(&m); err != nil {

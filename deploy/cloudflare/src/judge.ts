@@ -4,6 +4,8 @@ export interface WatchReport {
   leader: { held: boolean; heldForSeconds: number };
   loops: Record<string, { lastOk: string; lastError?: string; failures: number }> | null;
   paging: "ok" | "failing";
+  /** Left out by an older server. */
+  monitors?: "ok" | "late";
   version: string;
 }
 
@@ -27,7 +29,8 @@ export function problemIn(report: WatchReport): string | null {
   if (report.paging === "failing") return "It's trying to page someone and no message is getting through.";
   if (report.ok) return null;
   const stuck = Object.entries(report.loops ?? {}).filter(([, l]) => l.failures > 0).map(([name]) => name);
-  return stuck.length > 0 ? `Part of it keeps failing: ${stuck.join(", ")}.` : "It says it isn't healthy.";
+  if (stuck.length > 0) return `Part of it keeps failing: ${stuck.join(", ")}.`;
+  return report.monitors === "late" ? "Its own monitors are running late." : "It says it isn't healthy.";
 }
 
 /** Decides what to do now. Pure, so every case can be tested. */

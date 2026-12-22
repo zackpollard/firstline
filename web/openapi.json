@@ -3376,6 +3376,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "cutOffAt": {
+            "description": "The deadline that a heartbeat was given more time for, because the connection to its component's runner was down. Null again after its next report",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -3406,6 +3414,7 @@
             "type": "string"
           },
           "lastError": {
+            "description": "What went wrong last, or why it isn't being checked",
             "type": "string"
           },
           "lastLatencyMs": {
@@ -3440,6 +3449,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "runnerId": {
+            "description": "The runner that checks it. Null when Firstline does, and for a heartbeat",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "slug": {
             "description": "A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug}",
             "type": "string"
@@ -3463,6 +3479,7 @@
           "checkId",
           "config",
           "slug",
+          "runnerId",
           "intervalSeconds",
           "timeoutSeconds",
           "failuresToFire",
@@ -3473,6 +3490,7 @@
           "lastOkAt",
           "lastRunAt",
           "nextRunAt",
+          "cutOffAt",
           "lastError",
           "lastLatencyMs",
           "createdAt",
@@ -3520,6 +3538,10 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
+            "type": "string"
+          },
+          "runnerId": {
+            "description": "The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has",
             "type": "string"
           },
           "slug": {
@@ -12354,7 +12376,7 @@
             "token": []
           }
         ],
-        "summary": "Check it now",
+        "summary": "Check it now. The answer has the result, unless a runner checks it: then it only starts",
         "tags": [
           "Signals"
         ]

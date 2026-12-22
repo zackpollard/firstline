@@ -51,7 +51,8 @@
 	async function runNow(monitor: Monitor) {
 		const ran = await call(api.POST('/api/v1/monitors/{id}/run', at(monitor.id)));
 		await reload();
-		if (ran.lastError) toast.error(`${monitor.name} failed: ${visible(ran.lastError)}`);
+		if (ran.runnerId) toast.ok(`The runner of ${monitor.name} will check it in a moment.`);
+		else if (ran.lastError) toast.error(`${monitor.name} failed: ${visible(ran.lastError)}`);
 		else toast.ok(`${monitor.name} is fine${ran.lastLatencyMs === null ? '' : `, and answered in ${ran.lastLatencyMs} ms`}.`);
 	}
 	async function replaceAddress(monitor: Monitor) {

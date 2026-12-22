@@ -378,6 +378,10 @@ type jobView struct {
 type monitorView struct {
 	Kind   string               `json:"kind"`
 	Uptime domain.MonitorUptime `json:"uptimePercent"`
+	// From is the runner that checks it. Without one, that's Firstline.
+	From      string     `json:"checkedFrom,omitempty"`
+	CutOffAt  *time.Time `json:"cutOffAt,omitempty"`
+	LastError string     `json:"lastError,omitempty"`
 	// Response times are left out for a job.
 	LastMS  *int64    `json:"lastResponseMs,omitempty"`
 	DayMS   *int64    `json:"averageResponseMsLastDay,omitempty"`
@@ -397,7 +401,15 @@ func (s *Service) monitorOf(ctx context.Context, c domain.Check) (*monitorView, 
 	if err != nil {
 		return nil, err
 	}
-	v := &monitorView{Kind: string(m.Kind), LastMS: m.LastLatencyMS}
+	v := &monitorView{Kind: string(m.Kind), LastMS: m.LastLatencyMS, CutOffAt: m.CutOffAt, LastError: m.LastError}
+	if m.RunnerID != nil {
+		r, err := s.Store.Runner(ctx, *m.RunnerID)
+		if v.From = r.Name; errors.Is(err, domain.ErrNotFound) {
+			v.From = "a runner that was removed"
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	if v.Uptime, err = s.Store.MonitorUptime(ctx, m); err != nil {
 		return nil, err
 	}

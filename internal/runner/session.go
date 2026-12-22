@@ -35,6 +35,9 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 			v.Tools = append(v.Tools, name)
 		}
 	}
+	if c.Monitors {
+		v.Tools = append(v.Tools, runnerproto.Monitors)
+	}
 	slices.Sort(v.Tools)
 	v.ScriptDetails = map[string]runnerproto.ScriptDetails{}
 	v.ScriptTimeoutsMS = make(map[string]int64)
@@ -200,6 +203,8 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 				} else {
 					c.start(parent, *m.Call)
 				}
+			case m.Type == runnerproto.TypeProbe && m.Call != nil:
+				c.probe(ctx, conn, *m.Call)
 			default:
 				return true, errors.New("unexpected core message")
 			}

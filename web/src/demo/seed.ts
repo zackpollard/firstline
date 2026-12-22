@@ -279,6 +279,7 @@ export function seed(now: number): Db {
 		checkId,
 		config,
 		slug: '',
+		runnerId: null,
 		intervalSeconds: 60,
 		timeoutSeconds: 10,
 		failuresToFire: 2,
@@ -291,6 +292,7 @@ export function seed(now: number): Db {
 		lastError: '',
 		lastLatencyMs: kind === 'heartbeat' ? null : 4,
 		nextRunAt: soon(40_000),
+		cutOffAt: null,
 		createdAt: old,
 		updatedAt: at(30 * DAY),
 		...extra

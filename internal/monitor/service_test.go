@@ -164,7 +164,7 @@ func TestMonitorEdits(t *testing.T) {
 		}
 		m.Enabled = false
 		m.Name = "Backup reports"
-		edited, err := s.Update(ctx, domain.System, *m, nil)
+		edited, err := s.Update(ctx, domain.System, *m, nil, nil)
 		must(t, err)
 		checkState(t, db, c.ID, domain.CheckUnknown)
 		c, err = db.Check(ctx, c.ID)
@@ -180,7 +180,7 @@ func TestMonitorEdits(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.Enabled = true
-		_, err = s.Update(ctx, domain.System, *m, nil)
+		_, err = s.Update(ctx, domain.System, *m, nil, nil)
 		must(t, err)
 		ping(t, s, "POST", link+"/fail", 200)
 		checkState(t, db, c.ID, domain.CheckFiring)
@@ -215,7 +215,7 @@ func TestMonitorEdits(t *testing.T) {
 		must(t, db.CreateCheck(ctx, &check))
 		managed.CheckID = check.ID
 		must(t, db.CreateMonitor(ctx, managed, nil))
-		if _, err := s.Update(ctx, domain.System, managed, nil); !errors.Is(err, domain.ErrManaged) {
+		if _, err := s.Update(ctx, domain.System, managed, nil, nil); !errors.Is(err, domain.ErrManaged) {
 			t.Fatal(err)
 		}
 		if _, err := s.Rotate(ctx, domain.System, managed.ID); !errors.Is(err, domain.ErrManaged) {
@@ -364,7 +364,7 @@ func TestFailureBelowTheThresholdIsNotARecovery(t *testing.T) {
 		run(503, domain.CheckFiring)
 		// Someone calms the monitor down in the middle of the outage.
 		m.FailuresToFire = 5
-		_, err = s.Update(ctx, domain.System, *m, nil)
+		_, err = s.Update(ctx, domain.System, *m, nil, nil)
 		must(t, err)
 		run(503, domain.CheckFiring)
 		run(200, domain.CheckOK)
@@ -372,7 +372,7 @@ func TestFailureBelowTheThresholdIsNotARecovery(t *testing.T) {
 		// Nobody knows how a monitor is doing when it's switched back on.
 		for _, on := range []bool{false, true} {
 			m.Enabled = on
-			_, err = s.Update(ctx, domain.System, *m, nil)
+			_, err = s.Update(ctx, domain.System, *m, nil, nil)
 			must(t, err)
 		}
 		run(503, domain.CheckUnknown)

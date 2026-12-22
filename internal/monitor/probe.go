@@ -13,6 +13,15 @@ import (
 	"github.com/zackpollard/firstline/internal/probe"
 )
 
+// look checks a monitor's address, from its runner if it has one.
+func (s *Service) look(ctx context.Context, m domain.Monitor) (domain.ProbeResult, error) {
+	if m.RunnerID == nil {
+		return s.probe(ctx, m), nil
+	}
+	setDefaults(&m)
+	return s.Runners.Probe(ctx, m)
+}
+
 func (s *Service) probe(ctx context.Context, m domain.Monitor) domain.ProbeResult {
 	setDefaults(&m) // config files store monitors as they're written
 	headers, err := s.fillSecrets(ctx, m.Config.Headers)

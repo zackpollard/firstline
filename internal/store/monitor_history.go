@@ -78,8 +78,8 @@ func (s *Store) GoingMonitorRuns(ctx context.Context) ([]GoingRun, map[string]do
 }
 
 // GiveUpMonitorRun reports whether the run was still going.
-func (s *Store) GiveUpMonitorRun(ctx context.Context, runID int64) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE monitor_runs SET state = 'unfinished' WHERE id = ? AND state = 'running'`, runID)
+func (s *Store) GiveUpMonitorRun(ctx context.Context, runID int64, as domain.JobState) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE monitor_runs SET state = ? WHERE id = ? AND state = 'running'`, string(as), runID)
 	return n == 1, err
 }
 

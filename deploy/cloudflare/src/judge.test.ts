@@ -11,6 +11,7 @@ test("names the problem", () => {
   assert.match(problemIn({ ...healthy, ok: false, leader: { held: false, heldForSeconds: 0 } })!, /no replica leads/);
   assert.match(problemIn({ ...healthy, ok: false, paging: "failing" })!, /no message is getting through/);
   assert.match(problemIn({ ...healthy, ok: false, loops: { correlate: { lastOk: "", failures: 4 } } })!, /correlate/);
+  assert.match(problemIn({ ...healthy, ok: false, monitors: "late" })!, /monitors are running late/);
   assert.notEqual(problemIn({ ...healthy, ok: false, loops: null }), null);
 });
 

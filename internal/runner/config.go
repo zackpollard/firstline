@@ -44,6 +44,7 @@ type config struct {
 	} `yaml:"commands"`
 	revision string
 	Kernel   bool `yaml:"kernel"`
+	Monitors bool `yaml:"monitors"`
 	ReadOnly struct {
 		Containers []string `yaml:"containers"`
 		Units      []string `yaml:"units"`

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"time"
 
@@ -246,6 +247,20 @@ type Runners interface {
 	// until ctx ends. On error it may have run unless NotSent is set.
 	// A tool that failed, or a call that never reached the runner, has IsError set.
 	Call(ctx context.Context, runnerID, callID, tool string, args json.RawMessage, timeout time.Duration) (RunnerResult, error)
+}
+
+// ErrRunnerGone means that a runner's connection ended, or is with another replica.
+var ErrRunnerGone = errors.New("the runner isn't connected here")
+
+// RunnerAnswerTime is how much longer than the check itself its answer may take.
+const RunnerAnswerTime = 5 * time.Second
+
+// RunnerProbes looks at the addresses of monitors from the hosts connected to this replica.
+type RunnerProbes interface {
+	Connected() (runnerIDs []string)
+	// Probe asks the monitor's runner once. Without an answer the result says so in NotChecked,
+	// unless the connection ended: then it fails with ErrRunnerGone.
+	Probe(ctx context.Context, m domain.Monitor) (domain.ProbeResult, error)
 }
 
 // ToolSource offers the tools of operator-connected MCP servers. Names are <slug>__<tool>.

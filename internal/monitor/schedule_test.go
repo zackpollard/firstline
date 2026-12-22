@@ -125,7 +125,7 @@ func TestCompetingLeadersAndStaleResult(t *testing.T) {
 			t.Fatal("probe was not claimed first")
 		}
 		m.Enabled = false
-		_, err = s.Update(ctx, domain.System, *m, nil)
+		_, err = s.Update(ctx, domain.System, *m, nil, nil)
 		must(t, err)
 		unblock()
 		waitForWorkers(t, s)
@@ -335,7 +335,7 @@ func TestRunOvertakenByAnEditSaysSo(t *testing.T) {
 		edit = func() {
 			changed := *m
 			changed.FailuresToFire = 5
-			if _, err := s.Update(ctx, domain.System, changed, nil); err != nil {
+			if _, err := s.Update(ctx, domain.System, changed, nil, nil); err != nil {
 				t.Error(err)
 			}
 		}

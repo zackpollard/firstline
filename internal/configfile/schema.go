@@ -59,6 +59,7 @@ type monitor struct {
 	Kind         domain.MonitorKind   `json:"kind"`
 	Config       domain.MonitorConfig `json:"config"`
 	Component    string               `json:"component"`
+	Runner       string               `json:"runner"`
 	Impact       *domain.Impact       `json:"impact"`
 	GraceSeconds *int64               `json:"graceSeconds"`
 	Muted        bool                 `json:"muted"`
@@ -78,10 +79,14 @@ func (v monitor) monitor() domain.Monitor {
 	if len(v.Config.ExpectStatus) == 0 {
 		v.Config.ExpectStatus = nil
 	}
-	return domain.Monitor{
+	m := domain.Monitor{
 		Kind: v.Kind, Name: v.Name, Config: v.Config, Slug: v.Slug, IntervalSeconds: v.Interval, TimeoutSeconds: v.Timeout,
 		FailuresToFire: v.Failures, Enabled: enabled(v.Enabled),
 	}
+	if v.Runner != "" { // its name stands in for its ID until the monitor is saved
+		m.RunnerID = &v.Runner
+	}
+	return m
 }
 
 type user struct {

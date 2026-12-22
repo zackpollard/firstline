@@ -49,6 +49,43 @@ func TestMonitorSettingsOverTheAPI(t *testing.T) {
 	})
 }
 
+func TestAMonitorFromARunnerOverTheAPI(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		c := newConsole(db, clk)
+		must(t, db.EnsureBuiltinSource(ctx))
+		r := domain.Runner{Name: "attic", PublicKey: "key"}
+		must(t, db.CreateRunner(ctx, &r))
+		body := func(more string) string {
+			return `{"name":"NAS","kind":"tcp","config":{"address":"nas:22"},"intervalSeconds":60` + more + `}`
+		}
+		var problem struct{ Errors []struct{ Location string } }
+		c.request(t, domain.RoleAdmin, "POST", "/monitors", body(`,"runnerId":"rnr_none"`), 422, &problem)
+		if len(problem.Errors) != 1 || problem.Errors[0].Location != "body.runnerId" {
+			t.Error(problem)
+		}
+		var made CreatedMonitor
+		c.request(t, domain.RoleAdmin, "POST", "/monitors", body(`,"runnerId":"`+r.ID+`"`), 200, &made)
+		path := "/monitors/" + made.Monitor.ID
+		for _, tc := range []struct {
+			more string
+			kept bool
+		}{{"", true}, {`,"runnerId":""`, false}} {
+			var m domain.Monitor
+			c.request(t, domain.RoleAdmin, "PUT", path, body(tc.more), 200, &m)
+			if (m.RunnerID != nil) != tc.kept {
+				t.Errorf("%s: %+v", tc.more, m)
+			}
+		}
+		c.request(t, domain.RoleAdmin, "PUT", path, body(`,"runnerId":"`+r.ID+`"`), 200, nil)
+		var away struct{ Detail string }
+		c.request(t, domain.RoleResponder, "POST", path+"/run", "", 409, &away)
+		if !strings.Contains(away.Detail, "attic isn't connected") {
+			t.Error(away)
+		}
+	})
+}
+
 func TestMonitorHistory(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
