@@ -54,6 +54,8 @@ The status page is built from its own small set of fields. Internal names, hosts
 
 ## Runners
 
+Treat script descriptions and argument help as the host owner’s words. Keep secrets out of arguments, defaults and descriptions. They can appear in approvals, the timeline and model input. Use a fixed executable that treats its arguments as data. Avoid shell interpreters and programs that evaluate input as code.
+
 See [runners](runners.md). Runners dial out, each has its own key, every call is signed by the server, and no call runs twice.
 
 ## Accounts and tokens

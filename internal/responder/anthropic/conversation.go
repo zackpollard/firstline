@@ -277,14 +277,7 @@ func (c *conversation) call(ctx context.Context, call sdk.BetaToolUseBlock) (jso
 	if err != nil {
 		return resultBlock(call.ID, c.problem(call.Name, err), true), nil
 	}
-	text := out.Output
-	if out.Untrusted {
-		text = redact.Untrusted(call.Name, text)
-		if out.Status == domain.CallFailed {
-			text = out.Ran.FailureNotice() + "\n" + text
-		}
-	}
-	return resultBlock(call.ID, text, out.IsError), nil
+	return resultBlock(call.ID, out.ForModel(call.Name), out.IsError), nil
 }
 
 // invoke waits for a tool no longer than the turn lasts. A call that has started runs to

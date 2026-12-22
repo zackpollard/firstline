@@ -79,6 +79,10 @@ func answered(output string, isError bool) result {
 	return succeeded(output, true)
 }
 
+func notRun(why refused) result {
+	return result{status: domain.CallCancelled, ran: domain.RanNo, output: "This wasn't run, because " + why.Error() + "."}
+}
+
 func lost() result {
 	res := failed(lostText, false)
 	res.ran = domain.RanUnknown
@@ -95,6 +99,12 @@ func (s *Service) run(ctx context.Context, call domain.ToolCall, t tool) (domain
 		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		defer cancel()
 		return s.runPlatform(detached, call, t.platform)
+	}
+	var no refused
+	if err := s.switchedOff(ctx, call); errors.As(err, &no) {
+		return s.finish(ctx, call, notRun(no))
+	} else if err != nil {
+		return call, lost(), err
 	}
 	res := s.reach(ctx, limit, call, t)
 	if res.ran == domain.RanUnknown && ctx.Err() != nil {
@@ -122,7 +132,7 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 			var version string
 			version, err = s.Store.CallServerVersion(ctx, call.ID)
 			if err == nil {
-				out, err = s.External.Call(ctx, call.Tool, call.Args, version)
+				out, err = s.External.Call(ctx, call.Tool, call.Args, version, func(ctx context.Context) error { return s.switchedOff(ctx, call) })
 			} else {
 				out.NotSent = true
 			}
@@ -134,6 +144,10 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 		out, err = s.Runners.Call(ctx, *call.RunnerID, call.ID, call.Tool, call.Args, limit)
 	}
 	if out.NotSent {
+		var no refused
+		if errors.As(err, &no) {
+			return notRun(no)
+		}
 		res = failed(out.Output, true)
 		res.ran = domain.RanNo
 		if err != nil {
@@ -169,6 +183,9 @@ func (s *Service) runPlatform(ctx context.Context, call domain.ToolCall, p *plat
 				err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
 			}
 		}()
+		if err := s.switchedOff(ctx, call); err != nil {
+			return err
+		}
 		read := s.incident
 		if p.needsOpen {
 			read = s.holdOpen
@@ -187,6 +204,10 @@ func (s *Service) runPlatform(ctx context.Context, call domain.ToolCall, p *plat
 	})
 	if err == nil {
 		return done, res, nil
+	}
+	var no refused
+	if errors.As(err, &no) {
+		return s.finish(ctx, call, notRun(no))
 	}
 	return s.finish(ctx, call, s.platformFailure(call, err))
 }

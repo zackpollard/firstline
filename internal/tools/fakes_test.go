@@ -459,11 +459,19 @@ type fakeExternal struct {
 	out     core.RunnerResult
 	down    error
 	callErr error
+	// connecting is something that happens before the server is ready for the call.
+	connecting func()
 }
 
 func (f *fakeExternal) Tools(context.Context) ([]domain.ToolSpec, error) { return f.specs, f.down }
 
-func (f *fakeExternal) Call(_ context.Context, tool string, args json.RawMessage, version string) (core.RunnerResult, error) {
+func (f *fakeExternal) Call(ctx context.Context, tool string, args json.RawMessage, _ string, ready func(context.Context) error) (core.RunnerResult, error) {
+	if f.connecting != nil {
+		f.connecting()
+	}
+	if err := ready(ctx); err != nil {
+		return core.RunnerResult{NotSent: true}, err
+	}
 	f.calls = append(f.calls, tool+" "+string(args))
 	return f.out, f.callErr
 }
@@ -498,9 +506,14 @@ func (f *fakeRepositories) seen() []string {
 type fakeSettings struct {
 	mode       domain.Mode
 	maxActions *int
+	// read runs whenever they're read, which a decision does after its first checks.
+	read func()
 }
 
 func (f *fakeSettings) Settings(context.Context) (domain.Settings, error) {
+	if f.read != nil {
+		f.read()
+	}
 	s := domain.DefaultSettings()
 	s.Responder.Mode = f.mode
 	if f.maxActions != nil {

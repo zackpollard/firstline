@@ -28,6 +28,8 @@ var _ api.MCPAdmin = (*Admin)(nil)
 
 var admin = domain.UserActor("usr_1")
 
+func always(context.Context) error { return nil }
+
 type clientEnv struct {
 	*Client
 	t   *testing.T
@@ -222,7 +224,7 @@ func TestLastErrorHoldsNoCredentials(t *testing.T) {
 				if got := e.lastError(s.ID); got != tc.want {
 					t.Fatalf("got %q, want %q", got, tc.want)
 				}
-				_, err = e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "")
+				_, err = e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "", always)
 				if err == nil || strings.Contains(err.Error(), "topsecret") || strings.Contains(err.Error(), "inthequery") {
 					t.Fatalf("%v", err)
 				}
@@ -270,7 +272,7 @@ func TestCallingATool(t *testing.T) {
 	eachClient(t, func(t *testing.T, e *clientEnv) {
 		e.connect()
 		ctx := context.Background()
-		res, err := e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{"q":"<up>"}`), "")
+		res, err := e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{"q":"<up>"}`), "", always)
 		if err != nil || res.Output != "42" || res.IsError {
 			t.Fatalf("%+v %v", res, err)
 		}
@@ -282,14 +284,35 @@ func TestCallingATool(t *testing.T) {
 		e.result = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{
 			&mcp.TextContent{Text: "token=abcdefgh12345678"}, &mcp.ImageContent{Data: []byte("x"), MIMEType: "image/png"}, &mcp.TextContent{Text: strings.Repeat("é", 40<<10)},
 		}}
-		res, err = e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{}`), "")
+		res, err = e.Call(ctx, "grafana__get_dashboard", json.RawMessage(`{}`), "", always)
 		if err != nil || !res.IsError || !res.Truncated || len(res.Output) > maxOutput || !strings.HasPrefix(res.Output, "token=[redacted]\n[a picture, left out]\né") {
 			t.Fatalf("%.80s %v", res.Output, err)
 		}
 		for _, name := range []string{"grafana", "nope__get_dashboard", "grafana__dotted.name"} {
-			if result, err := e.Call(ctx, name, json.RawMessage(`{}`), ""); err == nil || !result.NotSent {
+			if result, err := e.Call(ctx, name, json.RawMessage(`{}`), "", always); err == nil || !result.NotSent {
 				t.Errorf("%s was called", name)
 			}
+		}
+	})
+}
+
+// Connecting takes time, so whether the call may still go out is asked after it.
+func TestACallCanBeStoppedOnceConnected(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		srv := e.connect()
+		e.requests.Store(0)
+		stopped := errors.New("stopped")
+		res, err := e.Call(t.Context(), "grafana__delete_dashboard", json.RawMessage(`{}`), "", func(context.Context) error {
+			if e.requests.Load() == 0 {
+				t.Error("asked before it was connected")
+			}
+			return stopped
+		})
+		if !errors.Is(err, stopped) || !res.NotSent || e.called.Load() != nil {
+			t.Errorf("%+v %v, called %v", res, err, e.called.Load())
+		}
+		if got := e.lastError(srv.ID); got != "" {
+			t.Errorf("it's shown as the server's problem: %s", got)
 		}
 	})
 }
@@ -310,7 +333,7 @@ func TestAFailedCallIsNotRepeated(t *testing.T) {
 			r.Body, r.ContentLength = replay.Body, replay.ContentLength
 			return false
 		}
-		if _, err := e.Call(context.Background(), "grafana__delete_dashboard", json.RawMessage(`{}`), ""); err == nil {
+		if _, err := e.Call(context.Background(), "grafana__delete_dashboard", json.RawMessage(`{}`), "", always); err == nil {
 			t.Fatal("no error")
 		}
 		if calls.Load() != 1 {
@@ -330,7 +353,7 @@ func TestDisabledServer(t *testing.T) {
 		if len(e.tools()) != 0 {
 			t.Error("its tools are still listed")
 		}
-		if _, err := e.Call(context.Background(), "grafana__get_dashboard", nil, ""); err == nil {
+		if _, err := e.Call(context.Background(), "grafana__get_dashboard", nil, "", always); err == nil {
 			t.Error("it can still be called")
 		}
 	})
@@ -441,7 +464,7 @@ func TestARowThatIsLockedDoesNotHoldUpAnAnswer(t *testing.T) {
 				return err
 			}
 			go func() {
-				res, err := e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "")
+				res, err := e.Call(context.Background(), "grafana__get_dashboard", json.RawMessage(`{}`), "", always)
 				if err == nil && res.Output != "42" {
 					err = fmt.Errorf("got %+v", res)
 				}
@@ -534,7 +557,7 @@ func TestCallUsesApprovedVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := e.Call(t.Context(), "grafana__get_dashboard", json.RawMessage(`{}`), version)
+		got, err := e.Call(t.Context(), "grafana__get_dashboard", json.RawMessage(`{}`), version, always)
 		if err == nil || !got.NotSent {
 			t.Fatal("sent the call with other credentials")
 		}

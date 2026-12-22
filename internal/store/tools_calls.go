@@ -131,3 +131,19 @@ func (s *Store) SweepRunnerOutput(ctx context.Context) error {
 		AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = runner_calls.id AND c.status <> 'running')`)
 	return err
 }
+
+type ActionResult struct {
+	Args   string
+	At     time.Time
+	Status string
+}
+
+// RecentActions includes failed attempts only when dispatch was confirmed.
+func (s *Store) RecentActions(ctx context.Context, tool, runner string) ([]ActionResult, error) {
+	return all(ctx, s, func(r scanner) (v ActionResult, err error) {
+		err = r.Scan(&v.Args, timeCol{&v.At}, &v.Status)
+		return
+	}, `SELECT args,started_at,status FROM tool_calls
+WHERE tool=? AND COALESCE(runner_id,'')=? AND ran='yes' AND started_at>=?
+ORDER BY started_at DESC,id DESC`, tool, runner, ms(s.clock.Now().Add(-24*time.Hour)))
+}

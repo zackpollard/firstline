@@ -313,6 +313,25 @@ func TestWhatGoesWrong(t *testing.T) {
 	}
 }
 
+// Asking for the status can fail or come later than the turn, and then nobody has said how the
+// tool is signed in.
+func TestAPlanLimitBeforeTheSignInIsKnown(t *testing.T) {
+	recording := filepath.Join(t.TempDir(), "r.jsonl")
+	must(t, os.WriteFile(recording, []byte(`{"type":"system","subtype":"init","tools":["mcp__firstline__docker_ps"],"mcp_servers":[{"name":"firstline","status":"connected"}]}
+{"type":"assistant","error":"rate_limit","message":{"content":[]}}
+{"type":"result","subtype":"success","is_error":true,"result":"It said so.","api_error_status":429}
+`), 0o600))
+	for key, want := range map[string]responder.FailureKind{"": responder.FailurePlanLimit, "sk-ant-the-key": responder.FailureOverloaded} {
+		f := newFixture(t, script{First: recording})
+		f.engine.c.Secrets = secrets{"anthropic_api_key": key}
+		f.send("msg_1", "hello")
+		_, err := f.turn()
+		if failed, ok := errors.AsType[*responder.EngineError](err); !ok || failed.Kind != want {
+			t.Errorf("with key %q got %v, want %s", key, err, want)
+		}
+	}
+}
+
 func TestAnExitMidTurnIsAFailure(t *testing.T) {
 	recording := filepath.Join(t.TempDir(), "r.jsonl")
 	must(t, os.WriteFile(recording, []byte(`{"type":"system","subtype":"session_state_changed","state":"running"}`+"\nnot json\n"), 0o600))

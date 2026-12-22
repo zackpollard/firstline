@@ -57,6 +57,7 @@ type OnCallPerson struct {
 }
 
 type ResponderStatus struct {
+	OffAt   *time.Time     `json:"offAt,omitempty" doc:"When the command line switch disabled the responder"`
 	Ready   bool           `json:"ready" doc:"The chosen engine could take an incident now"`
 	Problem string         `json:"problem,omitempty"`
 	Engines []EngineStatus `json:"engines"`

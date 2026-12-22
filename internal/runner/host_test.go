@@ -115,7 +115,8 @@ func TestReadFileAcrossBoundaries(t *testing.T) {
 func TestGrepCannotUncoverSecrets(t *testing.T) {
 	h := testHost(t, "units: [web]")
 	t.Setenv("PATH", h.root)
-	executable(t, filepath.Join(h.root, "journalctl"), `echo '-----BEGIN PRIVATE KEY-----'
+	executable(t, filepath.Join(h.root, "journalctl"), `case "$*" in *--lines=0*) exit;; esac
+echo '-----BEGIN PRIVATE KEY-----'
 echo 'c2VjcmV0LWtleS1ib2R5'
 echo '-----END PRIVATE KEY-----'
 echo 'password=hunter2'
@@ -124,7 +125,7 @@ echo 'c2 is down'
 	if out := execute(t, h, "journal", `{"unit":"web","grep":"c2"}`, false); out != "c2 is down\n" {
 		t.Errorf("part of a key: %q", out)
 	}
-	if out := execute(t, h, "journal", `{"unit":"web","grep":"password=h"}`, false); out != "" {
+	if out := execute(t, h, "journal", `{"unit":"web","grep":"password=h"}`, false); !strings.HasPrefix(out, "None of the last 100 entries match.") {
 		t.Errorf("confirmed a guess at a password: %q", out)
 	}
 }

@@ -3,6 +3,7 @@ package runner
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,17 +20,21 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 type script struct {
-	Command []string         `yaml:"command"`
-	Class   domain.ToolClass `yaml:"class"`
-	Timeout *string          `yaml:"timeout"`
-	limit   time.Duration
+	Description string                           `yaml:"description"`
+	Args        map[string]runnerproto.ScriptArg `yaml:"args"`
+	Command     []string                         `yaml:"command"`
+	Class       domain.ToolClass                 `yaml:"class"`
+	Timeout     *string                          `yaml:"timeout"`
+	limit       time.Duration
 }
 
 type config struct {
+	Kernel   bool `yaml:"kernel"`
 	ReadOnly struct {
 		Containers []string `yaml:"containers"`
 		Units      []string `yaml:"units"`
@@ -117,6 +122,7 @@ func (c *config) check() error {
 	if len(c.Scripts) > runnerproto.MaxScripts {
 		return fmt.Errorf("scripts: there are %d, and %d is the most", len(c.Scripts), runnerproto.MaxScripts)
 	}
+	details := map[string]runnerproto.ScriptDetails{}
 	for name, s := range c.Scripts {
 		s.limit = runnerproto.DefaultScriptTimeout
 		if s.Timeout != nil {
@@ -126,16 +132,27 @@ func (c *config) check() error {
 			}
 			s.limit = limit
 		}
-		c.Scripts[name] = s
 		if len(s.Command) == 0 || s.Command[0] == "" {
 			return fmt.Errorf("scripts: %s needs a command", name)
 		}
 		if _, ok := runnerproto.Script(name, domain.ClassRead); !ok {
 			return fmt.Errorf("scripts: %q must be up to 40 lowercase letters, digits, _ and -", name)
 		}
-		if _, ok := runnerproto.Script(name, s.Class); !ok {
+		t, ok := runnerproto.Script(name, s.Class)
+		if !ok {
 			return fmt.Errorf("scripts: the class of %s must be read, operate, write or dangerous", name)
 		}
+		if _, err := s.details().Define(t); err != nil {
+			return fmt.Errorf("scripts.%s: %w", name, err)
+		}
+		if _, err := s.expand(nil); err != nil {
+			return fmt.Errorf("scripts.%s: %w", name, err)
+		}
+		c.Scripts[name] = s
+		details[name] = s.details()
+	}
+	if data, err := json.Marshal(details); err != nil || len(data) > runnerproto.MaxScriptDetails {
+		return fmt.Errorf("scripts: their descriptions and arguments take %d KiB together, and %d is the most", len(data)>>10, runnerproto.MaxScriptDetails>>10)
 	}
 	return nil
 }
@@ -218,11 +235,12 @@ func (h host) available(c config, name string) bool {
 	case "compose_up":
 		return installed("docker") && len(c.Projects) > 0
 	case "journal":
-		return installed("journalctl") && len(c.Units)+len(c.ReadOnly.Units) > 0
+		return installed("journalctl") && (c.Kernel || len(c.Units)+len(c.ReadOnly.Units) > 0)
 	case "systemd_restart", "systemd_failed", "systemd_status":
 		return installed("systemctl") && (len(c.Units) > 0 || read && len(c.ReadOnly.Units) > 0)
 	case "zfs_status":
-		return installed("zpool")
+		_, err := os.Stat(filepath.Join(h.root, "proc/spl/kstat/zfs"))
+		return installed("zpool") || err == nil
 	case "smart_status":
 		return installed("smartctl") && len(c.Paths) > 0
 	case "shell":
@@ -232,4 +250,44 @@ func (h host) available(c config, name string) bool {
 		return err == nil
 	}
 	return true
+}
+
+var placeholder = regexp.MustCompile(`\{([a-z0-9_-]+)\}`)
+
+func (s script) details() runnerproto.ScriptDetails {
+	data, _ := json.Marshal([]any{s.Command, s.Class, s.Description, s.Args})
+	return runnerproto.ScriptDetails{Description: s.Description, Args: s.Args, Revision: id.Hash(string(data))}
+}
+
+func (s script) expand(args runnerproto.Arguments) ([]string, error) {
+	used := map[string]bool{}
+	argv := slices.Clone(s.Command)
+	for i, word := range argv {
+		if strings.ContainsAny(placeholder.ReplaceAllString(word, ""), "{}") {
+			return nil, fmt.Errorf("invalid placeholder in command element %d", i)
+		}
+		var err error
+		argv[i] = placeholder.ReplaceAllStringFunc(word, func(token string) string {
+			name := token[1 : len(token)-1]
+			arg, ok := s.Args[name]
+			if !ok || i == 0 {
+				err = fmt.Errorf("unexpected placeholder %s", token)
+				return ""
+			}
+			used[name] = true
+			if _, set := args[name]; !set && arg.Default != nil {
+				return *arg.Default
+			}
+			return args.String(name)
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	for name := range s.Args {
+		if !used[name] {
+			return nil, fmt.Errorf("missing placeholder for %s", name)
+		}
+	}
+	return argv, nil
 }

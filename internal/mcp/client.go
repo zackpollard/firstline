@@ -126,7 +126,7 @@ func (c *Client) remember(ctx context.Context, srv domain.MCPServer, problem err
 }
 
 // Call runs a tool once. It's never retried, because the first try may have worked.
-func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage, version string) (core.RunnerResult, error) {
+func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage, version string, ready func(context.Context) error) (core.RunnerResult, error) {
 	slug, name, ok := strings.Cut(tool, "__")
 	if !ok || !toolName.MatchString(name) {
 		return core.RunnerResult{NotSent: true}, fmt.Errorf("%s isn't the name of a connected server's tool", tool)
@@ -140,7 +140,14 @@ func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage, ve
 			if version != "" && version != store.ServerVersion(srv) {
 				return core.RunnerResult{NotSent: true}, errors.New("the tool server settings changed since approval")
 			}
-			res, err := c.callOn(ctx, srv, name, args)
+			var stopped error
+			res, err := c.callOn(ctx, srv, name, args, func(ctx context.Context) error {
+				stopped = ready(ctx)
+				return stopped
+			})
+			if stopped != nil {
+				return res, stopped // which isn't the server's problem
+			}
 			if ctx.Err() == nil {
 				c.remember(ctx, srv, err)
 			}

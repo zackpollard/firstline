@@ -155,6 +155,12 @@ func listen(t *testing.T, h *Hub) *httptest.Server {
 
 func connect(t *testing.T, url, runnerID string, priv ed25519.PrivateKey, want string) *websocket.Conn {
 	t.Helper()
+	return connectAs(t, url, runnerID, priv, want, runnerproto.Capabilities{Tools: []string{"host_info"}})
+}
+
+func connectAs(t *testing.T, url, runnerID string, priv ed25519.PrivateKey, want string, host runnerproto.Capabilities) *websocket.Conn {
+	t.Helper()
+	host.OS, host.Arch, host.Version = "linux", "amd64", "test"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, url+"/runner/ws", nil)
@@ -167,7 +173,7 @@ func connect(t *testing.T, url, runnerID string, priv ed25519.PrivateKey, want s
 		t.Fatal(m, err)
 	}
 	sig := ed25519.Sign(priv, runnerproto.Auth(m.Nonce, runnerID))
-	err = runnerproto.Write(ctx, conn, runnerproto.Message{Type: "auth", Signature: sig, RunnerID: runnerID, Host: &runnerproto.Capabilities{OS: "linux", Arch: "amd64", Version: "test", Tools: []string{"host_info"}}})
+	err = runnerproto.Write(ctx, conn, runnerproto.Message{Type: "auth", Signature: sig, RunnerID: runnerID, Host: &host})
 	if err != nil {
 		t.Fatal(err)
 	}

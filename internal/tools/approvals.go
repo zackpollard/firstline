@@ -253,6 +253,9 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	if err != nil {
 		return prepared{}, err
 	}
+	if err := s.sameScript(ctx, call, p.spec); err != nil {
+		return prepared{}, err
+	}
 	// Not even a milder class: the runner only takes the one that was recorded.
 	if p.spec.Class != call.Class {
 		return prepared{}, refused(fmt.Sprintf("%s was a tool of class %s when this was asked for and is %s now", call.Tool, call.Class, p.spec.Class))
@@ -355,6 +358,9 @@ func (s *Service) sameRepository(ctx context.Context, call domain.ToolCall) erro
 
 // over returns a refused error when nobody needs a call any more.
 func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
+	if err := s.switchedOff(ctx, call); err != nil {
+		return err
+	}
 	incident, err := s.incident(ctx, deref(call.IncidentID))
 	if err != nil {
 		return err
@@ -371,6 +377,19 @@ func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
 	run, err := s.Store.Run(ctx, *call.RunID)
 	if err == nil && run.Status == domain.RunStopped {
 		return refused("a person stopped the responder that asked for it")
+	}
+	return err
+}
+
+// switchedOff returns a refused error for a call of a run that was switched off from the
+// command line. If it doesn't, that can't happen before the surrounding transaction ends.
+func (s *Service) switchedOff(ctx context.Context, call domain.ToolCall) error {
+	if call.RunID == nil {
+		return nil
+	}
+	sw, err := s.Store.HoldResponderSwitch(ctx)
+	if err == nil && sw.Stopped(*call.RunID) {
+		return refused("the responder was switched off from the command line")
 	}
 	return err
 }

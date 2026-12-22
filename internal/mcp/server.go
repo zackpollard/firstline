@@ -146,14 +146,7 @@ func (s *server) call(ctx context.Context, caller core.ToolCaller, params *mcp.C
 	if err != nil {
 		return textResult(s.explain(err), true)
 	}
-	text := out.Output
-	if out.Untrusted {
-		text = redact.Untrusted("tool "+params.Name, text)
-		if out.Status == domain.CallFailed {
-			text = out.Ran.FailureNotice() + "\n" + text
-		}
-	}
-	return textResult(text, out.IsError)
+	return textResult(out.ForModel("tool "+params.Name), out.IsError)
 }
 
 func textResult(text string, isError bool) *mcp.CallToolResult {

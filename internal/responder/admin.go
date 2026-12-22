@@ -37,6 +37,10 @@ func (s *Service) Ready(ctx context.Context) bool {
 		s.d.Log.Error("can't read the responder's settings", "error", err)
 		return false
 	}
+	sw, err := s.d.Store.ResponderSwitch(ctx)
+	if err != nil || sw.OffAt != nil {
+		return false
+	}
 	return set.Responder.Enabled && s.problem(ctx, set.Responder.Engine) == ""
 }
 
@@ -136,7 +140,15 @@ func (s *Service) Status(ctx context.Context) (core.ResponderStatus, error) {
 			out.Ready = set.Responder.Enabled && out.Problem == ""
 		}
 	}
+	sw, err := s.d.Store.ResponderSwitch(ctx)
+	if err != nil {
+		return out, err
+	}
 	switch {
+	case sw.OffAt != nil:
+		out.OffAt = sw.OffAt
+		out.Ready = false
+		out.Problem = fmt.Sprintf("The responder was switched off from the command line at %s. Run firstline responder on to turn it back on.", sw.OffAt.Format(time.RFC3339))
 	case !set.Responder.Enabled:
 		out.Problem = "The responder is turned off in the settings."
 	case s.engine(set.Responder.Engine) == nil:

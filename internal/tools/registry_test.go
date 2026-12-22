@@ -14,6 +14,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 type shownSchema struct {
@@ -300,5 +301,49 @@ func TestSchemasCannotKeepUsBusy(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("still checking the arguments")
 		}
+	})
+}
+
+// Two owners can give different scripts the same name. Whoever chooses between the hosts
+// has to see what it is on each.
+func TestAScriptThatDiffersBetweenHosts(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		offer := func(runner *domain.Runner, d runnerproto.ScriptDetails) {
+			tool, _ := runnerproto.Script("backup", domain.ClassOperate)
+			tool, err := d.Define(tool)
+			must(t, err)
+			raw, err := json.Marshal([]domain.ToolSpec{tool.ToolSpec})
+			must(t, err)
+			e.exec(`UPDATE runners SET tools = ? WHERE id = ?`, string(raw), runner.ID)
+		}
+		scope := runnerproto.ScriptArg{Description: "What to back up", Values: []string{"photos", "mail"}}
+		one := runnerproto.ScriptDetails{Description: "Back up to the shelf", Revision: "1", Args: map[string]runnerproto.ScriptArg{"scope": scope}}
+		two := one
+		two.Revision = "2" // the command differs, and what people are told doesn't
+		offer(e.web1, one)
+		offer(e.web2, two)
+		same := e.list(e.agent())["script_backup"]
+		if strings.Contains(same.Description, "web-2") || !slices.Contains(schemaOf(t, same).Required, "scope") {
+			t.Errorf("%s %s", same.Description, same.Schema)
+		}
+
+		archive := runnerproto.ScriptArg{Description: "Archive name", Pattern: "[a-z]+"}
+		two.Description = "Send an archive away"
+		two.Args = map[string]runnerproto.ScriptArg{"scope": {Description: "Which half", Values: []string{"old", "new"}}, "archive": archive}
+		offer(e.web2, two)
+		spec := e.list(e.agent())["script_backup"]
+		s := schemaOf(t, spec)
+		for _, want := range []string{"web-1", "Back up to the shelf", "photos", "web-2", "Send an archive away", "archive", "[a-z]+", "old"} {
+			if !strings.Contains(spec.Description, want) {
+				t.Errorf("the description doesn't mention %s: %s", want, spec.Description)
+			}
+		}
+		if _, ok := s.Properties["archive"]; !ok || slices.Contains(s.Required, "archive") || !slices.Contains(s.Required, "scope") || s.Properties["scope"].Enum != nil {
+			t.Errorf("the schema fits only one host: %s", spec.Schema)
+		}
+		e.call(e.agent(), "script_backup", `{"runner":"web-1","reason":"r","scope":"photos"}`, domain.CallSucceeded)
+		e.call(e.agent(), "script_backup", `{"runner":"web-2","reason":"r","scope":"old","archive":"a"}`, domain.CallSucceeded)
+		e.refused(e.agent(), "script_backup", `{"runner":"web-2","reason":"r","scope":"photos","archive":"a"}`, "scope")
+		e.refused(e.agent(), "script_backup", `{"runner":"web-2","reason":"r","scope":"old"}`, "archive")
 	})
 }

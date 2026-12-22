@@ -25,6 +25,8 @@ const (
 	MaxOutput  = 48 << 10
 	MaxScripts = 128
 	MaxFrame   = 320 << 10
+	// MaxScriptDetails leaves room in a frame for everything else a runner says about itself.
+	MaxScriptDetails = 256 << 10
 )
 
 type Enrollment struct {
@@ -46,6 +48,7 @@ type Capabilities struct {
 	Version          string                      `json:"version"`
 	Tools            []string                    `json:"tools"`
 	Scripts          map[string]domain.ToolClass `json:"scripts"`
+	ScriptDetails    map[string]ScriptDetails    `json:"scriptDetails,omitempty"`
 	ScriptTimeoutsMS map[string]int64            `json:"scriptTimeoutsMs,omitempty"`
 }
 
@@ -62,9 +65,10 @@ type Message struct {
 }
 
 type Call struct {
-	ID    string           `json:"id"`
-	Tool  string           `json:"tool"`
-	Class domain.ToolClass `json:"class"`
+	ID       string           `json:"id"`
+	Tool     string           `json:"tool"`
+	Revision string           `json:"revision,omitempty"`
+	Class    domain.ToolClass `json:"class"`
 	// Base64 preserves the exact signed bytes, including whitespace and escapes.
 	Args      []byte    `json:"args"`
 	Deadline  time.Time `json:"deadline"`
@@ -122,7 +126,11 @@ func Auth(nonce, runnerID string) []byte {
 
 func (c Call) signed(runnerID string) []byte {
 	digest := sha256.Sum256(c.Args)
-	return fields("firstline-runner-call-v1", runnerID, c.ID, c.Tool, string(c.Class), hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
+	class := string(c.Class)
+	if c.Revision != "" {
+		class += ":" + c.Revision
+	}
+	return fields("firstline-runner-call-v1", runnerID, c.ID, c.Tool, class, hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
 }
 
 func (c *Call) Sign(key ed25519.PrivateKey, runnerID string) {

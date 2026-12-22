@@ -128,10 +128,11 @@ func keyEnv(key string) []string {
 	return []string{"ANTHROPIC_API_KEY=" + key}
 }
 
-// plan reports whether the tool is signed in to a Claude account, whose limits last
-// for hours, rather than using an API key.
-func (e *Engine) plan() bool {
+// plan reports whether the tool is signed in to a Claude account, whose limits last for
+// hours, rather than using an API key. key is the one we gave it. Without one it has to be an
+// account, unless the tool said that it has a key of its own.
+func (e *Engine) plan(key string) bool {
 	e.status.mu.Lock()
 	defer e.status.mu.Unlock()
-	return e.status.signIn == "account"
+	return e.status.signIn == "account" || e.status.signIn == "" && key == ""
 }

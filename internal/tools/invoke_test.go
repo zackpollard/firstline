@@ -589,3 +589,43 @@ func TestScriptDeadlinesFollowTheChosenRunner(t *testing.T) {
 		}
 	})
 }
+
+func TestActionHistoryAndDeploymentOverride(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		const args = `{"runner":"web-1","container":"photos","reason":"stuck","duringDeployment":true}`
+		e.refused(e.agent(), "docker_restart", args, "duringDeployment")
+		e.call(e.person(), "docker_restart", args, domain.CallSucceeded)
+		out := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded)
+		if !strings.Contains(out.History, "last day: 1") || !strings.Contains(out.History, "succeeded") {
+			t.Fatal(out)
+		}
+	})
+}
+
+// What ran on other incidents is for people and the responder, not for every API client.
+func TestActionHistoryIsKeptFromAPIClients(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		const told = "last day"
+		client := e.token()
+		as := func(args string) string { return strings.Replace(args, "{", `{"incident":1,`, 1) }
+
+		first := e.ask()
+		if !strings.Contains(first.History, told) || !strings.Contains(e.row(first.CallID).DecisionWhy, told) {
+			t.Errorf("the responder heard %q, and people read %q", first.History, e.row(first.CallID).DecisionWhy)
+		}
+		again := e.call(client, "docker_stop", as(stop), domain.CallPendingApproval)
+		if again.CallID != first.CallID {
+			t.Error("asked twice for the same thing")
+		}
+		own := e.call(client, "docker_stop", as(strings.Replace(stop, "photos", "music", 1)), domain.CallPendingApproval)
+		if !strings.Contains(e.row(own.CallID).DecisionWhy, told) {
+			t.Error("the person approving isn't told")
+		}
+		ran := e.call(client, "docker_restart", as(restart), domain.CallSucceeded)
+		for name, out := range map[string]core.ToolOutcome{"asked again": again, "asked": own, "ran": ran} {
+			if strings.Contains(out.History+out.Output, told) {
+				t.Errorf("%s: an API client hears about other incidents: %+v", name, out)
+			}
+		}
+	})
+}

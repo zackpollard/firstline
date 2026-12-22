@@ -98,9 +98,12 @@ func (c *Client) fetchTools(ctx context.Context, srv domain.MCPServer) ([]domain
 	return specs, nil
 }
 
-func (c *Client) callOn(ctx context.Context, srv domain.MCPServer, name string, args json.RawMessage) (core.RunnerResult, error) {
+func (c *Client) callOn(ctx context.Context, srv domain.MCPServer, name string, args json.RawMessage, ready func(context.Context) error) (core.RunnerResult, error) {
 	res := core.RunnerResult{NotSent: true}
 	err := c.with(ctx, srv, callLimit, func(ctx context.Context, session *mcp.ClientSession) error {
+		if err := ready(ctx); err != nil {
+			return err
+		}
 		res.NotSent = false
 		out, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {

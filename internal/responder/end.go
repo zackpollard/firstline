@@ -23,6 +23,13 @@ func (s *Service) end(ctx context.Context, run domain.Run, e ending) error {
 		if err := s.hold(ctx, run.IncidentID); err != nil {
 			return err
 		}
+		if e.page && e.to == domain.RunStopped {
+			inc, err := s.d.Store.Incident(ctx, run.IncidentID)
+			if err != nil {
+				return err
+			}
+			e.page = inc.OwnerKind != domain.OwnerUser && inc.Status.Open()
+		}
 		problem := ""
 		if e.page {
 			problem = e.why

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -38,6 +39,9 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 	}
 	for _, spec := range r.Tools {
 		if spec.Name == call.Tool {
+			if err := s.sameScript(ctx, call, spec); err != nil {
+				return err
+			}
 			if spec.Class != call.Class {
 				return refused(fmt.Sprintf("the tool's class changed from %s to %s", call.Class, spec.Class))
 			}
@@ -117,4 +121,18 @@ func (s *Service) endGrant(ctx context.Context, g store.ToolGrant, why string) e
 		Data: map[string]any{"grantId": g.ID, "runnerId": g.RunnerID},
 	})
 	return err
+}
+
+func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec) error {
+	if !strings.HasPrefix(call.Tool, scriptPrefix) {
+		return nil
+	}
+	v, err := s.Store.CallServerVersion(ctx, call.ID)
+	if err != nil {
+		return err
+	}
+	if v != spec.ScriptRevision {
+		return refused("the script changed")
+	}
+	return nil
 }

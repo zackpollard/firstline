@@ -10,18 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
-
-func (h host) diskUsage() (string, error) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(h.root, &stat); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Root filesystem: %d bytes total, %d available", stat.Blocks*uint64(stat.Bsize), stat.Bavail*uint64(stat.Bsize)), nil
-}
 
 func (h host) info() (string, error) {
 	var out strings.Builder

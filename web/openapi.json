@@ -4524,6 +4524,11 @@
             },
             "type": "array"
           },
+          "offAt": {
+            "description": "When the command line switch disabled the responder",
+            "format": "date-time",
+            "type": "string"
+          },
           "problem": {
             "type": "string"
           },
@@ -6125,6 +6130,9 @@
             "type": "string"
           },
           "schema": {},
+          "scriptRevision": {
+            "type": "string"
+          },
           "scriptTimeoutMs": {
             "format": "int64",
             "type": "integer"

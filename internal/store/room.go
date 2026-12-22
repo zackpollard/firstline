@@ -48,14 +48,16 @@ func (s *Store) RunByTokenHash(ctx context.Context, hash string) (domain.Run, er
 // CreateRun fails with ErrConflict when the incident already has a live run. A CreatedAt
 // later than now is kept.
 func (s *Store) CreateRun(ctx context.Context, v *domain.Run) error {
-	now := s.clock.Now()
-	v.ID, v.UpdatedAt = id.New("run"), now
-	if v.CreatedAt.Before(now) {
-		v.CreatedAt = now
-	}
-	_, err := s.exec(ctx, `INSERT INTO responder_runs (id, incident_id, engine, model, mode, status, session_id, next_at, created_at, updated_at)
+	return s.withResponder(ctx, "", func(ctx context.Context) error {
+		now := s.clock.Now()
+		v.ID, v.UpdatedAt = id.New("run"), now
+		if v.CreatedAt.Before(now) {
+			v.CreatedAt = now
+		}
+		_, err := s.exec(ctx, `INSERT INTO responder_runs (id, incident_id, engine, model, mode, status, session_id, next_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.IncidentID, v.Engine, v.Model, string(v.Mode), string(v.Status), v.SessionID, msPtr(v.NextAt), ms(v.CreatedAt), ms(now))
-	return err
+		return err
+	})
 }
 
 // Messages --------------------------------------------------------------------

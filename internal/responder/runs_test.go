@@ -535,3 +535,27 @@ func TestAQuestionFromBeforeAReopeningIsWithdrawn(t *testing.T) {
 		}
 	})
 }
+
+func TestCommandLineStop(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		must(t, h.store.SwitchResponder(h.ctx, true))
+		h.settled()
+		h.wantStatus(inc.ID, domain.RunStopped)
+		if n := len(h.pager.sent(domain.ReasonHandover)); n != 1 {
+			t.Fatalf("got %d handover pages", n)
+		}
+		status, err := h.service.Status(h.ctx)
+		must(t, err)
+		if status.Ready || status.OffAt == nil {
+			t.Fatal(status)
+		}
+		if _, err := h.service.Start(h.ctx, domain.UserActor(h.user.ID), inc.ID); err == nil {
+			t.Fatal("started while off")
+		}
+		must(t, h.store.SwitchResponder(h.ctx, false))
+		h.settled()
+		h.wantStatus(inc.ID, domain.RunStopped)
+	})
+}

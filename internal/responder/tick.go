@@ -34,6 +34,13 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	s.cancelStale(runs)
+	sw, err := s.d.Store.ResponderSwitch(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if sw.OffAt != nil {
+		set.Responder.Enabled = false
+	}
 
 	w := &wake{}
 	var errs []error
@@ -43,6 +50,11 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		}
 	}
 	for _, run := range runs {
+		if sw.Stopped(run.ID) {
+			s.cancel(run.ID)
+			step("stop "+run.ID, s.end(ctx, run, ending{to: domain.RunStopped, by: domain.System, title: "The responder was stopped", why: "It was switched off from the command line.", page: true}))
+			continue
+		}
 		step("run "+run.ID, s.advance(ctx, set, run, w))
 	}
 	step("withdraw questions", s.withdrawQuestions(ctx))

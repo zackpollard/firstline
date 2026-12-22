@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -52,14 +53,42 @@ func (s *Store) WithdrawRunnerCall(ctx context.Context, callID, reason string) e
 	return err
 }
 
+const heldConnection = `EXISTS (SELECT 1 FROM runners WHERE id=runner_calls.runner_id AND replica_id=? AND connected_at=? AND revoked_at IS NULL)`
+
+// RefuseRunnerCall withdraws a queued call that this connection's runner can't take. Once the
+// runner has connected again, that's for its new connection to say.
+func (s *Store) RefuseRunnerCall(ctx context.Context, callID, replica string, at time.Time, reason string) error {
+	_, err := s.exec(ctx, `UPDATE runner_calls SET status='done',finished_at=?,is_error=TRUE,output=? WHERE id=? AND status='queued' AND `+heldConnection,
+		ms(s.clock.Now()), reason, callID, replica, ms(at))
+	return err
+}
+
 // ClaimRunnerCall takes a queued call to send it. One whose tool call has ended stays
-// where it is: somebody may be repeating it by now.
-func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE runner_calls SET status='sent',claimed_by=? WHERE id=? AND status='queued' AND deadline_at>?
+// where it is: somebody may be repeating it by now. One for a run that was switched off
+// is withdrawn.
+func (s *Store) ClaimRunnerCall(ctx context.Context, callID, replica string, at time.Time) (claimed bool, err error) {
+	err = s.Tx(ctx, func(ctx context.Context) error {
+		runID, err := one(ctx, s, scanString, `SELECT COALESCE(run_id, '') FROM tool_calls WHERE id=?`, callID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		if runID != "" {
+			sw, err := s.HoldResponderSwitch(ctx)
+			if err != nil {
+				return err
+			}
+			if sw.Stopped(runID) {
+				return s.WithdrawRunnerCall(ctx, callID, "It didn't run. The responder was switched off from the command line.")
+			}
+		}
+		n, err := s.exec(ctx, `UPDATE runner_calls SET status='sent',claimed_by=? WHERE id=? AND status='queued' AND deadline_at>?
  AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE id=runner_calls.id AND finished_at IS NOT NULL)
- AND EXISTS (SELECT 1 FROM runners WHERE id=runner_calls.runner_id AND replica_id=? AND connected_at=? AND revoked_at IS NULL)`,
-		replica, callID, ms(s.clock.Now()), replica, ms(at))
-	return n > 0, err
+ AND `+heldConnection,
+			replica, callID, ms(s.clock.Now()), replica, ms(at))
+		claimed = n > 0
+		return err
+	})
+	return claimed, err
 }
 
 // A late result may race the tools service settling a lost call. Never restore
@@ -68,7 +97,7 @@ func (s *Store) FinishRunnerCall(ctx context.Context, c domain.RunnerCall, repli
 	n, err := s.exec(ctx, `UPDATE runner_calls SET status='done',finished_at=?,is_error=?,truncated=?,
  output=CASE WHEN EXISTS (SELECT 1 FROM tool_calls WHERE id=runner_calls.id AND finished_at IS NOT NULL) THEN '' ELSE ? END
  WHERE id=? AND runner_id=? AND status='sent'
- AND EXISTS (SELECT 1 FROM runners WHERE id=runner_calls.runner_id AND replica_id=? AND connected_at=? AND revoked_at IS NULL)`,
+ AND `+heldConnection,
 		ms(s.clock.Now()), c.IsError, c.Truncated, c.Output, c.ID, c.RunnerID, replica, ms(at))
 	return n > 0, err
 }

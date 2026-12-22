@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 // Every method here that only writes to the database joins the transaction in
@@ -156,12 +157,30 @@ type ToolOutcome struct {
 	CallID string
 	Status domain.ToolCallStatus
 	Ran    domain.ToolRan
+	// History says how often an action ran on its target lately, in Firstline's own words.
+	History string
 	// Output is safe to give to a model: capped, redacted, and not yet wrapped as untrusted.
 	Output  string
 	IsError bool
 	// Untrusted is false only when Output is one of Firstline's own fixed messages.
 	// Anything read from a host, a server or the database is untrusted.
 	Untrusted bool
+}
+
+// ForModel is all of it that a model reads. source names the tool where its output is
+// marked as untrusted.
+func (o ToolOutcome) ForModel(source string) string {
+	text := o.Output
+	if o.Untrusted {
+		text = redact.Untrusted(source, text)
+		if o.Status == domain.CallFailed {
+			text = o.Ran.FailureNotice() + "\n" + text
+		}
+	}
+	if o.History != "" {
+		text = o.History + "\n" + text
+	}
+	return text
 }
 
 // ApprovalDecision is a person's answer to a pending tool call.
@@ -230,8 +249,10 @@ type Runners interface {
 // ToolSource offers the tools of operator-connected MCP servers. Names are <slug>__<tool>.
 type ToolSource interface {
 	Tools(ctx context.Context) ([]domain.ToolSpec, error)
-	// A nonempty version must match the exact server settings used for the request.
-	Call(ctx context.Context, tool string, args json.RawMessage, version string) (RunnerResult, error)
+	// A nonempty version must match the exact server settings used for the request. ready is
+	// asked once the server is connected and only the call itself is left to send. Its error
+	// stops the call, and is returned with NotSent.
+	Call(ctx context.Context, tool string, args json.RawMessage, version string, ready func(context.Context) error) (RunnerResult, error)
 }
 
 // Repositories offers tools that read the connected Git repositories.

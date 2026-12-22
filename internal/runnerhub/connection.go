@@ -36,6 +36,11 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 	if v == nil || len(v.Tools) > 128 || len(v.Scripts) > runnerproto.MaxScripts || len(v.ScriptTimeoutsMS) > runnerproto.MaxScripts || !runnerproto.ValidID(v.OS) || !runnerproto.ValidID(v.Arch) || !runnerproto.ValidID(strings.ReplaceAll(v.Version, "+", "-")) {
 		return nil, errors.New("invalid runner capabilities")
 	}
+	for name, d := range v.ScriptDetails {
+		if _, ok := v.Scripts[name]; !ok || len(d.Revision) != 64 || !runnerproto.ValidID(d.Revision) {
+			return nil, errors.New("invalid script revision")
+		}
+	}
 	seen := map[string]bool{}
 	specs := []domain.ToolSpec{}
 	for _, name := range v.Tools {
@@ -49,6 +54,13 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 	}
 	for name, class := range v.Scripts {
 		if t, ok := runnerproto.Script(name, class); ok {
+			if d, ok := v.ScriptDetails[name]; ok {
+				var err error
+				t, err = d.Define(t)
+				if err != nil {
+					return nil, err
+				}
+			}
 			t.ScriptTimeoutMS = t.Timeout.Milliseconds()
 			if ms, set := v.ScriptTimeoutsMS[name]; set {
 				if ms <= 0 || ms > runnerproto.MaxScriptTimeout.Milliseconds() {
@@ -106,12 +118,13 @@ func (h *Hub) authenticate(ctx context.Context, c *connection) error {
 }
 
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Firstline-Script-Revisions", "1")
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer func() { _ = socket.CloseNow() }()
-	socket.SetReadLimit(32 << 10)
+	socket.SetReadLimit(runnerproto.MaxFrame)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	c := &connection{socket: socket, cancel: cancel, work: make(chan struct{}, 1)}
@@ -139,7 +152,6 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		old.cancel()
 	}
 
-	socket.SetReadLimit(runnerproto.MaxFrame)
 	go h.send(ctx, c)
 	c.wake()
 	go func() {

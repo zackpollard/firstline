@@ -30,9 +30,11 @@ func (s *Store) moveRun(ctx context.Context, query string, args ...any) error {
 // ClaimRun moves a queued or waiting run to working with a new token. ErrConflict
 // means it changed since it was read.
 func (s *Store) ClaimRun(ctx context.Context, run domain.Run, tokenHash string) error {
-	now := ms(s.clock.Now())
-	return s.moveRun(ctx, `UPDATE responder_runs SET status = 'working', token_hash = ?, next_at = NULL, started_at = COALESCE(started_at, ?), updated_at = ?
+	return s.withResponder(ctx, run.ID, func(ctx context.Context) error {
+		now := ms(s.clock.Now())
+		return s.moveRun(ctx, `UPDATE responder_runs SET status = 'working', token_hash = ?, next_at = NULL, started_at = COALESCE(started_at, ?), updated_at = ?
 		WHERE id = ? AND status = ? AND attempt = ? AND turns = ? AND status IN ('queued', 'waiting')`, tokenHash, now, now, run.ID, string(run.Status), run.Attempt, run.Turns)
+	})
 }
 
 // QueueRun marks a waiting run as ready for its next turn.

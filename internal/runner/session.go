@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -32,10 +33,12 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 		}
 	}
 	slices.Sort(v.Tools)
+	v.ScriptDetails = map[string]runnerproto.ScriptDetails{}
 	v.ScriptTimeoutsMS = make(map[string]int64)
 	for name, s := range c.Scripts {
 		if h.available(c, "script_"+name) {
 			v.Scripts[name] = s.Class
+			v.ScriptDetails[name] = s.details()
 			if s.limit != runnerproto.DefaultScriptTimeout {
 				v.ScriptTimeoutsMS[name] = s.limit.Milliseconds()
 			}
@@ -80,13 +83,22 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	address := "ws" + strings.TrimPrefix(c.url, "http") + "/runner/ws"
-	conn, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: outbound.Client(outbound.Options{NoRedirects: true})}) //nolint:bodyclose // Dial closes failed handshakes and transfers successful ones to conn.
+	conn, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: outbound.Client(outbound.Options{NoRedirects: true})}) //nolint:bodyclose // Dial closes failed handshakes and transfers successful ones to conn.
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(runnerproto.MaxFrame)
-	if err := c.authenticate(ctx, conn, host); err != nil {
+	advertised := *host
+	if response.Header.Get("Firstline-Script-Revisions") != "1" {
+		advertised.ScriptDetails = maps.Clone(host.ScriptDetails)
+		for name, d := range advertised.ScriptDetails {
+			if d.Description == "" && len(d.Args) == 0 {
+				delete(advertised.ScriptDetails, name)
+			}
+		}
+	}
+	if err := c.authenticate(ctx, conn, &advertised); err != nil {
 		return false, err
 	}
 	c.log.Info("Connected to Firstline", "runner", c.state.ID)
@@ -129,7 +141,7 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 			return true, context.Cause(ctx)
 		case <-reload.C:
 			next, err := c.host.capabilities()
-			if err != nil || !slices.Equal(next.Tools, host.Tools) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
+			if err != nil || !slices.Equal(next.Tools, host.Tools) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
 				return true, errConfigChanged
 			}
 		case <-c.ready:

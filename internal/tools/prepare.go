@@ -15,11 +15,12 @@ import (
 
 // prepared is a call whose arguments have been checked, before anyone decided on it.
 type prepared struct {
-	draft  *draft
-	tool   tool
-	own    map[string]any  // the arguments the tool defines itself
-	spec   domain.ToolSpec // as the chosen runner defines it
-	runner *domain.Runner
+	history string
+	draft   *draft
+	tool    tool
+	own     map[string]any  // the arguments the tool defines itself
+	spec    domain.ToolSpec // as the chosen runner defines it
+	runner  *domain.Runner
 	// args are the tool's own arguments in their one canonical form. These bytes are
 	// stored, approved, matched, signed and run; nothing is encoded twice.
 	args   json.RawMessage
@@ -83,8 +84,21 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	if t.repository {
 		nameRepository(own, args)
 	}
+	if strings.HasPrefix(name, scriptPrefix) {
+		if err := runnerproto.ScriptDefaults(p.spec, args); err != nil {
+			return prepared{}, err
+		}
+	}
+	override := false
+	if (name == "docker_restart" || name == "docker_stop") && caller.Actor.Kind == domain.ActorUser && args["duringDeployment"] == true {
+		override = true
+		delete(args, "duringDeployment")
+	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
+	}
+	if override {
+		args["duringDeployment"] = true
 	}
 	switch name {
 	case "recall", "remember", "update_memory", "record_change":
@@ -114,7 +128,9 @@ func normalizeTarget(tool string, args map[string]any) {
 	case strings.HasPrefix(tool, "systemd_"), tool == "journal":
 		if unit, ok := args["unit"].(string); ok {
 			if unit = strings.TrimSpace(unit); unit != "" {
-				unit = runnerproto.UnitName(unit)
+				if tool != "journal" || unit != "kernel" && unit != "boots" {
+					unit = runnerproto.UnitName(unit)
+				}
 			}
 			args["unit"] = unit
 		}

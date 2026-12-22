@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/policy"
 )
 
 // Invoke checks a call, asks policy, records it, and runs it if it's allowed. Calls that
@@ -39,9 +40,19 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 			return core.ToolOutcome{}, err
 		}
 	}
+	if p.spec.Class.Acts() {
+		p.history, err = s.history(ctx, p)
+		if err != nil {
+			return core.ToolOutcome{}, err
+		}
+	}
 	call, held, err := s.record(ctx, caller, p)
 	if err != nil {
 		return core.ToolOutcome{}, err
+	}
+	history := p.history
+	if caller.Actor.Kind != domain.ActorAgent {
+		history = "" // it covers every incident
 	}
 	switch call.Status {
 	case domain.CallDenied:
@@ -51,7 +62,7 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 		if p.draft != nil && p.draft.change.Warning != "" {
 			text += " " + p.draft.change.Warning
 		}
-		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: text}, nil
+		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, History: history, Output: text}, nil
 	}
 	// From here on the call runs whether or not the caller is still there to hear about
 	// it, so that what it did is always written down.
@@ -60,7 +71,9 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 		s.Log.Error("a call's result couldn't be saved, so it will be settled at its deadline", "call", call.ID, "tool", call.Tool, "error", err)
 		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: lostText, IsError: true}, nil
 	}
-	return outcomeOf(done, res.untrusted), nil
+	out := outcomeOf(done, res.untrusted)
+	out.History = history
+	return out, nil
 }
 
 // Preview says what policy would decide, without recording or running anything.
@@ -100,12 +113,22 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 			waiting, found, err := s.alreadyWaiting(ctx, p)
 			if err != nil || found {
 				call = waiting
+				call.DecisionWhy = "The same request was already made." // the row's own also has the history
 				return err
 			}
 		}
 		call = s.newCall(caller, p, decision)
+		if p.history != "" && call.Status == domain.CallPendingApproval {
+			call.DecisionWhy += " " + p.history
+		}
 		if err := s.Store.InsertToolCall(ctx, &call); err != nil {
 			return err
+		}
+		call.DecisionWhy = decision.Why // the history is for the approver, and Invoke says who else hears it
+		if p.spec.ScriptRevision != "" {
+			if err := s.Store.BindScript(ctx, call, p.spec.ScriptRevision); err != nil {
+				return err
+			}
 		}
 		if (call.Status == domain.CallPendingApproval || call.GrantID != "") && p.tool.external {
 			if err := s.Store.BindToolServer(ctx, call); err != nil {
@@ -199,6 +222,15 @@ func (s *Service) newCall(caller core.ToolCaller, p prepared, d core.PolicyDecis
 
 // decide is policy plus the two rules that depend on who is asking.
 func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, incident *domain.Incident, mode domain.Mode) (core.PolicyDecision, error) {
+	if actor.Kind == domain.ActorAgent {
+		sw, err := s.Store.HoldResponderSwitch(ctx)
+		if err != nil {
+			return core.PolicyDecision{}, err
+		}
+		if sw.Stopped(actor.ID) {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "The responder was switched off from the command line."}, nil
+		}
+	}
 	machine := actor.Kind == domain.ActorAgent || actor.Kind == domain.ActorToken
 	open := incident != nil && incident.Status.Open()
 	if (machine || p.spec.Name == propose) && !open && p.spec.Class.Acts() {
@@ -380,4 +412,35 @@ func deref(v *string) string {
 		return ""
 	}
 	return *v
+}
+
+func (s *Service) history(ctx context.Context, p prepared) (string, error) {
+	rows, err := s.Store.RecentActions(ctx, p.spec.Name, p.runnerID())
+	if err != nil {
+		return "", err
+	}
+	req := core.PolicyRequest{Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID()}
+	count := 0
+	var last string
+	for _, row := range rows {
+		if p.spec.TargetArg != "" {
+			same, err := policy.SameTarget(json.RawMessage(row.Args), req)
+			if err != nil {
+				return "", err
+			}
+			if !same {
+				continue
+			}
+		} else if row.Args != string(p.args) {
+			continue
+		}
+		if count == 0 {
+			last = fmt.Sprintf("The latest at %s %s.", row.At.UTC().Format("15:04 UTC"), row.Status)
+		}
+		count++
+	}
+	if count == 0 {
+		return "This action hasn't run on this target in the last day.", nil
+	}
+	return fmt.Sprintf("Runs on this target in the last day: %d. %s", count, last), nil
 }

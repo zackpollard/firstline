@@ -29,7 +29,7 @@ func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
 	}
 	for name, pattern := range r.Args {
 		value, given := req.Args[name]
-		if !given || !ruleMatches(name, pattern, text(value)) {
+		if !given || !ruleMatches(req.Tool.Name, name, pattern, text(value)) {
 			return false
 		}
 	}
@@ -37,11 +37,13 @@ func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
 }
 
 // ruleMatches lets a rule call a unit nginx. Calls always say nginx.service, so a rule
-// that denies the short name would otherwise deny nothing.
-func ruleMatches(name, pattern, value string) bool {
+// that denies the short name would otherwise deny nothing. Only the runner's own tools
+// mean a systemd unit by it. A script or a tool server gets the value as it is.
+func ruleMatches(tool, name, pattern, value string) bool {
+	_, builtin := runnerproto.Builtins[tool]
 	short, service := strings.CutSuffix(value, ".service")
 	return wholeMatch(pattern, value) ||
-		name == "unit" && service && runnerproto.UnitName(short) == value && wholeMatch(pattern, short)
+		builtin && name == "unit" && service && runnerproto.UnitName(short) == value && wholeMatch(pattern, short)
 }
 
 // covers reports whether a standing approval applies: the same tool and runner, the
@@ -87,8 +89,8 @@ func text(v any) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// sameTarget compares a recorded call with the target of a new one.
-func sameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
+// SameTarget compares a recorded call with the target of a new one.
+func SameTarget(raw json.RawMessage, req core.PolicyRequest) (bool, error) {
 	var args map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()

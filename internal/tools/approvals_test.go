@@ -475,3 +475,45 @@ func TestApprovedPlatformTool(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptRevisionAndDefaults(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.settings.mode = domain.ModeObserve
+		setRevision := func(revision string) {
+			specs := runnerTools(domain.ClassOperate)
+			for i := range specs {
+				if specs[i].Name == "script_tidy" {
+					specs[i].ScriptRevision = revision
+					specs[i].Schema = json.RawMessage(`{"type":"object","properties":{"scope":{"type":"string","enum":["old","all"],"default":"old"}}}`)
+				}
+			}
+			data, err := json.Marshal(specs)
+			must(t, err)
+			e.exec(`UPDATE runners SET tools=?`, string(data))
+		}
+		const args = `{"runner":"web-2","reason":"check"}`
+		setRevision("one")
+		first := e.call(e.agent(), "script_tidy", args, domain.CallPendingApproval)
+		if got := string(e.row(first.CallID).Args); got != `{"scope":"old"}` {
+			t.Fatal(got)
+		}
+		setRevision("two")
+		e.tick()
+		e.settled(first.CallID, domain.CallCancelled)
+		again := e.call(e.agent(), "script_tidy", args, domain.CallPendingApproval)
+		e.decide(again.CallID, core.ApprovalDecision{Approve: true, Grant: &map[string]string{}})
+		e.tick()
+		e.settled(again.CallID, domain.CallSucceeded)
+		setRevision("three")
+		e.call(e.agent(), "script_tidy", args, domain.CallPendingApproval)
+	})
+}
+
+func TestCommandLineSwitchWithdrawsApproval(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		out := e.ask()
+		must(t, e.s.SwitchResponder(bg, true))
+		e.tick()
+		e.settled(out.CallID, domain.CallCancelled)
+	})
+}

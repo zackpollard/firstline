@@ -17,6 +17,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/responder/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/version"
@@ -29,6 +30,7 @@ Usage: firstline <command>
 
   serve            run the server (the default)
   runner           run on a host, so the responder can look at it and act on it
+  responder        off, on or status for the command-line switch
   watchdog         watch a Firstline server from another machine
   apply            apply config files now; --dry-run shows what would change
   reset-password   set a new password for an account: reset-password <email>
@@ -39,10 +41,15 @@ Usage: firstline <command>
 Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
 `
 
+var errOff = errors.New("responder off")
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		if errors.Is(err, errOff) {
+			os.Exit(2)
+		}
 		fmt.Fprintln(os.Stderr, "firstline:", err)
 		os.Exit(1) //nolint:gocritic // nothing left to clean up
 	}
@@ -54,6 +61,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		command, args = args[0], args[1:]
 	}
 	switch command {
+	case "responder":
+		return responderCommand(ctx, args, out)
 	case "serve":
 		cfg, log, err := load()
 		if err != nil {
@@ -154,6 +163,47 @@ func healthcheck(ctx context.Context) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unhealthy: %s", resp.Status)
+	}
+	return nil
+}
+
+func responderCommand(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 1 || args[0] != "on" && args[0] != "off" && args[0] != "status" {
+		return errors.New("usage: firstline responder off|on|status")
+	}
+	cfg, log, err := load()
+	if err != nil {
+		return err
+	}
+	c, err := app.Open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer c.Store.Close()
+	if args[0] != "status" {
+		if err := c.Store.Tx(ctx, func(ctx context.Context) error {
+			if err := c.Store.SwitchResponder(ctx, args[0] == "off"); err != nil {
+				return err
+			}
+			return c.Bus.Publish(ctx, core.EventSettingsChanged, "", "", nil)
+		}); err != nil {
+			return err
+		}
+	}
+	sw, err := c.Store.ResponderSwitch(ctx)
+	if err != nil {
+		return err
+	}
+	if sw.OffAt != nil {
+		if _, err := fmt.Fprintln(out, "off since", sw.OffAt.Format(time.RFC3339)); err != nil {
+			return err
+		}
+		if args[0] == "status" {
+			return errOff
+		}
+	} else {
+		_, err = fmt.Fprintln(out, "on")
+		return err
 	}
 	return nil
 }

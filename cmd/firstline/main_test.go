@@ -65,3 +65,18 @@ func TestInterruptedApplyFails(t *testing.T) {
 		t.Fatal(found, err)
 	}
 }
+
+func TestResponderCommand(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		command string
+		code    int
+	}{{"status", 0}, {"off", 0}, {"status", 2}, {"on", 0}, {"status", 0}, {"unknown", 1}} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "responder", tc.command)
+		cmd.Env = []string{asFirstline + "=1", "FIRSTLINE_DATA_DIR=" + dir, "TMPDIR=" + os.TempDir()}
+		output, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code {
+			t.Fatalf("%s: %s %v", tc.command, output, err)
+		}
+	}
+}

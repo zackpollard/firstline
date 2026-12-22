@@ -2,6 +2,7 @@
 # Say what it may do in runner.example.yaml, next to this file.
 # Get FIRSTLINE_RUNNER_TOKEN from the console, under Responder > Runners.
 # DOCKER_GID is the group that owns the socket: stat -c %g /var/run/docker.sock
+# For journal access set JOURNAL_GID from getent group systemd-journal | cut -d: -f3.
 name: firstline-runner
 services:
   runner:
@@ -10,7 +11,10 @@ services:
     restart: unless-stopped
     hostname: ${HOSTNAME:-runner}
     pid: host
-    group_add: ["${DOCKER_GID:?set it to the output of: stat -c %g /var/run/docker.sock}"]
+    group_add:
+      - "${DOCKER_GID:?set it to the output of: stat -c %g /var/run/docker.sock}"
+      # Uncomment for journal access. The host mount below includes both journal directories.
+      # - "${JOURNAL_GID:?set the numeric systemd-journal group ID}"
     environment:
       FIRSTLINE_RUNNER_URL: ${FIRSTLINE_RUNNER_URL:?the address of your Firstline}
       FIRSTLINE_RUNNER_TOKEN: ${FIRSTLINE_RUNNER_TOKEN:-}

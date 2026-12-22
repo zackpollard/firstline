@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
 const scriptPrefix = "script_"
@@ -131,7 +134,53 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 			}
 		}
 	}
+	for i := range found {
+		if strings.HasPrefix(found[i].spec.Name, scriptPrefix) {
+			found[i].tellApart()
+		}
+	}
 	return found, nil
+}
+
+// tellApart describes a script on every host that has it, when their owners gave different
+// ones the same name. The listed arguments then fit them all, and a call is still checked
+// against those of its own host.
+func (t *tool) tellApart() {
+	var said strings.Builder
+	said.WriteString("What this does depends on the host.")
+	args, needed, differs := map[string]any{}, map[string]int{}, false
+	for _, r := range t.runners {
+		spec, _, _ := t.on(r.Name)
+		differs = differs || spec.Description != t.spec.Description || string(spec.Schema) != string(t.spec.Schema)
+		object, err := schemaObject(spec.Schema)
+		if err != nil {
+			return // shown says why the tool is left out
+		}
+		own, _ := canonical(properties(object))
+		required := plainNames(object["required"])
+		fmt.Fprintf(&said, "\nOn %s (%s): %s\nIts arguments there: %s, required: %v", r.Name, spec.Class, spec.Description, own, required)
+		for name, arg := range properties(object) {
+			if other, known := args[name]; known && !reflect.DeepEqual(other, arg) {
+				arg = map[string]any{"type": "string", "description": "It depends on the host. See what the tool does there."}
+			}
+			args[name] = arg
+		}
+		for _, name := range required {
+			needed[name.(string)]++
+		}
+		t.spec.ScriptRevision = cmp.Or(t.spec.ScriptRevision, spec.ScriptRevision)
+	}
+	if !differs {
+		return
+	}
+	required := []string{}
+	for _, name := range slices.Sorted(maps.Keys(needed)) {
+		if needed[name] == len(t.runners) {
+			required = append(required, name)
+		}
+	}
+	t.spec.Description = said.String()
+	t.spec.Schema, _ = canonical(map[string]any{"type": "object", "properties": args, "required": required, "additionalProperties": false})
 }
 
 func (s *Service) isPlatform(name string) bool {
@@ -162,7 +211,7 @@ const (
 	argRunner   = "runner"
 	argReason   = "reason"
 	argIncident = "incident"
-	extraPrefix = "firstline_"
+	extraPrefix = runnerproto.AddedPrefix
 	maxReason   = 1000
 )
 
@@ -231,6 +280,11 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	}
 	if _, err := compileSchema(spec.Schema); err != nil {
 		return spec, err
+	}
+	if spec.ScriptRevision != "" && caller.Actor.Kind != domain.ActorSystem {
+		source := "host owner"
+		object, _ = markForeign(object, source).(map[string]any)
+		spec.Description = redact.Untrusted(source, visibleLines(spec.Description))
 	}
 	if t.external {
 		server, _, _ := strings.Cut(spec.Name, "__")

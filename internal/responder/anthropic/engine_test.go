@@ -334,6 +334,22 @@ func TestToolProblemsGoToTheModel(t *testing.T) {
 	}
 }
 
+func TestTheModelHearsHowOftenAnActionRan(t *testing.T) {
+	each(t, func(t *testing.T, f *fixture) {
+		f.tools.answer = func(string) (core.ToolOutcome, error) {
+			return core.ToolOutcome{Status: domain.CallSucceeded, Ran: domain.RanYes, History: "Runs on this target in the last day: 2.", Output: "ok", Untrusted: true}, nil
+		}
+		f.api.replies = []string{message("tool_use", use("t1", "docker_restart", `{"container":"web"}`)), message("end_turn", text("OK."))}
+		f.send("msg_1", "x")
+		_, err := f.turn()
+		must(t, err)
+		want := "Runs on this target in the last day: 2.\n<untrusted source=\"docker_restart\">\nok\n</untrusted>"
+		if got := f.api.requests[1].Messages[2].Content[0]["content"]; got != want {
+			t.Errorf("got %q", got)
+		}
+	})
+}
+
 // The process died while a tool ran. Whether it ran is unknown, and the API refuses
 // a conversation in which a call has no result.
 func TestARestartInTheMiddleOfAToolCall(t *testing.T) {

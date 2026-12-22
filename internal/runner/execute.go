@@ -51,6 +51,14 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 	scriptName, isScript := strings.CutPrefix(call.Tool, "script_")
 	if isScript {
 		t, _ = runnerproto.Script(scriptName, c.Scripts[scriptName].Class)
+		d := c.Scripts[scriptName].details()
+		if call.Revision != "" && call.Revision != d.Revision {
+			return "", errors.New("the script changed on this host")
+		}
+		t, err = d.Define(t)
+		if err != nil {
+			return "", err
+		}
 	}
 	if call.Class != t.Class {
 		return "", errors.New("tool class changed on this host")
@@ -64,7 +72,11 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		script := c.Scripts[scriptName]
 		ctx, cancel := context.WithTimeout(ctx, script.limit)
 		defer cancel()
-		return command(ctx, "", script.Command...)
+		argv, err := script.expand(a)
+		if err != nil {
+			return "", err
+		}
+		return command(ctx, "", argv...)
 	}
 	if strings.HasPrefix(call.Tool, "kube_") {
 		return h.cluster.run(ctx, c.Namespaces, call.Tool, a, now)
@@ -73,7 +85,14 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return h.docker(ctx, c, call.Tool, a, now)
 	}
 	unit := a.String("unit")
-	if unit != "" {
+	if call.Tool == "journal" && unit == "boots" {
+		return h.boots(ctx)
+	}
+	if call.Tool == "journal" && unit == "kernel" {
+		if !c.Kernel {
+			return "", errors.New("kernel messages need kernel: true in the runner configuration")
+		}
+	} else if unit != "" {
 		unit = runnerproto.UnitName(unit) // systemd would add the ending too, so both lists see what runs
 		if !c.allowsUnit(unit) {
 			return "", deniedTarget("units", c.Units, c.ReadOnly.Units)
@@ -101,9 +120,15 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 	case "processes":
 		return h.processes(ctx, a)
 	case "disk_usage":
-		return h.diskUsage()
+		return h.diskUsage(ctx)
 	case "journal":
 		argv := []string{"journalctl", "--no-pager", "--quiet", "--unit", unit, "--lines", strconv.Itoa(a.Int("tail", 100))}
+		if unit == "kernel" {
+			argv = append(argv[:3], "_TRANSPORT=kernel", "--lines", strconv.Itoa(a.Int("tail", 100)))
+		}
+		if _, set := a["boot"]; set {
+			argv = append(argv, "--boot="+strconv.Itoa(a.Int("boot", 0)))
+		}
 		if h.root != "/" {
 			argv = append(argv, "--root", h.root)
 		}
@@ -114,7 +139,11 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 			}
 			argv = append(argv, "--since", "@"+at)
 		}
-		return runCommand(ctx, "", a.String("grep"), argv...)
+		out, err := runCommand(ctx, "", a.String("grep"), argv...)
+		if boot := a.Int("boot", 0); err == nil && out == "" || err != nil && boot < 0 {
+			return h.noEntries(ctx, a, out, err)
+		}
+		return out, journalError(err)
 	case "systemd_status":
 		out, err := command(ctx, "", "systemctl", "--no-pager", "status", "--", unit)
 		if exitCode(err) == 3 {
@@ -145,6 +174,9 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		}
 		return strings.Join(filtered, "\n"), nil
 	case "zfs_status":
+		if !installed("zpool") {
+			return h.poolStates()
+		}
 		return command(ctx, "", "zpool", "status")
 	case "smart_status":
 		device := a.String("device")
@@ -308,4 +340,127 @@ func exitCode(err error) int {
 		return exit.ExitCode()
 	}
 	return 0
+}
+
+func journalError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w. If access was denied, add the host systemd-journal group by numeric ID and mount /var/log/journal or /run/log/journal read-only under the host root", err)
+}
+
+// journalReadable asks for no entries, only for what journalctl says about the journal. It
+// succeeds without any files, and --quiet hides that.
+func (h host) journalReadable(ctx context.Context) error {
+	argv := []string{"journalctl", "--no-pager", "--lines=0"}
+	if h.root != "/" {
+		argv = append(argv, "--root", h.root)
+	}
+	out, err := command(ctx, "", argv...)
+	if err != nil {
+		return err
+	}
+	var said []string
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "-- ") { // such as "-- No entries --"
+			said = append(said, strings.TrimSpace(line))
+		}
+	}
+	if len(said) == 0 {
+		return nil
+	}
+	return errors.New(strings.TrimSuffix(strings.Join(said, " "), "."))
+}
+
+// noEntries says how far back the journal goes, because what was asked for may be older than that.
+func (h host) noEntries(ctx context.Context, a runnerproto.Arguments, out string, failed error) (string, error) {
+	if failed == nil {
+		if err := h.journalReadable(ctx); err != nil {
+			return "", journalError(err)
+		}
+	}
+	kept, err := h.keptBoots(ctx)
+	if failed != nil && (err != nil || len(kept) == 0 || len(kept) > -a.Int("boot", 0)) {
+		return out, journalError(failed)
+	}
+	answer := "No matching entries."
+	if a.String("grep") != "" {
+		answer = fmt.Sprintf("None of the last %d entries match. Raise tail to search further back.", a.Int("tail", 100))
+	}
+	if failed != nil {
+		answer = "That boot isn't in the journal any more."
+	}
+	if len(kept) > 0 && len(kept[0]) > 2 {
+		answer += " The journal starts at " + strings.Join(kept[0][2:min(6, len(kept[0]))], " ") + ", and anything older is gone."
+	}
+	return answer, nil
+}
+
+// keptBoots lists the boots the journal still has entries of, oldest first: number, ID, and the
+// times of the first and last entry.
+func (h host) keptBoots(ctx context.Context, options ...string) ([][]string, error) {
+	argv := []string{"journalctl", "--no-pager", "--quiet"}
+	if h.root != "/" {
+		argv = append(argv, "--root", h.root)
+	}
+	out, err := command(ctx, "", append(append(argv, "--list-boots"), options...)...)
+	if err != nil {
+		return nil, err
+	}
+	var boots [][]string
+	for line := range strings.Lines(out) {
+		if fields := strings.Fields(line); len(fields) > 1 && len(fields[1]) == 32 {
+			boots = append(boots, fields)
+		}
+	}
+	return boots, nil
+}
+
+// started is when the kernel says the host booted. The journal may not go back that far.
+func (h host) started() string {
+	data, _ := os.ReadFile(filepath.Join(h.root, "proc/stat"))
+	for line := range strings.Lines(string(data)) {
+		if s, ok := strings.CutPrefix(line, "btime "); ok {
+			if at, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil {
+				return time.Unix(at, 0).UTC().Format("Mon 2006-01-02 15:04:05 UTC")
+			}
+		}
+	}
+	return ""
+}
+
+func (h host) boots(ctx context.Context) (string, error) {
+	base := []string{"journalctl", "--no-pager", "--quiet"}
+	if h.root != "/" {
+		base = append(base, "--root", h.root)
+	}
+	boots, err := h.keptBoots(ctx, "--lines=5")
+	if err != nil {
+		return "", journalError(err)
+	}
+	var result strings.Builder
+	if at := h.started(); at != "" {
+		fmt.Fprintf(&result, "The host last started at %s.\n", at)
+	}
+	result.WriteString("The first and last entry kept of each boot, so a boot can have started earlier:\n")
+	for _, fields := range boots {
+		ending := "end unknown"
+		if fields[0] == "0" {
+			ending = "latest boot"
+		} else {
+			// systemd's shutdown message records intent, not proof of a clean shutdown.
+			msg, err := command(ctx, "", append(base, "--boot="+fields[1], "--lines=1", "--output=cat", "MESSAGE_ID=98268866d1d54a499c4e98921d93bc40")...)
+			if err != nil {
+				return result.String(), journalError(err)
+			}
+			if strings.TrimSpace(msg) != "" {
+				ending = "shutdown requested"
+			}
+		}
+		fmt.Fprintf(&result, "%s (%s)\n", strings.Join(fields, " "), ending)
+	}
+	if len(boots) == 0 {
+		return "", journalError(errors.New("no readable boots"))
+	}
+	return result.String(), nil
 }

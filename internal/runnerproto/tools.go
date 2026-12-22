@@ -21,12 +21,14 @@ type Tool struct {
 }
 
 type property struct {
-	Type      string   `json:"type"`
-	Pattern   string   `json:"pattern,omitempty"`
-	MaxLength int      `json:"maxLength,omitempty"`
-	Enum      []string `json:"enum,omitempty"`
-	Minimum   *int     `json:"minimum,omitempty"`
-	Maximum   int      `json:"maximum,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Default     *string  `json:"default,omitempty"`
+	Type        string   `json:"type"`
+	Pattern     string   `json:"pattern,omitempty"`
+	MaxLength   int      `json:"maxLength,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
+	Minimum     *int     `json:"minimum,omitempty"`
+	Maximum     *int     `json:"maximum,omitempty"`
 }
 
 func text(n int, pattern string) property {
@@ -34,7 +36,7 @@ func text(n int, pattern string) property {
 }
 func choice(v ...string) property { return property{Type: "string", Enum: v} }
 func number(minimum, maximum int) property {
-	return property{Type: "integer", Minimum: &minimum, Maximum: maximum}
+	return property{Type: "integer", Minimum: &minimum, Maximum: &maximum}
 }
 
 func tool(name string, class domain.ToolClass, seconds int, description, target string, inputs map[string]property, required ...string) Tool {
@@ -44,6 +46,8 @@ func tool(name string, class domain.ToolClass, seconds int, description, target 
 	schema := map[string]any{"type": "object", "properties": inputs, "additionalProperties": false}
 	if target != "" {
 		required = append([]string{target}, required...)
+	}
+	if len(required) > 0 {
 		schema["required"] = required
 	}
 	b, _ := json.Marshal(schema)
@@ -64,6 +68,8 @@ func builtins() map[string]Tool {
 	logs := func(key string, p property) props {
 		return props{key: p, "tail": number(1, 5000), "since": text(64, ""), "grep": text(256, "")}
 	}
+	journal := logs("unit", unit)
+	journal["boot"] = number(-100, 0)
 	namespace := text(63, `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 	object := text(253, `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 	kind := choice("pods", "deployments", "statefulsets", "daemonsets", "jobs", "nodes", "events", "services", "ingresses")
@@ -82,9 +88,9 @@ func builtins() map[string]Tool {
 		tool("http_check", read, 15, "Check a listed HTTP endpoint from this host. Returns the response status for GET or HEAD without the body.", "url", props{"url": text(4096, `^https?://`), "method": choice("GET", "HEAD")}),
 		tool("tcp_check", read, 10, "Test whether a listed host:port accepts a TCP connection. Sends no application data.", "address", props{"address": text(320, "")}),
 		tool("host_info", read, 5, "Read host load averages, memory, uptime and kernel release to check for resource pressure.", "", nil),
-		tool("disk_usage", read, 5, "Check total and available bytes on the host root filesystem when storage may be full.", "", nil),
+		tool("disk_usage", read, 5, "Check local host filesystems for space and inode shortages. A ZFS pool has one line, with its free space.", "", nil),
 		tool("processes", read, 10, "Find the busiest processes by lifetime CPU usage or resident memory. Returns up to 100 names and PIDs without command lines.", "", props{"sort": choice("cpu", "memory"), "limit": number(1, 100)}),
-		tool("journal", read, 15, "Read recent entries for a listed systemd unit once. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since. grep keeps those of the tailed lines that contain a literal text, so raise tail when searching.", "unit", logs("unit", unit)),
+		tool("journal", read, 15, "Read a listed systemd unit, kernel if enabled, or boots for recent boot times and endings. Use boot -1 for the previous boot. Tail defaults to 100 lines, up to 5000. Use an RFC 3339 time or duration like 10m for since. grep keeps those of the tailed lines that contain a literal text, so raise tail when searching.", "unit", journal),
 		tool("systemd_status", read, 10, "Read one listed unit's current state and recent status to diagnose a service failure.", "unit", units),
 		tool("systemd_failed", read, 10, "List failed systemd units visible on this host, with read-only units marked.", "", nil),
 		tool("read_file", read, 10, "Read a regular text file under a listed root. Offset and limit count bytes, up to 49152 per call.", "path", props{"path": path, "offset": number(0, 1<<50), "limit": number(1, MaxOutput)}),
@@ -155,6 +161,9 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 	out := Arguments{}
 	for key, b := range obj {
 		p, ok := t.inputs[key]
+		if key == "duringDeployment" && (t.Name == "docker_restart" || t.Name == "docker_stop") {
+			p, ok = property{Type: "boolean"}, true
+		}
 		if !ok || string(b) == "null" {
 			return nil, domain.Invalid("args", "unexpected argument or null value")
 		}
@@ -168,8 +177,8 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		}
 		if p.Type == "integer" {
 			var n float64 // JSON Schema counts 50.0 as an integer
-			if json.Unmarshal(b, &n) != nil || n != math.Trunc(n) || n < float64(*p.Minimum) || n > float64(p.Maximum) {
-				return nil, domain.Invalid(key, "must be a whole number from %d to %d", *p.Minimum, p.Maximum)
+			if json.Unmarshal(b, &n) != nil || n != math.Trunc(n) || n < float64(*p.Minimum) || n > float64(*p.Maximum) {
+				return nil, domain.Invalid(key, "must be a whole number from %d to %d", *p.Minimum, *p.Maximum)
 			}
 			out[key] = int(n)
 			continue
@@ -178,13 +187,16 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		if json.Unmarshal(b, &s) != nil || strings.ContainsRune(s, 0) || p.MaxLength > 0 && utf8.RuneCountInString(s) > p.MaxLength || len(p.Enum) > 0 && !slices.Contains(p.Enum, s) {
 			return nil, domain.Invalid(key, "invalid value")
 		}
+		if strings.HasPrefix(t.Name, "script_") && !p.accepts(s) {
+			return nil, domain.Invalid(key, "invalid value")
+		}
 		if p.Pattern != "" && !regexp.MustCompile(p.Pattern).MatchString(s) {
 			return nil, domain.Invalid(key, "invalid format")
 		}
 		out[key] = s
 	}
 	for _, key := range t.required {
-		if out.String(key) == "" {
+		if _, present := out[key]; !present || out.String(key) == "" && !strings.HasPrefix(t.Name, "script_") {
 			return nil, domain.Invalid(key, "is required")
 		}
 	}

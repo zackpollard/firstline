@@ -206,7 +206,7 @@ func (s *Service) runApproved(ctx context.Context, call domain.ToolCall) {
 	var no refused
 	switch {
 	case errors.As(err, &no):
-		_, _, err = s.finish(ctx, call, result{status: domain.CallCancelled, ran: domain.RanNo, output: "This wasn't run, because " + no.Error() + "."})
+		_, _, err = s.finish(ctx, call, notRun(no))
 	case err == nil:
 		_, _, err = s.run(ctx, call, p.tool)
 	}

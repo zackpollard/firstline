@@ -3669,6 +3669,11 @@ export interface components {
         };
         ResponderStatus: {
             engines: components["schemas"]["EngineStatus"][];
+            /**
+             * Format: date-time
+             * @description When the command line switch disabled the responder
+             */
+            offAt?: string;
             problem?: string;
             /** @description The chosen engine could take an incident now */
             ready: boolean;
@@ -4112,6 +4117,7 @@ export interface components {
             description: string;
             name: string;
             schema: unknown;
+            scriptRevision?: string;
             /** Format: int64 */
             scriptTimeoutMs?: number;
             targetArg?: string;

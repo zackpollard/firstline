@@ -2,6 +2,12 @@
 
 When an incident opens, Firstline puts an AI agent on it. The agent looks into it, says what it finds, fixes what it may, keeps the status page honest, and asks a person when it has to. You can watch it, talk to it, or take over at any time, in the incident room.
 
+## Stop the responder from the server
+
+Run `firstline responder off` inside the server container. The switch blocks new runs immediately. The server stops current runs, withdraws their pending approvals and pages for incidents without a human owner. An action already sent to a runner or a tool server may still finish. One that still waits for its runner is withdrawn, also when you switch the responder on again soon after.
+
+`firstline responder status` reports the command-line switch. It exits with 0 for on, 2 for off and 1 for an error. `firstline responder on` clears the switch. Normal responder settings still apply. The switch is shared by replicas, survives restarts and settings edits, and its changes appear in the audit log.
+
 ## Modes
 
 | Mode | Looks around | Restarts and the like | Changes data or settings |
@@ -35,9 +41,9 @@ The rules here are half of it. [Each host's own file](runners.md) says what's po
 
 ## Approvals
 
-An approval shows exactly what will run and where. The agent's reason is shown apart from it, because that part is its own words.
+An approval shows exactly what will run and where. It also shows how many confirmed runs on that target started in the preceding 24 hours across all incidents and how the last one ended. The agent's reason is shown apart from it, because that part is its own words.
 
-You can approve once, or approve the same kind of call for the rest of the incident. That ends early if the tool server's settings or the script's class change. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
+You can approve once, or approve the same kind of call for the rest of the incident. That ends early if the tool server's settings or the script's command, class, description or arguments change. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
 
 ## Runbooks
 

@@ -440,7 +440,7 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 			return false, errNoSession
 		}
 		if ev.IsError {
-			t.troubles.plan = t.e.plan()
+			t.troubles.plan = t.e.plan(t.key)
 			return false, explain(ev, t.troubles)
 		}
 	}

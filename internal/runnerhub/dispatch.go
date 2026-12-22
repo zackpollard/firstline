@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -200,15 +201,29 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 		call := runnerproto.Call{ID: row.ID, Tool: row.Tool, Args: row.Args, Deadline: row.DeadlineAt}
 		for _, spec := range c.runner.Tools {
 			if spec.Name == row.Tool {
-				call.Class = spec.Class
+				call.Class, call.Revision = spec.Class, spec.ScriptRevision
 				break
 			}
 		}
+		offered := call.Class // empty when the runner doesn't have the tool any more
 		// Bind the policy decision to the class recorded before dispatch, even
 		// if the host reconfigured a script while the call waited.
 		audit, err := h.d.Store.ToolCall(ctx, row.ID)
 		if err == nil {
 			call.Class = audit.Class
+			if strings.HasPrefix(call.Tool, "script_") {
+				revision, err := h.d.Store.CallServerVersion(ctx, row.ID)
+				if err != nil {
+					return err
+				}
+				// The runner takes a call without a revision, because an older core sends none.
+				if revision != call.Revision || audit.Class != offered {
+					if err := h.d.Store.RefuseRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at, "It didn't run. The script on this host changed while the call waited."); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}

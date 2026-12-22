@@ -253,6 +253,7 @@ type ToolSpec struct {
 	Schema      json.RawMessage `json:"schema"`
 	// TargetArg names the argument saying what the call acts on. Rate limits count per target.
 	TargetArg       string `json:"targetArg,omitempty"`
+	ScriptRevision  string `json:"scriptRevision,omitempty"`
 	ScriptTimeoutMS int64  `json:"scriptTimeoutMs,omitempty"`
 }
 

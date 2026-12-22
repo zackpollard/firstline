@@ -46,7 +46,14 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	var found struct {
 		ID     string `json:"Id"`
 		Name   string
-		Config struct{ Tty bool }
+		Config struct {
+			Tty    bool
+			Labels map[string]string
+		}
+		State struct {
+			StartedAt string
+			Health    struct{ Status string }
+		}
 	}
 	if err := json.Unmarshal(data, &found); err != nil {
 		return "", errors.New("the Docker Engine described the container in an unknown format")
@@ -90,6 +97,28 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 		}
 		return out, err
 	case "docker_restart", "docker_start", "docker_stop":
+		if name != "docker_start" && a["duringDeployment"] != true {
+			if found.State.Health.Status == "starting" {
+				return "", fmt.Errorf("health is starting since %s. Check docker_logs and docker_inspect for a migration before trying again", found.State.StartedAt)
+			}
+			if project := found.Config.Labels["com.docker.compose.project"]; project != "" {
+				filters, _ := json.Marshal(map[string][]string{"label": {"com.docker.compose.project=" + project}})
+				data, err := h.engineJSON(ctx, "/containers/json?all=1&filters="+url.QueryEscape(string(filters)))
+				if err != nil {
+					return "", fmt.Errorf("couldn't check the Compose deployment: %w", err)
+				}
+				var members []struct{ Created int64 }
+				if json.Unmarshal(data, &members) != nil || len(members) == 0 {
+					return "", errors.New("couldn't check the Compose project's containers")
+				}
+				for _, member := range members {
+					created := time.Unix(member.Created, 0)
+					if created.After(now.Add(-2 * time.Minute)) {
+						return "", fmt.Errorf("a Compose project container was created at %s. A deployment may be in progress. Check docker_list and deployment logs before trying again", created.UTC().Format(time.RFC3339))
+					}
+				}
+			}
+		}
 		action := strings.TrimPrefix(name, "docker_")
 		resp, err := h.engine(ctx, http.MethodPost, endpoint+action)
 		if err != nil {

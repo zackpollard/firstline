@@ -21,8 +21,13 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 # Debian rather than distroless: Anthropic's installer for Claude Code is a bash
 # script, and Claude Code needs glibc. Claude Code itself isn't in this image.
 FROM debian:trixie-slim
+# Installing all of systemd would also advertise systemctl against the container.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bash ca-certificates curl tini tzdata \
+ && apt-get install -y --no-install-recommends bash ca-certificates curl tini tzdata libsystemd-shared \
+ && apt-get download systemd \
+ && dpkg-deb --fsys-tarfile systemd_*.deb | tar -x ./usr/bin/journalctl \
+ && rm systemd_*.deb \
+ && journalctl --version \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --user-group --create-home --home-dir /home/firstline --shell /usr/sbin/nologin firstline \
  && install -d -o firstline -g firstline -m 0750 /data

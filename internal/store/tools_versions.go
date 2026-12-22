@@ -127,7 +127,7 @@ func (s *Store) CallServerVersion(ctx context.Context, id string) (string, error
 
 func (s *Store) BindGrant(ctx context.Context, g domain.Grant, c domain.ToolCall) error {
 	if strings.HasPrefix(g.Tool, "script_") {
-		return s.execOne(ctx, `UPDATE grants SET tool_version=? WHERE id=?`, string(c.Class), g.ID)
+		return s.execOne(ctx, `UPDATE grants SET tool_version=(SELECT COALESCE(NULLIF(server_version,''),?) FROM tool_calls WHERE id=?) WHERE id=?`, string(c.Class), c.ID, g.ID)
 	}
 	if readsRepository(g.Tool) {
 		return s.bindRepositoryGrant(ctx, g, c)
@@ -187,6 +187,12 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 		}
 		for _, spec := range r.Tools {
 			if spec.Name == g.Tool {
+				if spec.ScriptRevision != "" {
+					if spec.ScriptRevision != g.Version {
+						return "the script changed", nil
+					}
+					return "", nil
+				}
 				if string(spec.Class) != g.Version {
 					return "the script's class changed", nil
 				}
@@ -240,4 +246,8 @@ func (s *Store) GrantCurrent(ctx context.Context, g domain.Grant) (bool, error) 
 	}
 	why, err := s.GrantChanged(ctx, v)
 	return why == "", err
+}
+
+func (s *Store) BindScript(ctx context.Context, call domain.ToolCall, revision string) error {
+	return s.execOne(ctx, `UPDATE tool_calls SET server_version=? WHERE id=?`, revision, call.ID)
 }

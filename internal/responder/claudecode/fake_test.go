@@ -241,6 +241,10 @@ func (f *fixture) install(path string) {
 	self, err := os.Executable()
 	must(f.t, err)
 	must(f.t, os.MkdirAll(filepath.Dir(path), 0o700))
+	// A process that another test starts while this file is open for writing holds it open too
+	// for a moment, and a program that's open for writing can't be started.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	must(f.t, os.WriteFile(path, fmt.Appendf(nil, "#!/bin/sh\n%s='%s' exec '%s' \"$@\"\n", fakeDir, f.dir, self), 0o700))
 }
 

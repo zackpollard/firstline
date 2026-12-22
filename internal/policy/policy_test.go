@@ -464,3 +464,21 @@ func TestPodWorkloadOfLongNames(t *testing.T) {
 		seen[first] = true
 	}
 }
+
+// systemd adds .service to a unit's name by itself. A script gets exactly what was approved.
+func TestOnlyUnitsHaveShortNames(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.rules(domain.PolicyRule{Args: map[string]string{"unit": "backup"}, Effect: domain.EffectAllow})
+		for tool, want := range map[string]domain.Effect{"systemd_restart": domain.EffectAllow, "script_copy": domain.EffectAsk, "systemd__restart": domain.EffectAsk} {
+			req := e.restart("")
+			req.Tool = domain.ToolSpec{Name: tool, Class: domain.ClassOperate}
+			for value, want := range map[string]domain.Effect{"backup": domain.EffectAllow, "backup.service": want} {
+				req.Args = map[string]any{"unit": value}
+				d, err := e.Evaluate(context.Background(), req)
+				if err != nil || d.Effect != want {
+					t.Errorf("%s %s: %+v %v, want %s", tool, value, d, err, want)
+				}
+			}
+		}
+	})
+}
