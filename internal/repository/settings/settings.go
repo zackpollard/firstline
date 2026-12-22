@@ -10,8 +10,10 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/secretbox"
 )
 
@@ -66,7 +68,7 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 		return old, domain.Invalid("public", "only an HTTPS repository without a credential can be public")
 	}
 	// An empty field never counts as public, and a credential never goes to another address.
-	if b.Credential == nil && !b.Public && (old.URL != b.URL || old.CredentialEnc == "") {
+	if b.Credential == nil && !b.Public && !integration.Keep(old.CredentialEnc, old.URL, b.URL) {
 		return old, domain.Invalid("credential", "supply the credential for this URL, or set public if it needs none")
 	}
 	v := domain.Repository{ID: old.ID, Name: b.Name, URL: b.URL, Branch: b.Branch, Description: b.Description, Hidden: append([]string{}, b.Hidden...), Public: b.Public, GitHubApp: old.GitHubApp, CredentialEnc: old.CredentialEnc}
@@ -74,14 +76,15 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 		v.ID = id.New("repo")
 	}
 	if ch := b.Changes; ch != nil {
-		if !onGitHub(u) {
-			return old, domain.Invalid("url", "use a GitHub owner and repository name")
+		host, _, err := codehost.Resolve(b.URL)
+		if err != nil {
+			return old, err
 		}
 		if ch.Branch == "" || len(ch.Branch) > 255 || strings.HasPrefix(ch.Branch, "-") || plumbing.NewBranchReferenceName(ch.Branch).Validate() != nil {
 			return old, domain.Invalid("changes.branch", "give a Git branch name")
 		}
-		if !workflow.MatchString(ch.Workflow) {
-			return old, domain.Invalid("changes.workflow", "give a workflow file name ending in .yml or .yaml")
+		if err := host.Workflow(ch.Workflow); err != nil {
+			return old, domain.Invalid("changes.workflow", "%s", err)
 		}
 		if len(ch.Paths) == 0 {
 			return old, domain.Invalid("changes.paths", "give at least one file pattern")
@@ -97,24 +100,33 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 			if ch.Token != "" {
 				return old, domain.Invalid("changes.token", "choose the GitHub App or a token")
 			}
+			if !host.Has("app") {
+				return old, domain.Invalid("changes.githubApp", "%s can't use the GitHub App", host.Name)
+			}
 			v.Changes.GitHubApp = true
 			if old.Changes == nil || !old.Changes.GitHubApp || old.URL != b.URL {
 				v.TokenEnc = box.Seal(v.ID, "")
 			}
+		} else if !host.Has("token") {
+			if ch.Token != "" {
+				return old, domain.Invalid("changes.token", "%s takes no workflow token", host.Name)
+			}
+			v.TokenEnc = ""
 		} else if ch.Token == "" {
 			if old.Changes != nil && old.Changes.GitHubApp {
 				return old, domain.Invalid("changes.token", "supply a workflow token")
 			}
-			if old.URL != b.URL || v.TokenEnc == "" {
+			if !integration.Keep(v.TokenEnc, old.URL, b.URL) {
 				return old, domain.Invalid("changes.token", "supply the workflow token for this URL")
 			}
 		} else {
 			if strings.ContainsAny(ch.Token, " \t\r\n") {
 				return old, domain.Invalid("changes.token", "use a token without spaces or line breaks")
 			}
-			if prior, err := box.Open(v.ID, old.TokenEnc); err != nil || prior != ch.Token || old.URL != b.URL {
-				v.TokenEnc = box.Seal(v.ID, ch.Token)
+			if old.URL != b.URL {
+				v.TokenEnc = ""
 			}
+			v.TokenEnc = integration.Seal(box, v.ID, v.TokenEnc, ch.Token)
 		}
 	}
 	if b.Public {
@@ -127,7 +139,8 @@ func (b RepositoryInput) Apply(box *secretbox.Box, old domain.Repository) (domai
 	c := *b.Credential
 	v.GitHubApp = c.GitHubApp
 	if c.GitHubApp {
-		if c != (RepositoryCredential{GitHubApp: true}) || u.Scheme != "https" || !onGitHub(u) {
+		host, _, err := codehost.Resolve(b.URL)
+		if c != (RepositoryCredential{GitHubApp: true}) || u.Scheme != "https" || err != nil || !host.Has("app") {
 			return old, domain.Invalid("credential", "use the GitHub App alone with an HTTPS repository URL")
 		}
 	} else if u.Scheme == "https" {
@@ -157,12 +170,3 @@ type ChangeInput struct {
 	Paths     []string `json:"paths" minItems:"1"`
 	Token     string   `json:"token,omitempty" doc:"Workflow token. Supply it when enabling changes or changing the URL. Omit to keep it otherwise."`
 }
-
-var githubPath = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/\.?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/?$`)
-
-// onGitHub reports whether an address has an owner and a repository. GitHub takes a name like .github, but not .git.
-func onGitHub(u *url.URL) bool {
-	return githubPath.MatchString(u.Path) && u.RawPath == "" && !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/.git")
-}
-
-var workflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+\.ya?ml$`)

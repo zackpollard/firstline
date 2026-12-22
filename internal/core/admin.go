@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
 )
 
 // What the console shows about services. They live here so services don't import the API.
@@ -26,15 +27,7 @@ type ChannelKindInfo struct {
 	Fields      []ChannelField     `json:"fields"`
 }
 
-type ChannelField struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Help     string   `json:"help,omitempty"`
-	Type     string   `json:"type" enum:"text,secret,url,email,phone,number,boolean,select"`
-	Options  []string `json:"options,omitempty"`
-	Default  string   `json:"default,omitempty"`
-	Required bool     `json:"required"`
-}
+type ChannelField integration.Field
 
 type OnCallNow struct {
 	PolicyID string       `json:"policyId"`

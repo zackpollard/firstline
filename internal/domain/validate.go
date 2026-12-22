@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -51,8 +52,9 @@ func WholeMatch(expr string) (*regexp.Regexp, error) {
 }
 
 // SettingsSection reads a whole section and checks it. What's left out, in an item of a list
-// too, gets its default. Unknown fields are refused.
-func SettingsSection(section string, body json.RawMessage) (any, error) {
+// too, gets its default. Unknown fields are refused. Unknown kinds of integration are for the
+// caller to refuse, because one that's stored already must not get in the way of the rest.
+func SettingsSection(section string, body json.RawMessage) (value any, unknown []*UnknownKindError, err error) {
 	s := DefaultSettings()
 	var target any
 	switch section {
@@ -69,22 +71,36 @@ func SettingsSection(section string, body json.RawMessage) (any, error) {
 	case "retention":
 		target = &s.Retention
 	default:
-		return nil, Invalid("section", "doesn't exist")
+		return nil, nil, Invalid("section", "doesn't exist")
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(target); err != nil {
-		return nil, Invalid("", "%v", err)
+		return nil, nil, Invalid("", "%v", err)
 	}
 	if err := s.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return target, nil
+	return target, s.Unknown(), nil
+}
+
+// Unknown lists the integrations in the settings that this version doesn't have.
+func (s Settings) Unknown() []*UnknownKindError {
+	var out []*UnknownKindError
+	if !slices.Contains(EngineKinds(), any(s.Responder.Engine)) {
+		out = append(out, &UnknownKindError{Field: "engine", What: "responder engine", Kind: s.Responder.Engine})
+	}
+	for _, t := range s.Publish.Targets {
+		if !slices.Contains(TargetKinds(), any(t.Kind)) {
+			out = append(out, &UnknownKindError{Field: "targets", What: "publish target", Kind: t.Kind, ID: t.ID})
+		}
+	}
+	return out
 }
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// Validate checks every section.
+// Validate checks every section, apart from what Unknown finds.
 func (s Settings) Validate() error {
 	within := func(field string, v, low, high int64) error {
 		if v < low || v > high {
@@ -138,8 +154,8 @@ func (s Settings) Validate() error {
 	}
 	r := s.Responder
 	switch {
-	case r.Engine != "claude-code" && r.Engine != "anthropic":
-		return Invalid("engine", "must be claude-code or anthropic")
+	case r.Engine == "":
+		return Invalid("engine", "is required")
 	case r.Model == "":
 		return Invalid("model", "is required")
 	case !r.Mode.Valid():
@@ -151,17 +167,14 @@ func (s Settings) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, t := range s.Publish.Targets {
-		switch {
-		case t.ID == "" || seen[t.ID]:
+		if t.ID == "" || seen[t.ID] {
 			return Invalid("targets", "each needs its own id")
-		case t.Kind == "directory" && t.Path == "":
-			return Invalid("targets", "%s needs a path", t.ID)
-		case t.Kind == "s3" && t.Bucket == "":
-			return Invalid("targets", "%s needs a bucket", t.ID)
-		case t.Kind == "github" && t.Repository == "":
-			return Invalid("targets", "%s needs a repository", t.ID)
-		case t.Kind != "directory" && t.Kind != "s3" && t.Kind != "github":
-			return Invalid("targets", "%q isn't a kind of target", t.Kind)
+		}
+		if t.Kind == "" {
+			return Invalid("targets", "%s needs a kind", t.ID)
+		}
+		if err := t.complete(); err != nil {
+			return err
 		}
 		seen[t.ID] = true
 	}

@@ -18,11 +18,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/codehost"
+	"github.com/zackpollard/firstline/internal/codehost/github"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -98,47 +99,11 @@ func jwt(a store.GitHubApp, box *secretbox.Box, now time.Time) (string, error) {
 	return data + "." + enc(sig), nil
 }
 
-// Refused is an answer that stays the same until somebody changes the app or its access on GitHub.
-type Refused string
-
-func (r Refused) Error() string { return string(r) }
-
-// Limited is a rate limit, with when it ends.
-type Limited struct{ Until time.Time }
-
-func (Limited) Error() string { return "GitHub rate limit reached. Try again later" }
-
 const (
-	errMissing = Refused("check Repository access in the GitHub App installation settings. The installation does not cover this repository")
+	errMissing = codehost.Refused("check Repository access in the GitHub App installation settings. The installation does not cover this repository")
 	// ErrNotInstalled also stands for an installation that was removed.
-	ErrNotInstalled = Refused("GitHub could not confirm this installation belongs to the app")
+	ErrNotInstalled = codehost.Refused("GitHub could not confirm this installation belongs to the app")
 )
-
-// Status is 429 for every rate limit, and otherwise the one GitHub sent. It also returns when to ask again,
-// if that's known.
-func Status(res *http.Response, data []byte, now time.Time) (status int, retry time.Time) {
-	status = res.StatusCode
-	after, used := res.Header.Get("Retry-After"), res.Header.Get("X-RateLimit-Remaining") == "0"
-	if status == http.StatusForbidden && (after != "" || used || bytes.Contains(data, []byte("rate limit"))) {
-		status = http.StatusTooManyRequests
-	}
-	if n, err := strconv.ParseUint(after, 10, 32); err == nil {
-		retry = now.Add(time.Duration(n) * time.Second)
-	} else if at, err := http.ParseTime(after); err == nil {
-		retry = at
-	} else if status == http.StatusTooManyRequests {
-		retry = now.Add(time.Minute) // what GitHub asks for when it doesn't say
-		if n, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && used {
-			retry = time.Unix(n, 0)
-		}
-	}
-	return status, retry
-}
-
-// Denied reports whether GitHub no longer takes a token for what it was asked.
-func Denied(status int) bool {
-	return status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound
-}
 
 func request(ctx context.Context, server, path, bearer string, body, out any) error {
 	root := server + "/api/v3"
@@ -167,13 +132,13 @@ func request(ctx context.Context, server, path, bearer string, body, out any) er
 	}
 	defer res.Body.Close()
 	data, readErr := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	switch status, retry := Status(res, data, time.Now()); {
+	switch status, retry := github.Status(res, data, time.Now()); {
 	case status == 429:
-		return Limited{retry}
+		return codehost.Limited{By: "GitHub", Until: retry}
 	case status == 401:
-		return Refused("GitHub rejected the app. Check its ID and private key")
+		return codehost.Refused("GitHub rejected the app. Check its ID and private key")
 	case status == 403:
-		return Refused("GitHub refused the app. Check whether its installation is suspended")
+		return codehost.Refused("GitHub refused the app. Check whether its installation is suspended")
 	case status == 404:
 		return errMissing
 	case status < 200 || status >= 300:
@@ -315,7 +280,7 @@ func (c *Cache) Token(ctx context.Context, db *store.Store, box *secretbox.Box, 
 		level = "write"
 	}
 	if got := i.Permissions[permission]; got != "write" && got != level {
-		return "", Refused(fmt.Sprintf("the installation lacks %s: %s. Change Repository permissions in the GitHub App settings and approve the update", permission, level))
+		return "", codehost.Refused(fmt.Sprintf("the installation lacks %s: %s. Change Repository permissions in the GitHub App settings and approve the update", permission, level))
 	}
 	var t token
 	err = request(ctx, a.Server, fmt.Sprintf("/app/installations/%d/access_tokens", i.ID), j, map[string]any{"repositories": []string{repo}, "permissions": map[string]string{permission: level}}, &t)

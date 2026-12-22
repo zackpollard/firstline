@@ -82,8 +82,8 @@ export function handlers(world: World, story: Story): Handlers {
 		const values = { name, url, branch, description, hidden, public: open, managed: false };
 		if (body.changes) {
 			const { branch, workflow, paths, token } = body.changes;
-			if (!body.changes.githubApp && !token && (!old?.changes || old.url !== url))
-				throw refuse('changes.token', 'Enter a workflow token.');
+			if (!body.changes.githubApp && !token && (!old?.changes || old.changes.githubApp || old.url !== url))
+				throw refuse('changes.token', 'Enter a workflow token for this address.');
 			if (!branch || !workflow || !paths.length) throw refuse('changes.paths', 'Enter a branch, workflow and at least one path.');
 		}
 		const repo: (typeof rows)[number] = id ? world.patch(rows, id, values) : { id: world.id('repo'), ...values };

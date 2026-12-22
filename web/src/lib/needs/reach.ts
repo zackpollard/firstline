@@ -1,6 +1,6 @@
 import type { Page, PageDelivery } from '#lib/api/index.ts';
+import { nameOf } from '#lib/config/catalog.ts';
 import { clockTime, compareTimes, dateAndTime, listed, visible } from '#lib/format.ts';
-import { labels } from '#lib/words.ts';
 
 /** How far a page got that nobody has acknowledged. */
 export type Reach =
@@ -44,7 +44,7 @@ const firstTry = (d: PageDelivery) => (d.status === 'pending' || d.status === 's
 export function failures(deliveries: readonly PageDelivery[]): string[] {
 	const latest = new Map<string, string>();
 	for (const d of deliveries.toSorted((a, b) => compareTimes(a.createdAt, b.createdAt)))
-		if (d.error) latest.set(labels.channel[d.channelKind], visible(d.error));
+		if (d.error) latest.set(nameOf('channels', d.channelKind), visible(d.error));
 	const same = Map.groupBy(latest, ([, error]) => error);
 	return [...same].map(([error, channels]) => `${listed(channels.map(([channel]) => channel))}: ${error}`);
 }
@@ -68,7 +68,7 @@ export function outcomeOf(deliveries: readonly PageDelivery[]): string {
 	if (stopped === all) return 'It was stopped, and may not have got through.';
 	if (moving === all) return deliveries.some(retrying) ? "It hasn't got through yet, and is being sent again." : 'On its way.';
 
-	const bad = failed.length ? `${listed([...new Set(failed.map((d) => labels.channel[d.channelKind]))])} failed` : '';
+	const bad = failed.length ? `${listed([...new Set(failed.map((d) => nameOf('channels', d.channelKind)))])} failed` : '';
 	const rest = all - failed.length;
 	if (through === rest) return `${bad}, the rest got through.`;
 	if (moving === rest) return `${bad}, the rest is still on its way.`;

@@ -16,8 +16,10 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	_ "github.com/zackpollard/firstline/internal/providers"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
+	"github.com/zackpollard/firstline/internal/vault"
 )
 
 // The web client is generated from web/openapi.json. Run with UPDATE_OPENAPI=1 to refresh it.
@@ -107,7 +109,7 @@ func TestOverviewProblemAndApproval(t *testing.T) {
 		if err := db.InsertToolCall(ctx, &c); err != nil {
 			t.Fatal(err)
 		}
-		a := New(http.NewServeMux(), Deps{Clock: clk, Store: db, Responder: overviewResponder{}, ConfigProblem: func() string { return "config.yaml:4: A name is required" }})
+		a := New(http.NewServeMux(), Deps{Clock: clk, Store: db, Settings: vault.New(db, nil, nil), Responder: overviewResponder{}, ConfigProblem: func() string { return "config.yaml:4: A name is required" }})
 		for _, role := range []domain.Role{domain.RoleViewer, domain.RoleResponder, domain.RoleAdmin} {
 			p := &auth.Principal{User: &domain.User{Role: role}}
 			o, err := a.overview(auth.WithPrincipal(ctx, p), nil)

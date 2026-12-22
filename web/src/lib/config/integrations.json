@@ -1,0 +1,808 @@
+{
+  "channels": [
+    {
+      "kind": "pushover",
+      "name": "Pushover",
+      "description": "Repeats until acknowledged.",
+      "capabilities": ["ack", "receipt", "repeat"],
+      "fields": [
+        {
+          "name": "token",
+          "label": "Application token",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "user",
+          "label": "User key",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "device",
+          "label": "Device",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "display": {
+        "icon": "bell"
+      }
+    },
+    {
+      "kind": "ntfy",
+      "name": "ntfy",
+      "description": "Publish to a topic with a token or a username and password.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "server",
+          "label": "Server",
+          "type": "url",
+          "default": "https://ntfy.sh",
+          "required": false
+        },
+        {
+          "name": "topic",
+          "label": "Topic",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "token",
+          "label": "Access token",
+          "type": "secret",
+          "required": false
+        },
+        {
+          "name": "username",
+          "label": "Username",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "password",
+          "label": "Password",
+          "type": "secret",
+          "required": false
+        }
+      ],
+      "display": {
+        "icon": "bell"
+      }
+    },
+    {
+      "kind": "telegram",
+      "name": "Telegram",
+      "description": "A bot message with an acknowledgement button.",
+      "capabilities": ["ack", "updates"],
+      "fields": [
+        {
+          "name": "botToken",
+          "label": "Bot token",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "chatId",
+          "label": "Numeric chat ID",
+          "type": "text",
+          "required": true
+        }
+      ],
+      "display": {
+        "icon": "send"
+      }
+    },
+    {
+      "kind": "email",
+      "name": "Email",
+      "description": "Send a text and HTML email.",
+      "capabilities": ["smtp"],
+      "fields": [
+        {
+          "name": "to",
+          "label": "Email address",
+          "type": "email",
+          "required": true
+        }
+      ],
+      "display": {
+        "icon": "mail"
+      }
+    },
+    {
+      "kind": "webpush",
+      "name": "Web Push",
+      "description": "Send to this browser's push subscription.",
+      "capabilities": ["subscription"],
+      "fields": [
+        {
+          "name": "endpoint",
+          "label": "Subscription endpoint",
+          "type": "url",
+          "required": true
+        },
+        {
+          "name": "keys.auth",
+          "label": "Authentication key",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "keys.p256dh",
+          "label": "Browser public key",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "expirationTime",
+          "label": "Expiration time",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "display": {
+        "label": "This browser",
+        "icon": "browser"
+      }
+    },
+    {
+      "kind": "twilio_sms",
+      "name": "Twilio SMS",
+      "description": "Send a text message.",
+      "capabilities": ["callback"],
+      "fields": [
+        {
+          "name": "accountSid",
+          "label": "Account SID",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "authToken",
+          "label": "Auth token",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "from",
+          "label": "From",
+          "type": "phone",
+          "required": true
+        },
+        {
+          "name": "to",
+          "label": "To",
+          "type": "phone",
+          "required": true
+        }
+      ],
+      "display": {
+        "label": "Text message",
+        "icon": "message"
+      }
+    },
+    {
+      "kind": "twilio_voice",
+      "name": "Twilio Voice",
+      "description": "Call and ask the recipient to press 1.",
+      "capabilities": ["ack", "callback"],
+      "fields": [
+        {
+          "name": "accountSid",
+          "label": "Account SID",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "authToken",
+          "label": "Auth token",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "from",
+          "label": "From",
+          "type": "phone",
+          "required": true
+        },
+        {
+          "name": "to",
+          "label": "To",
+          "type": "phone",
+          "required": true
+        }
+      ],
+      "display": {
+        "label": "Phone call",
+        "icon": "phone"
+      }
+    },
+    {
+      "kind": "discord",
+      "name": "Discord",
+      "description": "Post to a Discord channel.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "url",
+          "label": "Webhook URL",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "icon": "message"
+      }
+    },
+    {
+      "kind": "slack",
+      "name": "Slack",
+      "description": "Post to a Slack channel.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "url",
+          "label": "Webhook URL",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "icon": "message"
+      }
+    },
+    {
+      "kind": "webhook",
+      "name": "Webhook",
+      "description": "Send signed JSON to an HTTP endpoint.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "url",
+          "label": "Webhook URL",
+          "type": "url",
+          "required": true
+        },
+        {
+          "name": "secret",
+          "label": "Signing secret",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "icon": "webhook"
+      }
+    }
+  ],
+  "engines": [
+    {
+      "kind": "claude-code",
+      "name": "Claude Code",
+      "description": "Anthropic's own program, run inside Firstline. Works with an API key or a Claude account.",
+      "capabilities": ["install"],
+      "fields": [],
+      "display": {
+        "install": {
+          "before": "Firstline runs Anthropic's own installer and keeps the program with its data. By installing it you accept [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).",
+          "after": "installed, exactly as Anthropic publishes it"
+        },
+        "signIn": {
+          "help": "Use an API key, which suits a responder that works day and night, or your own Claude account, whose limits are meant for one person.",
+          "key": {
+            "secret": "anthropic_api_key",
+            "label": "Anthropic API key",
+            "help": "Make one at platform.claude.com, under API keys. It starts with sk-ant-."
+          },
+          "account": {
+            "name": "a Claude account",
+            "before": "On the machine Firstline runs on, run this with the name of its container. It starts Claude Code's own sign-in.",
+            "after": "Open the address it prints, sign in, and paste back the code. Firstline never sees your password or the account's tokens."
+          }
+        }
+      }
+    },
+    {
+      "kind": "anthropic",
+      "name": "Anthropic API",
+      "description": "Firstline talks to the API itself. Nothing to install, and it needs an API key.",
+      "capabilities": [],
+      "fields": [],
+      "display": {
+        "spoken": "the Anthropic API",
+        "signIn": {
+          "help": "It needs an API key from the Anthropic Console.",
+          "key": {
+            "secret": "anthropic_api_key",
+            "label": "Anthropic API key",
+            "help": "Make one at platform.claude.com, under API keys. It starts with sk-ant-."
+          }
+        }
+      }
+    }
+  ],
+  "sources": [
+    {
+      "kind": "kuma",
+      "name": "Uptime Kuma",
+      "description": "Every monitor becomes a check.",
+      "capabilities": [],
+      "fields": [],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In Uptime Kuma, open **Settings**, then **Notifications**, and choose **Setup Notification**."
+            },
+            {
+              "say": "Choose **Webhook** as the type, and paste this as the **Post URL**.",
+              "code": {
+                "label": "Post URL",
+                "text": "{{address}}"
+              }
+            },
+            {
+              "say": "Leave the method on **POST** and the request body on **Preset - application/json**."
+            },
+            {
+              "say": "Turn on **Default enabled** and **Apply on all existing monitors**, then save."
+            }
+          ],
+          "test": {
+            "say": "Press **Test** in Kuma. This source then shows that it was heard from. Each check turns up the first time its monitor goes down or comes back."
+          }
+        }
+      }
+    },
+    {
+      "kind": "healthchecks",
+      "name": "Healthchecks",
+      "description": "Every scheduled job becomes a check.",
+      "capabilities": ["query"],
+      "fields": [],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In your Healthchecks project, open **Integrations** and add a **Webhook**."
+            },
+            {
+              "say": "Set the method to **POST** and paste this address, both for **when a check goes down** and for **when a check goes up**.",
+              "code": {
+                "label": "URL",
+                "text": "{{address}}"
+              }
+            },
+            {
+              "say": "Paste this as the **request body**, in both places too.",
+              "code": {
+                "label": "Request body",
+                "text": "{\"code\":\"$CODE\",\"name\":$NAME_JSON,\"slug\":\"$SLUG\",\"status\":\"$STATUS\",\"now\":\"$NOW\",\"tags\":\"$TAGS\"}"
+              }
+            },
+            {
+              "say": "Save it, and check that the integration is switched on for your checks."
+            }
+          ],
+          "test": {
+            "say": "Press **Test** beside the integration. This source then shows that it was heard from. Each check turns up the first time it goes down or comes back."
+          },
+          "notes": [
+            {
+              "say": "Tags such as `host=atlas` become labels that rules can match."
+            },
+            {
+              "say": "Healthchecks before 3.3 doesn't know `$NAME_JSON`. There, leave the body empty and use this address instead.",
+              "code": {
+                "label": "URL for older versions",
+                "text": "{{address}}?code=$CODE\u0026name=$NAME\u0026slug=$SLUG\u0026status=$STATUS\u0026now=$NOW\u0026tags=$TAGS"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "netdata",
+      "name": "Netdata",
+      "description": "Alarms about disks, memory and everything else on a host.",
+      "capabilities": [],
+      "fields": [],
+      "display": {
+        "nameHelp": "One source can serve all your hosts.",
+        "guide": {
+          "steps": [
+            {
+              "say": "On each host that runs Netdata, open its notification settings. This command finds the right file.",
+              "code": {
+                "label": "Open the file",
+                "text": "cd /etc/netdata \u0026\u0026 sudo ./edit-config health_alarm_notify.conf"
+              }
+            },
+            {
+              "say": "Paste this at the very end of the file and save it.",
+              "code": {
+                "label": "End of health_alarm_notify.conf",
+                "text": "SEND_CUSTOM=\"YES\"\nDEFAULT_RECIPIENT_CUSTOM=\"firstline\"\ncustom_sender() {\n    curl --fail --silent --show-error --max-time 10 \\\n        --retry 5 --retry-max-time 60 --retry-connrefused \\\n        --data-urlencode \"host=$host\" --data-urlencode \"chart=$chart\" \\\n        --data-urlencode \"name=$name\" --data-urlencode \"status=$status\" \\\n        --data-urlencode \"when=$when\" --data-urlencode \"info=$info\" \\\n        --data-urlencode \"goto_url=$goto_url\" --data-urlencode \"alarm_id=$alarm_id\" \\\n        {{address|shell}}\n}"
+              }
+            }
+          ],
+          "test": {
+            "say": "Run this on the host. It sends a warning, a critical and a clear for a check called `test_alarm`, which you can forget afterwards.",
+            "code": {
+              "label": "Send a test",
+              "text": "sudo su -s /bin/bash netdata -c \"/usr/libexec/netdata/plugins.d/alarm-notify.sh test\""
+            }
+          },
+          "notes": [
+            {
+              "say": "If Netdata was installed as a static build, both paths start with `/opt/netdata`."
+            },
+            {
+              "say": "Netdata Cloud's own webhook doesn't work here, because its alerts don't say which host they're from."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "alertmanager",
+      "name": "Alertmanager",
+      "description": "Alerts from Prometheus.",
+      "capabilities": [],
+      "fields": [],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "Add a receiver to `alertmanager.yml`.",
+              "code": {
+                "label": "alertmanager.yml",
+                "text": "receivers:\n  - name: firstline\n    webhook_configs:\n      - url: {{address|json}}\n        send_resolved: true"
+              }
+            },
+            {
+              "say": "Send alerts to it. This sends everything; use a child route for only some of them.",
+              "code": {
+                "label": "alertmanager.yml",
+                "text": "route:\n  receiver: firstline"
+              }
+            },
+            {
+              "say": "Reload Alertmanager."
+            }
+          ],
+          "test": {
+            "say": "Each alert turns up as a check the first time it fires or resolves."
+          },
+          "notes": [
+            {
+              "say": "A `severity` label of `warning` or `info` counts as degraded, `none` never counts, and anything else counts as an outage."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "grafana",
+      "name": "Grafana",
+      "description": "Alerts from Grafana's own alerting.",
+      "capabilities": [],
+      "fields": [],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In Grafana, open **Alerting**, then **Contact points**, and add one with the integration **Webhook**."
+            },
+            {
+              "say": "Paste this as the **URL**, with **POST** as the HTTP method.",
+              "code": {
+                "label": "URL",
+                "text": "{{address}}"
+              }
+            },
+            {
+              "say": "Leave **Disable resolved message** off, so Firstline hears when things recover."
+            },
+            {
+              "say": "Under **Notification policies**, send your alerts to this contact point."
+            }
+          ],
+          "test": {
+            "say": "Press **Test** on the contact point. This source then shows that it was heard from. Each alert turns up as a check the first time it fires."
+          },
+          "notes": [
+            {
+              "say": "A `severity` label of `warning` or `info` counts as degraded, `none` never counts, and anything else counts as an outage."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "webhook",
+      "name": "Something else",
+      "description": "Anything that can send JSON to an address, such as Home Assistant or a script.",
+      "capabilities": ["mapping"],
+      "fields": [
+        {
+          "name": "key",
+          "label": "Which check",
+          "help": "Stays the same for the same thing.",
+          "type": "text",
+          "default": "key",
+          "required": false
+        },
+        {
+          "name": "state",
+          "label": "Its state",
+          "help": "Holds one of the words below.",
+          "type": "text",
+          "default": "status",
+          "required": false
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "help": "What to call it.",
+          "type": "text",
+          "default": "name",
+          "required": false
+        },
+        {
+          "name": "summary",
+          "label": "What happened",
+          "help": "One line of text.",
+          "type": "text",
+          "default": "summary",
+          "required": false
+        },
+        {
+          "name": "url",
+          "label": "Link",
+          "help": "Where to read more.",
+          "type": "text",
+          "default": "url",
+          "required": false
+        },
+        {
+          "name": "time",
+          "label": "Time",
+          "help": "When it happened.",
+          "type": "text",
+          "default": "time",
+          "required": false
+        },
+        {
+          "name": "labels",
+          "label": "Labels",
+          "help": "Names and values for rules.",
+          "type": "text",
+          "default": "labels",
+          "required": false
+        },
+        {
+          "name": "arrayPath",
+          "label": "List",
+          "help": "Only if one message holds several.",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "firing",
+          "label": "Words that mean trouble",
+          "help": "Upper or lower case doesn't matter. Press Enter after each.",
+          "type": "strings",
+          "default": "firing,down,critical,alert,failed,error",
+          "required": false
+        },
+        {
+          "name": "ok",
+          "label": "Words that mean it's fine",
+          "type": "strings",
+          "default": "ok,up,resolved,clear,healthy",
+          "required": false
+        }
+      ],
+      "display": {
+        "label": "Webhook",
+        "guide": {
+          "steps": [
+            {
+              "say": "Have your tool send a POST request to this address whenever something changes.",
+              "code": {
+                "label": "Address",
+                "text": "{{address}}"
+              }
+            },
+            {
+              "say": "The message is JSON like this one. `{{config.state}}` says whether it's broken ({{config.firing}}) or fine ({{config.ok}}).",
+              "code": {
+                "label": "An example to run",
+                "text": "curl {{address|shell}} \\\n  -H 'Content-Type: application/json' \\\n  -d {{example|shell}}"
+              }
+            }
+          ],
+          "test": {
+            "say": "Run the example. A check called “Garage freezer” turns up and fires. Send it again with a word for fine, or forget the check, when you have seen it."
+          },
+          "notes": [
+            {
+              "say": "`{{config.key}}` has to stay the same for the same thing, because that's how Firstline knows it again. It's the only required field besides `{{config.state}}`."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "targets": [
+    {
+      "kind": "s3",
+      "name": "S3 storage",
+      "description": "A bucket at Amazon, Cloudflare R2, Backblaze, MinIO or anything else that speaks S3.",
+      "capabilities": ["credential"],
+      "fields": [
+        {
+          "name": "bucket",
+          "label": "Bucket",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "endpoint",
+          "label": "Endpoint",
+          "help": "The provider's S3 address, starting with https://. Leave it empty for Amazon.",
+          "type": "url",
+          "required": false
+        },
+        {
+          "name": "region",
+          "label": "Region",
+          "type": "text",
+          "required": false,
+          "width": "short"
+        },
+        {
+          "name": "prefix",
+          "label": "Subfolder",
+          "help": "Only if the page isn't at the top.",
+          "type": "text",
+          "required": false,
+          "width": "medium"
+        },
+        {
+          "name": "secretName",
+          "label": "Stored secret",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "display": {
+        "credential": {
+          "label": "Keys",
+          "fields": [
+            {
+              "name": "accessKey",
+              "label": "Access key",
+              "type": "text",
+              "required": true
+            },
+            {
+              "name": "secretKey",
+              "label": "Secret key",
+              "type": "secret",
+              "required": true
+            }
+          ]
+        },
+        "place": [
+          {
+            "field": "bucket",
+            "empty": "No bucket set"
+          },
+          {
+            "field": "prefix",
+            "before": "/"
+          },
+          {
+            "field": "endpoint",
+            "before": " at "
+          }
+        ]
+      }
+    },
+    {
+      "kind": "github",
+      "name": "GitHub Pages",
+      "description": "A branch of a repository, which GitHub then serves.",
+      "capabilities": ["credential"],
+      "fields": [
+        {
+          "name": "repository",
+          "label": "Repository",
+          "help": "As owner/name.",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "branch",
+          "label": "Branch",
+          "help": "The one GitHub Pages serves. gh-pages when it's empty.",
+          "type": "text",
+          "default": "gh-pages",
+          "required": false,
+          "width": "short"
+        },
+        {
+          "name": "prefix",
+          "label": "Subfolder",
+          "help": "Only if the page isn't at the top.",
+          "type": "text",
+          "required": false,
+          "width": "medium"
+        },
+        {
+          "name": "secretName",
+          "label": "Stored secret",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "display": {
+        "credential": {
+          "label": "Access token",
+          "fields": [
+            {
+              "name": "token",
+              "label": "Token",
+              "help": "A fine-grained token that may read and write the contents of this one repository.",
+              "type": "secret",
+              "required": true
+            }
+          ]
+        },
+        "place": [
+          {
+            "field": "repository",
+            "empty": "No repository set"
+          },
+          {
+            "field": "prefix",
+            "before": "/"
+          },
+          {
+            "field": "branch",
+            "before": ", branch ",
+            "empty": "gh-pages"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "directory",
+      "name": "A folder",
+      "description": "On the machine Firstline runs on, for a web server or a sync job to pick up.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "path",
+          "label": "Folder",
+          "help": "As Firstline sees it. In a container, that's a path inside it, so mount a folder there.",
+          "type": "text",
+          "required": true
+        }
+      ],
+      "display": {
+        "place": [
+          {
+            "field": "path",
+            "empty": "No folder set"
+          }
+        ]
+      }
+    }
+  ]
+}

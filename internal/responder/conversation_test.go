@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 func TestStartByHand(t *testing.T) {
@@ -108,7 +109,7 @@ func TestStopRightAfterTheClaim(t *testing.T) {
 			h.store.AfterCommit(ctx, func() { must(t, h.service.Stop(h.ctx, domain.UserActor(h.user.ID), inc.ID, "stop")) })
 		}
 		canceled := false
-		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			canceled = ctx.Err() != nil
 			return h.engine.take(s, inbox), ctx.Err()
 		})

@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 // setScene fills the database with everything a brief draws on.
@@ -255,7 +256,7 @@ func TestTheRecapComesFromTheTimeline(t *testing.T) {
 		for i := range 400 {
 			must(t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: inc.ID, Kind: domain.TimelineNote, Actor: domain.System, Title: "Note", Body: strings.Repeat("n", i)}))
 		}
-		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 			return h.engine.take(s, inbox), sink.Text(ctx, "I think the disk is full.")
 		})
 		h.settled()

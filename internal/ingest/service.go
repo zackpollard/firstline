@@ -13,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -34,22 +35,31 @@ func New(d Deps) *Service { return &Service{d} }
 
 func (s *Service) EnsureBuiltin(ctx context.Context) error { return s.Store.EnsureBuiltinSource(ctx) }
 
-func validateSource(src domain.Source) error {
+func validateName(src domain.Source) error {
 	if strings.TrimSpace(src.Name) == "" {
 		return domain.Invalid("name", "is required")
 	}
-	if len(src.Config) > 0 && (!json.Valid(src.Config) || !strings.HasPrefix(strings.TrimSpace(string(src.Config)), "{")) {
+	return nil
+}
+
+func validateSource(src domain.Source) error {
+	if err := validateName(src); err != nil {
+		return err
+	}
+	if len(src.Config) == 0 {
+		src.Config = json.RawMessage(`{}`) // as the store writes it
+	}
+	if !json.Valid(src.Config) || !strings.HasPrefix(strings.TrimSpace(string(src.Config)), "{") {
 		return domain.Invalid("config", "must be a JSON object")
 	}
-	switch src.Kind {
-	case domain.SourceKuma, domain.SourceHealthchecks, domain.SourceAlertmanager, domain.SourceGrafana, domain.SourceNetdata:
-		return nil
-	case domain.SourceWebhook:
-		_, err := mapping(src.Config)
-		return err
-	default:
-		return domain.Invalid("kind", "is not a supported alert source")
+	e, ok := sources.Providers.Lookup(string(src.Kind))
+	if !ok {
+		return unknownKind(src)
 	}
+	if e.Provider.Validate != nil {
+		return e.Provider.Validate(src.Config)
+	}
+	return nil
 }
 
 func (s *Service) Create(ctx context.Context, by domain.Actor, kind domain.SourceKind, name string, config json.RawMessage) (*domain.Source, string, error) {
@@ -102,7 +112,12 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, sourceID string, 
 		if len(config) > 0 {
 			src.Config = config
 		}
-		if err := validateSource(*src); err != nil {
+		check := validateSource
+		if _, known := sources.Providers.Lookup(string(src.Kind)); !known && len(config) == 0 {
+			// One from another version can still be renamed and switched off.
+			check = validateName
+		}
+		if err := check(*src); err != nil {
 			return err
 		}
 		disable := enabled != nil && !*enabled && src.Enabled

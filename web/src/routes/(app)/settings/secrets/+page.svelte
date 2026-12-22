@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { api, call } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
-	import { secretUses } from '#lib/people/publishing.ts';
+	import { engineSecrets, secretUses } from '#lib/people/publishing.ts';
 	import {
 		Button,
 		confirm,
@@ -25,7 +25,7 @@
 	const secrets = resource((signal) => call(api.GET('/api/v1/secrets', { signal })), { on: ['settings.changed'] });
 	const uses = $derived(secretUses(shared.settings.data));
 	const missing = $derived(
-		[...uses.keys()].filter((name) => name !== 'anthropic_api_key' && secrets.data && !secrets.data.includes(name))
+		[...uses.keys()].filter((name) => !engineSecrets.has(name) && secrets.data && !secrets.data.includes(name))
 	);
 
 	let dialog = $state(false);

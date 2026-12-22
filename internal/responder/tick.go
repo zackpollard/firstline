@@ -8,6 +8,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -102,7 +103,7 @@ func (s *Service) advance(ctx context.Context, set domain.Settings, run domain.R
 		return nil
 	}
 	if t.used.running(s.d.Clock.Now()) >= recordEvery {
-		if err := s.record(ctx, t, TurnResult{}); err != nil {
+		if err := s.record(ctx, t, engines.TurnResult{}); err != nil {
 			return err
 		}
 	}

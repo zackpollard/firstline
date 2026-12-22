@@ -83,7 +83,7 @@ func TestUntriedChannelIsNotSkipped(t *testing.T) {
 		t := f.t
 		b := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
-		f.channel(f.u, domain.ChannelEmail, `{"to":"second@example.org"}`)
+		f.channel(f.u, "email", `{"to":"second@example.org"}`)
 		f.email(b)
 		f.policy(1, f.u, b)
 		p := f.request(false)
@@ -105,8 +105,8 @@ func TestHangingPollDoesNotDelayOthers(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
 		f.s.patience = 200 * time.Millisecond
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
-		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
 		release := make(chan struct{})
 		var polls atomic.Int32
 		var pressed atomic.Bool
@@ -152,7 +152,7 @@ func TestExpiredReceiptIsNotPolled(t *testing.T) {
 		f.clk.Set(instant(t, "2026-12-20T17:59:30Z"))
 		f.u.Hours = []domain.HoursWindow{{Days: []int{0, 1}, Start: "09:00", End: "18:00"}}
 		must(t, f.db.PutUser(f.ctx, &f.u))
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		f.policy(2, f.u)
 		var polls atomic.Int32
 		f.route(func(w http.ResponseWriter, r *http.Request) {

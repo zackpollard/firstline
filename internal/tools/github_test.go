@@ -21,9 +21,13 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/providers/examples/localrunner"
 	"github.com/zackpollard/firstline/internal/repository/repotest"
+	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -267,7 +271,11 @@ func TestTheExampleWorkflowTakesWhatFirstlineSends(t *testing.T) {
 		t.Error(workflow.RunName)
 	}
 	for _, undo := range []string{"", "tcl_1"} {
-		raw, err := dispatchBody(store.Change{}, "", "", domain.ChangePatch{Undo: undo})
+		provider, web, err := codehost.Resolve("https://example.invalid/team/repo")
+		must(t, err)
+		host, err := provider.Open(integration.NewRuntime(nil, nil, nil), web, "apply.yml", codehost.Access{})
+		must(t, err)
+		raw, err := host.Prepare(codehost.Change{Undo: undo})
 		must(t, err)
 		var body struct{ Inputs map[string]string }
 		must(t, json.Unmarshal(raw, &body))
@@ -512,6 +520,70 @@ func TestWhatGitHubRefuses(t *testing.T) {
 				}
 				if n := f.hub.asked("/dispatches"); n != 1 {
 					t.Errorf("sent %d times", n)
+				}
+			})
+		})
+	}
+}
+
+// watched is a code host that can't use any access, and keeps what it was given.
+type watched struct {
+	codehost.Host
+	access *codehost.Access
+}
+
+func init() {
+	d := localrunner.Definition()
+	d.Kind = "watched"
+	open := d.Open
+	d.Open = func(rt integration.Runtime, web, workflow string, access codehost.Access) (codehost.Host, error) {
+		h, err := open(rt, web, workflow, access)
+		return watched{h, &access}, err
+	}
+	codehost.Register(d)
+}
+
+func TestACodeHostGetsOnlyTheAccessItTakes(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		box, err := secretbox.New(strings.Repeat("k", 32))
+		must(t, err)
+		e.Box = box
+		v := domain.Repository{ID: "repo_1", URL: localrunner.Definition().Example.Address, TokenEnc: box.Seal("repo_1", "private-value"), Changes: &domain.ChangeSettings{Workflow: "preview"}}
+		h, err := e.changeHost(bg, v)
+		must(t, err)
+		if access := h.(watched).access; access.Token != "" || access.Renew != nil || access.Download == nil {
+			t.Errorf("a host without credentials got %+v", access)
+		}
+		v.Changes.GitHubApp = true
+		if _, err := e.changeHost(bg, v); !errors.Is(err, codehost.Refused("Local runner can't use the GitHub App")) {
+			t.Errorf("used the app anyway: %v", err)
+		}
+	})
+}
+
+// A code host can go missing with a downgrade. Its changes end then, so that people don't wait
+// for them forever.
+func TestAChangeWithoutItsCodeHostEnds(t *testing.T) {
+	for state, want := range map[string]string{"waiting": "withdrawn", "starting": "unknown"} {
+		t.Run(state, func(t *testing.T) {
+			each(t, func(t *testing.T, e *env) {
+				f := follow(t, e)
+				if state == "starting" {
+					f.hub.runs = nil
+					f.polls(1, "starting")
+				}
+				v, err := e.s.Repository(bg, f.change().RepositoryID)
+				must(t, err)
+				// The version of the settings stays the same, as it does when only Firstline changes.
+				known := codehost.Providers
+				codehost.Providers = integration.Registry[codehost.Definition]{}
+				defer func() { codehost.Providers = known }()
+				if _, _, err := codehost.Resolve(v.URL); err == nil {
+					t.Fatal("the test needs an address that nobody takes")
+				}
+				c := f.polls(1, want)
+				if !strings.Contains(c.Sentence, "has no code host for this address") {
+					t.Error(c.Sentence)
 				}
 			})
 		})

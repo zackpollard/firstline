@@ -77,18 +77,19 @@ type Waiting struct {
 }
 
 type Overview struct {
-	GitHubProblem string                  `json:"githubProblem,omitempty" doc:"A repository needs a GitHub connection. Only admins see this."`
-	ConfigProblem string                  `json:"configProblem" doc:"The current configuration file problem, empty when healthy or for non-admins"`
-	Status        domain.ComponentStatus  `json:"status"`
-	Components    []domain.Component      `json:"components"`
-	Groups        []domain.ComponentGroup `json:"groups"`
-	Incidents     []domain.Incident       `json:"incidents" doc:"Open ones"`
-	Recent        []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
-	Maintenance   []domain.Maintenance    `json:"maintenance" doc:"Active and the next ones, earliest first"`
-	LiveRuns      []domain.Run            `json:"liveRuns"`
-	Waiting       Waiting                 `json:"waiting"`
-	Unmapped      int                     `json:"unmapped" doc:"Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact."`
-	Responder     core.ResponderStatus    `json:"responder"`
+	GitHubProblem   string                  `json:"githubProblem,omitempty" doc:"A repository needs a GitHub connection. Only admins see this."`
+	ConfigProblem   string                  `json:"configProblem" doc:"The current configuration file problem, empty when healthy or for non-admins"`
+	ProviderProblem string                  `json:"providerProblem,omitempty" doc:"What is configured for integrations that this version doesn't have, one per line. Only admins see this."`
+	Status          domain.ComponentStatus  `json:"status"`
+	Components      []domain.Component      `json:"components"`
+	Groups          []domain.ComponentGroup `json:"groups"`
+	Incidents       []domain.Incident       `json:"incidents" doc:"Open ones"`
+	Recent          []domain.Incident       `json:"recent" doc:"Resolved in the last 7 days"`
+	Maintenance     []domain.Maintenance    `json:"maintenance" doc:"Active and the next ones, earliest first"`
+	LiveRuns        []domain.Run            `json:"liveRuns"`
+	Waiting         Waiting                 `json:"waiting"`
+	Unmapped        int                     `json:"unmapped" doc:"Checks without a component that would open an incident if they fired. Excludes muted checks and checks with no effective impact."`
+	Responder       core.ResponderStatus    `json:"responder"`
 }
 
 func (a *API) registerRoom() {
@@ -214,6 +215,10 @@ func (a *API) overview(ctx context.Context, _ *None) (o Overview, err error) {
 			o.ConfigProblem = a.ConfigProblem()
 		}
 		o.GitHubProblem, err = a.githubProblem(ctx)
+		if err != nil {
+			return o, err
+		}
+		o.ProviderProblem, err = a.providerProblem(ctx)
 		if err != nil {
 			return o, err
 		}

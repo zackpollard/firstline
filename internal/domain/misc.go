@@ -103,7 +103,7 @@ type PagingSettings struct {
 
 type ResponderSettings struct {
 	Enabled       bool     `json:"enabled"`
-	Engine        string   `json:"engine" enum:"claude-code,anthropic"`
+	Engine        string   `json:"engine"`
 	Model         string   `json:"model"`
 	Mode          Mode     `json:"mode" enum:"observe,assist,autonomous"`
 	MinSeverity   Severity `json:"minSeverity" enum:"minor,major,critical"`
@@ -122,7 +122,7 @@ type PublishSettings struct {
 // are referenced by the name of a stored secret, never held here.
 type PublishTarget struct {
 	ID         string `json:"id"`
-	Kind       string `json:"kind" enum:"directory,s3,github"`
+	Kind       string `json:"kind"`
 	Path       string `json:"path,omitempty"`
 	Endpoint   string `json:"endpoint,omitempty"`
 	Region     string `json:"region,omitempty"`
@@ -148,7 +148,7 @@ func DefaultSettings() Settings {
 		Correlation: CorrelationSettings{GraceSeconds: 60, GroupSeconds: 300, ReopenSeconds: 900, ResolveSeconds: 300, Unmapped: "incident"},
 		Paging:      PagingSettings{OnOpenSeverity: "auto", AlwaysSeverity: "critical", UnresolvedMinutes: 60, RemindMinutes: 30},
 		Responder: ResponderSettings{
-			Engine: "claude-code", Model: "sonnet", Mode: ModeObserve, MinSeverity: SeverityMinor,
+			Engine: defaultEngine, Model: "sonnet", Mode: ModeObserve, MinSeverity: SeverityMinor,
 			MaxConcurrent: 3, MaxMinutes: 60, MaxActions: 20,
 		},
 		Publish:   PublishSettings{Targets: []PublishTarget{}},

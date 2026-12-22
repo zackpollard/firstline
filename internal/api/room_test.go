@@ -159,7 +159,7 @@ func TestWaitingDeliveries(t *testing.T) {
 			must(t, db.SavePage(ctx, domain.Page{}, p))
 			for _, round := range []int{1, 2} {
 				for step := range 2 {
-					d := domain.PageDelivery{ID: id.New("dlv"), PageID: p.ID, UserID: u.ID, ChannelKind: domain.ChannelEmail, Step: step, Round: round, AckHash: id.New("ack"), CreatedAt: clk.Now()}
+					d := domain.PageDelivery{ID: id.New("dlv"), PageID: p.ID, UserID: u.ID, ChannelKind: "email", Step: step, Round: round, AckHash: id.New("ack"), CreatedAt: clk.Now()}
 					must(t, db.QueuePageDelivery(ctx, d))
 					if round == p.Round && step == p.Step {
 						claimed, err := db.ClaimPageDelivery(ctx, d, clk.Now())

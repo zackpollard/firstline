@@ -65,7 +65,7 @@ func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
 		servers(t, func(s *server) {
 			incident, _ := open(s, func(url string) {
 				config, _ := json.Marshal(map[string]string{"url": url, "secret": strings.Repeat("s", 40)})
-				_, err := s.app.paging.Channels().Create(s.t.Context(), domain.UserActor(s.admin.ID), domain.Channel{UserID: s.admin.ID, Kind: domain.ChannelWebhook, Name: "phone", Enabled: true}, config)
+				_, err := s.app.paging.Channels().Create(s.t.Context(), domain.UserActor(s.admin.ID), domain.Channel{UserID: s.admin.ID, Kind: "webhook", Name: "phone", Enabled: true}, config)
 				must(s.t, err)
 			})
 			pages, err := s.app.store.IncidentPages(s.t.Context(), incident.ID)
@@ -94,6 +94,49 @@ func TestStoppingWhileAMessageIsOnItsWay(t *testing.T) {
 				s.t.Fatal("nobody was told")
 			}
 		})
+	})
+}
+
+// A downgrade, or a version without some provider, still finds it in the database.
+func TestStartingWithIntegrationsThatAreGone(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx, stop := context.WithCancel(s.t.Context())
+		defer stop()
+		told := make(chan struct{}, 10)
+		provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { told <- struct{}{} }))
+		defer provider.Close()
+		config, _ := json.Marshal(map[string]string{"url": provider.URL, "secret": strings.Repeat("s", 40)})
+		_, err := s.app.paging.Channels().Create(ctx, domain.UserActor(s.admin.ID), domain.Channel{UserID: s.admin.ID, Kind: "webhook", Name: "phone", Enabled: true}, config)
+		must(s.t, err)
+		must(s.t, s.app.store.PutChannel(ctx, &domain.Channel{UserID: s.admin.ID, Name: "Pager", Kind: "gone", Enabled: true}))
+		must(s.t, s.app.store.CreateSource(ctx, &domain.Source{Name: "Old", Kind: "gone", Enabled: true}, "hash"))
+		must(s.t, s.app.store.PutSetting(ctx, "responder", json.RawMessage(`{"enabled":true,"engine":"gone"}`), false))
+		must(s.t, s.app.store.PutSetting(ctx, "publish", json.RawMessage(`{"targets":[{"id":"copy","kind":"gone","enabled":true}]}`), false))
+
+		s.app.Close()
+		s.app, err = New(ctx, s.app.cfg, quiet)
+		must(s.t, err)
+		s.t.Cleanup(s.app.Close)
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		must(s.t, err)
+		stopped := make(chan error, 1)
+		go func() { stopped <- s.app.Serve(ctx, listener) }()
+
+		var overview api.Overview
+		s.call("GET", "/api/v1/overview", nil, &overview)
+		if n := strings.Count(overview.ProviderProblem, `called "gone"`); n != 4 {
+			s.t.Error(overview.ProviderProblem)
+		}
+		s.call("POST", "/api/v1/incidents", map[string]any{"title": "disk full", "severity": "critical"}, &domain.Incident{})
+		select {
+		case <-told:
+		case err := <-stopped:
+			s.t.Fatal("the server stopped:", err)
+		case <-time.After(10 * time.Second):
+			s.t.Error("the other channel wasn't used")
+		}
+		stop()
+		must(s.t, <-stopped)
 	})
 }
 

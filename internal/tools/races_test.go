@@ -73,7 +73,7 @@ func TestResolvingWhileTheCorrelatorWorks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			racing(t, func(t *testing.T, e *env) {
-				src := &domain.Source{Kind: domain.SourceKuma, Name: "Kuma"}
+				src := &domain.Source{Kind: "kuma", Name: "Kuma"}
 				must(t, e.s.CreateSource(bg, src, "hash"))
 				check := &domain.Check{SourceID: src.ID, ExternalKey: "1", Name: "Photos web", State: domain.CheckOK, StateSince: e.clk.Now(), LastSeenAt: e.clk.Now()}
 				must(t, e.s.CreateCheck(bg, check))

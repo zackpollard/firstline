@@ -44,7 +44,7 @@ Netdata Cloud's own webhook doesn't work here. Its alerts don't say which node t
 
 ## Anything else
 
-A generic webhook can send [this JSON](testdata/webhook.json) with no configuration. To map a batch, use a source configuration like this. All paths other than `arrayPath` start at one entry. Omit `arrayPath` for single notifications.
+A generic webhook can send [this JSON](sources/webhook/testdata/webhook.json) with no configuration. To map a batch, use a source configuration like this. All paths other than `arrayPath` start at one entry. Omit `arrayPath` for single notifications.
 
 ```json
 {

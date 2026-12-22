@@ -1,6 +1,7 @@
 package watchdog
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,12 +9,16 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/goccy/go-yaml"
+
 	"github.com/zackpollard/firstline/internal/config"
+	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
 type settings struct {
@@ -29,6 +34,9 @@ type settings struct {
 	Repeat      time.Duration `yaml:"repeat"`
 	Channels    []channel     `yaml:"channels"`
 	SMTP        config.SMTP   `yaml:"smtp"`
+
+	// skipped says which channels this version can't use.
+	skipped []error
 }
 
 type channel struct {
@@ -90,33 +98,43 @@ func load(args []string, lookup func(string) (string, bool)) (settings, error) {
 				*p = d
 			}
 		}
-		if v := env("WEBHOOK"); v != "" {
-			cfg.Channels = append(cfg.Channels, channel{Kind: "webhook", URL: v})
+		if err := cfg.fromVariables(env, lookup); err != nil {
+			return cfg, err
 		}
-		if v := env("NTFY"); v != "" {
-			cfg.Channels = append(cfg.Channels, channel{Kind: "ntfy", URL: v, Token: env("NTFY_TOKEN")})
+	}
+	return cfg, cfg.validate()
+}
+
+// fromVariables adds a channel of each kind whose first variable is set.
+func (c *settings) fromVariables(env func(string) string, lookup func(string) (string, bool)) error {
+	kinds := channels.Providers.List()
+	slices.SortStableFunc(kinds, func(a, b integration.Entry[channels.Definition]) int {
+		return cmp.Compare(a.Provider.Watch.Order, b.Provider.Watch.Order)
+	})
+	for _, e := range kinds {
+		variables := e.Provider.Watch.Env
+		if len(variables) == 0 || env(variables[0].Name) == "" {
+			continue
 		}
-		if v := env("PUSHOVER_TOKEN"); v != "" {
-			cfg.Channels = append(cfg.Channels, channel{Kind: "pushover", Token: v, User: env("PUSHOVER_USER")})
+		var ch channels.WatchConfig
+		for _, v := range variables {
+			*v.Into(&ch) = env(v.Name)
 		}
-		if v := env("TELEGRAM_TOKEN"); v != "" {
-			cfg.Channels = append(cfg.Channels, channel{Kind: "telegram", Token: v, ChatID: env("TELEGRAM_CHAT_ID")})
-		}
-		if v := env("EMAIL"); v != "" {
-			c, err := config.Load(func(k string) (string, bool) {
+		if e.Has("smtp") {
+			server, err := config.Load(func(k string) (string, bool) {
 				if strings.HasPrefix(k, "FIRSTLINE_SMTP_") {
 					return lookup(k)
 				}
 				return "", false
 			})
 			if err != nil {
-				return cfg, err
+				return err
 			}
-			cfg.SMTP = c.SMTP
-			cfg.Channels = append(cfg.Channels, channel{Kind: "email", To: v})
+			c.SMTP = server.SMTP
 		}
+		c.Channels = append(c.Channels, channel{Kind: e.Kind, URL: ch.URL, Token: ch.Token, User: ch.User, ChatID: ch.ChatID, To: ch.To})
 	}
-	return cfg, cfg.validate()
+	return nil
 }
 
 func validURL(raw string) bool {
@@ -124,7 +142,7 @@ func validURL(raw string) bool {
 	return err == nil && u.Hostname() != "" && u.User == nil && u.Fragment == "" && (u.Scheme == "https" || u.Scheme == "http")
 }
 
-func (c settings) validate() error {
+func (c *settings) validate() error {
 	if !validURL(c.Core) || strings.Contains(c.Core, "?") {
 		return errors.New("set core to Firstline's address, such as https://firstline.example.org")
 	}
@@ -143,35 +161,30 @@ func (c settings) validate() error {
 	if len(c.Channels) == 0 {
 		return errors.New("set at least one watchdog channel")
 	}
+	var known []channel
 	for i, ch := range c.Channels {
-		var needs string
-		switch ch.Kind {
-		case "pushover":
-			if ch.User != "" && ch.Token != "" {
-				continue
-			}
-			needs = "a token and a user key"
-		case "telegram":
-			if _, err := strconv.ParseInt(ch.ChatID, 10, 64); err == nil && ch.Token != "" && !strings.ContainsAny(ch.Token, "/?#") {
-				continue
-			}
-			needs = "a bot token and a numeric chatId"
-		case "webhook", "ntfy":
-			if validURL(ch.URL) {
-				continue
-			}
-			needs = "an HTTP or HTTPS url without a user or fragment"
-		case "email":
-			_, from := mail.ParseAddress(c.SMTP.From)
-			_, to := mail.ParseAddress(ch.To)
-			if from == nil && to == nil && c.SMTP.Enabled() && c.SMTP.Port > 0 && (c.SMTP.TLS == "starttls" || c.SMTP.TLS == "tls" || c.SMTP.TLS == "none") {
-				continue
-			}
-			needs = "an address in to, and smtp with host, port, from, and tls of starttls, tls or none"
-		default:
-			needs = "a kind of pushover, telegram, ntfy, webhook or email"
+		if _, ok := channels.Providers.Lookup(ch.Kind); !ok && ch.Kind != "" {
+			c.skipped = append(c.skipped, fmt.Errorf("channel %d: %w", i+1, &domain.UnknownKindError{Field: "kind", What: "paging channel", Kind: ch.Kind}))
+			continue
+		}
+		known = append(known, ch)
+		check := ch.adapter().Check
+		if check == nil {
+			return fmt.Errorf("channel %d (%s) needs a supported watchdog channel", i+1, ch.Kind)
+		}
+		cfg := ch.config()
+		_, from := mail.ParseAddress(c.SMTP.From)
+		cfg.SMTPReady = from == nil && c.SMTP.Enabled() && c.SMTP.Port > 0 && (c.SMTP.TLS == "starttls" || c.SMTP.TLS == "tls" || c.SMTP.TLS == "none")
+		needs := check(cfg)
+		if needs == "" {
+			continue
 		}
 		return fmt.Errorf("channel %d (%s) needs %s", i+1, ch.Kind, needs)
 	}
+	// The others still work, but a watchdog that can't tell anyone is no use.
+	if len(known) == 0 {
+		return errors.Join(c.skipped...)
+	}
+	c.Channels = known
 	return nil
 }

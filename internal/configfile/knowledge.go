@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -96,6 +99,11 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 		}
 		label := "settings " + key
 		if value, ok := a.settings[key]; ok {
+			if use, err := usable(value, current); err != nil {
+				return err
+			} else if !use {
+				continue
+			}
 			raw, err := json.Marshal(value)
 			if err != nil {
 				return err
@@ -124,6 +132,32 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 	return nil
 }
 
+// usable takes out what a section says about integrations that this version doesn't have, and
+// puts back what's stored for them. It's false when that leaves the whole section as it was.
+func usable(section any, stored json.RawMessage) (bool, error) {
+	switch v := section.(type) {
+	case *domain.ResponderSettings:
+		return slices.Contains(domain.EngineKinds(), any(v.Engine)), nil
+	case *domain.PublishSettings:
+		var old domain.PublishSettings
+		if stored != nil {
+			if err := json.Unmarshal(stored, &old); err != nil {
+				return false, err
+			}
+		}
+		targets := []domain.PublishTarget{}
+		for _, t := range v.Targets {
+			if slices.Contains(domain.TargetKinds(), any(t.Kind)) {
+				targets = append(targets, t)
+			} else if i := slices.IndexFunc(old.Targets, func(o domain.PublishTarget) bool { return o.ID == t.ID }); i >= 0 {
+				targets = append(targets, old.Targets[i])
+			}
+		}
+		v.Targets = targets
+	}
+	return true, nil
+}
+
 func (a *apply) repositories(ctx context.Context) error {
 	if err := a.github(ctx); err != nil {
 		return err
@@ -136,6 +170,11 @@ func (a *apply) repositories(ctx context.Context) error {
 	for _, x := range a.repos {
 		old := existing[x.v.Name]
 		v, err := x.v.Apply(a.Box, old)
+		if unknown(err) {
+			a.lacks(x.pos, "Repository "+strconv.Quote(x.v.Name), err)
+			delete(existing, x.v.Name)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -149,6 +188,9 @@ func (a *apply) repositories(ctx context.Context) error {
 			}
 		}
 		delete(existing, v.Name)
+	}
+	if err := errors.Join(a.errors...); err != nil {
+		return err
 	}
 	for _, v := range existing {
 		if !v.Managed {

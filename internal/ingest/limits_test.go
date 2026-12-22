@@ -28,7 +28,7 @@ func TestCheckLimit(t *testing.T) {
 		s := service(db, clk)
 		var logs bytes.Buffer
 		s.Log = slog.New(slog.NewTextHandler(&logs, nil))
-		src, url, err := s.Create(ctx, domain.System, domain.SourceWebhook, "one", []byte(`{"arrayPath":"events"}`))
+		src, url, err := s.Create(ctx, domain.System, "webhook", "one", []byte(`{"arrayPath":"events"}`))
 		must(t, err)
 		fillSource(exec, src.ID, 4999)
 		send := func(body string, want int) {
@@ -75,7 +75,7 @@ func TestCheckLimit(t *testing.T) {
 			}
 		}
 		status(checkLimitMessage)
-		other, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "two", nil)
+		other, _, err := s.Create(ctx, domain.System, "webhook", "two", nil)
 		must(t, err)
 		must(t, s.Record(ctx, other.ID, "", []domain.Signal{{ExternalKey: "private", State: domain.CheckOK}}))
 		if count, err := db.SourceCheckCount(ctx, other.ID); err != nil || count != 1 {
@@ -91,7 +91,7 @@ func TestConcurrentIntakeSharesTheLastPlace(t *testing.T) {
 	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, url, err := s.Create(ctx, domain.System, domain.SourceWebhook, "one", nil)
+		src, url, err := s.Create(ctx, domain.System, "webhook", "one", nil)
 		must(t, err)
 		fillSource(exec, src.ID, 4999)
 		replies := make(chan int, 2)
@@ -117,7 +117,7 @@ func TestConcurrentIntakeSharesTheLastPlace(t *testing.T) {
 func TestAFullSourceIsNotSilent(t *testing.T) {
 	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
 		ctx := t.Context()
-		src, url, err := service(db, clk).Create(ctx, domain.System, domain.SourceWebhook, "one", nil)
+		src, url, err := service(db, clk).Create(ctx, domain.System, "webhook", "one", nil)
 		must(t, err)
 		fillSource(exec, src.ID, 5000)
 		clk.Advance(time.Hour)

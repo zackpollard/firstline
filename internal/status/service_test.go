@@ -62,7 +62,7 @@ func TestDueChecks(t *testing.T) {
 		}
 		p := component(t, db, "photos")
 		a := component(t, db, "accounts")
-		src := domain.Source{Name: "Webhook", Kind: domain.SourceWebhook}
+		src := domain.Source{Name: "Webhook", Kind: "webhook"}
 		require(t, db.CreateSource(ctx, &src, "hash"))
 		require(t, db.PutSetting(ctx, "correlation", map[string]int{"graceSeconds": 90}, false))
 		window := domain.Maintenance{Status: domain.MaintenanceScheduled, StartsAt: clk.Now().Add(2 * time.Minute), EndsAt: clk.Now().Add(3 * time.Minute), ComponentIDs: []string{p.ID}}

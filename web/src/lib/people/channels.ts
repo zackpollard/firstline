@@ -1,4 +1,5 @@
 import type { Channel, ChannelField, ChannelKindInfo } from '#lib/api/index.ts';
+import { missing } from '#lib/config/catalog.ts';
 
 /** What each field of a kind starts as: its default, or empty. */
 export function startValues(kind: Pick<ChannelKindInfo, 'fields'>): Record<string, string> {
@@ -39,7 +40,7 @@ export type Reach = 'ok' | 'urgent-only' | 'none' | 'failing';
 export function reach(channels: readonly Channel[]): Reach {
 	const on = channels.filter((channel) => channel.enabled);
 	if (!on.length) return 'none';
-	const working = on.filter((channel) => !channel.lastError);
+	const working = on.filter((channel) => !channel.lastError && !missing('channels', channel.kind));
 	if (!working.length) return 'failing';
 	return working.every((channel) => channel.urgentOnly) ? 'urgent-only' : 'ok';
 }

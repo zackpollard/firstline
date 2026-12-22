@@ -111,7 +111,7 @@ func TestComponentLookups(t *testing.T) {
 
 func TestGetChecks(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		src := &domain.Source{Kind: domain.SourceKuma, Name: "Kuma"}
+		src := &domain.Source{Kind: "kuma", Name: "Kuma"}
 		must(t, e.s.CreateSource(bg, src, "hash"))
 		check := &domain.Check{SourceID: src.ID, ExternalKey: "1", Name: "Photos web", State: domain.CheckFiring, StateSince: e.clk.Now(), LastSeenAt: e.clk.Now(), Labels: map[string]string{"host": "web-1"}}
 		must(t, e.s.CreateCheck(bg, check))

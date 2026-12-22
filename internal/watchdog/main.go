@@ -15,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/mail"
 	"github.com/zackpollard/firstline/internal/outbound"
+	_ "github.com/zackpollard/firstline/internal/providers" // the channels it can use
 	"github.com/zackpollard/firstline/internal/version"
 )
 
@@ -33,6 +34,9 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 		return err
 	}
 	w := open(cfg, clock.System, log)
+	for _, why := range cfg.skipped {
+		w.log.Warn("Skipped a watchdog channel. The others still work", "problem", why)
+	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -174,7 +178,7 @@ func (w *watch) tick(ctx context.Context) {
 		return
 	}
 	if len(issues) == 0 && w.cfg.Ping != "" {
-		if err := w.request(ctx, "GET", w.cfg.Ping, "", nil, "", nil); err != nil {
+		if err := w.ping(ctx); err != nil {
 			w.log.Warn("Watchdog heartbeat failed", "error", err)
 		}
 	}

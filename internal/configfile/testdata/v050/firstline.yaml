@@ -1,0 +1,39 @@
+sources:
+  - {name: Kuma, kind: kuma, token: "${SRC_KUMA}"}
+  - {name: Healthchecks, kind: healthchecks, token: "${SRC_HC}"}
+  - {name: Alertmanager, kind: alertmanager, token: "${SRC_AM}"}
+  - {name: Grafana, kind: grafana, token: "${SRC_GF}"}
+  - {name: Netdata, kind: netdata, token: "${SRC_ND}"}
+  - {name: Hook, kind: webhook, token: "${SRC_WH}", config: {state: event.status}}
+users:
+  - email: owner@example.invalid
+    role: admin
+    channels:
+      - {name: Phone, kind: pushover, config: {token: "${PUSH}", user: "${USER_KEY}"}}
+      - {name: Topic, kind: ntfy, config: {topic: pages, token: "${NTFY}"}}
+      - {name: Chat, kind: telegram, config: {botToken: "${BOT}", chatId: -42}}
+      - {name: Mail, kind: email, config: {to: owner@example.invalid}}
+      - name: Browser
+        kind: webpush
+        config:
+          endpoint: https://example.invalid/push
+          keys.auth: AAAAAAAAAAAAAAAAAAAAAA
+          keys.p256dh: BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU
+      - {name: SMS, kind: twilio_sms, config: {accountSid: AC1, authToken: "${SMS}", from: "+10000000001", to: "+10000000002"}}
+      - {name: Call, kind: twilio_voice, config: {accountSid: AC2, authToken: "${VOICE}", from: "+10000000001", to: "+10000000002"}}
+      - {name: Discord, kind: discord, config: {url: https://example.invalid/discord}}
+      - {name: Slack, kind: slack, config: {url: https://example.invalid/slack}}
+      - {name: Hook, kind: webhook, config: {url: https://example.invalid/post, secret: "${SIGN}"}}
+repositories:
+  - name: sample
+    url: https://example.invalid/team/sample.git
+    branch: main
+    credential: {token: "${READ}"}
+    changes: {branch: main, workflow: apply.yml, paths: ["app/*"], token: "${WRITE}"}
+settings:
+  responder: {engine: anthropic}
+  publish:
+    targets:
+      - {id: local, kind: directory, path: /srv/status}
+      - {id: bucket, kind: s3, bucket: status, secretName: object_key}
+      - {id: pages, kind: github, repository: team/pages, secretName: pages_key}

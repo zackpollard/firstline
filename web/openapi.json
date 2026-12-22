@@ -3466,6 +3466,10 @@
             },
             "type": "array"
           },
+          "providerProblem": {
+            "description": "What is configured for integrations that this version doesn't have, one per line. Only admins see this.",
+            "type": "string"
+          },
           "recent": {
             "description": "Resolved in the last 7 days",
             "items": {
@@ -12058,7 +12062,7 @@
             "token": []
           }
         ],
-        "summary": "Install Claude Code with Anthropic's installer",
+        "summary": "Install Claude Code",
         "tags": [
           "Responder"
         ]

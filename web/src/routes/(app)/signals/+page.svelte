@@ -7,6 +7,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { resolve } from '$app/paths';
 	import { api, call, type Source } from '#lib/api/index.ts';
+	import { missing, nameOf } from '#lib/config/catalog.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
 	import { plural, visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -28,7 +29,6 @@
 		toast,
 		type MenuItem
 	} from '#lib/ui/index.ts';
-	import { labels } from '#lib/words.ts';
 	import SourceForm from './SourceForm.svelte';
 	import SourceSetup from './SourceSetup.svelte';
 
@@ -104,10 +104,21 @@
 		if (gone) toast.ok(`${source.name} deleted.`);
 	}
 
+	/** Why nothing it sends counts, when this version can't read it. */
+	const unusable = (source: Source) => {
+		const why = missing('sources', source.kind);
+		return why && `${why} Its messages are refused until a version that has it runs, or you delete it.`;
+	};
+
 	const menu = (source: Source): (MenuItem | 'line')[] => {
 		const managed = source.managed && 'It comes from your config files';
 		return [
-			{ label: 'How to set it up', icon: BookOpen, run: () => (setup = { id: source.id }) },
+			{
+				label: 'How to set it up',
+				icon: BookOpen,
+				blocked: missing('sources', source.kind),
+				run: () => (setup = { id: source.id })
+			},
 			{ label: 'Edit', icon: Pencil, needs: 'admin', blocked: managed, run: () => (editing = source) },
 			{ label: 'Replace the address', icon: KeyRound, needs: 'admin', blocked: managed, run: () => replaceAddress(source) },
 			{
@@ -128,17 +139,18 @@
 
 {#snippet name(source: Source)}
 	<span class="font-semibold">{source.name}</span>
+	{const problem = $derived(unusable(source) ?? source.lastError)}
 	{#if source.managed}<Managed />{/if}
-	{#if source.lastError}
+	{#if problem}
 		<span class="mt-1 flex max-w-sm gap-1.5 text-sm font-normal whitespace-normal text-warn-text">
-			<Glyph shape="warn" class="mt-[0.2em] text-warn" />{visible(source.lastError)}
+			<Glyph shape="warn" class="mt-[0.2em] text-warn" />{visible(problem)}
 		</span>
 	{/if}
 {/snippet}
-{#snippet kind(source: Source)}{labels.source[source.kind]}{/snippet}
+{#snippet kind(source: Source)}{nameOf('sources', source.kind)}{/snippet}
 {#snippet heard(source: Source)}
 	{#if source.lastSeenAt}<Time at={source.lastSeenAt} />
-	{:else if !source.enabled}Never
+	{:else if !source.enabled || unusable(source)}Never
 	{:else}<button type="button" class="link font-semibold" onclick={() => (setup = { id: source.id })}>
 			Nothing yet, see how to set it up
 		</button>{/if}
@@ -190,7 +202,7 @@
 					actions={more}
 					columns={[
 						{ label: 'Name', cell: name, sort: (s) => s.name },
-						{ label: 'Tool', cell: kind, sort: (s) => labels.source[s.kind] },
+						{ label: 'Tool', cell: kind, sort: (s) => nameOf('sources', s.kind) },
 						{ label: 'Last heard', cell: heard, sort: (s) => s.lastSeenAt ?? '' },
 						{ label: 'Watches', cell: count, sort: (s) => own(s.id).length },
 						{ label: 'Now', cell: trouble, sort: (s) => -own(s.id).filter((c) => c.state === 'firing').length }

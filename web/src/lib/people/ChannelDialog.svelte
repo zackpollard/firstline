@@ -6,9 +6,9 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
+	import { can, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { names } from '#lib/data/index.ts';
 	import { Button, Checkbox, Dialog, Field, Form, form, Input, PasswordInput, Select, toast } from '#lib/ui/index.ts';
-	import { labels } from '#lib/words.ts';
 	import { channelConfig, inputFor, startValues } from './channels.ts';
 
 	interface Props {
@@ -27,7 +27,9 @@
 	let chosen = $state<ChannelKindInfo>();
 	let replacing = $state(false);
 	const kind = $derived(channel ? kinds.find((k) => k.kind === channel.kind) : chosen);
-	const label = (k: string) => labels.channel[k as Channel['kind']] ?? k;
+	const label = (k: string) => nameOf('channels', k);
+	/** It's one browser's address, which only that browser can give. */
+	const enrolled = (k: ChannelKindInfo) => can(providerOf('channels', k.kind), 'subscription');
 	const settings = $derived(!channel || replacing);
 
 	const draft = form({ name: '', urgentOnly: false, config: {} as Record<string, string> }, async (values) => {
@@ -64,7 +66,7 @@
 <Dialog bind:open {title} {...!kind && !channel && { description: `How should Firstline reach ${whom}?` }}>
 	{#if !kind}
 		<ul class="-my-2 divide-y divide-line">
-			{#each kinds.filter((k) => k.kind !== 'webpush') as option (option.kind)}
+			{#each kinds.filter((k) => !enrolled(k)) as option (option.kind)}
 				<li>
 					<button
 						type="button"
@@ -134,7 +136,7 @@
 						</Field>
 					{/if}
 				{/each}
-			{:else if kind.fields.length && kind.kind !== 'webpush'}
+			{:else if kind.fields.length && !enrolled(kind)}
 				<div class="border-y border-line py-3">
 					<p>Its address and keys are stored and stay as they are. Firstline doesn't show them again.</p>
 					<div class="mt-2.5"><Button size="small" onclick={() => void (replacing = true)}>Enter new ones</Button></div>

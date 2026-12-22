@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -127,7 +128,12 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		if err == nil {
 			err = d.ValidateSource(src)
 		}
-		if err != nil {
+		if x.v.Kind == "" {
+			f.bad(x.pos, "Source %q needs a kind", x.v.Name)
+		} else if unknown(err) {
+			f.lacks(x.pos, "Source "+strconv.Quote(x.v.Name), err)
+			f.sources[i].v.skip = true
+		} else if err != nil {
 			f.bad(x.pos, "Source %q: %v", x.v.Name, err)
 		}
 		f.sources[i].v.Token = token(x.field("token"), x.v.Token)
@@ -168,7 +174,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 		f.unique(x.field("name"), names, "repository", x.v.Name)
 		if ch := x.v.Changes; ch != nil {
 			ch.Token = f.expand(x.field("changes"), ch.Token, d.Lookup)
-			if ch.Token == "" && !ch.GitHubApp {
+			if host, _, err := codehost.Resolve(x.v.URL); ch.Token == "" && !ch.GitHubApp && err == nil && host.Has("token") {
 				f.bad(x.field("changes"), "Supply a workflow token")
 			}
 		}
@@ -243,7 +249,12 @@ func (f *files) channel(pos position, ch *channel, d Deps) {
 	if err == nil {
 		ch.summary, err = d.ValidateChannel(ch.Kind, raw)
 	}
-	if err != nil {
+	if ch.Kind == "" {
+		f.bad(pos, "Channel %q needs a kind", ch.Name)
+	} else if unknown(err) {
+		f.lacks(pos, "Channel "+strconv.Quote(ch.Name), err)
+		ch.skip = true
+	} else if err != nil {
 		f.bad(pos, "Channel %q: %v", ch.Name, err)
 	}
 	ch.stored = string(raw)

@@ -135,7 +135,7 @@ func TestAChangeIsToldOnce(t *testing.T) {
 func TestSimilarIncidents(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		ctx := context.Background()
-		src := domain.Source{Kind: domain.SourceKuma, Name: "kuma", Enabled: true}
+		src := domain.Source{Kind: "kuma", Name: "kuma", Enabled: true}
 		photos, mail := domain.Component{Slug: "photos", Name: "Photos"}, domain.Component{Slug: "mail", Name: "Mail"}
 		if err := errors.Join(s.CreateSource(ctx, &src, "h"), s.PutComponent(ctx, &photos), s.PutComponent(ctx, &mail)); err != nil {
 			t.Fatal(err)

@@ -2,11 +2,11 @@
 <script lang="ts">
 	import PhoneCall from '@lucide/svelte/icons/phone-call';
 	import type { Page, PageDelivery } from '#lib/api/index.ts';
+	import { nameOf } from '#lib/config/catalog.ts';
 	import { names } from '#lib/data/index.ts';
 	import { listed, visible } from '#lib/format.ts';
 	import { outcomeOf, retrying } from '#lib/needs/reach.ts';
 	import { Status, Time } from '#lib/ui/index.ts';
-	import { labels } from '#lib/words.ts';
 	import Line from './Line.svelte';
 
 	let { page, deliveries }: { page: Page; deliveries: PageDelivery[] } = $props();
@@ -21,7 +21,7 @@
 		{#each deliveries as delivery (delivery.id)}
 			<li class="flex flex-wrap items-baseline gap-x-3">
 				<Status group="deliveryStatus" value={delivery.status} />
-				<span>{names.user(delivery.userId)}, {labels.channel[delivery.channelKind]}</span>
+				<span>{names.user(delivery.userId)}, {nameOf('channels', delivery.channelKind)}</span>
 				{#if delivery.ackedAt}<Time at={delivery.ackedAt} class="text-ink-2" />{/if}
 				{#if retrying(delivery) && delivery.nextAttemptAt}<span class="text-ink-2">
 						tries again <Time at={delivery.nextAttemptAt} />
@@ -41,7 +41,7 @@
 	Paged {listed(people, 4)}
 	<span class="text-ink-2">
 		{page.urgency === 'urgent' ? 'urgently, ' : ''}by {listed(
-			[...new Set(deliveries.map((d) => labels.channel[d.channelKind]))],
+			[...new Set(deliveries.map((d) => nameOf('channels', d.channelKind)))],
 			4
 		)}
 	</span>

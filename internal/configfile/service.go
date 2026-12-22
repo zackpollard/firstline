@@ -42,7 +42,7 @@ type Deps struct {
 
 type Service struct {
 	Deps
-	problem        atomic.Pointer[string]
+	found          atomic.Pointer[findings]
 	checked        map[string]string
 	problemPending bool
 }
@@ -67,16 +67,26 @@ func (s *Service) Apply(ctx context.Context, dir string, dryRun bool) (Plan, err
 	if err != nil {
 		return nil, err
 	}
-	return s.apply(ctx, dir, data, dryRun)
+	plan, _, err := s.apply(ctx, dir, data, dryRun, true)
+	return plan, err
+}
+
+// findings is what an apply had to say, for the console.
+type findings struct{ problem, skipped string }
+
+func (s *Service) findings() findings {
+	if v := s.found.Load(); v != nil {
+		return *v
+	}
+	return findings{}
 }
 
 // Problem is read by the console while Watch runs.
-func (s *Service) Problem() string {
-	if v := s.problem.Load(); v != nil {
-		return *v
-	}
-	return ""
-}
+func (s *Service) Problem() string { return s.findings().problem }
+
+// Skipped names what the files want from integrations that this version doesn't have. The rest
+// of the files was applied.
+func (s *Service) Skipped() string { return s.findings().skipped }
 
 // Load checks the files before setup is announced. Watch continues from here.
 func (s *Service) Load(ctx context.Context, dir string) {
@@ -86,23 +96,25 @@ func (s *Service) Load(ctx context.Context, dir string) {
 
 func (s *Service) check(ctx context.Context, dir string, data map[string]string, err error) {
 	s.checked = data
+	previous := s.findings()
 	var plan Plan
+	var now findings
 	if err == nil {
-		plan, err = s.apply(ctx, dir, data, false)
+		plan, now.skipped, err = s.apply(ctx, dir, data, false, false)
 	}
 	if ctx.Err() != nil && err != nil {
 		return
 	}
-	previous := s.Problem()
-	problem := ""
 	if err != nil {
-		problem = err.Error()
-		if problem != previous {
-			s.problem.Store(&problem)
-			s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
-		}
-	} else {
-		s.problem.Store(nil)
+		// What was skipped before still is.
+		now = findings{err.Error(), previous.skipped}
+	}
+	s.found.Store(&now)
+	if now.problem != "" && now.problem != previous.problem {
+		s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
+	}
+	if now.skipped != "" && now.skipped != previous.skipped {
+		s.Log.Error("This version of Firstline doesn't have everything that the configuration files name. The rest was applied", "skipped", now.skipped)
 	}
 	if len(plan) > 0 {
 		s.Log.Info("Applied configuration files", "changes", plan)
@@ -110,7 +122,7 @@ func (s *Service) check(ctx context.Context, dir string, data map[string]string,
 		s.problemPending = false
 		return
 	}
-	if problem == previous && !s.problemPending || s.Publisher == nil {
+	if now == previous && !s.problemPending || s.Publisher == nil {
 		return
 	}
 	// Only admins may read the problem. The event just prompts a refresh.
@@ -170,10 +182,11 @@ const adoptionKey = "configfile.adopted"
 
 var errDryRollback = errors.New("dry run completed")
 
-func (s *Service) apply(ctx context.Context, dir string, data map[string]string, dry bool) (Plan, error) {
+// apply also returns what it skipped. With strict, that's an error instead.
+func (s *Service) apply(ctx context.Context, dir string, data map[string]string, dry, strict bool) (plan Plan, skipped string, err error) {
 	var a *apply
-	err := s.Store.RetryTx(ctx, func(ctx context.Context) error {
-		f := parse(data)
+	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
+		f := parse(data, strict)
 		if !f.defined && len(f.errors) == 0 {
 			return fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
 		}
@@ -244,10 +257,9 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err := s.Store.PutSetting(ctx, adoptionKey, a.adopted, false); err != nil {
 			return err
 		}
-		// Clear the problem before waking subscribers to the apply events.
-		if s.Problem() != "" {
-			s.Store.AfterCommit(ctx, func() { s.problem.Store(nil) })
-		}
+		// Set the findings before waking subscribers to the apply events.
+		now := findings{skipped: a.said()}
+		s.Store.AfterCommit(ctx, func() { s.found.Store(&now) })
 		if s.Signals != nil {
 			if err := s.Signals.ApplyRules(ctx); err != nil {
 				return err
@@ -273,10 +285,17 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		return nil
 	})
 	if err != nil && !errors.Is(err, errDryRollback) {
-		return nil, err
+		return nil, "", err
 	}
 	slices.Sort(a.plan)
-	return a.plan, nil
+	return a.plan, a.said(), nil
+}
+
+func (f *files) said() string {
+	if err := errors.Join(f.skipped...); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func (a *apply) change(label, key string, managed, changed bool) bool {

@@ -68,7 +68,7 @@ func (f *fixture) must(err error) {
 }
 
 func (f *fixture) addSource(name string) string {
-	s := domain.Source{Kind: domain.SourceWebhook, Enabled: true, Name: name}
+	s := domain.Source{Kind: "webhook", Enabled: true, Name: name}
 	f.must(f.db.CreateSource(f.ctx, &s, name))
 	return s.ID
 }

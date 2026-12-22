@@ -3,7 +3,15 @@
 	import { untrack } from 'svelte';
 	import { api, ApiError, call, type PublishTarget } from '#lib/api/index.ts';
 	import { slugify } from '#lib/format.ts';
-	import { s3Secret, secretNameFor, targetBody, targetKinds, type TargetKind } from '#lib/people/publishing.ts';
+	import {
+		credentialOf,
+		credentialSecret,
+		engineSecrets,
+		secretNameFor,
+		targetBody,
+		targetFields,
+		targetKinds
+	} from '#lib/people/publishing.ts';
 	import { Choice, Field, Form, form, Input, invalid, PasswordInput, Select, toast } from '#lib/ui/index.ts';
 
 	interface Props {
@@ -22,7 +30,7 @@
 	let keptAs: string | undefined;
 	const draft = form(
 		untrack(() => ({
-			...{ id: target?.id ?? '', kind: target?.kind ?? ('s3' as TargetKind), enabled: target?.enabled ?? true },
+			...{ id: target?.id ?? '', kind: target?.kind ?? targetKinds[0]!.value, enabled: target?.enabled ?? true },
 			...{
 				path: target?.path ?? '',
 				endpoint: target?.endpoint ?? '',
@@ -30,14 +38,15 @@
 				bucket: target?.bucket ?? ''
 			},
 			...{ prefix: target?.prefix ?? '', repository: target?.repository ?? '', branch: target?.branch ?? '' },
-			...{ secretName: target?.secretName ?? NEW, accessKey: '', secretKey: '', token: '' }
+			...{ secretName: target?.secretName ?? NEW, credential: {} as Record<string, string> }
 		})),
-		async ({ accessKey, secretKey, token, ...values }) => {
+		async ({ credential, ...values }) => {
 			const id = target?.id ?? slugify(values.id);
 			if (!id) throw invalid('id', 'Fill this in.');
 			if (!target && all.some((t) => t.id === id)) throw invalid('id', 'Another place already has this name.');
-			const needed = { s3: 'bucket', github: 'repository', directory: 'path' } as const;
-			if (!values[needed[values.kind]].trim()) throw invalid(needed[values.kind], 'Fill this in.');
+			for (const field of targetFields(values.kind)) {
+				if (field.required && !values[field.name].trim()) throw invalid(field.name, 'Fill this in.');
+			}
 
 			const own = { ...values, id };
 			const place = (list: PublishTarget[]) => {
@@ -54,10 +63,11 @@
 					);
 				return list.with(index, own);
 			};
-			if (values.kind !== 'directory' && values.secretName === NEW) {
-				if (values.kind === 's3' && !accessKey) throw invalid('accessKey', 'Fill this in.');
-				if (values.kind === 's3' && !secretKey) throw invalid('secretKey', 'Fill this in.');
-				if (values.kind === 'github' && !token) throw invalid('token', 'Fill this in.');
+			const needed = credentialOf(values.kind)?.fields;
+			if (needed && values.secretName === NEW) {
+				for (const field of needed) {
+					if (field.required && !credential[field.name]) throw invalid(field.name, 'Fill this in.');
+				}
 				// Looked at first, so keys aren't stored for a change that's refused, or over keys that something else uses.
 				const { publish } = await call(api.GET('/api/v1/settings'));
 				place(publish.targets);
@@ -68,7 +78,7 @@
 					stored.filter((name) => name !== keptAs)
 				);
 				own.secretName = keptAs;
-				const value = values.kind === 's3' ? s3Secret(accessKey, secretKey) : token.trim();
+				const value = credentialSecret(needed, credential);
 				await call(api.PUT('/api/v1/secrets/{name}', { params: { path: { name: own.secretName } }, body: { value } }));
 			}
 			await change(place);
@@ -77,11 +87,12 @@
 		}
 	);
 
-	const kinds = (Object.keys(targetKinds) as TargetKind[]).map((value) => ({ value, ...targetKinds[value] }));
+	const credential = $derived(credentialOf(draft.values.kind));
+	const wide: Record<string, string> = { medium: 'w-64!', short: 'w-48!' };
 	const keys = $derived([
 		{ value: NEW, label: 'Enter new keys' },
 		...[
-			...new Set([...secrets.filter((name) => name !== 'anthropic_api_key'), ...(target?.secretName ? [target.secretName] : [])])
+			...new Set([...secrets.filter((name) => !engineSecrets.has(name)), ...(target?.secretName ? [target.secretName] : [])])
 		].map((name) => ({
 			value: name,
 			label: secrets.includes(name) ? `The stored secret ${name}` : `${name}, which isn't stored`
@@ -92,57 +103,45 @@
 <Form of={draft} submit={target ? 'Save' : 'Add this place'} ondone={onclose} oncancel={onclose}>
 	{#if !target}
 		<Field name="id" label="Name" help="A short one, to tell places apart."><Input bind:value={draft.values.id} /></Field>
-		<Field name="kind" label="Publish to" group><Choice bind:value={draft.values.kind} options={kinds} /></Field>
+		<Field name="kind" label="Publish to" group><Choice bind:value={draft.values.kind} options={targetKinds} /></Field>
 	{/if}
-	{#if draft.values.kind === 'directory'}
-		<Field
-			name="path"
-			label="Folder"
-			help="As Firstline sees it. In a container, that's a path inside it, so mount a folder there."
-		>
-			<Input mono bind:value={draft.values.path} />
+	{#each targetFields(draft.values.kind) as field (field.name)}
+		<Field name={field.name} label={field.label} optional={!field.required} help={field.help}>
+			<Input
+				type={field.type === 'url' ? 'url' : 'text'}
+				mono
+				bind:value={draft.values[field.name]}
+				class={wide[field.width ?? ''] ?? ''}
+			/>
 		</Field>
-	{:else if draft.values.kind === 's3'}
-		<Field name="bucket" label="Bucket"><Input mono bind:value={draft.values.bucket} /></Field>
-		<Field
-			name="endpoint"
-			label="Endpoint"
-			optional
-			help="The provider's S3 address, starting with https://. Leave it empty for Amazon."
-		>
-			<Input type="url" mono bind:value={draft.values.endpoint} />
-		</Field>
-		<Field name="region" label="Region" optional><Input mono bind:value={draft.values.region} class="w-48!" /></Field>
-	{:else}
-		<Field name="repository" label="Repository" help="As owner/name."><Input mono bind:value={draft.values.repository} /></Field>
-		<Field name="branch" label="Branch" optional help="The one GitHub Pages serves. gh-pages when it's empty.">
-			<Input mono bind:value={draft.values.branch} class="w-48!" />
-		</Field>
-	{/if}
-	{#if draft.values.kind !== 'directory'}
-		<Field name="prefix" label="Subfolder" optional help="Only if the page isn't at the top.">
-			<Input mono bind:value={draft.values.prefix} class="w-64!" />
-		</Field>
-		<Field name="secretName" label={draft.values.kind === 's3' ? 'Keys' : 'Access token'}>
+	{/each}
+	{#if credential}
+		<Field name="secretName" label={credential.label}>
 			<Select bind:value={draft.values.secretName} options={keys} />
 		</Field>
 		{#if draft.values.secretName === NEW}
-			{#if draft.values.kind === 's3'}
-				<div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
-					<Field name="accessKey" label="Access key"><Input mono autocomplete="off" bind:value={draft.values.accessKey} /></Field>
-					<Field name="secretKey" label="Secret key">
-						<PasswordInput autocomplete="off" bind:value={draft.values.secretKey} />
+			<div class={['grid grid-cols-1 gap-5', credential.fields.length > 1 && 'sm:grid-cols-2']}>
+				{#each credential.fields as field (field.name)}
+					<Field name={field.name} label={field.label} optional={!field.required} help={field.help}>
+						{#if field.type === 'secret'}
+							<PasswordInput
+								autocomplete="off"
+								bind:value={
+									() => draft.values.credential[field.name] ?? '', (next) => (draft.values.credential[field.name] = next)
+								}
+							/>
+						{:else}
+							<Input
+								mono
+								autocomplete="off"
+								bind:value={
+									() => draft.values.credential[field.name] ?? '', (next) => (draft.values.credential[field.name] = next)
+								}
+							/>
+						{/if}
 					</Field>
-				</div>
-			{:else}
-				<Field
-					name="token"
-					label="Token"
-					help="A fine-grained token that may read and write the contents of this one repository."
-				>
-					<PasswordInput autocomplete="off" bind:value={draft.values.token} />
-				</Field>
-			{/if}
+				{/each}
+			</div>
 		{/if}
 	{/if}
 </Form>

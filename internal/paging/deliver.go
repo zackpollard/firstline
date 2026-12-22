@@ -26,7 +26,7 @@ func (s *Service) effects(ctx context.Context) (time.Time, error) {
 	})
 	select {
 	case err := <-done:
-		next, e := s.d.Store.PagingWake(ctx, s.polls.next(now))
+		next, e := s.d.Store.PagingWake(ctx, pagingKinds(), s.polls.next(now))
 		return next, errors.Join(err, e)
 	case <-time.After(s.patience):
 		return now.Add(5 * time.Second), nil
@@ -38,7 +38,7 @@ func (s *Service) effects(ctx context.Context) (time.Time, error) {
 func (s *Service) runEffects(ctx context.Context) error {
 	// Poll the snapshot from before these sends, so a slow provider doesn't hold up
 	// unrelated pages.
-	list, scanErr := s.d.Store.PollPageDeliveries(ctx)
+	list, scanErr := s.d.Store.PollPageDeliveries(ctx, pagingKinds())
 	polled := make(chan error, 1)
 	go func() { polled <- guard(func() error { return s.poll(ctx, list) }) }()
 	sendErr := s.sendDue(ctx)
@@ -195,8 +195,8 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 		defer cancel()
 		result, err = provider.Send(send, channels.Message{Title: p.Title, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent})
 		// The owner may remove the channel between acknowledgement and cancellation.
-		if push, ok := provider.(channels.Pushover); ok && result.Ref != "" {
-			d.CancelTokenEnc = s.d.Box.Seal("cancel/"+d.ID, push.Token)
+		if e, _ := channels.Providers.Lookup(string(ch.Kind)); e.Has("repeat") && result.Ref != "" {
+			d.CancelTokenEnc = s.d.Box.Seal("cancel/"+d.ID, result.CancelToken)
 		}
 	}
 	if ctx.Err() != nil && err != nil {

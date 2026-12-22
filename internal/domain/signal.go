@@ -7,23 +7,16 @@ import (
 
 type SourceKind string
 
-const (
-	SourceKuma         SourceKind = "kuma"
-	SourceHealthchecks SourceKind = "healthchecks"
-	SourceAlertmanager SourceKind = "alertmanager"
-	SourceGrafana      SourceKind = "grafana"
-	SourceNetdata      SourceKind = "netdata"
-	SourceWebhook      SourceKind = "webhook"
-	// SourceBuiltin is the one source that owns the checks of built-in monitors.
-	SourceBuiltin SourceKind = "builtin"
-)
+// SourceBuiltin is the one source that owns the checks of built-in monitors. The other kinds
+// are in internal/ingest/sources.
+const SourceBuiltin SourceKind = "builtin"
 
 // BuiltinSourceID is the fixed ID of the built-in source.
 const BuiltinSourceID = "src_builtin"
 
 type Source struct {
 	ID         string          `json:"id"`
-	Kind       SourceKind      `json:"kind" enum:"kuma,healthchecks,alertmanager,grafana,netdata,webhook,builtin"`
+	Kind       SourceKind      `json:"kind"`
 	Name       string          `json:"name"`
 	LastError  string          `json:"lastError,omitempty"`
 	TokenHint  string          `json:"tokenHint" doc:"Last characters of the URL token"`

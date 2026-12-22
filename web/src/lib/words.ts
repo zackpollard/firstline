@@ -1,7 +1,6 @@
 import type {
 	Actor,
 	ApiToken,
-	Channel,
 	Check,
 	Component,
 	Incident,
@@ -14,7 +13,6 @@ import type {
 	Question,
 	RepositoryChange,
 	Run,
-	Source,
 	TimelineEntry,
 	ToolCall,
 	User
@@ -249,27 +247,6 @@ export const labels = {
 		token: 'An API token',
 		provider: 'A paging provider'
 	} satisfies Record<Actor['kind'], string>,
-	source: {
-		kuma: 'Uptime Kuma',
-		healthchecks: 'Healthchecks',
-		alertmanager: 'Alertmanager',
-		grafana: 'Grafana',
-		netdata: 'Netdata',
-		webhook: 'Webhook',
-		builtin: 'Built in'
-	} satisfies Record<Source['kind'], string>,
-	channel: {
-		pushover: 'Pushover',
-		ntfy: 'ntfy',
-		telegram: 'Telegram',
-		email: 'Email',
-		webpush: 'This browser',
-		twilio_sms: 'Text message',
-		twilio_voice: 'Phone call',
-		discord: 'Discord',
-		slack: 'Slack',
-		webhook: 'Webhook'
-	} satisfies Record<Channel['kind'], string>,
 	tokenScope: {
 		read: 'Read everything',
 		changes: 'Record changes',

@@ -320,7 +320,7 @@ func TestTelegramIgnoresOldOrUnrelatedAcknowledgements(t *testing.T) {
 		}
 		return reply(fmt.Sprintf(`{"result":[{"update_id":5,"callback_query":{"id":"a","data":"old","message":{"chat":{"id":123}}}},{"update_id":6,"callback_query":{"id":"b","data":%q,"message":{"chat":{"id":456}}}}]}`, w.button(d))), nil
 	})
-	if w.telegramAck(t.Context(), channel{Token: "bot", ChatID: "123"}, d) || d.Offset != 7 {
+	if w.acknowledged(t.Context(), channel{Kind: "telegram", Token: "bot", ChatID: "123"}, d) || d.Offset != 7 {
 		t.Fatal(d)
 	}
 }

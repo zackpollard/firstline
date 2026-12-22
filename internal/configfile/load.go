@@ -54,6 +54,23 @@ type files struct {
 	// defined is whether the files say anything at all, if only that a list is empty.
 	defined bool
 	errors  []error
+	// strict makes an integration that this version doesn't have a mistake. Without it, the
+	// item that names one is left alone, and skipped says so.
+	strict  bool
+	skipped []error
+}
+
+func (f *files) lacks(pos position, what string, err error) {
+	if f.strict {
+		f.bad(pos, "%s: %v", what, err)
+		return
+	}
+	f.skipped = append(f.skipped, fmt.Errorf("%s:%d: %s: %w", pos.file, pos.line, what, err))
+}
+
+func unknown(err error) bool {
+	_, ok := errors.AsType[*domain.UnknownKindError](err)
+	return ok
 }
 
 func (f *files) bad(pos position, msg string, args ...any) {
@@ -86,8 +103,8 @@ func readDir(dir string) (map[string]string, error) {
 	return out, nil
 }
 
-func parse(data map[string]string) *files {
-	f := &files{settings: map[string]any{}}
+func parse(data map[string]string, strict bool) *files {
+	f := &files{settings: map[string]any{}, strict: strict}
 	var names []string
 	for name := range data {
 		names = append(names, name)
@@ -288,10 +305,13 @@ func (f *files) sections(name string, node ast.Node) {
 			f.bad(pos, "Invalid settings")
 			continue
 		}
-		value, err := domain.SettingsSection(key, data)
+		value, kinds, err := domain.SettingsSection(key, data)
 		if err != nil {
 			f.bad(pos, "%s: %v", key, err)
 			continue
+		}
+		for _, kind := range kinds {
+			f.lacks(pos, key, kind)
 		}
 		f.settings[key] = value
 	}

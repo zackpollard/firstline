@@ -34,6 +34,8 @@ type source struct {
 	Config  map[string]any    `json:"config"`
 	Token   string            `json:"token"`
 	Enabled *bool             `json:"enabled"`
+
+	skip bool // because this version doesn't have its kind
 }
 
 func (s source) source() (domain.Source, error) {
@@ -102,6 +104,7 @@ type channel struct {
 	// What validation makes of Config.
 	stored  string
 	summary string
+	skip    bool // because this version doesn't have its kind
 }
 
 type rota struct {

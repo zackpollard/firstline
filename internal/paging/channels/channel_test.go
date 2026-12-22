@@ -1,4 +1,4 @@
-package channels
+package channels_test
 
 import (
 	"context"
@@ -19,10 +19,17 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/paging/channels/discord"
+	"github.com/zackpollard/firstline/internal/paging/channels/email"
+	"github.com/zackpollard/firstline/internal/paging/channels/ntfy"
+	"github.com/zackpollard/firstline/internal/paging/channels/slack"
+	"github.com/zackpollard/firstline/internal/paging/channels/telegram"
+	"github.com/zackpollard/firstline/internal/paging/channels/webhook"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
 
-var message = Message{Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.example/app/incidents/9", AckURL: "https://firstline.example/ack/abc", Urgent: true}
+var message = channels.Message{Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.example/app/incidents/9", AckURL: "https://firstline.example/ack/abc", Urgent: true}
 
 func TestNtfy(t *testing.T) {
 	for _, auth := range []string{"", "Bearer token", "Basic dXNlcjpwYXNz"} {
@@ -39,7 +46,7 @@ func TestNtfy(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			n := Ntfy{Client: outbound.Client(outbound.Options{}), Server: server.URL + "/push/", Topic: "topic"}
+			n := ntfy.Channel{Client: outbound.Client(outbound.Options{}), Server: server.URL + "/push/", Topic: "topic"}
 			if strings.HasPrefix(auth, "Bearer") {
 				n.Token = "token"
 			} else if auth != "" {
@@ -85,7 +92,7 @@ func TestWebhookBodies(t *testing.T) {
 			defer server.Close()
 			client := outbound.Client(outbound.Options{})
 			endpoint := server.URL + "/incoming"
-			ch := map[string]Channel{"webhook": Webhook{client, clk, endpoint, "signing-key"}, "discord": Discord{client, endpoint}, "slack": Slack{client, endpoint}}[kind]
+			ch := map[string]channels.Channel{"webhook": webhook.Channel{Client: client, Clock: clk, URL: endpoint, Secret: "signing-key"}, "discord": discord.Channel{Client: client, URL: endpoint}, "slack": slack.Channel{Client: client, URL: endpoint}}[kind]
 			if _, err := ch.Send(t.Context(), message); err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +112,7 @@ func TestEmail(t *testing.T) {
 	m := message
 	m.Title = "<Photos>"
 	m.Body = "A & B"
-	if _, err := (Email{box, "user@example.org"}).Send(t.Context(), m); err != nil {
+	if _, err := (email.Channel{Mailer: box, To: "user@example.org"}).Send(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
 	want := core.Mail{To: "user@example.org", Subject: m.Title, Text: "<Photos>\nA & B\n" + m.URL + "\nAcknowledge: " + m.AckURL, HTML: `<h1>&lt;Photos&gt;</h1><pre>A &amp; B</pre><p><a href="` + m.URL + `">Open incident room</a></p><p><a href="` + m.AckURL + `">Acknowledge</a></p>`}
@@ -126,7 +133,7 @@ func TestNoRedirectOrErrorLeak(t *testing.T) {
 	}))
 	defer origin.Close()
 	for _, path := range []string{"/redirect", "/credential"} {
-		_, err := (Discord{outbound.Client(outbound.Options{}), origin.URL + path}).Send(t.Context(), message)
+		_, err := (discord.Channel{Client: outbound.Client(outbound.Options{}), URL: origin.URL + path}).Send(t.Context(), message)
 		if err == nil || strings.Contains(err.Error(), "credential") || path == "/credential" && !strings.Contains(err.Error(), "403") {
 			t.Fatal(err)
 		}
@@ -136,22 +143,22 @@ func TestNoRedirectOrErrorLeak(t *testing.T) {
 func TestProviderRefusals(t *testing.T) {
 	for _, code := range []int{450, 550} {
 		box := &mailbox{err: &textproto.Error{Code: code, Msg: "private"}}
-		_, err := (Email{box, "user@example.org"}).Send(t.Context(), message)
-		if err == nil || Refused(err) != (code == 550) || strings.Contains(err.Error(), "private") {
+		_, err := (email.Channel{Mailer: box, To: "user@example.org"}).Send(t.Context(), message)
+		if err == nil || channels.Refused(err) != (code == 550) || strings.Contains(err.Error(), "private") {
 			t.Fatal(code, err)
 		}
 	}
 	client := local(t, func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"ok":false,"error_code":401}`)
 	})
-	if _, err := (Telegram{Client: client}).Send(t.Context(), message); !Refused(err) {
+	if _, err := (telegram.Channel{Client: client}).Send(t.Context(), message); !channels.Refused(err) {
 		t.Fatal(err)
 	}
 	push := browser(t)
 	push.Client = local(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusGone)
 	})
-	if _, err := push.Send(t.Context(), message); !Refused(err) {
+	if _, err := push.Send(t.Context(), message); !channels.Refused(err) {
 		t.Fatal(err)
 	}
 }

@@ -152,7 +152,7 @@ func TestComponentStatusHistory(t *testing.T) {
 
 func TestChecksAndRepeatedAlerts(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
-		src := domain.Source{Kind: domain.SourceKuma, Name: "kuma", Enabled: true}
+		src := domain.Source{Kind: "kuma", Name: "kuma", Enabled: true}
 		must(t, s.CreateSource(ctx, &src, "hash"))
 		c := domain.Check{SourceID: src.ID, ExternalKey: "1", Name: "Photos"}
 		must(t, s.CreateCheck(ctx, &c))

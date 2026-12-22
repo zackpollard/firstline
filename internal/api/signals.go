@@ -15,7 +15,7 @@ import (
 )
 
 type sourceCreate struct {
-	Kind   domain.SourceKind `json:"kind" enum:"kuma,healthchecks,alertmanager,grafana,netdata,webhook"`
+	Kind   domain.SourceKind `json:"kind"`
 	Name   string            `json:"name" minLength:"1" maxLength:"100"`
 	Config json.RawMessage   `json:"config,omitempty"`
 }

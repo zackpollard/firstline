@@ -25,6 +25,7 @@ import (
 	"github.com/zackpollard/firstline/internal/ingest"
 	probes "github.com/zackpollard/firstline/internal/monitor"
 	"github.com/zackpollard/firstline/internal/paging"
+	_ "github.com/zackpollard/firstline/internal/providers"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
@@ -111,7 +112,7 @@ func TestChannelsWork(t *testing.T) {
 		people := paging.New(paging.Deps{Store: db, Box: d.Box, Clock: clk, Secrets: vault.New(db, d.Box, nil), PublicURL: d.PublicURL})
 		me := domain.User{Email: "me@example.org", Name: "Me", Role: domain.RoleAdmin, PasswordHash: "x"}
 		must(t, db.PutUser(ctx, &me))
-		old, err := people.Channels().Create(ctx, domain.UserActor(me.ID), domain.Channel{UserID: me.ID, Name: "Phone", Kind: domain.ChannelNtfy, Enabled: true}, []byte(`{"topic":"old"}`))
+		old, err := people.Channels().Create(ctx, domain.UserActor(me.ID), domain.Channel{UserID: me.ID, Name: "Phone", Kind: "ntfy", Enabled: true}, []byte(`{"topic":"old"}`))
 		must(t, err)
 		f := newFolder(t, d)
 		f.apply(`users:

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/repository"
@@ -59,11 +58,11 @@ func archiveResult(t *testing.T, raw string) []byte {
 
 func TestHostileArtifact(t *testing.T) {
 	for _, raw := range []string{strings.Repeat("x", 1<<20), `{"state":"merged","commit":"see this link"}`, `{"state":"failed","state":"merged"}`, `{"state":"failed","pull":-7}`, `{"state":"failed","url":"https://bad.invalid"}`} {
-		if _, ok := readResult(archiveResult(t, raw)); ok {
+		if _, ok := readResult([]byte(raw)); ok {
 			t.Fatal("accepted hostile result")
 		}
 	}
-	r, ok := readResult(archiveResult(t, `{"state":"refused","reason":"password=plantedsensitivevalue","pull":null}`))
+	r, ok := readResult([]byte(`{"state":"refused","reason":"password=plantedsensitivevalue","pull":null}`))
 	if !ok || strings.Contains(r.Reason, "plantedsensitivevalue") {
 		t.Fatal(r)
 	}
@@ -333,39 +332,6 @@ func TestStandingApprovalCannotPermitAChange(t *testing.T) {
 		e.rules(domain.PolicyRule{Tools: []string{propose}, Args: map[string]string{"edits": ".*bad.*"}, Effect: domain.EffectDeny})
 		e.call(e.agent(), propose, proposal, domain.CallDenied)
 	})
-}
-
-func TestWorkflowCredentialNeverFollowsRedirects(t *testing.T) {
-	var hits atomic.Int32
-	sink := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	defer sink.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer workflow-only" {
-			t.Error("missing token")
-		}
-		http.Redirect(w, r, sink.URL, http.StatusTemporaryRedirect)
-	}))
-	defer source.Close()
-	box, err := secretbox.New(strings.Repeat("a", 32))
-	must(t, err)
-	svc := New(Deps{Box: box, Clock: clock.System})
-	v := domain.Repository{ID: "repo_test", URL: "https://github.com/team/app.git", TokenEnc: box.Seal("repo_test", "workflow-only"), Changes: &domain.ChangeSettings{Workflow: "apply.yml"}}
-	g, err := svc.github(t.Context(), v)
-	must(t, err)
-	if g.root != "https://api.github.com/repos/team/app/actions" {
-		t.Fatal(g.root)
-	}
-	v.URL = "ssh://git@git.invalid/team/app.git"
-	g, err = svc.github(t.Context(), v)
-	must(t, err)
-	if g.root != "https://git.invalid/api/v3/repos/team/app/actions" {
-		t.Fatal(g.root)
-	}
-	g.root = source.URL
-	_, status := g.request(t.Context(), "/dispatches", []byte("{}"))
-	if status != 307 || hits.Load() != 0 {
-		t.Fatal("followed a redirect")
-	}
 }
 
 // counting tells how often the files behind a proposal were read.

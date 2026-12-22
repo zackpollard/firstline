@@ -46,7 +46,7 @@ func TestPushoverLifecycle(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
-				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key","device":"phone"}`)
+				f.channel(f.u, "pushover", `{"token":"app","user":"key","device":"phone"}`)
 				f.policy(1, f.u)
 				var question domain.Question
 				if mode == "answered" {
@@ -141,8 +141,8 @@ func TestPushoverLifecycle(t *testing.T) {
 func TestTelegramSharedBot(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"-42"}`)
-		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"-42"}`)
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
 		p := f.request(false)
 		var mu sync.Mutex
 		var token string
@@ -224,7 +224,7 @@ func TestTelegramSharedBot(t *testing.T) {
 }
 
 func TestTwilio(t *testing.T) {
-	for _, kind := range []domain.ChannelKind{domain.ChannelTwilioSMS, domain.ChannelTwilioVoice} {
+	for _, kind := range []domain.ChannelKind{"twilio_sms", "twilio_voice"} {
 		t.Run(string(kind), func(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
@@ -239,7 +239,7 @@ func TestTwilio(t *testing.T) {
 					data := url.Values{"From": {"+12025550001"}, "To": {"+12025550002"}}
 					token := f.s.token(f.latest().Deliveries[0].ID)
 					resource := "Messages"
-					if kind == domain.ChannelTwilioVoice {
+					if kind == "twilio_voice" {
 						resource = "Calls"
 						data.Set("Twiml", `<Response><Gather numDigits="1" method="POST" action="https://firstline.example/hooks/twilio_voice/`+token+`"><Say>Photos is down. Photos is down.</Say><Say>Press 1 to acknowledge.</Say></Gather></Response>`)
 					} else {
@@ -292,7 +292,7 @@ func TestTwilio(t *testing.T) {
 func TestPollingKeepsPace(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		var polls []time.Time
 		f.route(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/1/receipts/rcpt.json" {
@@ -326,7 +326,7 @@ func TestRefusedCancelIsNotRepeated(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
-				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+				f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 				var cancels atomic.Int32
 				f.route(func(w http.ResponseWriter, r *http.Request) {
 					if strings.HasSuffix(r.URL.Path, "/cancel.json") {
@@ -369,7 +369,7 @@ func TestRefusedCancelIsNotRepeated(t *testing.T) {
 func TestRefusedReceiptIsNotPolled(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		var polls atomic.Int32
 		f.route(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/1/receipts/") {
@@ -395,7 +395,7 @@ func TestRefusedReceiptIsNotPolled(t *testing.T) {
 func TestReplacedPageStopsRepeating(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		f.policy(1, f.u)
 		var sends int
 		live := map[string]bool{}
@@ -484,7 +484,7 @@ func (b *telegramBot) serve(t *testing.T) http.HandlerFunc {
 func TestTelegramPressAfterQuietWeek(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
 		bot := &telegramBot{}
 		f.route(bot.serve(t))
 		for n, updates := range [][]int{{900}, {5, 6}} {
@@ -514,7 +514,7 @@ func TestTelegramPressAfterQuietWeek(t *testing.T) {
 func TestTelegramAnswersStalePress(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelTelegram, `{"botToken":"123:bot","chatId":"12"}`)
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
 		f.policy(1, f.u)
 		bot := &telegramBot{}
 		f.route(bot.serve(t))
@@ -537,7 +537,7 @@ func TestTelegramAnswersStalePress(t *testing.T) {
 func TestTwilioVoiceStalePress(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		f.channel(f.u, domain.ChannelTwilioVoice, `{"accountSid":"ACtest","authToken":"secret","from":"+12025550001","to":"+12025550002"}`)
+		f.channel(f.u, "twilio_voice", `{"accountSid":"ACtest","authToken":"secret","from":"+12025550001","to":"+12025550002"}`)
 		f.route(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"sid":"sid"}`) })
 		f.request(false)
 		f.tick()
@@ -563,7 +563,7 @@ func TestRefusalPagesNextPersonImmediately(t *testing.T) {
 			each(t, func(f *fixture) {
 				next := f.user("Grace", domain.RoleResponder)
 				f.policy(1, f.u, next)
-				f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+				f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 				f.email(next)
 				f.route(func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(status)
@@ -592,7 +592,7 @@ func TestTemporaryProviderFailures(t *testing.T) {
 		t.Run(fmt.Sprint(tc), func(t *testing.T) {
 			each(t, func(f *fixture) {
 				f.policy(1, f.u)
-				f.channel(f.u, domain.ChannelNtfy, `{"topic":"pages"}`)
+				f.channel(f.u, "ntfy", `{"topic":"pages"}`)
 				var calls atomic.Int32
 				f.route(func(w http.ResponseWriter, r *http.Request) {
 					if calls.Add(1) == 1 {
@@ -620,7 +620,7 @@ func TestRateLimitDoesNotHoldBackTheNextPerson(t *testing.T) {
 	each(t, func(f *fixture) {
 		next := f.user("Grace", domain.RoleResponder)
 		f.policy(1, f.u, next)
-		f.channel(f.u, domain.ChannelNtfy, `{"topic":"pages"}`)
+		f.channel(f.u, "ntfy", `{"topic":"pages"}`)
 		f.email(next)
 		f.route(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", "3600")
@@ -643,7 +643,7 @@ func TestRateLimitDoesNotHoldBackTheNextPerson(t *testing.T) {
 func TestLiveChannelProtectedUntilAcknowledged(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
-		c := f.channel(f.u, domain.ChannelPushover, `{"token":"original","user":"key"}`)
+		c := f.channel(f.u, "pushover", `{"token":"original","user":"key"}`)
 		var cancelled atomic.Bool
 		f.route(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "cancel.json") && r.FormValue("token") == "original" {

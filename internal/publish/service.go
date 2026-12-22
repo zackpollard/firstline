@@ -2,8 +2,10 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -12,7 +14,9 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -190,27 +194,59 @@ func (s *Service) upload(ctx context.Context, t domain.PublishTarget) error {
 	if err != nil {
 		return err
 	}
-	if t.Kind == "directory" {
-		return directory(ctx, t.Path, files)
+	e, ok := targets.Providers.Lookup(t.Kind)
+	if !ok {
+		return &domain.UnknownKindError{Field: "kind", What: "publish target", Kind: t.Kind}
 	}
-	if t.SecretName == "" || s.Secrets == nil {
-		return errors.New("set secretName to the stored secret that holds the credential")
+	var secret string
+	if e.Has("credential") {
+		if t.SecretName == "" || s.Secrets == nil {
+			return errors.New("set secretName to the stored secret that holds the credential")
+		}
+		if slices.Contains(core.GeneratedSecrets, t.SecretName) {
+			return fmt.Errorf("%s belongs to Firstline and can't be sent anywhere", t.SecretName)
+		}
+		secret, err = s.Secrets.Secret(ctx, t.SecretName)
+		if err != nil {
+			return fmt.Errorf("read the stored secret %s: %w", t.SecretName, err)
+		}
+		if secret == "" {
+			return fmt.Errorf("there's no stored secret called %s", t.SecretName)
+		}
 	}
-	if slices.Contains(core.GeneratedSecrets, t.SecretName) {
-		return fmt.Errorf("%s belongs to Firstline and can't be sent anywhere", t.SecretName)
+	return integration.Conceal(e.Provider.Upload(ctx, integration.NewRuntime(s.client, s.Clock, s.Log), t, files, secret), credentials(secret)...)
+}
+
+// credentials are the secret and, when it holds several values, each of them.
+func credentials(secret string) []string {
+	out := []string{secret}
+	var several map[string]any
+	_ = json.Unmarshal([]byte(secret), &several) // a single one isn't an object
+	for _, v := range several {
+		if text, ok := v.(string); ok {
+			out = append(out, text)
+		}
 	}
-	secret, err := s.Secrets.Secret(ctx, t.SecretName)
+	return out
+}
+
+func readFiles(tree fs.FS) (targets.Files, error) {
+	files := targets.Files{}
+	err := fs.WalkDir(tree, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !targets.ValidPath(name) || !d.Type().IsRegular() {
+			return errors.New("invalid snapshot file")
+		}
+		files[name], err = fs.ReadFile(tree, name)
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("read the stored secret %s: %w", t.SecretName, err)
+		return nil, errors.New("could not read the rendered status page")
 	}
-	if secret == "" {
-		return fmt.Errorf("there's no stored secret called %s", t.SecretName)
-	}
-	switch t.Kind {
-	case "s3":
-		return s.s3(ctx, t, files, secret)
-	case "github":
-		return s.github(ctx, t, files, secret)
-	}
-	return errors.New("unknown publish target")
+	return files, nil
 }

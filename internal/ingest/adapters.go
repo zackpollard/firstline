@@ -2,33 +2,68 @@ package ingest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
-type adapter func([]byte, http.Header, json.RawMessage) ([]domain.Signal, error)
+const maxBody = 1 << 20
 
-var adapters = map[domain.SourceKind]adapter{
-	domain.SourceKuma: kuma, domain.SourceHealthchecks: healthchecks, domain.SourceAlertmanager: alertmanager,
-	domain.SourceGrafana: grafana, domain.SourceNetdata: netdata, domain.SourceWebhook: webhook,
+// bare is a context with the deadline of another and none of its values, one of which is the
+// open transaction.
+type bare struct{ context.Context }
+
+func (bare) Value(any) any { return nil }
+
+// parse gives an adapter the message, the headers it asked for and its settings, and makes
+// what it says about a bad message fit for the log and the sender.
+func parse(ctx context.Context, d sources.Definition, body []byte, h http.Header, config json.RawMessage) ([]domain.Signal, error) {
+	r := sources.Request{Body: bytes.Clone(bytes.TrimSpace(body)), Header: http.Header{}, Config: config}
+	for _, name := range d.Headers {
+		for _, v := range h.Values(name) {
+			r.Header.Add(name, v)
+		}
+	}
+	signals, err := d.Parse(bare{ctx}, r)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err == nil {
+		return signals, nil
+	}
+	if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
+		return nil, domain.Invalid(invalid.Field, "%s", redact.Secrets(invalid.Message))
+	}
+	return nil, domain.Invalid("body", "this kind of source couldn't read the message")
 }
 
-func decode(body []byte, h http.Header, src domain.Source) ([]domain.Signal, error) {
-	parse := adapters[src.Kind]
-	if parse == nil {
-		return nil, domain.Invalid("kind", "is not a supported alert source")
+func unknownKind(src domain.Source) error {
+	return &domain.UnknownKindError{Field: "kind", What: "alert source", Kind: string(src.Kind)}
+}
+
+func decodeRequest(ctx context.Context, body []byte, h http.Header, src domain.Source) ([]domain.Signal, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(body) > maxBody {
+		return nil, domain.Invalid("body", "exceeds 1 MiB")
+	}
+	e, ok := sources.Providers.Lookup(string(src.Kind))
+	if !ok {
+		return nil, unknownKind(src)
 	}
 	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
 		return nil, domain.Invalid("body", "must be UTF-8 text without null bytes")
 	}
-	signals, err := parse(bytes.TrimSpace(body), h, src.Config)
+	signals, err := parse(ctx, e.Provider, body, h, src.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -65,65 +100,4 @@ func decode(body []byte, h http.Header, src domain.Source) ([]domain.Signal, err
 		out = append(out, sig)
 	}
 	return out, nil
-}
-
-type object = map[string]any
-
-func jsonBody(body []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if !json.Valid(body) || dec.Decode(v) != nil {
-		return domain.Invalid("body", "expected a valid JSON payload")
-	}
-	return nil
-}
-
-func fields(body []byte) (object, error) {
-	if bytes.HasPrefix(body, []byte("{")) {
-		var obj object
-		err := jsonBody(body, &obj)
-		return obj, err
-	}
-	params, err := url.ParseQuery(string(body))
-	if err != nil {
-		return nil, domain.Invalid("body", "expected form fields or a JSON object")
-	}
-	obj := object{}
-	for k := range params {
-		obj[k] = params.Get(k)
-	}
-	return obj, nil
-}
-
-func scalar(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case json.Number:
-		return x.String()
-	case bool:
-		return strconv.FormatBool(x)
-	}
-	return ""
-}
-
-func eventTime(v any) (time.Time, error) {
-	if v == nil || v == "" {
-		return time.Time{}, nil
-	}
-	raw := scalar(v)
-	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		if n >= 1e12 && n < 253402300800000 {
-			return time.UnixMilli(n).UTC(), nil
-		}
-		if n >= 0 && n < 253402300800 {
-			return time.Unix(n, 0).UTC(), nil
-		}
-	}
-	for _, layout := range []string{time.RFC3339Nano, time.DateTime, "2006-01-02 15:04:05Z07:00"} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t.UTC().Truncate(time.Millisecond), nil
-		}
-	}
-	return time.Time{}, domain.Invalid("time", "expected an RFC 3339 timestamp or Unix time")
 }

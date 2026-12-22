@@ -34,11 +34,11 @@ import (
 	"github.com/zackpollard/firstline/internal/monitor"
 	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/policy"
+	_ "github.com/zackpollard/firstline/internal/providers" // everything it can work with
 	"github.com/zackpollard/firstline/internal/publish"
 	"github.com/zackpollard/firstline/internal/repository"
 	"github.com/zackpollard/firstline/internal/responder"
-	"github.com/zackpollard/firstline/internal/responder/anthropic"
-	"github.com/zackpollard/firstline/internal/responder/claudecode"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/runnerhub"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/status"
@@ -190,11 +190,8 @@ func (a *App) build(c *Core) {
 
 	agent = responder.New(responder.Deps{
 		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Settings: c.Vault, Clock: clk, Log: log,
-		Engines: []responder.Engine{
-			claudecode.New(claudecode.Config{Bin: cfg.ClaudeBin, Version: cfg.ClaudeVersion, DataDir: cfg.DataDir, Secrets: c.Vault, Log: log}),
-			anthropic.New(anthropic.Config{Store: s, Tools: toolbox, Secrets: c.Vault, Log: log}),
-		},
-		MCPURL: loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
+		Engines: engines.Open(engines.Setup{Secrets: c.Vault, Tools: toolbox, Store: s, DataDir: cfg.DataDir, Program: cfg.ClaudeBin, Version: cfg.ClaudeVersion, Log: log}),
+		MCPURL:  loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
 	})
 	conversation.Conversation = agent
 
@@ -218,7 +215,7 @@ func (a *App) build(c *Core) {
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
-		ConfigProblem: a.files.Problem, Box: c.Box, TestRepository: repos.Test,
+		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, Box: c.Box, TestRepository: repos.Test,
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
 		Accounts: a.auth, Maintenance: maintenance, Monitors: monitors, Sources: a.sources, Channels: a.paging.Channels(), OnCall: a.paging,

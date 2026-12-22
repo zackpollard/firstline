@@ -11,6 +11,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/paging/channels"
+	_ "github.com/zackpollard/firstline/internal/providers"
 )
 
 func TestHeldUntilNine(t *testing.T) {
@@ -351,7 +352,7 @@ func TestPageTimeline(t *testing.T) {
 func TestPageTimelineWithRetry(t *testing.T) {
 	each(t, func(f *fixture) {
 		f.email(f.u)
-		f.channel(f.u, domain.ChannelEmail, `{"to":"broken@example.org"}`)
+		f.channel(f.u, "email", `{"to":"broken@example.org"}`)
 		f.out.refuse = func(m core.Mail) bool { return m.To == "broken@example.org" }
 		p := f.request(false)
 		f.tick()

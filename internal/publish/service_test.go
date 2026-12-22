@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
+	"log/slog"
+	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -14,6 +16,9 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	_ "github.com/zackpollard/firstline/internal/providers"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
@@ -140,66 +145,6 @@ func TestPublishCursor(t *testing.T) {
 	})
 }
 
-func TestDirectory(t *testing.T) {
-	for _, shared := range []bool{false, true} {
-		dir := t.TempDir()
-		ctx := t.Context()
-		if shared {
-			must(t, os.WriteFile(filepath.Join(dir, "keep"), []byte("unrelated"), 0600))
-		}
-		files := snapshot{"index.html": []byte("one"), "feed.xml": []byte("same"), "old/index.html": []byte("stale")}
-		must(t, directory(ctx, dir, files))
-		info, err := os.Stat(filepath.Join(dir, "feed.xml"))
-		must(t, err)
-		delete(files, "old/index.html")
-		files["index.html"] = []byte("two")
-		must(t, directory(ctx, dir, files))
-		after, err := os.Stat(filepath.Join(dir, "feed.xml"))
-		must(t, err)
-		if !os.SameFile(info, after) {
-			t.Fatal("rewrote identical file")
-		}
-		if _, err := os.Stat(filepath.Join(dir, "old/index.html")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(filepath.Join(dir, "index.html"))
-		must(t, err)
-		if string(data) != "two" {
-			t.Fatal(string(data))
-		}
-		if shared {
-			data, err = os.ReadFile(filepath.Join(dir, "keep"))
-			must(t, err)
-			if string(data) != "unrelated" {
-				t.Fatal(data)
-			}
-		}
-		must(t, os.WriteFile(filepath.Join(dir, manifestName), []byte(`{"../other":""}`), 0600))
-		if err := directory(ctx, dir, files); err == nil {
-			t.Fatal("accepted unsafe path")
-		}
-	}
-}
-
-func TestDirectoryInterrupted(t *testing.T) {
-	dir := t.TempDir()
-	outside := t.TempDir()
-	must(t, os.Symlink(outside, filepath.Join(dir, "external")))
-	must(t, os.WriteFile(filepath.Join(dir, "stale"), []byte("partial"), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, manifestName), manifest{"stale": "", "index.html": ""}.bytes(), 0600))
-	files := snapshot{"index.html": []byte("new")}
-	must(t, directory(t.Context(), dir, files))
-	if _, err := os.Stat(filepath.Join(dir, "stale")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	if err := directory(t.Context(), dir, snapshot{"external/escape": []byte("bad")}); err == nil {
-		t.Fatal("followed symlink")
-	}
-	if _, err := os.Stat(filepath.Join(outside, "escape")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-}
-
 func TestIndependentTargets(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
@@ -232,6 +177,90 @@ func TestIndependentTargets(t *testing.T) {
 		status, err = s.Status(ctx)
 		must(t, err)
 		if !status[1].LastSuccess.Equal(clk.Now()) || status[0].LastAttempt.Equal(clk.Now()) {
+			t.Fatal(status)
+		}
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (r roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return r(req) }
+
+type everySecret struct{ core.Secrets }
+
+func (everySecret) Secret(_ context.Context, name string) (string, error) {
+	return "value of " + name, nil
+}
+
+func TestGeneratedSecretsStayHere(t *testing.T) {
+	sent := 0
+	s := New(Deps{Secrets: everySecret{}, Renderer: render(func(context.Context) (fs.FS, error) {
+		return fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil
+	})})
+	s.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("offline")
+	})
+	for _, name := range core.GeneratedSecrets {
+		if err := s.upload(t.Context(), domain.PublishTarget{Kind: "github", Repository: "team/pages", SecretName: name}); err == nil || sent != 0 {
+			t.Errorf("%s was sent to GitHub: %v", name, err)
+		}
+	}
+}
+
+// init adds a target that repeats its credential when it fails.
+func init() {
+	targets.Register(targets.Definition{
+		Info: integration.Info{
+			Kind: "talkative", Name: "Talkative", Description: "Only for tests.", Docs: "docs/integrations.md",
+			Fields:       []integration.Field{integration.Optional("secretName", "Stored secret", "text")},
+			Capabilities: []integration.Capability{{Name: "credential"}},
+			Display:      integration.Display{Credential: &integration.Credential{Label: "Key", Fields: []integration.Field{integration.Required("key", "Key", "secret")}}},
+		},
+		Upload: func(_ context.Context, _ integration.Runtime, _ targets.Target, _ targets.Files, secret string) error {
+			return errors.New("couldn't sign in with " + secret)
+		},
+		Example:       func(string) targets.Target { return targets.Target{} },
+		ExampleSecret: "private-value",
+	})
+}
+
+func TestCredentialsStayOutOfProblems(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		must(t, db.PutSetting(ctx, "publish", domain.PublishSettings{Targets: []domain.PublishTarget{{ID: "site", Enabled: true, Kind: "talkative", SecretName: "page"}}}, false))
+		var log strings.Builder
+		s := New(Deps{
+			Store: db, Clock: clk, Settings: vault.New(db, nil, nil), Secrets: everySecret{}, Log: slog.New(slog.NewTextHandler(&log, nil)),
+			Renderer: render(func(context.Context) (fs.FS, error) {
+				return fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil
+			}),
+		})
+		_, err := s.Tick(ctx)
+		must(t, err)
+		status, err := s.Status(ctx)
+		must(t, err)
+		if !strings.Contains(status[0].LastError, "contains a credential") || strings.Contains(status[0].LastError+log.String(), "value of page") {
+			t.Fatal(status[0].LastError, log.String())
+		}
+	})
+}
+
+func TestUnknownTargetLeavesTheOthersAlone(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		must(t, db.PutSetting(ctx, "publish", domain.PublishSettings{Targets: []domain.PublishTarget{
+			{ID: "old", Enabled: true, Kind: "gone"},
+			{ID: "local", Enabled: true, Kind: "directory", Path: t.TempDir()},
+		}}, false))
+		s := New(Deps{Store: db, Clock: clk, Settings: vault.New(db, nil, nil), Renderer: render(func(context.Context) (fs.FS, error) {
+			return fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil
+		})})
+		_, err := s.Tick(ctx)
+		must(t, err)
+		status, err := s.Status(ctx)
+		must(t, err)
+		if !strings.Contains(status[0].LastError, `this version of Firstline has no publish target called "gone"`) || status[1].LastSuccess == nil {
 			t.Fatal(status)
 		}
 	})

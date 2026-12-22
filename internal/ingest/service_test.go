@@ -53,7 +53,7 @@ func TestSourceHTTP(t *testing.T) {
 		s := service(db, clk)
 		var logs bytes.Buffer
 		s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
-		src, link, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, link, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		token := strings.TrimPrefix(link, "https://fl.example/ingest/")
 		saved, err := db.SourceByTokenHash(ctx, id.Hash(token))
@@ -156,14 +156,14 @@ func TestSourceGuardsAndLiveness(t *testing.T) {
 			t.Fatal(src)
 		}
 		for _, config := range []string{`[]`, `{"state":42}`, `{"bad":1}`, `{"ok":["firing"]}`} {
-			if _, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "invalid", json.RawMessage(config)); err == nil {
+			if _, _, err := s.Create(ctx, domain.System, "webhook", "invalid", json.RawMessage(config)); err == nil {
 				t.Fatal(config)
 			}
 		}
 		if _, _, err := s.Create(ctx, domain.System, domain.SourceBuiltin, "another", nil); err == nil {
 			t.Fatal("second builtin")
 		}
-		managed := domain.Source{Name: "managed", Kind: domain.SourceWebhook, Managed: true}
+		managed := domain.Source{Name: "managed", Kind: "webhook", Managed: true}
 		must(t, db.CreateSource(ctx, &managed, id.Hash("managed")))
 		for key, want := range map[string]error{src.ID: domain.ErrForbidden, managed.ID: domain.ErrManaged} {
 			_, err := s.Update(ctx, domain.System, key, nil, nil, new(false))
@@ -177,7 +177,7 @@ func TestSourceGuardsAndLiveness(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		kuma, link, err := s.Create(ctx, domain.System, domain.SourceKuma, "kuma", nil)
+		kuma, link, err := s.Create(ctx, domain.System, "kuma", "kuma", nil)
 		must(t, err)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest("POST", link, strings.NewReader(`{"heartbeat":null,"monitor":null}`)))
@@ -188,7 +188,7 @@ func TestSourceGuardsAndLiveness(t *testing.T) {
 		if w.Code != 202 || saved.LastSeenAt == nil || len(checks) != 0 {
 			t.Fatal(saved, checks)
 		}
-		_, link, err = s.Create(ctx, domain.System, domain.SourceHealthchecks, "hc", nil)
+		_, link, err = s.Create(ctx, domain.System, "healthchecks", "hc", nil)
 		must(t, err)
 		w = httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest("POST", link+"?code=backup&status=down", nil))
@@ -202,7 +202,7 @@ func TestRulesAndAtomicProjection(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, _, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		comp := domain.Component{Name: "Photos", Slug: "photos"}
 		must(t, db.PutComponent(ctx, &comp))
@@ -269,7 +269,7 @@ func TestSpellsAndReplays(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, _, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		first := storetest.Start.Add(-time.Hour)
 		observe := func(offset int, state domain.CheckState, impact domain.Impact) domain.Check {
@@ -334,7 +334,7 @@ func TestUntimedTransitionsAndConcurrentFirstReport(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, _, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		record := func(state domain.CheckState) {
 			if err := service(db, clk).Record(ctx, src.ID, "", []domain.Signal{{ExternalKey: "a", State: state}}); err != nil {
@@ -372,7 +372,7 @@ func TestRotationWhileReading(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, link, err := s.Create(ctx, domain.System, domain.SourceWebhook, "incoming", nil)
+		src, link, err := s.Create(ctx, domain.System, "webhook", "incoming", nil)
 		must(t, err)
 		body := &rotatingBody{Reader: strings.NewReader(`{"key":"db","status":"down"}`), rotate: sync.OnceFunc(func() {
 			_, err := s.Rotate(ctx, domain.System, src.ID)
@@ -392,7 +392,7 @@ func TestMappedHTTPBatch(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, link, err := s.Create(ctx, domain.System, domain.SourceWebhook, "incoming", nil)
+		src, link, err := s.Create(ctx, domain.System, "webhook", "incoming", nil)
 		must(t, err)
 		_, err = s.Update(ctx, domain.System, src.ID, nil, json.RawMessage(`{"arrayPath":"items","key":"id","state":"result","ok":["passed"],"firing":["failed"]}`), nil)
 		must(t, err)
@@ -422,7 +422,7 @@ func TestBatchDoesNotDeadlockWithIncidents(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceAlertmanager, "am", nil)
+		src, _, err := s.Create(ctx, domain.System, "alertmanager", "am", nil)
 		must(t, err)
 		record := func(at time.Time, keys ...string) error {
 			var signals []domain.Signal
@@ -461,7 +461,7 @@ func TestBatchDoesNotDeadlockWithIncidents(t *testing.T) {
 func TestUntimedRecoveryThroughASlowerClock(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
-		src, _, err := service(db, clk).Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, _, err := service(db, clk).Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		for i, step := range []struct {
 			state domain.CheckState
@@ -488,7 +488,7 @@ func TestChecksFollowTheirSource(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, _, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		comp := domain.Component{Name: "Photos", Slug: "photos"}
 		must(t, db.PutComponent(ctx, &comp))
@@ -527,7 +527,7 @@ func TestRepeatsAreQuiet(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()
 		s := service(db, clk)
-		src, _, err := s.Create(ctx, domain.System, domain.SourceAlertmanager, "am", nil)
+		src, _, err := s.Create(ctx, domain.System, "alertmanager", "am", nil)
 		must(t, err)
 		sig := domain.Signal{ExternalKey: "a", State: domain.CheckFiring, OccurredAt: storetest.Start, Labels: map[string]string{"job": "node"}, Impact: domain.ImpactDegraded}
 		must(t, s.Record(ctx, src.ID, "", []domain.Signal{sig}))
@@ -555,7 +555,7 @@ func TestRefusedAndFailedAlertsAreLogged(t *testing.T) {
 		s := service(db, clk)
 		var logs bytes.Buffer
 		s.Log = slog.New(slog.NewJSONHandler(&logs, nil))
-		src, link, err := s.Create(ctx, domain.System, domain.SourceWebhook, "watch", nil)
+		src, link, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
 		must(t, err)
 		comp := domain.Component{Name: "Photos", Slug: "photos"}
 		must(t, db.PutComponent(ctx, &comp))
@@ -575,7 +575,7 @@ func TestGroupedAlertFiresAgainWithOriginalStart(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s := service(db, clk)
 		ctx := t.Context()
-		for _, kind := range []domain.SourceKind{domain.SourceAlertmanager, domain.SourceGrafana} {
+		for _, kind := range []domain.SourceKind{"alertmanager", "grafana"} {
 			src, link, err := s.Create(ctx, domain.System, kind, string(kind), nil)
 			must(t, err)
 			const firing = `{"alerts":[{"status":"firing","fingerprint":"disk","startsAt":"2026-12-20T12:00:00Z"}]}`
@@ -614,7 +614,7 @@ func TestFirstSourceMessage(t *testing.T) {
 			"test":  {Heartbeat: true},
 			"alert": {ExternalKey: "web", State: domain.CheckFiring},
 		} {
-			src, _, err := s.Create(ctx, domain.System, domain.SourceKuma, name, nil)
+			src, _, err := s.Create(ctx, domain.System, "kuma", name, nil)
 			must(t, err)
 			before, err := db.LastEventSeq(ctx)
 			must(t, err)
@@ -666,8 +666,8 @@ func TestAlertsKeepOnlyTheirOwnPayload(t *testing.T) {
 			kind         domain.SourceKind
 			config, body string
 		}{
-			{domain.SourceAlertmanager, `{}`, `{"alerts":[` + list(`{"fingerprint":"id-%d-","status":"firing","annotations":{"summary":"%s"}}`) + `]}`},
-			{domain.SourceWebhook, `{"arrayPath":"events"}`, `{"events":[` + list(`{"key":"id-%d-","status":"down","summary":"%s"}`) + `]}`},
+			{"alertmanager", `{}`, `{"alerts":[` + list(`{"fingerprint":"id-%d-","status":"firing","annotations":{"summary":"%s"}}`) + `]}`},
+			{"webhook", `{"arrayPath":"events"}`, `{"events":[` + list(`{"key":"id-%d-","status":"down","summary":"%s"}`) + `]}`},
 		} {
 			src, link, err := s.Create(ctx, domain.System, tc.kind, string(tc.kind), json.RawMessage(tc.config))
 			must(t, err)
@@ -691,6 +691,38 @@ func TestAlertsKeepOnlyTheirOwnPayload(t *testing.T) {
 			if len(checks) != count || stored > 2*len(tc.body) {
 				t.Errorf("%s: a request of %d bytes stored %d for %d checks", tc.kind, len(tc.body), stored, len(checks))
 			}
+		}
+	})
+}
+
+// A source from another version of Firstline refuses its messages in words, and can still be
+// renamed and switched off. The others don't notice.
+func TestSourceOfAnUnknownKind(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		old := domain.Source{Kind: "gone", Name: "Old uptime", Config: json.RawMessage(`{"region":"eu"}`), Enabled: true}
+		must(t, db.CreateSource(ctx, &old, id.Hash("old-token")))
+		_, link, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
+		must(t, err)
+		send := func(path string) (int, string) {
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"key":"a","status":"down"}`)))
+			return w.Code, w.Body.String()
+		}
+		if code, said := send("/ingest/old-token"); code != http.StatusBadRequest || !strings.Contains(said, `no alert source called "gone"`) {
+			t.Error(code, said)
+		}
+		if code, said := send(strings.TrimPrefix(link, "https://fl.example")); code != http.StatusAccepted {
+			t.Error(code, said)
+		}
+		got, err := s.Update(ctx, domain.System, old.ID, new("Retired uptime"), nil, new(false))
+		must(t, err)
+		if got.Name != "Retired uptime" || got.Enabled || string(got.Config) != `{"region":"eu"}` {
+			t.Errorf("%+v", got)
+		}
+		if _, err := s.Update(ctx, domain.System, old.ID, new("x"), json.RawMessage("{}"), nil); err == nil || !strings.Contains(err.Error(), `no alert source called "gone"`) {
+			t.Error(err)
 		}
 	})
 }

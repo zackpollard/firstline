@@ -34,6 +34,25 @@ type ConflictError struct{ Message string }
 func (e *ConflictError) Error() string { return e.Message }
 func (e *ConflictError) Unwrap() error { return ErrConflict }
 
+// UnknownKindError is about stored data or a file that names an integration this version of
+// Firstline doesn't have, for example after a downgrade.
+type UnknownKindError struct {
+	// Field is the setting that names it. Kind is empty when it isn't named, only needed.
+	Field, What, Kind string
+	// ID is the item that names it, when the setting is a list.
+	ID string
+}
+
+func (e *UnknownKindError) Error() string {
+	if e.Kind == "" {
+		return "this version of Firstline has no " + e.What
+	}
+	return fmt.Sprintf("this version of Firstline has no %s called %q", e.What, e.Kind)
+}
+
+// Unwrap makes it a mistake wherever somebody enters it.
+func (e *UnknownKindError) Unwrap() error { return &InvalidError{Field: e.Field, Message: e.Error()} }
+
 // Conflict reports that the state of something doesn't allow a change, and why.
 func Conflict(format string, args ...any) error {
 	return &ConflictError{Message: fmt.Sprintf(format, args...)}

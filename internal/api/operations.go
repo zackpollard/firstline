@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 // Paging ----------------------------------------------------------------------
 
 type channelBody struct {
-	Kind       domain.ChannelKind `json:"kind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
+	Kind       domain.ChannelKind `json:"kind"`
 	Name       string             `json:"name" minLength:"1" maxLength:"100"`
 	Config     json.RawMessage    `json:"config,omitempty" doc:"Fields from the channel kind. Left out when editing, the stored ones are kept."`
 	Position   int                `json:"position,omitempty"`
@@ -323,13 +325,25 @@ type EngineTest struct {
 	Reply string `json:"reply"`
 }
 
+// camel turns claude-code into ClaudeCode.
+func camel(kind string) string {
+	var out strings.Builder
+	for word := range strings.FieldsFuncSeq(kind, func(r rune) bool { return r == '-' || r == '_' }) {
+		out.WriteString(strings.ToUpper(word[:1]) + word[1:])
+	}
+	return out.String()
+}
+
 func (a *API) registerResponder() {
 	handle(a, domain.RoleViewer, tagResponder, http.MethodGet, "/responder", "getResponder", "Whether the responder is ready", func(ctx context.Context, _ *None) (core.ResponderStatus, error) {
 		return a.Responder.Status(ctx)
 	})
-	handle(a, domain.RoleAdmin, tagResponder, http.MethodPost, "/responder/claude-code/install", "installClaudeCode", "Install Claude Code with Anthropic's installer", func(ctx context.Context, _ *None) (None, error) {
-		return None{}, a.Responder.InstallClaudeCode(ctx, actor(ctx))
-	})
+	for _, kind := range engines.Providers.With("install") {
+		e, _ := engines.Providers.Lookup(kind)
+		handle(a, domain.RoleAdmin, tagResponder, http.MethodPost, "/responder/"+kind+"/install", "install"+camel(kind), "Install "+e.Name, func(ctx context.Context, _ *None) (None, error) {
+			return None{}, a.Responder.Install(ctx, actor(ctx), kind)
+		})
+	}
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodPost, "/responder/test", "testResponder", "Ask the engine for one short reply", func(ctx context.Context, _ *None) (EngineTest, error) {
 		reply, err := a.Responder.TestEngine(ctx)
 		return EngineTest{Reply: reply}, err

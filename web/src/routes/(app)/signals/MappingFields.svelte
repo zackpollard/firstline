@@ -5,9 +5,13 @@
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { exampleMessage, mappingConfig, readMessage, type Mapping } from '#lib/config/webhook.ts';
+	import type { ProviderField } from '#lib/config/catalog.ts';
+	import { exampleMessage, mappingConfig, mappingFields, readMessage, type Mapping } from '#lib/config/webhook.ts';
 	import { visible } from '#lib/format.ts';
 	import { Field, Input, Status, TagInput, Textarea } from '#lib/ui/index.ts';
+
+	type WordsName = 'firing' | 'ok';
+	type PathName = Exclude<keyof Mapping, WordsName>;
 
 	let { value = $bindable(), error }: { value: Mapping; error: string | undefined } = $props();
 
@@ -20,20 +24,8 @@
 	let own = $state<string>();
 	const read = $derived(readMessage(value, own ?? example));
 
-	const paths: {
-		name: 'key' | 'state' | 'name' | 'summary' | 'url' | 'time' | 'labels' | 'arrayPath';
-		label: string;
-		help: string;
-	}[] = untrack(() => [
-		{ name: 'key', label: 'Which check', help: 'Stays the same for the same thing.' },
-		{ name: 'state', label: 'Its state', help: 'Holds one of the words below.' },
-		{ name: 'name', label: 'Name', help: 'What to call it.' },
-		{ name: 'summary', label: 'What happened', help: 'One line of text.' },
-		{ name: 'url', label: 'Link', help: 'Where to read more.' },
-		{ name: 'time', label: 'Time', help: 'When it happened.' },
-		{ name: 'labels', label: 'Labels', help: 'Names and values for rules.' },
-		{ name: 'arrayPath', label: 'List', help: 'Only if one message holds several.' }
-	]);
+	const paths = mappingFields.filter((f) => f.type !== 'strings') as (ProviderField & { name: PathName })[];
+	const words = mappingFields.filter((f) => f.type === 'strings') as (ProviderField & { name: WordsName })[];
 </script>
 
 <details bind:open class="border-y border-line">
@@ -50,10 +42,9 @@
 				{/each}
 			</div>
 		</Field>
-		<Field label="Words that mean trouble" help="Upper or lower case doesn't matter. Press Enter after each.">
-			<TagInput bind:value={value.firing} />
-		</Field>
-		<Field label="Words that mean it's fine"><TagInput bind:value={value.ok} /></Field>
+		{#each words as { name, label, help } (name)}
+			<Field {label} {...help && { help }}><TagInput bind:value={value[name]} /></Field>
+		{/each}
 
 		<Field label="Try it with a message" optional>
 			{#snippet help()}

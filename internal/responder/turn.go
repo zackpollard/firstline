@@ -15,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 const (
@@ -194,7 +195,7 @@ func (s *Service) park(ctx context.Context, run domain.Run, w *wake) error {
 
 // launch claims the run and starts the engine once that has committed. The turn is
 // registered first, so a person who stops the run the moment it's claimed finds it.
-func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, engine Engine, briefed bool) error {
+func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, engine engines.Engine, briefed bool) error {
 	t := &turn{run: run, inbox: make(chan domain.Message, inboxSize), sent: map[string]bool{}}
 	t.run.Status = domain.RunWorking
 	t.used.since = s.d.Clock.Now()
@@ -211,7 +212,7 @@ func (s *Service) launch(ctx context.Context, set domain.Settings, run domain.Ru
 		t.inbox <- m
 		t.sent[m.ID] = true
 	}
-	session := Session{
+	session := engines.Session{
 		RunID: run.ID, SessionID: run.SessionID, Attempt: run.Attempt, MCPURL: s.d.MCPURL, Token: o.token,
 		Model: run.Model, SystemPrompt: systemPrompt(set.Responder), Recap: o.recap,
 	}
@@ -313,14 +314,14 @@ func (s *Service) feed(ctx context.Context, t *turn) error {
 	return nil
 }
 
-func (s *Service) play(t *turn, engine Engine, session Session) {
+func (s *Service) play(t *turn, engine engines.Engine, session engines.Session) {
 	defer t.stop()
 	defer s.forget(t)
 	log := s.d.Log.With("run", t.run.ID, "attempt", t.run.Attempt)
 	res, err := takeTurn(t.ctx, engine, session, t.inbox, recorder{s: s, t: t})
 	t.used.stop(s.d.Clock.Now())
 	if err == nil && !slices.ContainsFunc(res.Consumed, func(id string) bool { return slices.Contains(t.first, id) }) {
-		err = Failed(FailureOther, "The engine finished without reading its messages.")
+		err = engines.Failed(engines.FailureOther, "The engine finished without reading its messages.")
 	}
 	if err != nil && t.ctx.Err() == nil {
 		log.Warn("responder turn failed", "kind", failure(err).Kind, "error", err)
@@ -344,7 +345,7 @@ func (s *Service) play(t *turn, engine Engine, session Session) {
 }
 
 // takeTurn turns a panic into an error, so a broken engine can't take everything down.
-func takeTurn(ctx context.Context, engine Engine, session Session, inbox <-chan domain.Message, sink Sink) (res TurnResult, err error) {
+func takeTurn(ctx context.Context, engine engines.Engine, session engines.Session, inbox <-chan domain.Message, sink engines.Sink) (res engines.TurnResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
@@ -355,7 +356,7 @@ func takeTurn(ctx context.Context, engine Engine, session Session, inbox <-chan 
 
 // settle records how a turn ended, even if this replica stopped leading meanwhile. What
 // it used counts however it ended.
-func (s *Service) settle(t *turn, res TurnResult, turnErr error) error {
+func (s *Service) settle(t *turn, res engines.TurnResult, turnErr error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), settleLimit)
 	defer cancel()
 	if err := s.record(ctx, t, res); err != nil {
@@ -372,7 +373,7 @@ func (s *Service) settle(t *turn, res TurnResult, turnErr error) error {
 	default:
 		failed := failure(turnErr)
 		session := t.run.SessionID
-		if failed.Kind == FailureContext {
+		if failed.Kind == engines.FailureContext {
 			session = uuid.NewString()
 		}
 		err = s.retry(ctx, t.run, session, failed.Message, failed.Fatal())
@@ -394,7 +395,7 @@ func (s *Service) keepHeard(ctx context.Context, runID string, consumed []string
 }
 
 // finish records a successful turn and what the agent heard in it.
-func (s *Service) finish(ctx context.Context, run domain.Run, res TurnResult) error {
+func (s *Service) finish(ctx context.Context, run domain.Run, res engines.TurnResult) error {
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
 		// The token stops working here, so a call that has shown it gets to be recorded first.
 		if err := s.hold(ctx, run.IncidentID); err != nil {
@@ -423,7 +424,7 @@ type recorder struct {
 
 // Used stops the turn at the cost limit, before it can ask for more. The next tick
 // hands the run over.
-func (r recorder) Used(ctx context.Context, total TurnResult) error {
+func (r recorder) Used(ctx context.Context, total engines.TurnResult) error {
 	if err := r.s.record(ctx, r.t, total); err != nil {
 		return err
 	}

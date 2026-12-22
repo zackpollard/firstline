@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 func TestReady(t *testing.T) {
@@ -68,7 +70,7 @@ func TestStatusCountsWorkingRuns(t *testing.T) {
 
 func TestTheEngineTestHasNoTools(t *testing.T) {
 	h := newSQLite(t)
-	h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+	h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 		if s.MCPURL != "" || s.Token != "" || s.RunID != "" {
 			t.Errorf("a test got access to tools: %+v", s)
 		}
@@ -80,7 +82,7 @@ func TestTheEngineTestHasNoTools(t *testing.T) {
 		t.Errorf("got %q", reply)
 	}
 
-	h.engine.failing(Failed(FailureSignedOut, "Claude Code isn't signed in."))
+	h.engine.failing(engines.Failed(engines.FailureSignedOut, "Claude Code isn't signed in."))
 	_, err = h.service.TestEngine(h.ctx)
 	if _, invalid := errors.AsType[*domain.InvalidError](err); !invalid || err.Error() != "Claude Code isn't signed in." {
 		t.Errorf("got %v, want the reason in an error people see", err)
@@ -97,7 +99,7 @@ func TestInstallRunsInTheBackground(t *testing.T) {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
-	must(t, h.service.InstallClaudeCode(ctx, domain.UserActor(h.user.ID)))
+	must(t, h.service.Install(ctx, domain.UserActor(h.user.ID), "claude-code"))
 	<-entered
 	cancel() // the request is over
 	if err := <-done; err != nil {
@@ -110,32 +112,40 @@ func TestInstallRunsInTheBackground(t *testing.T) {
 	}
 
 	h.engine.status.Installing = true
-	if err := h.service.InstallClaudeCode(h.ctx, domain.System); !errors.Is(err, domain.ErrConflict) {
+	if err := h.service.Install(h.ctx, domain.System, "claude-code"); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("installing twice: %v", err)
 	}
 }
 
-func TestRefusal(t *testing.T) {
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	var r Refusal
-	r.Learn(Failed(FailureOverloaded, "busy"), now, time.Time{})
-	if got := r.Problem(now); got != "" {
-		t.Errorf("a passing problem blocks the engine: %q", got)
+func TestInstallTakesOnlyTheEngineThatWasAskedFor(t *testing.T) {
+	h := newSQLite(t)
+	installed := make(chan string, 1)
+	installs := func(kind string) *fakeEngine {
+		return &fakeEngine{install: func(context.Context) error { installed <- kind; return nil }}
 	}
-	r.Learn(Failed(FailurePlanLimit, "used up"), now, now.Add(3*time.Hour))
-	if got := r.Problem(now.Add(3*time.Hour - time.Second)); got != "used up" {
-		t.Errorf("got %q before it resets", got)
+	var registry integration.Registry[engines.Engine]
+	registry.Register(fakeInfo("first", "First"), installs("first"))
+	registry.Register(fakeInfo("second", "Second"), installs("second"))
+	api := fakeInfo("remote", "Remote")
+	api.Capabilities = nil
+	registry.Register(api, installs("remote"))
+	d := h.service.d
+	d.Engines = registry
+	service := New(d)
+
+	must(t, service.Install(h.ctx, domain.System, "second"))
+	if got := <-installed; got != "second" {
+		t.Errorf("installed %s", got)
 	}
-	if got := r.Problem(now.Add(3 * time.Hour)); got != "" {
-		t.Errorf("got %q after it resets", got)
+	audit, err := h.store.Audit(h.ctx, 0, 10)
+	must(t, err)
+	if len(audit) != 1 || audit[0].ObjectID != "second" {
+		t.Errorf("got audit %+v", audit)
 	}
-	r.Learn(Failed(FailureSignedOut, "refused"), now, time.Time{})
-	if r.Problem(now) != "refused" || r.Problem(now.Add(refusedFor)) != "" {
-		t.Error("a refusal without an end should last for refusedFor")
-	}
-	r.Learn(nil, now, time.Time{})
-	if r.Problem(now) != "" {
-		t.Error("a turn that worked should clear it")
+	for kind, want := range map[string]string{"remote": "Remote needs no installing.", "gone": "doesn't exist in this version of Firstline"} {
+		if err := service.Install(h.ctx, domain.System, kind); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", kind, err)
+		}
 	}
 }
 

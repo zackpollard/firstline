@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -150,9 +151,22 @@ func (a *API) registerAdmin() {
 		if err != nil {
 			return Settings{}, err
 		}
-		value, err := domain.SettingsSection(in.Section, in.Body)
+		value, unknown, err := domain.SettingsSection(in.Section, in.Body)
 		if err != nil {
 			return Settings{}, err
+		}
+		if len(unknown) > 0 {
+			// What another version left behind can stay while the rest of the section changes.
+			stored, err := a.Settings.Settings(ctx)
+			if err != nil {
+				return Settings{}, err
+			}
+			left := stored.Unknown()
+			for _, u := range unknown {
+				if !slices.ContainsFunc(left, func(l *domain.UnknownKindError) bool { return *l == *u }) {
+					return Settings{}, u
+				}
+			}
 		}
 		if err := a.save(ctx, "settings."+in.Section, "settings", func() string { return in.Section }, in.Section, managed, func(ctx context.Context) error { return a.Store.PutSetting(ctx, in.Section, value, false) }); err != nil {
 			return Settings{}, err

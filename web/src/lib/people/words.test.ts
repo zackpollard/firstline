@@ -61,10 +61,11 @@ describe('channels', () => {
 	});
 
 	it('say whether someone can be reached', () => {
-		const channel = { enabled: true, urgentOnly: false, lastError: '' } as Parameters<typeof reach>[0][number];
+		const channel = { kind: 'ntfy', enabled: true, urgentOnly: false, lastError: '' } as Parameters<typeof reach>[0][number];
 		expect(reach([])).toBe('none');
 		expect(reach([{ ...channel, enabled: false }])).toBe('none');
 		expect(reach([{ ...channel, lastError: '403' }])).toBe('failing');
+		expect(reach([{ ...channel, kind: 'gone' as never }])).toBe('failing');
 		expect(reach([{ ...channel, urgentOnly: true }])).toBe('urgent-only');
 		expect(reach([{ ...channel, urgentOnly: true }, channel])).toBe('ok');
 	});

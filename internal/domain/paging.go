@@ -5,27 +5,15 @@ import (
 	"time"
 )
 
+// ChannelKind is one of those in internal/paging/channels.
 type ChannelKind string
-
-const (
-	ChannelPushover    ChannelKind = "pushover"
-	ChannelNtfy        ChannelKind = "ntfy"
-	ChannelTelegram    ChannelKind = "telegram"
-	ChannelEmail       ChannelKind = "email"
-	ChannelWebPush     ChannelKind = "webpush"
-	ChannelTwilioSMS   ChannelKind = "twilio_sms"
-	ChannelTwilioVoice ChannelKind = "twilio_voice"
-	ChannelDiscord     ChannelKind = "discord"
-	ChannelSlack       ChannelKind = "slack"
-	ChannelWebhook     ChannelKind = "webhook"
-)
 
 // Channel is one way to reach a user. Its configuration holds credentials and
 // is never returned by the API; Summary describes it instead.
 type Channel struct {
 	ID           string      `json:"id"`
 	UserID       string      `json:"userId"`
-	Kind         ChannelKind `json:"kind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
+	Kind         ChannelKind `json:"kind"`
 	Name         string      `json:"name"`
 	EndpointHash string      `json:"endpointHash,omitempty" doc:"Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8"`
 	ConfigEnc    string      `json:"-"`
@@ -171,7 +159,7 @@ type PageDelivery struct {
 	PageID         string         `json:"pageId"`
 	UserID         string         `json:"userId"`
 	ChannelID      *string        `json:"channelId"`
-	ChannelKind    ChannelKind    `json:"channelKind" enum:"pushover,ntfy,telegram,email,webpush,twilio_sms,twilio_voice,discord,slack,webhook"`
+	ChannelKind    ChannelKind    `json:"channelKind"`
 	Step           int            `json:"step"`
 	Round          int            `json:"round"`
 	Status         DeliveryStatus `json:"status" enum:"pending,sending,sent,failed,acked,dropped"`

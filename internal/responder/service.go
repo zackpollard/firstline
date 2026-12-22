@@ -10,6 +10,8 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -21,7 +23,7 @@ type Deps struct {
 	Settings  core.SettingsReader
 	Clock     clock.Clock
 	Log       *slog.Logger
-	Engines   []Engine
+	Engines   integration.Registry[engines.Engine]
 	MCPURL    string
 	Host      string // names this machine, for session files
 }
@@ -58,13 +60,9 @@ func (s *Service) Wakes() []string {
 // Tick, so no engine outlives the process.
 func (s *Service) Wait() { s.inTurn.Wait() }
 
-func (s *Service) engine(name string) Engine {
-	for _, e := range s.d.Engines {
-		if e.Name() == name {
-			return e
-		}
-	}
-	return nil
+func (s *Service) engine(name string) engines.Engine {
+	e, _ := s.d.Engines.Lookup(name)
+	return e.Provider
 }
 
 func (s *Service) runChanged(ctx context.Context, run domain.Run) error {

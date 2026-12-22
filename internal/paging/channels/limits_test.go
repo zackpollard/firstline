@@ -1,4 +1,4 @@
-package channels
+package channels_test
 
 import (
 	"context"
@@ -16,8 +16,16 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	webpush "github.com/SherClockHolmes/webpush-go"
+	push "github.com/SherClockHolmes/webpush-go"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/paging/channels/discord"
+	"github.com/zackpollard/firstline/internal/paging/channels/ntfy"
+	"github.com/zackpollard/firstline/internal/paging/channels/pushover"
+	"github.com/zackpollard/firstline/internal/paging/channels/slack"
+	"github.com/zackpollard/firstline/internal/paging/channels/telegram"
+	"github.com/zackpollard/firstline/internal/paging/channels/twilio"
+	"github.com/zackpollard/firstline/internal/paging/channels/webpush"
 )
 
 type redirected struct{ to *url.URL }
@@ -60,19 +68,19 @@ func spoken(t *testing.T, twiml string) string {
 	}
 }
 
-func browser(t *testing.T) WebPush {
+func browser(t *testing.T) webpush.Channel {
 	t.Helper()
 	key, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, public, err := webpush.GenerateVAPIDKeys()
+	private, public, err := push.GenerateVAPIDKeys()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return WebPush{Subscriber: "https://firstline.example", Private: private, Public: public, Subscription: webpush.Subscription{
+	return webpush.Channel{Subscriber: "https://firstline.example", Private: private, Public: public, Subscription: push.Subscription{
 		Endpoint: "https://push.example/sub",
-		Keys:     webpush.Keys{Auth: "AAAAAAAAAAAAAAAAAAAAAA", P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())},
+		Keys:     push.Keys{Auth: "AAAAAAAAAAAAAAAAAAAAAA", P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())},
 	}}
 }
 
@@ -80,48 +88,52 @@ func browser(t *testing.T) WebPush {
 // any provider takes. Each provider here refuses what its documentation says it
 // refuses. The page has to get through, with the way to acknowledge it intact.
 func TestLongPageGetsThrough(t *testing.T) {
-	push := browser(t)
+	phone := browser(t)
 	for name, unit := range map[string]string{"ascii": "volume ", "wide": "é🙂<&>\"\n"} {
 		m := message
 		m.Title = strings.TrimSpace(strings.Repeat(unit, 120))
 		m.Body = "Approval needed\n" + strings.Repeat(unit, 4000)
 		for _, tc := range []struct {
 			name  string
-			send  func(*http.Client) Channel
+			send  func(*http.Client) channels.Channel
 			check func(*testing.T, *http.Request, []byte) (text string, ok bool)
 			links []string
 		}{
-			{"pushover", func(c *http.Client) Channel { return Pushover{Client: c} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
+			{"pushover", func(c *http.Client) channels.Channel { return pushover.Channel{Client: c} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
 				form, _ := url.ParseQuery(string(b))
 				text := form.Get("message")
 				return text + form.Get("url"), utf8.RuneCountInString(text) <= 1024 && utf8.RuneCountInString(form.Get("title")) <= 250
 			}, []string{m.URL, m.AckURL}},
-			{"telegram", func(c *http.Client) Channel { return Telegram{Client: c, Token: "1:a", ChatID: "1"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
+			{"telegram", func(c *http.Client) channels.Channel { return telegram.Channel{Client: c, Token: "1:a", ChatID: "1"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
 				var v struct{ Text string }
 				_ = json.Unmarshal(b, &v)
 				return v.Text, utf8.RuneCountInString(v.Text) <= 4096
 			}, []string{m.URL}},
-			{"discord", func(c *http.Client) Channel { return Discord{c, "https://discord.com/api/webhooks/1/a"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
+			{"discord", func(c *http.Client) channels.Channel {
+				return discord.Channel{Client: c, URL: "https://discord.com/api/webhooks/1/a"}
+			}, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
 				var v struct{ Content string }
 				_ = json.Unmarshal(b, &v)
 				return v.Content, utf8.RuneCountInString(v.Content) <= 2000
 			}, []string{m.URL, m.AckURL}},
-			{"ntfy", func(c *http.Client) Channel { return Ntfy{Client: c, Server: "https://ntfy.sh", Topic: "a"} }, func(_ *testing.T, r *http.Request, b []byte) (string, bool) {
+			{"ntfy", func(c *http.Client) channels.Channel {
+				return ntfy.Channel{Client: c, Server: "https://ntfy.sh", Topic: "a"}
+			}, func(_ *testing.T, r *http.Request, b []byte) (string, bool) {
 				return string(b) + r.Header.Get("Actions"), len(b) <= 4096
 			}, []string{m.URL, m.AckURL}},
-			{"twilio sms", func(c *http.Client) Channel { return Twilio{Client: c, Account: "AC"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
+			{"twilio sms", func(c *http.Client) channels.Channel { return twilio.Channel{Client: c, Account: "AC"} }, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) {
 				form, _ := url.ParseQuery(string(b))
 				return form.Get("Body"), utf8.RuneCountInString(form.Get("Body")) <= 1600
 			}, []string{m.URL, m.AckURL}},
-			{"twilio voice", func(c *http.Client) Channel {
-				return Twilio{Client: c, Account: "AC", Voice: true, Hook: "https://firstline.example/hooks/twilio_voice/abc"}
+			{"twilio voice", func(c *http.Client) channels.Channel {
+				return twilio.Channel{Client: c, Account: "AC", Voice: true, Hook: "https://firstline.example/hooks/twilio_voice/abc"}
 			}, func(t *testing.T, _ *http.Request, b []byte) (string, bool) {
 				form, _ := url.ParseQuery(string(b))
 				return spoken(t, form.Get("Twiml")), utf8.RuneCountInString(form.Get("Twiml")) <= 4000
 			}, []string{"Press 1"}},
-			{"web push", func(c *http.Client) Channel {
-				push.Client = c
-				return push
+			{"web push", func(c *http.Client) channels.Channel {
+				phone.Client = c
+				return phone
 			}, func(_ *testing.T, _ *http.Request, b []byte) (string, bool) { return "", len(b) <= 4096 }, nil},
 		} {
 			t.Run(name+" "+tc.name, func(t *testing.T) {
@@ -163,7 +175,7 @@ func TestControlCharactersInTitle(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"sid":"s"}`)
 	})
-	for name, ch := range map[string]Channel{"ntfy": Ntfy{Client: client, Server: "https://ntfy.sh", Topic: "topic"}, "voice": Twilio{Client: client, Voice: true}} {
+	for name, ch := range map[string]channels.Channel{"ntfy": ntfy.Channel{Client: client, Server: "https://ntfy.sh", Topic: "topic"}, "voice": twilio.Channel{Client: client, Voice: true}} {
 		if _, err := ch.Send(t.Context(), m); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -182,7 +194,7 @@ func TestDiscordConfirms(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if _, err := (Discord{client, "https://discord.com/api/webhooks/1/a?thread_id=7"}).Send(t.Context(), message); err == nil {
+	if _, err := (discord.Channel{Client: client, URL: "https://discord.com/api/webhooks/1/a?thread_id=7"}).Send(t.Context(), message); err == nil {
 		t.Fatal("counted a message Discord never posted as a page")
 	}
 }
@@ -198,7 +210,7 @@ func TestSlackEscapes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	if _, err := (Slack{outbound.Client(outbound.Options{}), server.URL}).Send(t.Context(), m); err != nil {
+	if _, err := (slack.Channel{Client: outbound.Client(outbound.Options{}), URL: server.URL}).Send(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -213,9 +225,9 @@ func TestWebPushUrgency(t *testing.T) {
 	})
 	m := message
 	m.Urgent = false
-	push := browser(t)
-	push.Client = client
-	if _, err := push.Send(t.Context(), m); err != nil {
+	phone := browser(t)
+	phone.Client = client
+	if _, err := phone.Send(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
 }

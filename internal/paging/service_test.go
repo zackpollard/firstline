@@ -81,17 +81,18 @@ type fixture struct {
 	i    domain.Incident
 	out  *inbox
 	room *room
+	exec storetest.Exec
 }
 
 func each(t *testing.T, fn func(*fixture)) {
 	t.Helper()
-	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
 		box, err := secretbox.New(strings.Repeat("k", 32))
 		must(t, err)
 		v := vault.New(db, box, nil)
 		u, err := url.Parse("https://firstline.example")
 		must(t, err)
-		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, out: &inbox{}, room: &room{db: db}}
+		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, out: &inbox{}, room: &room{db: db}, exec: exec}
 		f.s = New(Deps{Store: db, Publisher: bus.New(db, slog.Default()), Incidents: f.room, Conversation: f.room, Settings: v, Secrets: v, Box: box, Clock: clk, Mailer: f.out, PublicURL: u, ResponderReady: func(context.Context) bool { return true }})
 		f.u = f.user("Ada", domain.RoleAdmin)
 		f.i = domain.Incident{Title: "Photos is down", Status: domain.IncidentInvestigating, Severity: domain.SeverityMinor}
@@ -121,7 +122,7 @@ func (f *fixture) channel(u domain.User, k domain.ChannelKind, raw string) domai
 }
 
 func (f *fixture) email(u domain.User) domain.Channel {
-	return f.channel(u, domain.ChannelEmail, `{"to":"`+u.Email+`"}`)
+	return f.channel(u, "email", `{"to":"`+u.Email+`"}`)
 }
 
 func (f *fixture) request(urgent bool) *domain.Page {

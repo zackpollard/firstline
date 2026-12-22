@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { api, call, type Grant, type Run } from '#lib/api/index.ts';
+	import { spoken } from '#lib/config/catalog.ts';
 	import { names, shared } from '#lib/data/index.ts';
 	import { compareTimes, duration, plural, visible } from '#lib/format.ts';
 	import { patternInWords } from '#lib/room/grant.ts';
@@ -30,7 +31,6 @@
 				await room.refresh();
 			}
 		});
-	const engines: Record<string, string> = { 'claude-code': 'Claude Code', anthropic: 'the Anthropic API' };
 	const lasted = (r: Run) => (r.startedAt && r.endedAt ? Date.parse(r.endedAt) - Date.parse(r.startedAt) : 0);
 </script>
 
@@ -75,7 +75,7 @@
 			{/each}
 		</dl>
 		<p class="mt-3 text-sm text-ink-2">
-			{plural(run.turns, 'turn')} with {visible(run.model)} through {engines[run.engine] ?? run.engine}, {run.inputTokens.toLocaleString()}
+			{plural(run.turns, 'turn')} with {visible(run.model)} through {spoken(run.engine)}, {run.inputTokens.toLocaleString()}
 			tokens read and
 			{run.outputTokens.toLocaleString()} written.
 			{#if room.liveRun}When it reaches a limit it stops and pages someone.{/if}

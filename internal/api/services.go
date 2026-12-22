@@ -106,8 +106,8 @@ type RunnerAdmin interface {
 // ResponderAdmin is responder.Admin.
 type ResponderAdmin interface {
 	Status(ctx context.Context) (core.ResponderStatus, error)
-	// InstallClaudeCode runs Anthropic's installer in the background.
-	InstallClaudeCode(ctx context.Context, by domain.Actor) error
+	// Install runs an engine's installer in the background.
+	Install(ctx context.Context, by domain.Actor, engine string) error
 	// TestEngine asks the configured engine for one short reply.
 	TestEngine(ctx context.Context) (reply string, err error)
 }

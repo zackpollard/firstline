@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/integration"
 )
 
 // setUsers holds off other account changes, so nobody can remove the last admin who
@@ -101,6 +102,10 @@ func (a *apply) channels(ctx context.Context, pos position, u domain.User, list 
 	existing := index(rows, func(c domain.Channel) string { return c.Name })
 	for i, v := range list {
 		old := existing[v.Name]
+		if v.skip {
+			delete(existing, v.Name)
+			continue
+		}
 		if old.ID != "" && old.Kind != v.Kind {
 			return fmt.Errorf("%s:%d: Channel %s can't change its kind from %s: give the new one another name", pos.file, pos.line, v.Name, old.Kind)
 		}
@@ -113,8 +118,8 @@ func (a *apply) channels(ctx context.Context, pos position, u domain.User, list 
 		}
 		// The files hold the settings, so a copy that can't be opened is just replaced.
 		sealed := "channel/" + c.ID
-		if plain, err := a.Box.Open(sealed, c.ConfigEnc); err != nil || plain != v.stored {
-			c.ConfigEnc = a.Box.Seal(sealed, v.stored)
+		if next := integration.Seal(a.Box, sealed, c.ConfigEnc, v.stored); next != c.ConfigEnc {
+			c.ConfigEnc = next
 			c.TestedAt = nil
 			c.LastError = ""
 		}

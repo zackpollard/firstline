@@ -31,6 +31,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	_ "github.com/zackpollard/firstline/internal/providers"
 	"github.com/zackpollard/firstline/internal/repository/repotest"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 	"github.com/zackpollard/firstline/internal/secretbox"

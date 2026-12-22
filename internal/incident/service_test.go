@@ -56,7 +56,7 @@ func setup(t *testing.T, db *store.Store, clk *clock.Fake) *fixture {
 	settings := vault.New(db, nil, nil)
 	projection := status.New(status.Deps{Store: db, Clock: clk, Settings: settings, Publisher: pub})
 	d := Deps{Store: db, Clock: clk, Publisher: pub, Projector: projection, Settings: settings, AllowedHosts: []string{"status.example.com"}}
-	f := &fixture{Service: New(d), ctx: t.Context(), db: db, clk: clk, source: domain.Source{Kind: domain.SourceWebhook, Name: "Example", Enabled: true}}
+	f := &fixture{Service: New(d), ctx: t.Context(), db: db, clk: clk, source: domain.Source{Kind: "webhook", Name: "Example", Enabled: true}}
 	require(t, db.CreateSource(f.ctx, &f.source, "hash"))
 	return f
 }

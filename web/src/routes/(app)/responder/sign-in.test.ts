@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { signInResult } from './sign-in.ts';
+import { signInResult as say } from './sign-in.ts';
 
 const engine = {
 	name: 'claude-code',
@@ -9,6 +9,8 @@ const engine = {
 	signedIn: false,
 	models: ['sonnet']
 };
+
+const signInResult = (of: Parameters<typeof say>[0]) => say(of, 'Claude Code', 'a Claude account');
 
 describe('signInResult', () => {
 	it('says when the account is signed in', () => {

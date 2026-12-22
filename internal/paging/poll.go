@@ -3,13 +3,14 @@ package paging
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 const (
@@ -66,26 +67,30 @@ func (s *Service) poll(ctx context.Context, list []domain.PageDelivery) error {
 	var jobs []func() error
 	looked := map[string]bool{}
 	for _, d := range list {
+		e, ok := channels.Providers.Lookup(string(d.ChannelKind))
+		if !ok || d.ChannelID == nil {
+			continue
+		}
 		switch {
-		case d.ChannelKind == domain.ChannelPushover:
-			jobs = append(jobs, func() error { return s.askPushover(ctx, d) })
-		case !looked[*d.ChannelID]:
+		case e.Has("receipt"):
+			jobs = append(jobs, func() error { return s.pollReceipt(ctx, d) })
+		case e.Has("updates") && !looked[*d.ChannelID]:
 			looked[*d.ChannelID] = true
-			jobs = append(jobs, func() error { return s.askTelegram(ctx, *d.ChannelID) })
+			jobs = append(jobs, func() error { return s.pollInbox(ctx, *d.ChannelID) })
 		}
 	}
 	return parallel(jobs)
 }
 
-func (s *Service) channel(ctx context.Context, channelID string) (channels.Channel, error) {
+func (s *Service) channel(ctx context.Context, channelID string) (adapter, error) {
 	ch, err := s.d.Store.Channel(ctx, channelID)
 	if err != nil {
-		return nil, err
+		return adapter{}, err
 	}
 	return s.provider(ctx, ch, "")
 }
 
-func (s *Service) askPushover(ctx context.Context, d domain.PageDelivery) error {
+func (s *Service) pollReceipt(ctx context.Context, d domain.PageDelivery) error {
 	now := s.d.Clock.Now()
 	if !s.polls.start(d.ID, now) {
 		return nil
@@ -95,16 +100,21 @@ func (s *Service) askPushover(ctx context.Context, d domain.PageDelivery) error 
 	if err != nil {
 		return err
 	}
-	ack, err := provider.(channels.Pushover).Poll(ctx, d.ProviderRef)
+	receipt, ok := provider.Channel.(channels.Receipt)
+	if !ok {
+		return errors.New("channel has no receipts")
+	}
+	ack, err := receipt.Poll(ctx, d.ProviderRef)
+	err = provider.safe(err)
 	switch {
 	case channels.Refused(err):
-		s.d.Log.Warn("Pushover won't say whether a page was acknowledged. Its link still works", "delivery", d.ID, "error", err)
+		s.d.Log.Warn("The provider won't say whether a page was acknowledged. Its link still works", "delivery", d.ID, "error", err)
 		return s.d.Store.ClearPageRef(ctx, d)
 	case err != nil:
-		s.d.Log.Warn("Could not check a Pushover receipt", "delivery", d.ID, "error", err)
+		s.d.Log.Warn("Could not check a delivery receipt", "delivery", d.ID, "error", err)
 		return nil
 	case ack:
-		if _, err = s.Ack(ctx, d.PageID, d.UserID, "Pushover"); !obsolete(err) {
+		if _, err = s.Ack(ctx, d.PageID, d.UserID, channelName(d.ChannelKind)); !obsolete(err) {
 			return err
 		}
 	case repeatsOver(d, now):
@@ -114,24 +124,44 @@ func (s *Service) askPushover(ctx context.Context, d domain.PageDelivery) error 
 	return nil
 }
 
-// repeatsOver reports whether Pushover has stopped repeating a page by itself.
+// repeatsOver reports whether the provider has stopped repeating a page by itself.
 func repeatsOver(d domain.PageDelivery, now time.Time) bool {
-	return d.SentAt != nil && now.Sub(*d.SentAt) >= channels.PushoverRepeats
+	e, ok := channels.Providers.Lookup(string(d.ChannelKind))
+	return ok && e.Provider.Repeat > 0 && d.SentAt != nil && now.Sub(*d.SentAt) >= e.Provider.Repeat
 }
 
 func obsolete(err error) bool {
 	return errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrForbidden)
 }
 
-// askTelegram fetches the button presses of a channel's bot. Channels that share a
+// mailbox is an adapter whose account collects answers. Channels with the same account share
+// a cursor.
+type mailbox struct {
+	channels.Inbox
+	adapter
+	cursor string
+}
+
+func (a adapter) inbox() (mailbox, error) {
+	box, ok := a.Channel.(channels.Inbox)
+	if !ok {
+		return mailbox{}, errors.New("channel has no inbox")
+	}
+	return mailbox{box, a, a.kind + ":" + id.Hash(box.Account())}, nil
+}
+
+// pollInbox fetches the button presses of a channel's bot. Channels that share a
 // bot share its updates, so only the first of them asks.
-func (s *Service) askTelegram(ctx context.Context, channelID string) error {
+func (s *Service) pollInbox(ctx context.Context, channelID string) error {
 	provider, err := s.channel(ctx, channelID)
 	if err != nil {
 		return err
 	}
-	bot := provider.(channels.Telegram)
-	key := "telegram:" + id.Hash(bot.Token)
+	bot, err := provider.inbox()
+	if err != nil {
+		return err
+	}
+	key := bot.cursor
 	if !s.polls.start(key, s.d.Clock.Now()) {
 		return nil
 	}
@@ -141,21 +171,19 @@ func (s *Service) askTelegram(ctx context.Context, channelID string) error {
 		return err
 	}
 	offset := cursor.Seq
-	if s.d.Clock.Now().Sub(cursor.UpdatedAt) > 24*time.Hour {
-		// After a week without updates Telegram numbers the next from a random place,
-		// and drops any below the offset. It keeps none for longer than a day.
+	if ttl := bot.CursorLifetime(); ttl > 0 && s.d.Clock.Now().Sub(cursor.UpdatedAt) > ttl {
 		offset = 0
 	}
 	updates, err := bot.Updates(ctx, offset)
 	if err != nil {
-		s.d.Log.Warn("Could not check Telegram acknowledgements", "error", err)
+		s.d.Log.Warn("Could not check acknowledgements", "error", bot.safe(err))
 		return nil
 	}
 	for _, u := range updates {
 		if u.ID < offset {
 			continue
 		}
-		if err = s.consumeUpdate(ctx, key, bot, u); err != nil {
+		if err = s.consumeUpdate(ctx, bot, u); err != nil {
 			return err
 		}
 		offset = u.ID + 1
@@ -165,29 +193,29 @@ func (s *Service) askTelegram(ctx context.Context, channelID string) error {
 
 // Advance the bot's cursor in the same commit as the acknowledgement. A
 // rejected press also consumes its update, without touching the page.
-func (s *Service) consumeUpdate(ctx context.Context, key string, bot channels.Telegram, u channels.Update) error {
-	var confirmed *channels.Telegram
+func (s *Service) consumeUpdate(ctx context.Context, bot mailbox, u channels.Update) error {
+	var confirmed *mailbox
 	err := s.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if u.Callback.ID != "" && u.Callback.Data != "" {
+		if u.CallbackID != "" && u.Token != "" {
 			t, d, err := s.button(ctx, bot, u)
 			if err != nil && !obsolete(err) {
 				return err
 			}
 			if err == nil {
-				if _, err = s.Ack(ctx, d.PageID, d.UserID, "Telegram"); err != nil {
+				if _, err = s.Ack(ctx, d.PageID, d.UserID, channelName(d.ChannelKind)); err != nil {
 					return err
 				}
 				confirmed = &t
 			}
 		}
-		return s.d.Store.SetCursor(ctx, key, u.ID+1)
+		return s.d.Store.SetCursor(ctx, bot.cursor, u.ID+1)
 	})
 	if obsolete(err) {
-		if err = s.d.Store.SetCursor(ctx, key, u.ID+1); err != nil {
+		if err = s.d.Store.SetCursor(ctx, bot.cursor, u.ID+1); err != nil {
 			return err
 		}
 		if err = bot.Answer(ctx, u, "This didn't count. The page may have ended, so check the incident room."); err != nil {
-			s.d.Log.Warn("Could not answer a late Telegram button press", "error", err)
+			s.d.Log.Warn("Could not answer a late button press", "error", bot.safe(err))
 		}
 		return nil
 	}
@@ -196,37 +224,38 @@ func (s *Service) consumeUpdate(ctx context.Context, key string, bot channels.Te
 	}
 	if confirmed != nil {
 		if err = confirmed.Confirm(ctx, u); err != nil {
-			s.d.Log.Warn("Could not confirm the Telegram button press", "error", err)
+			s.d.Log.Warn("Could not confirm the button press", "error", confirmed.safe(err))
 		}
 	}
 	return nil
 }
 
-func (s *Service) button(ctx context.Context, bot channels.Telegram, u channels.Update) (channels.Telegram, domain.PageDelivery, error) {
-	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(u.Callback.Data))
+func (s *Service) button(ctx context.Context, bot mailbox, u channels.Update) (mailbox, domain.PageDelivery, error) {
+	var none mailbox
+	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(u.Token))
 	if err != nil {
-		return channels.Telegram{}, d, err
+		return none, d, err
 	}
-	if d.ChannelID == nil || d.ChannelKind != domain.ChannelTelegram {
-		return channels.Telegram{}, d, domain.ErrForbidden
+	if e, _ := channels.Providers.Lookup(string(d.ChannelKind)); d.ChannelID == nil || !e.Has("updates") {
+		return none, d, domain.ErrForbidden
 	}
 	ch, err := s.d.Store.Channel(ctx, *d.ChannelID)
 	if err != nil {
-		return channels.Telegram{}, d, err
+		return none, d, err
 	}
 	provider, err := s.provider(ctx, ch, "")
 	if err != nil {
-		return channels.Telegram{}, d, err
+		return none, d, err
 	}
-	t, ok := provider.(channels.Telegram)
-	if !ok || bot.Token != t.Token || t.ChatID != strconv.FormatInt(u.Callback.Message.Chat.ID, 10) {
-		return t, d, domain.ErrForbidden
+	t, err := provider.inbox()
+	if err != nil || bot.cursor != t.cursor || !t.Matches(u) {
+		return none, d, domain.ErrForbidden
 	}
 	return t, d, nil
 }
 
 func (s *Service) cancelRepeats(ctx context.Context) error {
-	list, err := s.d.Store.PageRepeats(ctx)
+	list, err := s.d.Store.PageRepeats(ctx, pagingKinds())
 	if err != nil {
 		return err
 	}
@@ -236,9 +265,9 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 			if !repeatsOver(d, s.d.Clock.Now()) {
 				err := s.cancelReceipt(ctx, d)
 				if channels.Refused(err) {
-					s.d.Log.Warn("Pushover refused to stop repeating a page. It stops by itself within the hour", "delivery", d.ID, "error", err)
+					s.d.Log.Warn("The provider refused to stop repeating a page", "delivery", d.ID, "error", err)
 				} else if err != nil {
-					s.d.Log.Warn("Could not stop Pushover repeats", "delivery", d.ID, "error", err)
+					s.d.Log.Warn("Could not stop repeats", "delivery", d.ID, "error", err)
 					return nil
 				}
 			}
@@ -249,13 +278,32 @@ func (s *Service) cancelRepeats(ctx context.Context) error {
 }
 
 func (s *Service) cancelReceipt(ctx context.Context, d domain.PageDelivery) error {
+	e, ok := channels.Providers.Lookup(string(d.ChannelKind))
+	if !ok || e.Provider.Cancel == nil {
+		return newUnsupported(d.ChannelKind)
+	}
 	token, err := s.d.Box.Open("cancel/"+d.ID, d.CancelTokenEnc)
 	if err != nil {
 		return err
 	}
-	client, err := s.channelClient(ctx, d.UserID)
+	shared, err := s.channelClient(ctx, d.UserID)
 	if err != nil {
 		return err
 	}
-	return (channels.Pushover{Client: client, Token: token}).Cancel(ctx, d.ProviderRef)
+	client := integration.NewRuntime(shared, s.d.Clock, s.d.Log).HTTP()
+	return integration.Conceal(e.Provider.Cancel(ctx, client, token, d.ProviderRef), token)
+}
+
+func pagingKinds() store.PagingKinds {
+	kinds := &channels.Providers
+	out := store.PagingKinds{Receipt: kinds.With("receipt"), Inbox: kinds.With("updates"), Repeat: kinds.With("repeat")}
+	for _, e := range kinds.List() {
+		out.All = append(out.All, e.Kind)
+	}
+	return out
+}
+
+func channelName(kind domain.ChannelKind) string {
+	e, _ := channels.Providers.Lookup(string(kind))
+	return e.Name
 }

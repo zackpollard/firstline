@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
@@ -170,15 +169,16 @@ func ackError(w http.ResponseWriter, err error) {
 
 func (s *Service) HookHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /hooks/{kind}/{token}", s.twilio)
+	mux.HandleFunc("POST /hooks/{kind}/{token}", s.callback)
 	return mux
 }
 
-func (s *Service) twilio(w http.ResponseWriter, r *http.Request) {
+func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	token := r.PathValue("token")
 	kind := domain.ChannelKind(r.PathValue("kind"))
-	if kind != domain.ChannelTwilioVoice && kind != domain.ChannelTwilioSMS {
+	e, ok := channels.Providers.Lookup(string(kind))
+	if !ok || !e.Has("callback") {
 		http.NotFound(w, r)
 		return
 	}
@@ -197,29 +197,23 @@ func (s *Service) twilio(w http.ResponseWriter, r *http.Request) {
 		ackError(w, err)
 		return
 	}
-	tw, ok := provider.(channels.Twilio)
+	handler, ok := provider.Channel.(channels.Callback)
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	if !ok || r.URL.RawQuery != "" || r.ParseForm() != nil || !tw.ValidSignature(r.PostForm, r.Header.Get("X-Twilio-Signature")) {
-		http.Error(w, "Invalid Twilio signature.", http.StatusForbidden)
+	var valid, ack bool
+	if ok && r.URL.RawQuery == "" && r.ParseForm() == nil {
+		valid, ack = handler.Callback(r.Header, r.PostForm)
+	}
+	if !valid {
+		http.Error(w, "Invalid "+e.Provider.CallbackName+" signature.", http.StatusForbidden)
 		return
 	}
-	ack := r.PostForm.Get("Digits") == "1"
-	if !tw.Voice {
-		ack = r.PostForm.Get("From") == tw.To && r.PostForm.Get("To") == tw.From && strings.EqualFold(strings.TrimSpace(r.PostForm.Get("Body")), "ack")
-	}
-	reply := "<Response/>"
 	if ack {
-		said := "Acknowledged."
-		if _, err = s.Ack(ctx, d.PageID, d.UserID, "Twilio"); obsolete(err) {
-			said = "This did not count. The page has ended. Check the incident room."
-		} else if err != nil {
+		_, err = s.Ack(ctx, d.PageID, d.UserID, e.Provider.CallbackName)
+		if err != nil && !obsolete(err) {
 			ackError(w, err)
 			return
 		}
-		if tw.Voice {
-			reply = "<Response><Say>" + said + "</Say></Response>"
-		}
 	}
 	w.Header().Set("Content-Type", "application/xml")
-	_, _ = fmt.Fprint(w, reply)
+	_, _ = fmt.Fprint(w, handler.Reply(ack, obsolete(err))) //nolint:gosec // The adapter chooses fixed XML from two booleans.
 }

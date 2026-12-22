@@ -10,9 +10,11 @@ import (
 	"strings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
@@ -21,7 +23,7 @@ type Channels struct{ s *Service }
 func (s *Service) Channels() *Channels { return &Channels{s: s} }
 
 func (c *Channels) clean(ch domain.Channel) domain.Channel {
-	if ch.Kind == domain.ChannelWebPush {
+	if e, ok := channels.Providers.Lookup(string(ch.Kind)); ok && e.Has("subscription") {
 		// A damaged subscription should still be visible so its owner can remove it.
 		var sub webpush.Subscription
 		if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &sub) == nil && sub.Endpoint != "" {
@@ -77,7 +79,7 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 			if err != nil {
 				return err
 			}
-			saved.ConfigEnc = c.s.d.Box.Seal("channel/"+saved.ID, string(config))
+			saved.ConfigEnc = integration.Seal(c.s.d.Box, "channel/"+saved.ID, "", string(config))
 			saved.Summary, saved.LastError, saved.TestedAt = summary, "", nil
 		}
 		return c.s.d.Store.PutChannel(ctx, &saved)
@@ -166,51 +168,60 @@ func (s *Service) channelClient(ctx context.Context, userID string) (*http.Clien
 	return client, nil
 }
 
-func (s *Service) provider(ctx context.Context, ch domain.Channel, token string) (channels.Channel, error) {
+// adapter is an open channel. What it says about a failure goes through safe before
+// anything is done with it, because a provider's error can hold what it was given.
+type adapter struct {
+	channels.Channel
+	kind    string
+	secrets []string
+}
+
+func (a adapter) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
+	result, err := a.Channel.Send(ctx, m)
+	return result, a.safe(err)
+}
+
+func (a adapter) safe(err error) error { return integration.Conceal(err, a.secrets...) }
+
+// unsupported is a channel whose kind this version doesn't have. Trying again can't help.
+type unsupported struct{ domain.UnknownKindError }
+
+func newUnsupported(kind domain.ChannelKind) error {
+	return &unsupported{domain.UnknownKindError{Field: "kind", What: "paging channel", Kind: string(kind)}}
+}
+
+func (unsupported) Is(target error) bool { return target == channels.ErrRefused }
+
+func (s *Service) provider(ctx context.Context, ch domain.Channel, token string) (adapter, error) {
+	var a adapter
+	e, ok := channels.Providers.Lookup(string(ch.Kind))
+	if !ok {
+		return a, newUnsupported(ch.Kind)
+	}
 	client, err := s.channelClient(ctx, ch.UserID)
 	if err != nil {
-		return nil, err
+		return a, err
 	}
 	raw, err := s.d.Box.Open("channel/"+ch.ID, ch.ConfigEnc)
 	if err != nil {
-		return nil, err
+		return a, err
 	}
-	if ch.Kind == domain.ChannelWebPush {
-		sub, err := subscription([]byte(raw))
+	setup := channels.Setup{Runtime: integration.NewRuntime(client, s.d.Clock, s.d.Log)}
+	if e.Has("callback") {
+		setup.Hook = s.d.PublicURL.JoinPath("hooks", string(ch.Kind), token).String()
+	}
+	if e.Has("smtp") {
+		setup.Mailer = s.d.Mailer
+	}
+	if e.Has("subscription") {
+		setup.Private, setup.Public, err = s.vapid(ctx)
 		if err != nil {
-			return nil, err
+			return a, err
 		}
-		private, public, err := s.vapid(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return channels.WebPush{Client: client, Subscription: sub, Private: private, Public: public, Subscriber: s.d.PublicURL.String()}, nil
+		setup.Subscriber = s.d.PublicURL.String()
 	}
-	var cfg map[string]string
-	if json.Unmarshal([]byte(raw), &cfg) != nil {
-		return nil, errors.New("invalid stored channel settings")
-	}
-	switch ch.Kind {
-	case domain.ChannelPushover:
-		return channels.Pushover{Client: client, Token: cfg["token"], User: cfg["user"], Device: cfg["device"]}, nil
-	case domain.ChannelNtfy:
-		server := cfg["server"]
-		if server == "" {
-			server = "https://ntfy.sh"
-		}
-		return channels.Ntfy{Client: client, Server: server, Topic: cfg["topic"], Token: cfg["token"], Username: cfg["username"], Password: cfg["password"]}, nil
-	case domain.ChannelTelegram:
-		return channels.Telegram{Client: client, Token: cfg["botToken"], ChatID: cfg["chatId"]}, nil
-	case domain.ChannelEmail:
-		return channels.Email{Mailer: s.d.Mailer, To: cfg["to"]}, nil
-	case domain.ChannelTwilioSMS, domain.ChannelTwilioVoice:
-		return channels.Twilio{Client: client, Voice: ch.Kind == domain.ChannelTwilioVoice, Account: cfg["accountSid"], Token: cfg["authToken"], From: cfg["from"], To: cfg["to"], Hook: s.d.PublicURL.JoinPath("hooks", string(ch.Kind), token).String()}, nil
-	case domain.ChannelDiscord:
-		return channels.Discord{Client: client, URL: cfg["url"]}, nil
-	case domain.ChannelSlack:
-		return channels.Slack{Client: client, URL: cfg["url"]}, nil
-	case domain.ChannelWebhook:
-		return channels.Webhook{Client: client, Clock: s.d.Clock, URL: cfg["url"], Secret: cfg["secret"]}, nil
-	}
-	return nil, errors.New("unknown channel kind")
+	a.kind = e.Kind
+	a.secrets = append(e.Provider.Secrets([]byte(raw)), token, setup.Private)
+	a.Channel, err = e.Provider.Open(setup, []byte(raw))
+	return a, a.safe(err)
 }

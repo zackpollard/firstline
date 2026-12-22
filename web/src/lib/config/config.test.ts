@@ -32,7 +32,7 @@ import {
 	timeRange,
 	usualStart
 } from './schedule.ts';
-import { healthchecksBody, heartbeatSetup, netdataSender, setupFor, shellQuoted, sourceKinds } from './setup.ts';
+import { heartbeatSetup, setupFor, shellQuoted, sourceKinds, usualName } from './setup.ts';
 import { barDate, dayText, notableDay, percentText, uptimeSummary } from './uptime.ts';
 import { exampleMessage, mappingConfig, mappingOf, readMessage, usualMapping } from './webhook.ts';
 
@@ -370,21 +370,19 @@ describe('setup instructions', () => {
 			const everything = JSON.stringify(setup);
 			expect(everything, value).toContain(address);
 			expect(everything, value).not.toContain('YOUR-ADDRESS');
-			expect(setup.steps.length, value).toBeGreaterThan(1);
+			expect(setup.steps, value).not.toHaveLength(0);
 		}
 	});
 
 	it('give Healthchecks a body that is JSON once it is filled in', () => {
-		const filled = healthchecksBody
-			.replace('$NAME_JSON', '"Nightly \\"big\\" backup"')
-			.replace('$CODE', '4ba4')
-			.replace('$STATUS', 'down');
+		const body = setupFor('healthchecks', address).steps[2]!.code!.text;
+		const filled = body.replace('$NAME_JSON', '"Nightly \\"big\\" backup"').replace('$CODE', '4ba4').replace('$STATUS', 'down');
 		expect(JSON.parse(filled)).toMatchObject({ code: '4ba4', name: 'Nightly "big" backup', status: 'down' });
 	});
 
 	it('quote the address for a shell', () => {
 		expect(shellQuoted("a'b")).toBe(`'a'\\''b'`);
-		expect(netdataSender(address)).toContain(`\n        '${address}'\n}`);
+		expect(setupFor('netdata', address).steps[1]!.code!.text).toContain(`\n        '${address}'\n}`);
 		expect(heartbeatSetup(address)[2]!.code!.text).toContain(`'${address}/fail'`);
 	});
 

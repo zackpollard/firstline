@@ -4,6 +4,7 @@ package channels
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/outbound"
 )
 
@@ -28,20 +30,23 @@ type Message struct {
 	Final bool `json:"final"`
 }
 
-func (m Message) details() string {
+// Details is the body, and the link to the incident room unless the body ends with it.
+func (m Message) Details() string {
 	if m.URL == "" || strings.HasSuffix(m.Body, "\n"+m.URL) {
 		return m.Body
 	}
 	return m.Body + "\n" + m.URL
 }
 
-func (m Message) text() string { return m.Title + "\n" + m.details() }
+// Text is the whole message without the link to acknowledge it, for a channel with a button.
+func (m Message) Text() string { return m.Title + "\n" + m.Details() }
 
-func (m Message) linked() string {
+// Linked is the whole message with every link in it.
+func (m Message) Linked() string {
 	if m.AckURL == "" {
-		return m.text()
+		return m.Text()
 	}
-	return m.text() + "\nAcknowledge: " + m.AckURL
+	return m.Text() + "\nAcknowledge: " + m.AckURL
 }
 
 const (
@@ -50,9 +55,9 @@ const (
 	shortened    = "…\n(Shortened. The incident room has the rest.)"
 )
 
-// headline makes a title one short line without control characters, which an
+// Headline makes a title one short line without control characters, which an
 // alert's name can hold and which neither a header nor TwiML allows.
-func headline(title string) string {
+func Headline(title string) string {
 	words := strings.FieldsFunc(strings.ToValidUTF8(title, "?"), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 	line := []rune(strings.Join(words, " "))
 	if len(line) > longestTitle {
@@ -61,8 +66,8 @@ func headline(title string) string {
 	return string(line)
 }
 
-// characters counts the way JavaScript does, which is never less than a provider counts.
-func characters(text string) int {
+// Characters counts the way JavaScript does, which is never less than a provider counts.
+func Characters(text string) int {
 	n := 0
 	for _, r := range text {
 		n++
@@ -73,12 +78,12 @@ func characters(text string) int {
 	return n
 }
 
-func octets(text string) int { return len(text) }
+func Octets(text string) int { return len(text) }
 
-// fit renders the message within the size a provider accepts, because one that's
+// Fit renders the message within the size a provider accepts, because one that's
 // too long is refused and nobody is told. Only the body is cut, so the links stay.
-func (m Message) fit(limit int, size func(string) int, render func(Message) string) string {
-	m.Title = headline(m.Title)
+func (m Message) Fit(limit int, size func(string) int, render func(Message) string) string {
+	m.Title = Headline(m.Title)
 	text := render(m)
 	if size(text) <= limit {
 		return text
@@ -92,14 +97,35 @@ func (m Message) fit(limit int, size func(string) int, render func(Message) stri
 	return render(m)
 }
 
-type Result struct{ Ref string }
+// Result is what a provider says about a message it took.
+type Result struct {
+	// Ref names the message, for asking about it or cancelling it later.
+	Ref string
+	// CancelToken is all that Cancel needs besides Ref. It's stored encrypted with the page,
+	// because a channel can be deleted while the provider still repeats the page.
+	CancelToken string
+}
+
 type Channel interface {
 	Send(context.Context, Message) (Result, error)
 }
 
-var errRefused = errors.New("the provider refused the request")
-var errInvalidReply = errors.New("the provider did not confirm the request")
-var errTransport = errors.New("could not reach the provider")
+var (
+	// ErrRefused means the provider said no, and would again.
+	ErrRefused = errors.New("the provider refused the request")
+	// ErrInvalidReply means nobody can tell whether the message arrived.
+	ErrInvalidReply = errors.New("the provider did not confirm the request")
+	// ErrExpired means the channel's address no longer leads anywhere, so it's switched off.
+	ErrExpired = errors.New("the channel's address expired")
+)
+
+// Expired is an ErrExpired in the provider's own words.
+func Expired(text string) error { return expired(text) }
+
+type expired string
+
+func (e expired) Error() string      { return string(e) }
+func (expired) Is(target error) bool { return target == ErrExpired }
 
 type StatusError int
 
@@ -108,7 +134,7 @@ func (e StatusError) Error() string { return fmt.Sprintf("the provider returned 
 // Refused reports whether asking again can't help. Pushover blocks callers that keep
 // repeating what it refused.
 func Refused(err error) bool {
-	if errors.Is(err, errRefused) || errors.Is(err, ErrExpired) {
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrExpired) {
 		return true
 	}
 	code, ok := errors.AsType[StatusError](err)
@@ -122,7 +148,8 @@ type rateLimit struct {
 
 func (e rateLimit) Unwrap() error { return e.StatusError }
 
-func responseError(res *http.Response) error {
+// ResponseError describes an answer that isn't a success, by its status alone.
+func ResponseError(res *http.Response) error {
 	code := StatusError(res.StatusCode)
 	if code == http.StatusTooManyRequests {
 		return rateLimit{code, res.Header.Get("Retry-After")}
@@ -145,7 +172,8 @@ func RetryAfter(err error, now time.Time) time.Duration {
 	return 0
 }
 
-func transport(err error) error {
+// Unreachable says why a request failed. The original error holds the address, which can be a secret.
+func Unreachable(err error) error {
 	switch {
 	case errors.Is(err, outbound.ErrPrivate):
 		return outbound.ErrPrivate
@@ -154,11 +182,13 @@ func transport(err error) error {
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	default:
-		return errTransport
+		return errors.New("could not reach the provider")
 	}
 }
 
-func request(ctx context.Context, client *http.Client, method, endpoint, content string, body []byte, headers map[string]string, response any) error {
+// Request sends one request and reads the answer into response, unless that's nil. Its errors
+// never hold the address, a header or anything from the answer.
+func Request(ctx context.Context, client integration.HTTP, method, endpoint, content string, body []byte, headers map[string]string, response any) error {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("the provider address is invalid")
@@ -171,24 +201,31 @@ func request(ctx context.Context, client *http.Client, method, endpoint, content
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return transport(err)
+		return Unreachable(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return responseError(res)
+		return ResponseError(res)
 	}
 	if response != nil && json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(response) != nil {
-		return errInvalidReply
+		return ErrInvalidReply
 	}
 	return nil
 }
 
-const form = "application/x-www-form-urlencoded"
+// Form is the content type of url.Values.
+const Form = "application/x-www-form-urlencoded"
 
-func post(ctx context.Context, client *http.Client, endpoint string, data, response any) error {
+// Post sends data as JSON.
+func Post(ctx context.Context, client integration.HTTP, endpoint string, data, response any) error {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return errors.New("could not encode the notification")
 	}
-	return request(ctx, client, http.MethodPost, endpoint, "application/json", b, nil, response)
+	return Request(ctx, client, http.MethodPost, endpoint, "application/json", b, nil, response)
+}
+
+// BasicAuth is the value of the Authorization header.
+func BasicAuth(user, password string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
 }

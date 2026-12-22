@@ -101,10 +101,10 @@ func newNight(f *fixture, seed uint64) *night {
 		must(f.t, f.db.PutUser(f.ctx, u))
 		f.email(*u)
 		if n.rng.IntN(2) == 0 {
-			f.channel(*u, domain.ChannelPushover, `{"token":"app","user":"`+u.ID+`"}`)
+			f.channel(*u, "pushover", `{"token":"app","user":"`+u.ID+`"}`)
 		}
 		if n.rng.IntN(3) == 0 {
-			f.channel(*u, domain.ChannelEmail, `{"to":"second-`+u.Email+`"}`)
+			f.channel(*u, "email", `{"to":"second-`+u.Email+`"}`)
 		}
 	}
 	n.rota = domain.Rota{Name: "Primary", Slug: "primary", Timezone: "Europe/London", ShiftDays: 1, StartsAt: f.clk.Now().AddDate(0, 0, -5).Add(-7 * time.Hour)}

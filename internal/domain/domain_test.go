@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -160,13 +161,28 @@ func TestApprovalEscapesStoredCall(t *testing.T) {
 }
 
 func TestSettingsSectionStartsFromDefaults(t *testing.T) {
-	value, err := SettingsSection("statusPage", []byte(`{}`))
+	value, _, err := SettingsSection("statusPage", []byte(`{}`))
 	if err != nil || !reflect.DeepEqual(*value.(*StatusPageSettings), DefaultSettings().StatusPage) {
 		t.Fatal(value, err)
 	}
-	value, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`))
+	value, _, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`))
 	want := PublishSettings{Targets: []PublishTarget{{ID: "new", Kind: "directory", Path: "site"}}}
 	if err != nil || !reflect.DeepEqual(*value.(*PublishSettings), want) {
 		t.Fatal(value, err)
+	}
+}
+
+// Settings from another version still count. Whoever saves new ones decides about the rest.
+func TestSettingsWithUnknownIntegrations(t *testing.T) {
+	_, unknown, err := SettingsSection("responder", []byte(`{"engine":"gone"}`))
+	if err != nil || len(unknown) != 1 || unknown[0].Error() != `this version of Firstline has no responder engine called "gone"` {
+		t.Fatal(unknown, err)
+	}
+	_, unknown, err = SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"directory","path":"site"},{"id":"b","kind":"gone"}]}`))
+	if err != nil || len(unknown) != 1 || unknown[0].Kind != "gone" || !errors.As(error(unknown[0]), new(*InvalidError)) {
+		t.Fatal(unknown, err)
+	}
+	if _, _, err := SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"gone"},{"id":"a","kind":"gone"}]}`)); err == nil {
+		t.Fatal("two targets with one id")
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
 )
 
 func (s *Service) Handler() http.Handler {
@@ -24,8 +25,8 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		s.failure(w, r, src.ID, err)
 		return
 	}
-	const limit = 1 << 20
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		http.Error(w, "The request body exceeds 1 MiB", http.StatusRequestEntityTooLarge)
 		return
@@ -34,9 +35,9 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not read the request body", http.StatusBadRequest)
 		return
 	}
-	if src.Kind == domain.SourceHealthchecks && len(body) == 0 {
+	if e, _ := sources.Providers.Lookup(string(src.Kind)); e.Has("query") && len(body) == 0 {
 		body = []byte(r.URL.RawQuery)
-		if len(body) > limit {
+		if len(body) > maxBody {
 			http.Error(w, "The query exceeds 1 MiB", http.StatusRequestEntityTooLarge)
 			return
 		}
@@ -51,7 +52,7 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		if !current.Enabled || current.ID != src.ID {
 			return domain.ErrNotFound
 		}
-		signals, err := decode(body, r.Header, current)
+		signals, err := decodeRequest(ctx, body, r.Header, current)
 		if err != nil {
 			return err
 		}

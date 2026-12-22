@@ -429,16 +429,18 @@ export function people(world: World): Pick<Handlers, Operations> {
 		getResponder: () => {
 			if (world.db.responder.offAt) return world.db.responder;
 			const { engine: name, enabled } = world.db.settings.responder;
-			const engine = world.db.responder.engines.find((e) => e.name === name)!;
+			const engine = world.db.responder.engines.find((e) => e.name === name);
 			const problem = !enabled
 				? 'The responder is turned off in the settings.'
-				: engine.installing
-					? `${engine.title} is being installed.`
-					: !engine.installed
-						? `${engine.title} isn't installed.`
-						: !engine.signedIn
-							? `${engine.title} isn't signed in.`
-							: '';
+				: !engine
+					? `This version of Firstline has no engine called ${name}.`
+					: engine.installing
+						? `${engine.title} is being installed.`
+						: !engine.installed
+							? `${engine.title} isn't installed.`
+							: !engine.signedIn
+								? `${engine.title} isn't signed in.`
+								: '';
 			return { ...world.db.responder, ready: !problem, ...(problem && { problem }) };
 		},
 		installClaudeCode: ({ user }) => {

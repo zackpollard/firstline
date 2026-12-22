@@ -271,6 +271,26 @@ it('enables changes explicitly and never returns the workflow token', async () =
 	expect(await screen.findByText('Enter a workflow token for this address.')).toBeTruthy();
 });
 
+it('leaves it to the server whether a code host needs a workflow token', async () => {
+	demo = await signInToDemo();
+	await edit('deploy');
+	const sent: Request[] = [];
+	const answer = globalThis.fetch;
+	vi.stubGlobal('fetch', async (request: Request) => {
+		if (request.method !== 'PUT') return answer(request);
+		sent.push(request.clone());
+		return Response.json(demo.world.db.repositories[0]);
+	});
+	await fill(/^Address/, 'https://code.example.invalid/app');
+	await choose(/^No sign-in/);
+	await fireEvent.click(screen.getByRole('switch', { name: 'Let the responder propose changes' }));
+	await fill(/^Workflow file/, 'preview');
+	await fill(/^Allowed paths/, '*.yaml');
+	await press('Save repository');
+	await waitFor(() => expect(sent).toHaveLength(1));
+	expect((await sent[0]!.json()).changes).toEqual({ branch: 'main', workflow: 'preview', paths: ['*.yaml'] });
+});
+
 it('keeps a replacement workflow token with its address through a conflict', async () => {
 	demo = await signInToDemo();
 	const changes = { branch: 'main', workflow: 'apply.yml', paths: ['apps/*'] };

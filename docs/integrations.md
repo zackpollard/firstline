@@ -1,0 +1,112 @@
+# Adding an integration
+
+Every provider is a package of its own. To add one:
+
+1. Make a directory below its family, such as `internal/paging/channels/bell`, with a `Definition()` in it.
+2. Add its line to [internal/providers/providers.go](../internal/providers/providers.go).
+3. Run `mise run api`, which generates the kinds in the domain, the console's catalog, the OpenAPI document and the client's types.
+4. Run `go test ./...`. The contract tests take every registered provider, so yours is in them already. Set `FIRSTLINE_TEST_POSTGRES_DSN` to use both databases.
+
+| Family | Interface package | Contract tests | Example |
+| --- | --- | --- | --- |
+| [Alert sources](#alert-sources) | `internal/ingest/sources` | `sourcestest` | [doorbell](../internal/providers/examples/doorbell/doorbell.go) |
+| [Channels](#channels) | `internal/paging/channels` | `channelstest` | [bell](../internal/providers/examples/bell/bell.go) |
+| [Publish targets](#publish-targets) | `internal/publish/targets` | `targetstest` | [preview](../internal/providers/examples/preview/preview.go) |
+| [Code hosts](#code-hosts) | `internal/codehost` | `codehosttest` | [localrunner](../internal/providers/examples/localrunner/localrunner.go) |
+| [Engines](#engines) | `internal/responder/engines` | `enginestest` | [quiet](../internal/providers/examples/quiet/quiet.go) |
+
+The examples are complete. Only their own test registers them, so they never turn up in the console. Start with a copy of one.
+
+A provider imports its family's interface package, `internal/integration` and libraries, and nothing else of Firstline. A test holds everyone to that. The two engines are older than the rule and use more; the test has the list.
+
+## Describing it
+
+`integration.Info` has what every family needs:
+
+- **`Kind`** is lowercase and permanent, because rows and config files keep it.
+- **`Fields`** become the form. `Info.Check` checks them, with patterns last. `Secret` marks what has to stay out of logs and errors; `Required` and `Optional` set it for the type `secret`.
+- **`Capabilities`** switch on what a provider can do beyond the minimum. Each family's `Definition` lists its own. Firstline passes in a credential, a mailer or a callback address only with the capability for it.
+- **`Order`** moves a provider down the list people choose from. Those with the same number keep the order of registration, which is also the order in the API's description.
+- **`Display`** is what the console shows about it: an icon, the steps to set up the other tool, the form for a credential, how to install and sign in. It's plain text and Markdown. The console needs no code for a new provider.
+
+A mistake in any of it stops the tests and the start, with the reason.
+
+`integration.Runtime` has an HTTP client that follows the operator's rules about addresses, a clock and a log that takes fixed events only. The client is shared, so a provider can't reach its settings. Pass the context to every request.
+
+Errors end up in the log, the database and the console, so they mustn't repeat an address, a credential or what a server answered. Firstline looks through them once more and replaces one that has a credential in it.
+
+## Alert sources
+
+`Parse` turns a message into signals. It runs while the database waits, so it calls nobody and gets no way to do so. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards.
+
+- Choose an `ExternalKey` that stays the same for the same thing.
+- Return a `Heartbeat` for a test message, since nothing would ever resolve it.
+- Name the headers it needs in `Headers`. It sees no others.
+- `Example` is a real message. Put more of them into `testdata`.
+- The settings are ordinary JSON that everyone who can see the source can read, so keep secrets out of them. The console only has a form for the fields of the `mapping` capability.
+
+## Channels
+
+`Build` makes a channel from checked settings, and `Send` sends one page. `channels.Request` and `channels.Post` keep addresses and answers out of errors, and notice a rate limit. A library that does its own requests needs `ResponseError` and `Unreachable` for that. Shorten the text to the provider's limit with `Message.Fit`, which leaves the links whole, and set `Longest` so that the contract tries a page that's too long.
+
+Return `ErrRefused` when trying again can't help, `ErrInvalidReply` when nobody can tell whether the page arrived, and `Expired` when the address is gone for good, which switches the channel off.
+
+The settings are stored encrypted as a whole. Leaving them out of an edit keeps them, and an object replaces them all.
+
+- `receipt` asks about one page until somebody acknowledges it, `updates` reads an inbox that several pages share, and `callback` takes a signed form from the provider.
+- `repeat` is for a provider that repeats a page by itself. Set how long, and `Cancel`. Firstline keeps what's needed to cancel until it worked, even when the channel is deleted. That doesn't take a `receipt`.
+- `Watch` lets the watchdog use the channel too.
+
+## Publish targets
+
+`Upload` makes the place hold a set of files. `Files.Diff` compares them with the manifest of the last time and says what to write first: pages come after what they need. Leave files alone that aren't Firstline's. Without the `credential` capability there's no secret, and with it `Display.Credential` is the form for a new one and the field `secretName` has its name.
+
+The settings are the fields of `domain.PublishTarget`, which the API and the config files share. A provider picks from them. A new one needs a change there.
+
+## Code hosts
+
+`Address` recognises a repository and turns its address into the one for people. A kind that takes any server sets `Fallback`, and one that knows its own address goes before it.
+
+`Open` gets a token only with `token`, and one from the connected GitHub App only with `app`. A host without either needs no credential. `Prepare` makes the request before the change is claimed. `Start` is called once. If its answer is lost, `Find` looks for the run by the ID of the change, and `Follow` waits for the result.
+
+Firstline does the approval, reads the files, keeps the token and checks the result.
+
+## Engines
+
+`Status` says whether it can work, and `Turn` takes it through one turn. The caller puts messages into the inbox while it runs, and the engine says which ones it took. An engine that speaks MCP gets an address and a token for the tools. Return `engines.Failed` with the kind that fits, because that decides whether Firstline tries again or hands over.
+
+Set `Display.SignIn` when it needs a key. Engines that name the same secret share it. With `install`, implement `Installer`; the API then has a route to install it.
+
+## When a provider is gone
+
+After a downgrade, or when somebody removes a provider, the database and config files still name it. Firstline starts and works without it:
+
+- Its page in the console says that this version doesn't have it, and admins see the whole list on the overview. It can be deleted there.
+- A source answers its messages with the reason, and its checks stay as they were.
+- Pages go out through the other channels. The page's own list says why this one failed.
+- The other publish targets go on. Saving them keeps the settings of the one that's gone.
+- The responder hands over to people until somebody chooses another engine.
+- A change that waits for a code host is withdrawn, and one that has started ends as unknown.
+- The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
+- The watchdog skips the channel and logs that. It refuses to start when it has no other.
+
+## What stays outside
+
+These know a provider by name, each for a reason:
+
+| Where | Why |
+| --- | --- |
+| "This device" in the console, `/channels/webpush-key`, the server's push keys | Only the browser that gets the pages can ask for permission and give out its address, and it needs the server's key first. |
+| The GitHub connection: its pages, its API, the `githubApp` settings and "The GitHub App" in the repository form | It's one app for reading repositories and starting workflows, with its own key and sign-in at GitHub. The settings are stored and in the API. `internal/githubapp` and `internal/repository` also use how the `github` package reads GitHub's answers. |
+| `ANTHROPIC_API_KEY`, `FIRSTLINE_CLAUDE_BIN`, `FIRSTLINE_CLAUDE_VERSION`, `firstline claude` | People's deployments use these names, and signing in needs a terminal on the server. |
+| `sonnet` as the usual model | It's the default of a setting that all engines share. |
+| `url`, `token`, `user`, `chatId` and `to` in the watchdog's file | The file can't change its shape. A channel says which of them it uses. |
+| Known shapes of credentials in `internal/redact` | It masks them in any text, wherever they come from. |
+| The routes `/responder/KIND/install` | The kinds are in the API's description, so that clients can check them. They're generated. |
+| Sentences with examples, such as "a website in Kuma" | They explain an idea. Nothing depends on them. |
+
+## A future process boundary
+
+A provider could later run in a process of its own. Everything it gets is a message already: its settings, one input, a deadline and limited access to the network. The interfaces have no database handle and no key of Firstline's, apart from those of the two engines.
+
+Before there's a transport, decide how to sign and isolate plugins, agree on versions, grant access, limit resources, handle crashes and prevent a page from being sent twice.

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,7 +35,7 @@ func TestChannelPrivacy(t *testing.T) {
 		defer server.Close()
 		u := f.user("Grace", domain.RoleResponder)
 		raw := `{"url":"` + server.URL + `/supersecret","secret":"supersecret"}`
-		ch := f.channel(u, domain.ChannelWebhook, raw)
+		ch := f.channel(u, "webhook", raw)
 		if ch.EndpointHash != "" {
 			t.Fatal(ch)
 		}
@@ -92,33 +93,35 @@ func TestChannelPrivacy(t *testing.T) {
 func TestChannelKinds(t *testing.T) {
 	c := New(Deps{}).Channels()
 	kinds := c.Kinds()
-	if len(kinds) != 10 {
-		t.Fatal(kinds)
+	if len(kinds) == 0 {
+		t.Fatal("no kinds")
 	}
 	for _, k := range kinds {
-		if k.Kind == domain.ChannelEmail && (k.Available || k.Unavailable == "") {
+		if k.Kind == "email" && (k.Available || k.Unavailable == "") {
 			t.Fatal("email available without SMTP")
 		}
-		if len(k.Fields) == 0 || k.Name == "" || k.Description == "" {
+		// Some need no settings. The console counts on a list all the same.
+		if k.Fields == nil || k.Name == "" || k.Description == "" {
 			t.Fatal(k)
 		}
-		if _, err := c.validate(k.Kind, []byte("{}")); err == nil {
-			t.Fatal("empty config accepted", k.Kind)
+		needs := slices.ContainsFunc(k.Fields, func(f core.ChannelField) bool { return f.Required })
+		if _, err := c.validate(k.Kind, []byte("{}")); (err != nil) != needs {
+			t.Fatal("empty config", k.Kind, err)
 		}
 	}
 	for _, tc := range []struct {
 		k   domain.ChannelKind
 		raw string
 	}{
-		{domain.ChannelWebhook, `{"url":"file:///supersecret","secret":"abc"}`},
-		{domain.ChannelDiscord, `{"url":"https://user:supersecret@example.org"}`},
-		{domain.ChannelTelegram, `{"chatId":"abc","botToken":"supersecret"}`},
-		{domain.ChannelEmail, `{"to":"supersecret"}`},
-		{domain.ChannelTwilioSMS, `{"accountSid":"AC","authToken":"supersecret","from":"a","to":"b"}`},
-		{domain.ChannelNtfy, `{"topic":"a","token":"supersecret","username":"b","password":"c"}`},
-		{domain.ChannelNtfy, `{"topic":"a","username":"supersecret"}`},
-		{domain.ChannelNtfy, `{"topic":"../supersecret"}`},
-		{domain.ChannelSlack, `{"url":"https://example.org","supersecret":"extra"}`},
+		{"webhook", `{"url":"file:///supersecret","secret":"abc"}`},
+		{"discord", `{"url":"https://user:supersecret@example.org"}`},
+		{"telegram", `{"chatId":"abc","botToken":"supersecret"}`},
+		{"email", `{"to":"supersecret"}`},
+		{"twilio_sms", `{"accountSid":"AC","authToken":"supersecret","from":"a","to":"b"}`},
+		{"ntfy", `{"topic":"a","token":"supersecret","username":"b","password":"c"}`},
+		{"ntfy", `{"topic":"a","username":"supersecret"}`},
+		{"ntfy", `{"topic":"../supersecret"}`},
+		{"slack", `{"url":"https://example.org","supersecret":"extra"}`},
 	} {
 		if _, err := c.validate(tc.k, []byte(tc.raw)); err == nil || strings.Contains(err.Error(), "supersecret") {
 			t.Fatal(tc.k, err)
@@ -154,7 +157,7 @@ func TestWebPush(t *testing.T) {
 				priv, err := ecdh.P256().GenerateKey(rand.Reader)
 				must(t, err)
 				raw := fmt.Sprintf(`{"endpoint":"%s/sub","expirationTime":null,"keys":{"auth":"AAAAAAAAAAAAAAAAAAAAAA","p256dh":"%s"}}`, server.URL, base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()))
-				ch := f.channel(f.u, domain.ChannelWebPush, raw)
+				ch := f.channel(f.u, "webpush", raw)
 				want := fmt.Sprintf("%x", sha256.Sum256([]byte(server.URL+"/sub")))
 				list, err := f.s.Channels().ForUser(f.ctx, f.u.ID)
 				must(t, err)

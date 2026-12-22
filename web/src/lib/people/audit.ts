@@ -1,4 +1,5 @@
 import type { AuditEntry } from '#lib/api/index.ts';
+import { nameOf } from '#lib/config/catalog.ts';
 
 /**
  * What the audit log's actions mean, after the name of who did it and before the name of the object:
@@ -17,7 +18,6 @@ const actions: Record<string, string> = {
 	'channel.delete': 'deleted the paging channel',
 	'policy.replace': 'changed what the responder may do',
 	'grant.delete': 'took back a standing approval',
-	'responder.install': 'started installing Claude Code',
 	'mcp.put': 'saved the tool server',
 	'mcp.delete': 'disconnected the tool server',
 	'runner.token': 'made an enrolment command for {a host}',
@@ -101,6 +101,7 @@ const inTheWords = new Set(['settings', 'engine']);
 export function auditAction(
 	entry: Pick<AuditEntry, 'action' | 'objectKind' | 'objectId' | 'objectName'> & { actor?: AuditEntry['actor'] }
 ): { before: string; name?: string; after?: string } {
+	if (entry.action === 'responder.install') return { before: `started installing ${nameOf('engines', entry.objectId)}` };
 	const name = inTheWords.has(entry.objectKind) ? '' : entry.objectName;
 	const own = entry.actor?.kind === 'user' && entry.actor.id === entry.objectId ? ownAccount[entry.action] : undefined;
 	if (own) return { before: own };

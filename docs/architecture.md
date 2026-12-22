@@ -22,19 +22,22 @@ internal/
   incident/               incident, update, timeline and maintenance lifecycle. The only writer of incidents
   status/                 projects component status, records intervals, computes uptime
   correlate/              check state -> incidents
-  ingest/                 adapters: kuma, healthchecks, alertmanager, grafana, netdata, webhook
+  integration/            what every provider shares: its description, checks, registry and runtime
+  providers/              the one list of all providers. examples/ has one of each family for a copy
+  ingest/                 receives alerts. sources/ holds one package per kind of source
   monitor/                built-in heartbeats and HTTP, TCP, DNS checks
-  paging/                 hours, rotas, escalation, deliveries. channels/ holds one file per channel
+  paging/                 hours, rotas, escalation, deliveries. channels/ holds one package per kind
   policy/                 rules -> allow, ask, deny; rate limits; grants
   tools/                  tool registry, invocation, approvals. platform tools live here
+  codehost/               starts and follows approved changes. One package per code host
   repository/             Git reads, exact edits and each replica’s bare cache
   mcp/                    MCP server over the registry, and the client for operator-connected servers
-  responder/              orchestrator, brief, limits. claudecode/ and anthropic/ are the engines
+  responder/              orchestrator, brief, limits. engines/ holds one package per engine
   runnerproto/            wire messages and signing shared by both ends
   runnerhub/              server end: enrolment, connections, cross-replica dispatch
   runner/                 host end: connection, local allowlist, tool implementations
   statuspage/             public HTML, feeds, status.json, and static rendering for snapshots
-  publish/                snapshot targets: directory, S3, GitHub Pages
+  publish/                keeps copies of the status page. targets/ holds one package per kind of place
   subscribe/              subscriber confirmation and delivery; outbound webhooks
   auth/                   passwords, sessions, OIDC, API tokens, roles
   configfile/             config as code: load, validate, plan, apply
@@ -46,7 +49,7 @@ web/                      SvelteKit console (static adapter), served at /app
 deploy/                   compose, swarm, helm, cloudflare
 ```
 
-Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` <- `app`. A service never imports another service; it takes a `core` interface. Only `store` contains SQL. Only `app` constructs services.
+Dependency direction: `domain` <- `core` <- `store`, `bus` <- services <- `api` <- `app`. A service never imports another service; it takes a `core` interface. Only `store` contains SQL. Only `app` constructs services. A provider imports its family's interface package and `integration`, and `providers` registers them all. [integrations.md](integrations.md) says how to add one.
 
 ## 2. Conventions
 

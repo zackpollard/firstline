@@ -38,6 +38,7 @@ type Deps struct {
 type Service struct {
 	appTokens githubapp.Cache
 	actions   *http.Client
+	downloads *http.Client
 	Deps
 	platform []platformTool
 }
@@ -48,7 +49,7 @@ var (
 )
 
 func New(d Deps) *Service {
-	s := &Service{Deps: d, actions: outbound.Client(outbound.Options{NoRedirects: true})}
+	s := &Service{Deps: d, actions: outbound.Client(outbound.Options{NoRedirects: true}), downloads: outbound.Client(outbound.Options{PublicOnly: true, NoRedirects: true})}
 	s.platform = s.platformTools()
 	return s
 }

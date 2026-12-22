@@ -6,6 +6,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 func TestAnAutomaticIncidentGetsOneRun(t *testing.T) {
@@ -273,7 +274,7 @@ func TestAQuickReopenStartsAFreshRun(t *testing.T) {
 	for name, working := range map[string]bool{"waiting": false, "working": true} {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, h *harness) {
-				started := make(chan Session, 1)
+				started := make(chan engines.Session, 1)
 				if working {
 					started, _ = h.engine.blocking()
 				}

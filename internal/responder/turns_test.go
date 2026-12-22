@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -68,9 +69,9 @@ func TestMessagesReachATurnInProgress(t *testing.T) {
 func TestAMessageTheEngineMissedStartsAnotherTurn(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			m := <-inbox
-			return TurnResult{SessionID: s.SessionID, Consumed: []string{m.ID}}, nil
+			return engines.TurnResult{SessionID: s.SessionID, Consumed: []string{m.ID}}, nil
 		})
 		h.say(inc.ID, "left in the inbox")
 		h.settled()
@@ -85,8 +86,8 @@ func TestAMessageTheEngineMissedStartsAnotherTurn(t *testing.T) {
 func TestAnEngineThatReadsNothingHasFailed(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.set(func(_ context.Context, s Session, _ <-chan domain.Message, _ Sink) (TurnResult, error) {
-			return TurnResult{SessionID: s.SessionID}, nil
+		h.engine.set(func(_ context.Context, s engines.Session, _ <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
+			return engines.TurnResult{SessionID: s.SessionID}, nil
 		})
 		h.settled()
 		if run := h.wantStatus(inc.ID, domain.RunQueued); run.Failures != 1 {
@@ -98,7 +99,7 @@ func TestAnEngineThatReadsNothingHasFailed(t *testing.T) {
 func TestAFailedTurnIsTriedAgainTwice(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.failing(Failed(FailureOverloaded, "Anthropic's API is having problems."))
+		h.engine.failing(engines.Failed(engines.FailureOverloaded, "Anthropic's API is having problems."))
 		for i, wait := range []time.Duration{firstRetry, secondRetry} {
 			h.settled()
 			run := h.wantStatus(inc.ID, domain.RunQueued)
@@ -150,7 +151,7 @@ func TestARetryRepeatsMessagesAndListsToolCalls(t *testing.T) {
 
 		h.clock.Advance(time.Minute)
 		h.say(inc.ID, "try a restart")
-		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			h.toolCall(run, "docker_restart", domain.ClassOperate, domain.CallSucceeded)
 			return h.engine.take(s, inbox), errBoom
 		})
@@ -183,14 +184,14 @@ func TestARetryRepeatsMessagesAndListsToolCalls(t *testing.T) {
 }
 
 func TestSomeFailuresHandOverAtOnce(t *testing.T) {
-	for kind, atOnce := range map[FailureKind]bool{
-		FailurePlanLimit: true, FailureSignedOut: true, FailureNotInstalled: true, FailureModel: true,
-		FailureOverloaded: false, FailureContext: false, FailureHung: false, FailureOther: false,
+	for kind, atOnce := range map[engines.FailureKind]bool{
+		engines.FailurePlanLimit: true, engines.FailureSignedOut: true, engines.FailureNotInstalled: true, engines.FailureModel: true,
+		engines.FailureOverloaded: false, engines.FailureContext: false, engines.FailureHung: false, engines.FailureOther: false,
 	} {
 		t.Run(string(kind), func(t *testing.T) {
 			each(t, func(t *testing.T, h *harness) {
 				inc := h.incident()
-				h.engine.failing(Failed(kind, "It broke."))
+				h.engine.failing(engines.Failed(kind, "It broke."))
 				h.settled()
 				want, pages := domain.RunQueued, 0
 				if atOnce {
@@ -208,7 +209,7 @@ func TestSomeFailuresHandOverAtOnce(t *testing.T) {
 func TestAConversationTheEngineCantContinueStartsFresh(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.failing(Failed(FailureContext, "The conversation grew too long for the model."))
+		h.engine.failing(engines.Failed(engines.FailureContext, "The conversation grew too long for the model."))
 		before := h.service
 		h.settled()
 		h.clock.Advance(firstRetry)
@@ -226,7 +227,7 @@ func TestAConversationTheEngineCantContinueStartsFresh(t *testing.T) {
 func TestAPanicIsAFailedTurn(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.set(func(context.Context, Session, <-chan domain.Message, Sink) (TurnResult, error) {
+		h.engine.set(func(context.Context, engines.Session, <-chan domain.Message, engines.Sink) (engines.TurnResult, error) {
 			panic("broken engine")
 		})
 		h.settled()
@@ -417,12 +418,12 @@ func TestTheCostLimitStopsATurnInProgress(t *testing.T) {
 		h.settings.set(func(s *domain.Settings) { s.Responder.MaxCostUSD = 1 })
 		inc := h.incident()
 		asked := 0
-		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 			res := h.engine.take(s, inbox)
 			for _, cost := range []float64{0.4, 0.8, 1.2, 1.6} {
 				asked++
 				res.CostUSD = cost
-				if err := sink.(Meter).Used(ctx, res); err != nil {
+				if err := sink.(engines.Meter).Used(ctx, res); err != nil {
 					return res, err
 				}
 			}
@@ -474,14 +475,14 @@ func TestTimeStopsWithTheEngine(t *testing.T) {
 	u := usage{since: at}
 	var active time.Duration
 	save := func(part store.TurnUsage) error { active += part.Active; return nil }
-	must(t, u.record(at.Add(30*time.Second), TurnResult{}, save))
+	must(t, u.record(at.Add(30*time.Second), engines.TurnResult{}, save))
 	u.stop(at.Add(time.Minute))
 	for range 2 {
 		at = at.Add(5 * time.Minute)
 		if u.running(at) > 30*time.Second {
 			t.Errorf("it has run for %s since it was last recorded", u.running(at))
 		}
-		must(t, u.record(at, TurnResult{}, save))
+		must(t, u.record(at, engines.TurnResult{}, save))
 	}
 	if active != time.Minute {
 		t.Errorf("recorded %s of work, want a minute", active)
@@ -498,13 +499,13 @@ func TestUsageIsRecordedOnceEvenWhenSavingFails(t *testing.T) {
 		saved.InputTokens += part.InputTokens
 		return nil
 	}
-	must(t, u.record(at.Add(time.Minute), TurnResult{CostUSD: 1, InputTokens: 10}, save))
-	if err := u.record(at.Add(2*time.Minute), TurnResult{CostUSD: 2, InputTokens: 20}, func(store.TurnUsage) error { return errBoom }); err == nil {
+	must(t, u.record(at.Add(time.Minute), engines.TurnResult{CostUSD: 1, InputTokens: 10}, save))
+	if err := u.record(at.Add(2*time.Minute), engines.TurnResult{CostUSD: 2, InputTokens: 20}, func(store.TurnUsage) error { return errBoom }); err == nil {
 		t.Error("the error was lost")
 	}
-	must(t, u.record(at.Add(3*time.Minute), TurnResult{}, save)) // the tick
-	must(t, u.record(at.Add(4*time.Minute), TurnResult{CostUSD: 3, InputTokens: 30}, save))
-	must(t, u.record(at.Add(5*time.Minute), TurnResult{}, save)) // a panic
+	must(t, u.record(at.Add(3*time.Minute), engines.TurnResult{}, save)) // the tick
+	must(t, u.record(at.Add(4*time.Minute), engines.TurnResult{CostUSD: 3, InputTokens: 30}, save))
+	must(t, u.record(at.Add(5*time.Minute), engines.TurnResult{}, save)) // a panic
 	if want := (store.TurnUsage{Active: 5 * time.Minute, CostUSD: 3, InputTokens: 30}); saved != want {
 		t.Errorf("recorded %+v, want %+v", saved, want)
 	}
@@ -513,7 +514,7 @@ func TestUsageIsRecordedOnceEvenWhenSavingFails(t *testing.T) {
 func TestATurnThatLostItsRunSaysNothing(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+		h.engine.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 			must(t, New(h.service.d).Stop(h.ctx, domain.System, inc.ID, "stopped elsewhere"))
 			err := sink.Text(h.ctx, "I'll restart it.")
 			if err == nil {
@@ -557,7 +558,7 @@ func TestUsageAddsUpAcrossTurnsAndFailures(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
 		var fail error
-		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			h.clock.Advance(time.Minute)
 			res := h.engine.take(s, inbox)
 			res.InputTokens, res.OutputTokens, res.CostUSD = 100, 10, 0.25
@@ -577,10 +578,10 @@ func TestUsageAddsUpAcrossTurnsAndFailures(t *testing.T) {
 func TestWhatTheAgentSaysIsKeptWithoutSecrets(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 			for _, text := range []string{"The log has password=hunter2000 in it.\x00", "  "} {
 				if err := sink.Text(ctx, text); err != nil {
-					return TurnResult{}, err
+					return engines.TurnResult{}, err
 				}
 			}
 			return h.engine.take(s, inbox), nil
@@ -661,7 +662,7 @@ func TestWhatAnEndedRunHeardIsntSaidToTheNext(t *testing.T) {
 					inc := h.incident()
 					h.say(inc.ID, "restart the importer")
 					working, ended := make(chan struct{}), make(chan struct{})
-					h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+					h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 						res := h.engine.take(s, inbox)
 						close(working)
 						<-ended
@@ -698,7 +699,7 @@ func TestWhatAnEndedRunHeardIsntSaidToTheNext(t *testing.T) {
 func TestAFailedHandOverIsTriedAgain(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		inc := h.incident()
-		h.engine.failing(Failed(FailurePlanLimit, "The Claude plan has reached its usage limit."))
+		h.engine.failing(engines.Failed(engines.FailurePlanLimit, "The Claude plan has reached its usage limit."))
 		h.pager.failing(errBoom, "")
 		h.tick()
 		within(t, "the first try", func() bool { return h.pager.attempts() > 0 })
@@ -871,7 +872,7 @@ func TestANewRunWaitsForTheOldTurnToBeOver(t *testing.T) {
 		working, gone := make(chan struct{}), make(chan struct{})
 		leave := sync.OnceFunc(func() { close(gone) })
 		defer leave()
-		h.engine.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			res := h.engine.take(s, inbox)
 			close(working)
 			<-gone
@@ -1006,7 +1007,7 @@ func TestNarrationIsNoProgress(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		i := h.incident()
 		turn := 0
-		h.engine.set(func(ctx context.Context, s Session, in <-chan domain.Message, sink Sink) (TurnResult, error) {
+		h.engine.set(func(ctx context.Context, s engines.Session, in <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 			turn++
 			return h.engine.take(s, in), sink.Text(ctx, fmt.Sprintf("Look %d: nothing has changed.", turn))
 		})

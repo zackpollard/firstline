@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -147,7 +148,7 @@ func TestARestartDoesntRepeatMemories(t *testing.T) {
 		h.settled()
 		run := h.run(inc.ID)
 		h.say(inc.ID, "go on")
-		h.engine.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+		h.engine.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 			for _, tool := range []string{"recall", "remember", "update_memory"} {
 				h.toolCall(run, tool, domain.ClassPlatform, domain.CallSucceeded)
 			}

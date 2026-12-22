@@ -4,10 +4,10 @@
 -->
 <script lang="ts">
 	import type { Source } from '#lib/api/index.ts';
-	import { NO_ADDRESS, setupFor, type SourceKind } from '#lib/config/setup.ts';
+	import { nameOf } from '#lib/config/catalog.ts';
+	import { NO_ADDRESS, setupFor } from '#lib/config/setup.ts';
 	import Steps from '#lib/config/Steps.svelte';
 	import { Button, CodeBlock, Markdown, Notice, Time } from '#lib/ui/index.ts';
-	import { labels } from '#lib/words.ts';
 	import Glyph from '#lib/ui/Glyph.svelte';
 
 	interface Props {
@@ -22,7 +22,7 @@
 	}
 	let { source, url, before = null, refresh, onreplace, onclose }: Props = $props();
 
-	const setup = $derived(setupFor(source.kind as SourceKind, url, source.config));
+	const setup = $derived(setupFor(source.kind, url, source.config));
 	const heard = $derived(source.lastSeenAt && (!url || source.lastSeenAt !== before) ? source.lastSeenAt : undefined);
 </script>
 
@@ -62,7 +62,7 @@
 
 	{#if setup.notes.length}
 		<section class="space-y-4 border-t-2 border-ink pt-3">
-			<h3 class="text-xl">Good to know about {labels.source[source.kind]}</h3>
+			<h3 class="text-xl">Good to know about {nameOf('sources', source.kind)}</h3>
 			{#each setup.notes as note, i (i)}
 				<div class="space-y-2">
 					<Markdown text={note.say} />

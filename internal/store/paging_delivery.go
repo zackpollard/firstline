@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -56,18 +57,37 @@ func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) e
 const (
 	newerPage   = `EXISTS (SELECT 1 FROM pages n WHERE n.incident_id=p.incident_id AND (n.created_at,n.id)>(p.created_at,p.id))`
 	pageWaiting = `(p.status IN ('held','active') OR p.status='exhausted' AND NOT ` + newerPage + `)`
-	canPoll     = `(d.status='sent' AND d.channel_id IS NOT NULL AND (d.channel_kind='telegram' OR d.channel_kind='pushover' AND d.provider_ref<>''))`
 	pageOver    = `(p.status IN ('acked','cancelled') OR p.status='exhausted' AND ` + newerPage + `)`
 )
 
-func (s *Store) PollPageDeliveries(ctx context.Context) ([]domain.PageDelivery, error) {
-	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries d WHERE `+canPoll+`
- AND page_id IN (SELECT p.id FROM pages p WHERE `+pageWaiting+`) ORDER BY id`)
+// PagingKinds are the kinds of channel that something still has to be asked or told after
+// a page went out.
+type PagingKinds struct {
+	// Receipt can be asked about each page, Inbox about all of an account's, and Repeat has
+	// to be told when to stop.
+	Receipt, Inbox, Repeat []string
+	// All is every kind there is. A page through any other can't be asked about any more.
+	All []string
 }
 
-func (s *Store) PageRepeats(ctx context.Context) ([]domain.PageDelivery, error) {
-	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE channel_kind='pushover' AND provider_ref<>'' AND
- (status='acked' OR page_id IN (SELECT p.id FROM pages p WHERE `+pageOver+`))`)
+func (k PagingKinds) canPoll() (string, []any) {
+	inbox, args := in(k.Inbox)
+	receipt, more := in(k.Receipt)
+	return `(d.status='sent' AND d.channel_id IS NOT NULL AND (d.channel_kind IN ` + inbox + ` OR d.channel_kind IN ` + receipt + ` AND d.provider_ref<>''))`, append(args, more...)
+}
+
+func (s *Store) PollPageDeliveries(ctx context.Context, kinds PagingKinds) ([]domain.PageDelivery, error) {
+	canPoll, args := kinds.canPoll()
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries d WHERE `+canPoll+`
+ AND page_id IN (SELECT p.id FROM pages p WHERE `+pageWaiting+`) ORDER BY id`, args...)
+}
+
+func (s *Store) PageRepeats(ctx context.Context, kinds PagingKinds) ([]domain.PageDelivery, error) {
+	repeating, args := in(kinds.Repeat)
+	known, more := in(kinds.All)
+	args = append(args, more...)
+	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE (channel_kind IN `+repeating+` OR cancel_token_enc<>'' AND channel_kind NOT IN `+known+`) AND provider_ref<>'' AND
+ (status='acked' OR page_id IN (SELECT p.id FROM pages p WHERE `+pageOver+`))`, args...)
 }
 
 func (s *Store) ClearPageRef(ctx context.Context, d domain.PageDelivery) error {
@@ -84,7 +104,9 @@ func (s *Store) PagingChannelResult(ctx context.Context, c domain.Channel, probl
 
 // PagingWake is when the next send, step or hold is due, and nextPoll at the latest
 // while a provider has to be asked about an acknowledgement or a repeat.
-func (s *Store) PagingWake(ctx context.Context, nextPoll time.Time) (time.Time, error) {
+func (s *Store) PagingWake(ctx context.Context, kinds PagingKinds, nextPoll time.Time) (time.Time, error) {
+	canPoll, polled := kinds.canPoll()
+	repeating, repeated := in(kinds.Repeat)
 	var at *time.Time
 	err := s.q(ctx).QueryRowContext(ctx, s.rebind(`SELECT MIN(due) FROM (
  SELECT MIN(next_attempt_at) AS due FROM page_deliveries WHERE status IN ('pending','sending')
@@ -92,8 +114,8 @@ func (s *Store) PagingWake(ctx context.Context, nextPoll time.Time) (time.Time, 
  UNION ALL SELECT CAST(? AS BIGINT) WHERE EXISTS (
  SELECT 1 FROM page_deliveries d JOIN pages p ON d.page_id=p.id
  WHERE (`+canPoll+` AND `+pageWaiting+`)
- OR (d.channel_kind='pushover' AND d.provider_ref<>'' AND `+pageOver+`))
- ) AS wake`), ms(nextPoll)).Scan(timePtrCol{&at})
+ OR (d.channel_kind IN `+repeating+` AND d.provider_ref<>'' AND `+pageOver+`))
+ ) AS wake`), slices.Concat([]any{ms(nextPoll)}, polled, repeated)...).Scan(timePtrCol{&at})
 	if at == nil {
 		return time.Time{}, err
 	}

@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, call, type CreatedSource, type Source } from '#lib/api/index.ts';
+	import { can, providerOf } from '#lib/config/catalog.ts';
 	import { sourceKinds, usualName, type SourceKind } from '#lib/config/setup.ts';
 	import { mappingConfig, mappingOf } from '#lib/config/webhook.ts';
 	import { Choice, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
@@ -15,17 +16,18 @@
 	}
 	let { source, oncreated, onsaved, oncancel }: Props = $props();
 
-	const kind = untrack(() => (source?.kind ?? 'kuma') as SourceKind);
+	const kind = untrack(() => (source?.kind ?? sourceKinds[0]!.value) as SourceKind);
 	const start = untrack(() => ({ kind, name: source?.name ?? usualName(kind), mapping: mappingOf(source?.config) }));
 	let made: CreatedSource | undefined;
 
 	const it = form(start, async ({ kind, name, mapping }) => {
-		const config = kind === 'webhook' ? { config: mappingConfig(mapping) } : {};
+		const config = can(providerOf('sources', kind), 'mapping') ? { config: mappingConfig(mapping) } : {};
 		if (source) {
 			await call(api.PATCH('/api/v1/sources/{id}', { params: { path: { id: source.id } }, body: { name, ...config } }));
 			toast.ok(`${name} saved.`);
 		} else made = await call(api.POST('/api/v1/sources', { body: { kind, name, ...config } }));
 	});
+	const provider = $derived(providerOf('sources', it.values.kind));
 	let ownName = $state(untrack(() => !!source));
 </script>
 
@@ -41,12 +43,8 @@
 			/>
 		</Field>
 	{/if}
-	<Field
-		name="name"
-		label="Name"
-		help={it.values.kind === 'netdata' ? 'One source can serve all your hosts.' : 'To tell it from others of its kind.'}
-	>
+	<Field name="name" label="Name" help={provider?.display.nameHelp ?? 'To tell it from others of its kind.'}>
 		<Input bind:value={it.values.name} oninput={() => (ownName = true)} />
 	</Field>
-	{#if it.values.kind === 'webhook'}<MappingFields bind:value={it.values.mapping} error={it.errors['config']} />{/if}
+	{#if can(provider, 'mapping')}<MappingFields bind:value={it.values.mapping} error={it.errors['config']} />{/if}
 </Form>

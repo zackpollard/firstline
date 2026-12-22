@@ -28,7 +28,7 @@ func TestCorrelationBlockedByPendingApproval(t *testing.T) {
 // A webhook may carry more alerts than a statement may have parameters.
 func TestLockChecksForHugePayload(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, _ *clock.Fake) {
-		src := domain.Source{Kind: domain.SourceWebhook, Name: "Example"}
+		src := domain.Source{Kind: "webhook", Name: "Example"}
 		must(t, s.CreateSource(t.Context(), &src, "hash"))
 		must(t, s.CreateCheck(t.Context(), &domain.Check{SourceID: src.ID, ExternalKey: "7", Name: "web"}))
 		keys := make([]string, 70_000)

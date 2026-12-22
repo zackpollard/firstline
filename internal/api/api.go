@@ -30,6 +30,7 @@ type Deps struct {
 	Box            *secretbox.Box
 	TestRepository func(context.Context, domain.Repository) error
 	ConfigProblem  func() string
+	ConfigSkipped  func() string
 	Config         *config.Config
 	Clock          clock.Clock
 	Log            *slog.Logger
@@ -103,6 +104,19 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerKnowledge()
 	a.registerAdmin()
 	a.documentVersions()
+	schemas := a.OpenAPI().Components.Schemas.Map()
+	enum := func(schema, property string, values []any) {
+		field := schemas[schema].Properties[property]
+		field.Enum = values
+		field.PrecomputeMessages()
+	}
+	enum("SourceCreate", "kind", domain.SourceKinds())
+	enum("Source", "kind", append(domain.SourceKinds(), string(domain.SourceBuiltin)))
+	enum("Channel", "kind", domain.ChannelKinds())
+	enum("ChannelBody", "kind", domain.ChannelKinds())
+	enum("PageDelivery", "channelKind", domain.ChannelKinds())
+	enum("PublishTarget", "kind", domain.TargetKinds())
+	enum("ResponderSettings", "engine", domain.EngineKinds())
 	// MarshalJSON also exposes the effective impact.
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]

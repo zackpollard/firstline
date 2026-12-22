@@ -1,0 +1,1 @@
+UPDATE settings SET value='{"enabled":false,"engine":"claude-code","model":"sonnet","mode":"observe","minSeverity":"minor","maxConcurrent":3,"maxMinutes":60,"maxActions":20,"maxCostUsd":0,"instructions":""}' WHERE key='responder';

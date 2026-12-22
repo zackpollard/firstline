@@ -1,4 +1,5 @@
 import type { Check } from '#lib/api/index.ts';
+import { can, providers, type ProviderField } from './catalog.ts';
 
 /** How a generic webhook's JSON is read. The same fields as the server's `config` for such a source. */
 export interface Mapping {
@@ -14,18 +15,12 @@ export interface Mapping {
 	ok: string[];
 }
 
-export const usualMapping: Mapping = {
-	key: 'key',
-	name: 'name',
-	state: 'status',
-	summary: 'summary',
-	url: 'url',
-	time: 'time',
-	labels: 'labels',
-	arrayPath: '',
-	firing: ['firing', 'down', 'critical', 'alert', 'failed', 'error'],
-	ok: ['ok', 'up', 'resolved', 'clear', 'healthy']
-};
+/** The settings of a source that reads any JSON, with their names for people and their defaults. */
+export const mappingFields: readonly ProviderField[] = providers('sources').find((p) => can(p, 'mapping'))?.fields ?? [];
+
+export const usualMapping = Object.fromEntries(
+	mappingFields.map(({ name, type, default: usual = '' }) => [name, type === 'strings' ? usual.split(',') : usual])
+) as unknown as Mapping;
 
 /** The mapping a source has, with what it left out filled in. */
 export function mappingOf(config: unknown): Mapping {

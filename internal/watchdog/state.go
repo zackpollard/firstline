@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
 const pagingProblem = "Firstline cannot deliver pages"
@@ -32,24 +33,24 @@ type state struct {
 	// Known are the current problems that someone has acknowledged.
 	Known    []string             `json:"known,omitempty"`
 	Channels map[string]*delivery `json:"channels,omitempty"`
-	// Obsolete are Pushover pages still to be cancelled, whichever outage they were for.
+	// Obsolete are repeating pages still to be cancelled, whichever outage they were for.
 	Obsolete []receipt `json:"obsolete,omitempty"`
 }
 
-// receipt is a page Pushover repeats by itself until Expires.
+// receipt is a page that its provider repeats by itself until Expires.
 type receipt struct {
 	Channel string    `json:"channel"`
 	ID      string    `json:"id"`
 	Expires time.Time `json:"expires"`
 }
 
-// clear forgets the outage, but not what Pushover is still repeating.
+// clear forgets the outage, but not what a provider is still repeating.
 func (st *state) clear() {
 	st.retire()
 	*st = state{Loops: st.Loops, LoopsAt: st.LoopsAt, Obsolete: st.Obsolete}
 }
 
-// retire marks every page Pushover is repeating for cancellation.
+// retire marks every page a provider is repeating for cancellation.
 func (st *state) retire() {
 	for _, key := range slices.Sorted(maps.Keys(st.Channels)) {
 		if d := st.Channels[key]; d != nil && d.Receipt != "" {
@@ -65,10 +66,10 @@ type delivery struct {
 	Failures int       `json:"failures,omitempty"`
 	// Told are the problems its last page named.
 	Told []string `json:"told,omitempty"`
-	// Pushover repeats a page by itself until Expires.
+	// Receipt is a page that the provider repeats by itself until Expires.
 	Receipt string    `json:"receipt,omitempty"`
 	Expires time.Time `json:"expires,omitzero"`
-	// Offset is how far Telegram's updates have been read.
+	// Offset is how far the bot's updates have been read.
 	Offset int64 `json:"offset,omitempty"`
 	Done   bool  `json:"done,omitempty"`
 }
@@ -226,13 +227,13 @@ func (w *watch) page(ctx context.Context, ch channel, due []string) {
 		d = &delivery{}
 		w.state.Channels[ch.key()] = d
 	}
-	if waiting(now, d.Next, w.cfg.Repeat) || d.Receipt != "" && waiting(now, d.Expires, pushoverExpiry) {
+	if waiting(now, d.Next, w.cfg.Repeat) || d.Receipt != "" && waiting(now, d.Expires, channels.WatchExpiry) {
 		return
 	}
 	d.Receipt, d.Told = "", due
 	sent, err := w.deliver(ctx, ch, d, strings.Join(due, ". ")+".", false)
 	if err == nil && sent != "" {
-		d.Receipt, d.Expires = sent, now.Add(pushoverExpiry)
+		d.Receipt, d.Expires = sent, now.Add(channels.WatchExpiry)
 	}
 	w.save()
 }
@@ -266,13 +267,13 @@ func (w *watch) announceEnd(ctx context.Context) {
 	w.save()
 }
 
-// cancelObsolete stops Pushover from repeating pages that no longer matter.
+// cancelObsolete stops providers from repeating pages that no longer matter.
 func (w *watch) cancelObsolete(ctx context.Context) {
 	st := &w.state
 	before := len(st.Obsolete)
 	st.Obsolete = slices.DeleteFunc(st.Obsolete, func(r receipt) bool {
 		at := slices.IndexFunc(w.cfg.Channels, func(ch channel) bool { return ch.key() == r.Channel })
-		return at < 0 || !waiting(w.clk.Now(), r.Expires, pushoverExpiry) || w.cancel(ctx, w.cfg.Channels[at], r.ID)
+		return at < 0 || !waiting(w.clk.Now(), r.Expires, channels.WatchExpiry) || w.cancel(ctx, w.cfg.Channels[at], r.ID)
 	})
 	if len(st.Obsolete) != before {
 		w.save()

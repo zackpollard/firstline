@@ -24,6 +24,11 @@ func (a *apply) setSources(ctx context.Context) error {
 		if !ok {
 			old = existing[renamed[v.Name]]
 		}
+		if v.skip {
+			a.sources[v.Name] = old.ID
+			delete(existing, old.Name)
+			continue
+		}
 		if old.ID != "" && old.Kind != v.Kind {
 			return fmt.Errorf("%s:%d: Source %s can't change its kind from %s: give the new one another name and token", x.pos.file, x.pos.line, v.Name, old.Kind)
 		}
@@ -212,6 +217,9 @@ func (a *apply) setRules(ctx context.Context) error {
 	var desired, console []domain.CheckRule
 	for _, x := range a.checks {
 		v := x.v
+		if v.Source != "" && a.sources[v.Source] == "" {
+			continue // it was skipped, and never existed here
+		}
 		if v.MatchLabels == nil {
 			v.MatchLabels = map[string]string{}
 		}

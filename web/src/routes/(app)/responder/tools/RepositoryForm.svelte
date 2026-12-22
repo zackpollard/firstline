@@ -89,8 +89,7 @@
 				}
 			}
 			if (enabled) {
-				if (!workflowApp && !workflowToken.trim() && (!original?.changes || original.changes.githubApp || changed))
-					throw invalid('changes.token', 'Enter a workflow token for this address.');
+				// Only the server knows whether the code host at this address needs a workflow token.
 				body.changes = {
 					branch: changeBranch,
 					workflow,

@@ -27,8 +27,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"github.com/zackpollard/firstline/internal/codehost/github"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 )
@@ -96,14 +96,14 @@ func (s *Service) fetch(ctx context.Context, v domain.Repository, dir string, ol
 				return nil, errors.New("could not connect to Git over HTTPS, check the address and certificate")
 			}
 			if res.StatusCode != 200 {
-				status, _ = githubapp.Status(res, nil, s.clock.Now())
+				status, _ = github.Status(res, nil, s.clock.Now())
 				res.Body.Close()
 				return nil, fmt.Errorf("the Git server returned HTTP %d, check the URL and read access", res.StatusCode)
 			}
 			return res.Body, nil
 		}
 		refs, err := request(nil)
-		if err != nil && c.GitHubApp && githubapp.Denied(status) {
+		if err != nil && c.GitHubApp && github.Denied(status) {
 			if err := sign(); err != nil {
 				return err
 			}

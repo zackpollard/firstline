@@ -12,6 +12,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 const (
@@ -64,7 +65,7 @@ func (s *Service) problem(ctx context.Context, name string) string {
 	}
 	if seen.asking == nil {
 		seen.asking = make(chan struct{})
-		go s.ask(context.WithoutCancel(ctx), engine, seen)
+		go s.ask(context.WithoutCancel(ctx), name, engine, seen)
 	}
 	asking, late := seen.asking, seen.late
 	s.mu.Unlock()
@@ -87,13 +88,13 @@ func (s *Service) problem(ctx context.Context, name string) string {
 	return seen.problem
 }
 
-func (s *Service) ask(ctx context.Context, engine Engine, seen *seenStatus) {
+func (s *Service) ask(ctx context.Context, name string, engine engines.Engine, seen *seenStatus) {
 	ctx, cancel := context.WithTimeout(ctx, statusLimit)
 	defer cancel()
 	problem := "The responder's engine is broken."
 	defer func() {
 		if r := recover(); r != nil {
-			s.d.Log.Error("asking an engine how it is panicked", "engine", engine.Name(), "panic", r, "stack", string(debug.Stack()))
+			s.d.Log.Error("asking an engine how it is panicked", "engine", name, "panic", r, "stack", string(debug.Stack()))
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -132,10 +133,10 @@ func (s *Service) Status(ctx context.Context) (core.ResponderStatus, error) {
 			out.Running++
 		}
 	}
-	for _, e := range s.d.Engines {
-		st := e.Status(ctx)
+	for _, e := range s.d.Engines.List() {
+		st := e.Provider.Status(ctx)
 		out.Engines = append(out.Engines, st)
-		if e.Name() == set.Responder.Engine {
+		if e.Kind == set.Responder.Engine {
 			out.Problem = problemWith(st)
 			out.Ready = set.Responder.Enabled && out.Problem == ""
 		}
@@ -157,29 +158,30 @@ func (s *Service) Status(ctx context.Context) (core.ResponderStatus, error) {
 	return out, nil
 }
 
-// InstallClaudeCode starts the installer and returns. Status shows how it's going.
-func (s *Service) InstallClaudeCode(ctx context.Context, by domain.Actor) error {
-	for _, e := range s.d.Engines {
-		installer, ok := e.(Installer)
-		if !ok {
-			continue
-		}
-		if e.Status(ctx).Installing {
-			return domain.Conflict("The responder engine is already being installed.")
-		}
-		if err := s.d.Store.AppendAudit(ctx, by, "responder.install", "engine", e.Name(), e.Name(), nil); err != nil {
-			return err
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installLimit)
-			defer cancel()
-			if err := installer.Install(ctx); err != nil {
-				s.d.Log.Error("installing an engine failed", "engine", e.Name(), "error", err)
-			}
-		}()
-		return nil
+// Install starts an engine's installer and returns. Status shows how it's going.
+func (s *Service) Install(ctx context.Context, by domain.Actor, kind string) error {
+	e, ok := s.d.Engines.Lookup(kind)
+	if !ok {
+		return domain.Invalid("engine", "doesn't exist in this version of Firstline")
 	}
-	return domain.Invalid("", "No engine here needs installing.")
+	installer, ok := e.Provider.(engines.Installer)
+	if !ok || !e.Has("install") {
+		return domain.Invalid("", "%s needs no installing.", e.Name)
+	}
+	if e.Provider.Status(ctx).Installing {
+		return domain.Conflict("The responder engine is already being installed.")
+	}
+	if err := s.d.Store.AppendAudit(ctx, by, "responder.install", "engine", kind, kind, nil); err != nil {
+		return err
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installLimit)
+		defer cancel()
+		if err := installer.Install(ctx); err != nil {
+			s.d.Log.Error("installing an engine failed", "engine", kind, "error", err)
+		}
+	}()
+	return nil
 }
 
 // TestEngine asks the configured engine for one short reply, in a session of its own
@@ -198,7 +200,7 @@ func (s *Service) TestEngine(ctx context.Context) (string, error) {
 	inbox := make(chan domain.Message, 1)
 	inbox <- domain.Message{ID: "test", Body: "This is a test of the connection. Reply with one short sentence saying you're ready."}
 	var said replies
-	session := Session{SessionID: uuid.NewString(), Model: set.Responder.Model, SystemPrompt: "You are the AI responder of an incident response platform."}
+	session := engines.Session{SessionID: uuid.NewString(), Model: set.Responder.Model, SystemPrompt: "You are the AI responder of an incident response platform."}
 	if _, err := takeTurn(ctx, engine, session, inbox, &said); err != nil {
 		return "", domain.Invalid("", "%s", failure(err).Message)
 	}

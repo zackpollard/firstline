@@ -20,6 +20,8 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -86,7 +88,7 @@ func newHarness(t *testing.T, url, driver, dsn string) *harness {
 
 	h.user = domain.User{Email: "grace@example.com", Name: "Grace Field", Role: domain.RoleResponder}
 	must(t, s.PutUser(h.ctx, &h.user))
-	h.source = domain.Source{Kind: domain.SourceKuma, Name: "kuma", Enabled: true}
+	h.source = domain.Source{Kind: "kuma", Name: "kuma", Enabled: true}
 	must(t, s.CreateSource(h.ctx, &h.source, "hash"))
 	h.photos = h.component("photos", "Photos", true)
 	return h
@@ -101,9 +103,11 @@ func (h *harness) restart() {
 	h.ctx, h.lose = context.WithCancel(context.Background())
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h.events = &fakePublisher{Publisher: bus.New(h.store, log)}
+	var registry integration.Registry[engines.Engine]
+	registry.Register(fakeInfo("claude-code", "Claude Code"), h.engine)
 	h.service = New(Deps{
 		Store: h.store, Publisher: h.events, Incidents: &fakeIncidents{store: h.store}, Pager: h.pager,
-		Settings: h.settings, Clock: h.clock, Log: log, Engines: []Engine{h.engine}, MCPURL: "http://127.0.0.1/mcp", Host: "host-a",
+		Settings: h.settings, Clock: h.clock, Log: log, Engines: registry, MCPURL: "http://127.0.0.1/mcp", Host: "host-a",
 	})
 }
 
@@ -390,13 +394,15 @@ type fakeEngine struct {
 	mu       sync.Mutex
 	status   core.EngineStatus
 	onStatus func()
-	play     func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error)
-	sessions []Session
+	play     func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error)
+	sessions []engines.Session
 	heard    []domain.Message
 	install  func(ctx context.Context) error
 }
 
-func (f *fakeEngine) Name() string { return "claude-code" }
+func fakeInfo(kind, name string) integration.Info {
+	return integration.Info{Kind: kind, Name: name, Description: "A test engine.", Docs: "docs/design.md", Capabilities: []integration.Capability{{Name: "install"}}}
+}
 
 func (f *fakeEngine) Status(context.Context) core.EngineStatus {
 	if f.onStatus != nil {
@@ -409,7 +415,7 @@ func (f *fakeEngine) Status(context.Context) core.EngineStatus {
 
 func (f *fakeEngine) Install(ctx context.Context) error { return f.install(ctx) }
 
-func (f *fakeEngine) Turn(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error) {
+func (f *fakeEngine) Turn(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
 	f.mu.Lock()
 	f.sessions = append(f.sessions, s)
 	play := f.play
@@ -420,15 +426,15 @@ func (f *fakeEngine) Turn(ctx context.Context, s Session, inbox <-chan domain.Me
 	return f.take(s, inbox), nil
 }
 
-func (f *fakeEngine) set(play func(ctx context.Context, s Session, inbox <-chan domain.Message, sink Sink) (TurnResult, error)) {
+func (f *fakeEngine) set(play func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.play = play
 }
 
 // take consumes what's in the inbox now.
-func (f *fakeEngine) take(s Session, inbox <-chan domain.Message) TurnResult {
-	res := TurnResult{SessionID: s.SessionID}
+func (f *fakeEngine) take(s engines.Session, inbox <-chan domain.Message) engines.TurnResult {
+	res := engines.TurnResult{SessionID: s.SessionID}
 	for {
 		select {
 		case m := <-inbox:
@@ -454,24 +460,24 @@ func (f *fakeEngine) said() []string {
 	return out
 }
 
-func (f *fakeEngine) turns() []Session {
+func (f *fakeEngine) turns() []engines.Session {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]Session(nil), f.sessions...)
+	return append([]engines.Session(nil), f.sessions...)
 }
 
 // failing makes every turn fail after taking its messages.
 func (f *fakeEngine) failing(err error) {
-	f.set(func(_ context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+	f.set(func(_ context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 		return f.take(s, inbox), err
 	})
 }
 
 // blocking makes turns last until they're stopped or released. Each reports on
 // started, and takes in what arrives meanwhile.
-func (f *fakeEngine) blocking() (started chan Session, release chan struct{}) {
-	started, release = make(chan Session, 16), make(chan struct{})
-	f.set(func(ctx context.Context, s Session, inbox <-chan domain.Message, _ Sink) (TurnResult, error) {
+func (f *fakeEngine) blocking() (started chan engines.Session, release chan struct{}) {
+	started, release = make(chan engines.Session, 16), make(chan struct{})
+	f.set(func(ctx context.Context, s engines.Session, inbox <-chan domain.Message, _ engines.Sink) (engines.TurnResult, error) {
 		res := f.take(s, inbox)
 		started <- s
 		for {

@@ -18,7 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
-	"github.com/zackpollard/firstline/internal/responder/claudecode"
+	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/version"
 	"github.com/zackpollard/firstline/internal/watchdog"

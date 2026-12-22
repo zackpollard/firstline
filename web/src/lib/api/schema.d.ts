@@ -1635,7 +1635,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Install Claude Code with Anthropic's installer
+         * Install Claude Code
          * @description Needs the admin role.
          */
         post: operations["installClaudeCode"];
@@ -3383,6 +3383,8 @@ export interface components {
             liveRuns: components["schemas"]["Run"][];
             /** @description Active and the next ones, earliest first */
             maintenance: components["schemas"]["Maintenance"][];
+            /** @description What is configured for integrations that this version doesn't have, one per line. Only admins see this. */
+            providerProblem?: string;
             /** @description Resolved in the last 7 days */
             recent: components["schemas"]["Incident"][];
             responder: components["schemas"]["ResponderStatus"];

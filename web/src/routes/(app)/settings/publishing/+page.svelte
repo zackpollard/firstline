@@ -3,9 +3,10 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { api, call, type PublishTarget, type PublishTargetStatus } from '#lib/api/index.ts';
+	import { missing, nameOf } from '#lib/config/catalog.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { listed, visible } from '#lib/format.ts';
-	import { destination, targetBody, targetKinds } from '#lib/people/publishing.ts';
+	import { destination, targetBody } from '#lib/people/publishing.ts';
 	import { cantSave, saveSettings } from '#lib/people/settings.ts';
 	import SettingsLocked from '#lib/people/SettingsLocked.svelte';
 	import {
@@ -108,16 +109,24 @@
 				<ul class="divide-y divide-line border-y border-line">
 					{#each targets as target (target.id)}
 						{const state = $derived(stateOf(target))}
+						{const gone = $derived(missing('targets', target.kind))}
 						<li class="flex flex-wrap items-center gap-x-6 gap-y-3 py-4">
 							<div class={['min-w-0 flex-1 basis-72', !target.enabled && 'text-ink-3']}>
 								<p class="flex flex-wrap items-baseline gap-x-2.5">
 									<span class="text-lg font-semibold">{target.id}</span><span class="text-ink-2">
-										{targetKinds[target.kind].label}
+										{nameOf('targets', target.kind)}
 									</span>
 								</p>
 								<p class="font-mono text-sm break-all text-ink-2">{destination(target)}</p>
 								<p class="mt-1.5 text-sm">
-									{#if !target.enabled}<span class="text-ink-2">Off</span>
+									{#if gone}
+										<span class="flex gap-1.5 font-medium text-bad-text">
+											<Glyph shape="cross" class="mt-[0.2em] text-bad" /><span>{gone}</span>
+										</span>
+										<span class="mt-0.5 block text-ink-2">
+											It gets no copies until a version that has it runs. Its settings stay as they are.
+										</span>
+									{:else if !target.enabled}<span class="text-ink-2">Off</span>
 									{:else if state?.lastError}
 										<span class="flex gap-1.5 font-medium text-bad-text">
 											<Glyph shape="cross" class="mt-[0.2em] text-bad" /><span>Failed: {visible(state.lastError)}</span>
@@ -139,7 +148,7 @@
 									<Menu
 										label="More for {target.id}"
 										items={[
-											{ label: 'Edit', icon: Pencil, run: () => edit(target) },
+											{ label: 'Edit', icon: Pencil, blocked: gone, run: () => edit(target) },
 											{ label: 'Remove', icon: Trash2, danger: true, run: () => remove(target) }
 										]}
 									/>

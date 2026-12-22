@@ -331,7 +331,7 @@ func TestBlockedTokenReasonOnTheWire(t *testing.T) {
 func TestSourceStatusOnTheWire(t *testing.T) {
 	servers(t, func(s *server) {
 		ctx := s.t.Context()
-		src, _, err := s.app.sources.Create(ctx, domain.UserActor(s.admin.ID), domain.SourceWebhook, "alerts", nil)
+		src, _, err := s.app.sources.Create(ctx, domain.UserActor(s.admin.ID), "webhook", "alerts", nil)
 		must(s.t, err)
 		const reason = "The source reached its limit."
 		_, err = s.app.store.SetSourceProblem(ctx, src.ID, reason)

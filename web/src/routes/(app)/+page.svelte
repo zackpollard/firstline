@@ -160,6 +160,13 @@
 			</Notice>
 		{/if}
 
+		{#if overview.providerProblem}
+			<Notice tone="bad" title="Some of what's set up isn't in this version of Firstline" class="mt-8">
+				<p class="my-1.5 text-sm break-words whitespace-pre-wrap text-ink">{visible(overview.providerProblem)}</p>
+				Everything else works. Run a version that has what's missing, or remove it where it's set up.
+			</Notice>
+		{/if}
+
 		{#if starting}
 			<div class="mt-10">
 				<FirstSteps {overview} settings={shared.settings.data} channels={channels.data} runners={shared.runners.data} />

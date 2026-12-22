@@ -5,21 +5,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
 // record saves what a turn has used so far onto its run.
-func (s *Service) record(ctx context.Context, t *turn, total TurnResult) error {
+func (s *Service) record(ctx context.Context, t *turn, total engines.TurnResult) error {
 	return t.used.record(s.d.Clock.Now(), total, func(part store.TurnUsage) error {
 		return s.d.Store.AddRunUsage(ctx, t.run.ID, part)
 	})
-}
-
-// Meter is a Sink that also takes what a turn has used so far, so a long turn can be
-// stopped at the cost limit and a crash doesn't hide what it spent. Engines that
-// know before the turn is over report running totals.
-type Meter interface {
-	Used(ctx context.Context, total TurnResult) error
 }
 
 // usage tracks how much of a turn has been recorded against its run. The turn and
@@ -34,7 +28,7 @@ type usage struct {
 
 // record saves what the turn has used since the last time that worked. The tick, which
 // only knows the time, passes the zero result. So does an engine that panicked.
-func (u *usage) record(now time.Time, total TurnResult, save func(store.TurnUsage) error) error {
+func (u *usage) record(now time.Time, total engines.TurnResult, save func(store.TurnUsage) error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now = u.worked(now)

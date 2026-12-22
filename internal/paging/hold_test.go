@@ -59,7 +59,7 @@ func TestPushoverAckWhileHeld(t *testing.T) {
 		f.clk.Set(instant(t, "2026-12-20T17:59:30Z"))
 		f.u.Hours = []domain.HoursWindow{{Days: []int{0, 1}, Start: "09:00", End: "18:00"}}
 		must(t, f.db.PutUser(f.ctx, &f.u))
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		f.policy(2, f.u)
 		var acked, cancelled atomic.Bool
 		f.route(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +118,7 @@ func TestStuckChannelDoesNotDelayNextStep(t *testing.T) {
 		t := f.t
 		b := f.user("Grace", domain.RoleResponder)
 		f.email(f.u)
-		f.channel(f.u, domain.ChannelEmail, `{"to":"stuck@example.org"}`)
+		f.channel(f.u, "email", `{"to":"stuck@example.org"}`)
 		f.email(b)
 		f.policy(1, f.u, b)
 		p := f.request(false)
@@ -153,7 +153,7 @@ func TestLastPersonGetsTheirRetries(t *testing.T) {
 			each(t, func(f *fixture) {
 				t := f.t
 				f.email(f.u)
-				f.channel(f.u, domain.ChannelEmail, `{"to":"stuck@example.org"}`)
+				f.channel(f.u, "email", `{"to":"stuck@example.org"}`)
 				people := []domain.User{f.u}
 				if rest != "last step" {
 					people = append(people, f.user("Grace", domain.RoleResponder))
@@ -221,7 +221,7 @@ func TestHangingProvider(t *testing.T) {
 	each(t, func(f *fixture) {
 		t := f.t
 		f.s.patience = 20 * time.Millisecond
-		f.channel(f.u, domain.ChannelPushover, `{"token":"app","user":"key"}`)
+		f.channel(f.u, "pushover", `{"token":"app","user":"key"}`)
 		f.email(f.u)
 		answer, cancelled := make(chan struct{}), make(chan struct{})
 		f.route(func(w http.ResponseWriter, r *http.Request) {
