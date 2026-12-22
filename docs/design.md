@@ -157,7 +157,7 @@ The core manages the incident and routes every tool call through one policy and 
 
 | Shape | How |
 | --- | --- |
-| Single container | `docker run -v data:/data -p 127.0.0.1:8080:8080 ghcr.io/zackpollard/firstline:0.8.0`. SQLite, all roles in one process, runners connect to it. |
+| Single container | `docker run -v data:/data -p 127.0.0.1:8080:8080 ghcr.io/zackpollard/firstline:0.8.1`. SQLite, all roles in one process, runners connect to it. |
 | Compose | The same, plus optional Postgres. |
 | Swarm | Stack file, Postgres, several core replicas behind any load balancer. |
 | Kubernetes | The Helm chart sets up a StatefulSet with SQLite or external Postgres, optional Ingress and an optional runner Deployment. |

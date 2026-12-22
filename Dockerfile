@@ -13,7 +13,7 @@ RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY --from=web /web/build/ internal/webui/dist/
-ARG TARGETOS TARGETARCH VERSION=dev IMAGE=ghcr.io/zackpollard/firstline:0.8.0
+ARG TARGETOS TARGETARCH VERSION=dev IMAGE=ghcr.io/zackpollard/firstline:0.8.1
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags "-s -w -X github.com/zackpollard/firstline/internal/version.Version=$VERSION -X github.com/zackpollard/firstline/internal/api.Image=$IMAGE" \
     -o /out/firstline ./cmd/firstline
