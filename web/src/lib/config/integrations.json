@@ -98,6 +98,13 @@
           "required": false
         },
         {
+          "name": "everyIncident",
+          "label": "Every incident",
+          "help": "Also shows the ones that don't need you, without a sound.",
+          "type": "boolean",
+          "required": false
+        },
+        {
           "name": "approve",
           "label": "Approve from this chat",
           "help": "Anyone who can use this Telegram account on an unlocked phone can approve.",

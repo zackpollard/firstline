@@ -61,7 +61,9 @@ func text(id int64) string {
 	}
 	return strconv.FormatInt(id, 10)
 }
-func (t Channel) Preferences() (bool, bool) { return !t.Flat, t.Approve }
+func (t Channel) Preferences() channels.Preferences {
+	return channels.Preferences{Topics: !t.Flat, Approvals: t.Approve, EveryIncident: t.Every}
+}
 func (t Channel) name(ctx context.Context) (string, error) {
 	var me struct{ Username string }
 	if err := t.call(ctx, "getMe", object{}, &me); err != nil {

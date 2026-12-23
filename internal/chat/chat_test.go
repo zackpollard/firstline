@@ -28,6 +28,7 @@ import (
 type recorder struct {
 	channels.Chat
 	full    bool
+	every   bool
 	hook    func(post) error
 	after   func(post)
 	mu      sync.Mutex
@@ -38,7 +39,9 @@ type recorder struct {
 func (a *recorder) Features() channels.Features {
 	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full}
 }
-func (a *recorder) Preferences() (bool, bool) { return a.full, a.full }
+func (a *recorder) Preferences() channels.Preferences {
+	return channels.Preferences{Topics: a.full, Approvals: a.full, EveryIncident: a.every}
+}
 func (a *recorder) Write(_ context.Context, p post) (string, error) {
 	if a.hook != nil {
 		if err := a.hook(p); err != nil {
@@ -464,7 +467,9 @@ type richRecorder struct {
 func (a *richRecorder) Features() channels.Features {
 	return channels.Features{Rich: true, Buttons: true, Edit: true}
 }
-func (a *richRecorder) Preferences() (bool, bool) { return true, a.enabled }
+func (a *richRecorder) Preferences() channels.Preferences {
+	return channels.Preferences{Topics: true, Approvals: a.enabled}
+}
 func TestLongActionAndSwitch(t *testing.T) {
 	app := &richRecorder{}
 	db, clk := storetest.New(t)

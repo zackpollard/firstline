@@ -89,22 +89,43 @@ func (s *Store) chatPost(ctx context.Context, ch, rev, which, id string) (ChatPo
 }
 
 // ChatOrder lists the channels of a chat that several people share, starting with the one that has
-// said something about the incident already, and then in the order they were paged.
+// said something about the incident already, and then in the order they were paged. It's empty when
+// nobody was paged there and nothing was said yet.
 func (s *Store) ChatOrder(ctx context.Context, rev, incident string) ([]string, error) {
-	return all(ctx, s, scanString, `SELECT d.channel_id FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id
-		LEFT JOIN chat_posts c ON c.channel_id=d.channel_id AND c.revision=r.revision AND c.incident_id=p.incident_id AND c.item NOT LIKE 'page:%'
-		WHERE r.revision=? AND p.incident_id=? AND d.sent_at IS NOT NULL AND d.channel_id IS NOT NULL
-		GROUP BY d.channel_id ORDER BY CASE WHEN COUNT(c.item)>0 THEN 0 ELSE 1 END,MIN(d.sent_at),d.channel_id`, rev, incident)
+	return all(ctx, s, scanString, `SELECT channel FROM (
+		SELECT d.channel_id AS channel,1 AS silent,d.sent_at AS paged FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id
+			WHERE r.revision=? AND p.incident_id=? AND d.sent_at IS NOT NULL AND d.channel_id IS NOT NULL
+		UNION ALL SELECT channel_id,0,NULL FROM chat_posts WHERE revision=? AND incident_id=? AND item NOT LIKE 'page:%') AS said
+		GROUP BY channel ORDER BY MIN(silent),CASE WHEN MIN(paged) IS NULL THEN 1 ELSE 0 END,MIN(paged),channel`, rev, incident, rev, incident)
+}
+
+// FollowChat says whether a chat gets every incident from now on, or only those it's paged for.
+func (s *Store) FollowChat(ctx context.Context, ch, rev string, every bool) error {
+	before, err := all(ctx, s, scanString, `SELECT revision FROM chat_follows WHERE channel_id=?`, ch)
+	switch {
+	case err != nil || every && len(before) == 1 && before[0] == rev || !every && len(before) == 0:
+		return err
+	case every:
+		_, err = s.exec(ctx, `INSERT INTO chat_follows(channel_id,revision,since) VALUES(?,?,?) ON CONFLICT(channel_id) DO UPDATE SET revision=excluded.revision,since=excluded.since`, ch, rev, ms(s.clock.Now()))
+	default:
+		_, err = s.exec(ctx, `DELETE FROM chat_follows WHERE channel_id=?`, ch)
+	}
+	return err
 }
 
 // ChatIncidents are the open ones and yesterday's, and those with a question that still waits, or
-// was answered since yesterday.
+// was answered since yesterday. The chat was paged for them, has a card for them, or gets every
+// incident that wasn't over before it asked for that.
 func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]string, error) {
 	yesterday, lastMonth := ms(s.clock.Now().Add(-24*time.Hour)), ms(s.clock.Now().Add(-30*24*time.Hour))
-	return all(ctx, s, scanString, `SELECT DISTINCT p.incident_id FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id JOIN incidents i ON i.id=p.incident_id
-		WHERE d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL AND (i.resolved_at IS NULL OR i.resolved_at>?
-			OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.quiet AND (q.status='open' AND q.created_at>? OR q.answered_at>?)))
-		ORDER BY p.incident_id DESC`, ch, rev, yesterday, lastMonth, yesterday)
+	return all(ctx, s, scanString, `SELECT i.id FROM incidents i WHERE i.id IN (
+			SELECT id FROM incidents WHERE resolved_at IS NULL OR resolved_at>?
+			UNION SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?))
+		AND (EXISTS (SELECT 1 FROM pages p JOIN page_deliveries d ON d.page_id=p.id JOIN chat_routes r ON r.delivery_id=d.id
+				WHERE p.incident_id=i.id AND d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL)
+			OR EXISTS (SELECT 1 FROM chat_posts c WHERE c.channel_id=? AND c.revision=? AND c.incident_id=i.id AND c.item='card')
+			OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.channel_id=? AND f.revision=? AND (i.resolved_at IS NULL OR i.resolved_at>f.since)))
+		ORDER BY i.id DESC`, yesterday, lastMonth, yesterday, ch, rev, ch, rev, ch, rev)
 }
 func (s *Store) SaveChatPost(ctx context.Context, p ChatPost, account string, actions map[string]string, ttl time.Duration) error {
 	return s.Tx(ctx, func(ctx context.Context) error {

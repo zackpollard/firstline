@@ -1,4 +1,4 @@
-// Package chat reconciles incident rooms with the conversations that received a page.
+// Package chat reconciles incident rooms with the conversations that follow them.
 package chat
 
 import (

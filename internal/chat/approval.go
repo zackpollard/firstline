@@ -83,8 +83,7 @@ type decider struct {
 // be several.
 func (s *Service) deciders(ctx context.Context, r room) (enabled bool, list []decider, err error) {
 	for _, r := range r.all() {
-		_, on := r.app.Preferences()
-		if !on {
+		if !r.app.Preferences().Approvals {
 			continue
 		}
 		enabled = true

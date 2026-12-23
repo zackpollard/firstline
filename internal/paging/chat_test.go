@@ -17,7 +17,7 @@ func TestChatConsent(t *testing.T) {
 	each(t, func(f *fixture) {
 		user := f.user("Owner", domain.RoleResponder)
 		ch := f.channel(user, "telegram", `{"botToken":"123:bot","chatId":"12"}`)
-		if ch.ChatOptions["topics"] != "true" || ch.ChatOptions["approve"] != "false" || ch.ChatOptions["botToken"] != "" {
+		if ch.ChatOptions["topics"] != "true" || ch.ChatOptions["approve"] != "false" || ch.ChatOptions["everyIncident"] != "false" || ch.ChatOptions["botToken"] != "" {
 			f.t.Fatal(ch)
 		}
 		patch := []byte(`{"approve":"true"}`)

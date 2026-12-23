@@ -1,13 +1,14 @@
 # On call with Telegram
 
-Only a page makes a sound. Press **Acknowledge** to stop escalation. That tells the team you saw the page, and nothing else changes. **Take over** gives you the incident. **Hand back** returns it to the responder.
+Only a page makes a sound, so a sound means you’re needed. Press **Acknowledge** to stop escalation. That tells the team you saw the page, and nothing else changes. **Take over** gives you the incident. **Hand back** returns it to the responder.
 
 ## Set up your phone
 
 1. Open the verified BotFather chat in Telegram. Send `/newbot`, choose a name and username, and keep the token private. Use a dedicated bot so another reader cannot take its updates.
 2. In Firstline, open **On call → Channels → Add a channel → Telegram**. Enter the token, choose **Link my account**, then follow the link or scan the QR code. Press **Start** in the private chat within ten minutes. Wait for **Linked**, then save and test the channel. The test makes the same sound as a page.
 3. For a group, add the bot and allow it to send and pin messages and manage topics. Use a forum for topics. Link privately first, then replace the number with the group’s ID. To find that, open the group at web.telegram.org/a. The address ends with the ID, such as `#-1001234567890`. Keep the minus sign. Everybody else who works on incidents in the group links their own account to the same bot, by adding a private chat or the same group as a channel. Without topics, reply directly to the incident card.
-4. Leave **Approve from this chat** off unless you want to make decisions on this device. Anyone with access to your unlocked Telegram account can use your permissions. A group does not inherit the owner’s approval rights.
+4. Turn on **Every incident** to see the ones that don’t need you too, such as those the responder fixes by itself. Each gets its card without a sound when it opens, and the card then follows it to the end. A page about one still makes its sound. You also get what’s open when you turn it on, and nothing that was over by then. In a group, it’s enough that one of you turns it on.
+5. Leave **Approve from this chat** off unless you want to make decisions on this device. Anyone with access to your unlocked Telegram account can use your permissions. A group does not inherit the owner’s approval rights.
 
 ## A group nobody is linked to
 

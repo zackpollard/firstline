@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
@@ -696,4 +697,21 @@ func TestKeyboardLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	validate(t, raw)
+}
+
+func TestSwitches(t *testing.T) {
+	for config, want := range map[string]channels.Preferences{
+		`{}`:                       {Topics: true},
+		`{"topics":"false"}`:       {},
+		`{"everyIncident":"true"}`: {Topics: true, EveryIncident: true},
+		`{"approve":"true"}`:       {Topics: true, Approvals: true},
+	} {
+		var cfg map[string]string
+		if err := json.Unmarshal([]byte(config), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := Definition().Build(channels.Setup{Runtime: integration.NewRuntime(http.DefaultClient, nil, nil)}, cfg).(channels.Chat).Preferences(); got != want {
+			t.Fatal(config, got)
+		}
+	}
 }

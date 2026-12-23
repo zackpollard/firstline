@@ -20,12 +20,12 @@ import (
 )
 
 type Channel struct {
-	Client        integration.HTTP
-	Token, ChatID string
-	Flat, Approve bool
-	pacer         *channels.Pacer
-	now           func() time.Time
-	urgency       channels.Priority // of what it sends right now
+	Client               integration.HTTP
+	Token, ChatID        string
+	Flat, Approve, Every bool
+	pacer                *channels.Pacer
+	now                  func() time.Time
+	urgency              channels.Priority // of what it sends right now
 }
 
 // confirmed is added to a message once its button has been pressed.
@@ -213,6 +213,7 @@ func Definition() channels.Definition {
 				integration.Required("botToken", "Bot token", "secret"),
 				integration.Required("chatId", "Numeric chat ID", "text"),
 				{Name: "topics", Label: "One topic per incident", Type: "boolean", Default: "true", Help: "Requires permission to manage topics in a forum group."},
+				{Name: "everyIncident", Label: "Every incident", Type: "boolean", Help: "Also shows the ones that don't need you, without a sound."},
 				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Telegram account on an unlocked phone can approve."},
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "updates"}, {Name: "chat"}},
@@ -220,7 +221,7 @@ func Definition() channels.Definition {
 		},
 		Example: `{"chatId":"-42","botToken":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {
-			return Channel{pacer: s.Pacer, now: s.Now, Client: s.HTTP(), Token: cfg["botToken"], ChatID: cfg["chatId"], Flat: cfg["topics"] == "false", Approve: cfg["approve"] == "true"}
+			return Channel{pacer: s.Pacer, now: s.Now, Client: s.HTTP(), Token: cfg["botToken"], ChatID: cfg["chatId"], Flat: cfg["topics"] == "false", Approve: cfg["approve"] == "true", Every: cfg["everyIncident"] == "true"}
 		},
 		Check: func(cfg map[string]string) error {
 			chat, err := strconv.ParseInt(cfg["chatId"], 10, 64)

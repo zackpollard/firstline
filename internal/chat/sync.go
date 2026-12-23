@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,28 +46,34 @@ type pass struct {
 }
 
 func (s *Service) syncOne(ctx context.Context, rooms []room) error {
-	var incidents []string
+	first := map[string]room{} // by incident, the room that gets it
 	responds := false
 	for _, r := range rooms {
-		paged, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
-		if err != nil {
-			return err
-		}
 		user, err := s.DB.User(ctx, r.UserID)
 		if err != nil {
 			return err
 		}
+		if err := s.DB.FollowChat(ctx, r.ID, r.rev, r.app.Preferences().EveryIncident && user.Role.Can(domain.RoleViewer)); err != nil {
+			return err
+		}
+		list, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
+		if err != nil {
+			return err
+		}
 		responds = responds || user.Role.Can(domain.RoleResponder)
-		incidents = append(incidents, paged...)
+		for _, incident := range list {
+			if _, ok := first[incident]; !ok {
+				first[incident] = r
+			}
+		}
 	}
-	slices.Sort(incidents)
-	incidents = slices.Compact(incidents)
+	incidents := slices.Sorted(maps.Keys(first))
 	slices.Reverse(incidents) // newest first
 	var passes []*pass
 	var working *post
 	for _, incident := range incidents {
 		p := &pass{Service: s, responds: responds}
-		if err := p.load(ctx, rooms, incident); err != nil {
+		if err := p.load(ctx, rooms, first[incident], incident); err != nil {
 			return err
 		}
 		for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
@@ -91,8 +98,8 @@ func (s *Service) syncOne(ctx context.Context, rooms []room) error {
 	return nil
 }
 
-func (p *pass) load(ctx context.Context, rooms []room, incident string) (err error) {
-	p.room = rooms[0]
+func (p *pass) load(ctx context.Context, rooms []room, first room, incident string) (err error) {
+	p.room = first
 	if len(rooms) > 1 {
 		order, err := p.DB.ChatOrder(ctx, p.room.rev, incident)
 		if err != nil {
@@ -248,8 +255,7 @@ func (p *pass) card(ctx context.Context) error {
 	if v.Thread == "" {
 		v.Thread = p.posted["topic"].Thread
 	}
-	topics, _ := p.room.app.Preferences()
-	if p.posted["card"].Message == "" && v.Thread == "" && topics && p.room.app.Features().Threads && p.incident.Status.Open() {
+	if p.posted["card"].Message == "" && v.Thread == "" && p.room.app.Preferences().Topics && p.room.app.Features().Threads && p.incident.Status.Open() {
 		thread, err := p.write(ctx, p.room, post{Kind: "topic", Title: redact.StoredText(v.Title)})
 		if err != nil {
 			if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {

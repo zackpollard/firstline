@@ -16,7 +16,7 @@ type Chat interface {
 	Answer(context.Context, Update, string) error
 	Features() Features
 	Address() (room, privateAccount string)
-	Preferences() (topics, approvals bool)
+	Preferences() Preferences
 
 	Read(context.Context, int64) ([]Incoming, error)
 	Write(context.Context, ChatPost) (string, error)
@@ -42,6 +42,10 @@ type Linker interface {
 type Configurer interface {
 	Configure(context.Context, string, bool) error
 }
+
+// Preferences are the switches that the channel's owner has. EveryIncident shows those that nobody is
+// paged for too, without a sound.
+type Preferences struct{ Topics, Approvals, EveryIncident bool }
 
 type Features struct{ Rich, Edit, Buttons, Threads, Drafts, Files, Reactions bool }
 type Incoming struct {

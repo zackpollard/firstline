@@ -186,7 +186,7 @@ func TestPostsWithoutTopicsNameTheirIncident(t *testing.T) {
 
 type flatRecorder struct{ *recorder }
 
-func (flatRecorder) Preferences() (bool, bool) { return false, true }
+func (flatRecorder) Preferences() channels.Preferences { return channels.Preferences{Approvals: true} }
 
 func TestCardIsShortAndFormatted(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

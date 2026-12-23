@@ -26,11 +26,11 @@ func Definition() channels.Definition {
 		},
 	}
 }
-func (a app) Account() string             { return a.key }
-func (a app) Address() (string, string)   { return a.room, a.room }
-func (app) Features() channels.Features   { return channels.Features{} }
-func (app) Preferences() (bool, bool)     { return false, false }
-func (app) CursorLifetime() time.Duration { return 24 * time.Hour }
+func (a app) Account() string                 { return a.key }
+func (a app) Address() (string, string)       { return a.room, a.room }
+func (app) Features() channels.Features       { return channels.Features{} }
+func (app) Preferences() channels.Preferences { return channels.Preferences{} }
+func (app) CursorLifetime() time.Duration     { return 24 * time.Hour }
 func (a app) Read(ctx context.Context, after int64) ([]channels.Incoming, error) {
 	var list []channels.Incoming
 	err := channels.Post(ctx, a.client, "https://letter.invalid/read", map[string]any{"key": a.key, "offset": after}, &list)
