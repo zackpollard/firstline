@@ -38,7 +38,8 @@ type Service struct {
 	configured sync.Map // channel ID to the settings its bot was set up with
 	drafts     sync.Map // channel ID to the draft on show
 	approvals  sync.Map // channel ID to the lock on its approvals
-	failing    sync.Map // what was tried in a channel, to when it began to fail
+	setUpLater sync.Map // the same settings, to when that's worth another try
+	failing    sync.Map // what was tried with a channel's settings, to when it began to fail
 	served     sync.Map // a chat's key to the incident that needs nobody and had the last turn
 	mu         sync.Mutex
 	news       map[string]bool // the chats that are looked at now, and whether something is new since then
@@ -192,9 +193,15 @@ func (s *Service) look(ctx context.Context, chat []room) {
 	}
 	s.working.Go(func() {
 		for {
-			more := false
-			s.guard(func() { more = s.refresh(ctx, chat) })
-			if s.over(key, more && ctx.Err() == nil) {
+			more, failed := false, false
+			if chat != nil {
+				s.guard(func() { more, failed = s.refresh(ctx, chat) })
+			}
+			if failed || ctx.Err() != nil {
+				s.free(key) // what's new can wait for the next Tick too
+				return
+			}
+			if s.over(key, more) {
 				return
 			}
 			select { // several changes at once make one edit
@@ -202,11 +209,7 @@ func (s *Service) look(ctx context.Context, chat []room) {
 			case <-time.After(time.Second):
 			}
 			chat = nil
-			s.guard(func() { chat = s.chat(ctx, key) }) // its settings can be new
-			if chat == nil {
-				s.free(key)
-				return
-			}
+			s.guard(func() { chat = s.chat(ctx, key) }) // its settings can be new, or it's gone
 		}
 	})
 }
@@ -269,19 +272,18 @@ func (s *Service) guard(job func()) {
 }
 
 // patience is how long one chat may go on with the settings it began with. A slow one goes on from
-// there in its next look.
+// there in its next look. Setting up its bot has as long, and takes nothing from the posts.
 const patience = 15 * time.Second
 
-// refresh brings one chat up to date, and reports whether there's more to do at once.
-func (s *Service) refresh(ctx context.Context, rooms []room) (more bool) {
+// refresh brings one chat up to date. It reports whether there's more to do at once, or that the
+// chat can't be brought up to date now.
+func (s *Service) refresh(ctx context.Context, rooms []room) (more, failed bool) {
+	s.setUpAll(ctx, rooms)
 	chat, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	for _, r := range rooms {
-		s.setUp(chat, r)
-	}
 	more, err := s.syncRooms(chat, rooms)
 	if err != nil && chat.Err() != nil {
-		return more // that's our own limit, and nothing the app did wrong
+		return more, !more // that's our own limit, and nothing the app did wrong
 	}
 	for _, r := range rooms {
 		if err != nil {
@@ -293,11 +295,20 @@ func (s *Service) refresh(ctx context.Context, rooms []room) (more bool) {
 			s.problem(ctx, r, report.FormatProblem())
 		}
 	}
-	return more
+	_, answered := errors.AsType[channels.StatusError](err)
+	return more, err != nil && !answered // one that answers can soon be asked again
+}
+
+func (s *Service) setUpAll(ctx context.Context, rooms []room) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	for _, r := range rooms {
+		s.setUp(ctx, r)
+	}
 }
 
 // setUp gives the bot its commands and its description, once for each change of the settings.
-// What can pass by itself is tried again at the next look. The room works without all this.
+// What can pass by itself is tried again after a minute. The room works without all this.
 func (s *Service) setUp(ctx context.Context, r room) {
 	setup, ok := r.app.(channels.Configurer)
 	if !ok || s.URL == nil {
@@ -311,10 +322,15 @@ func (s *Service) setUp(ctx context.Context, r room) {
 	if before, _ := s.configured.Load(r.ID); before == version {
 		return
 	}
-	err = setup.Configure(ctx, s.URL.JoinPath("app").String(), user.Role.Can(domain.RoleViewer))
-	if _, lasts := advice(err); err != nil && !lasts {
+	if again, ok := s.setUpLater.Load(r.ID + version); ok && s.Clock.Now().Before(again.(time.Time)) {
 		return
 	}
+	err = setup.Configure(ctx, s.URL.JoinPath("app").String(), user.Role.Can(domain.RoleViewer))
+	if _, lasts := advice(err); err != nil && !lasts {
+		s.setUpLater.Store(r.ID+version, s.Clock.Now().Add(time.Minute)) // a slow one has more time for its posts
+		return
+	}
+	s.setUpLater.Delete(r.ID + version)
 	if err != nil {
 		s.problem(ctx, r, err)
 	}
@@ -324,17 +340,22 @@ func (s *Service) setUp(ctx context.Context, r room) {
 // errChanged ends work on a room whose channel isn't what it was when the work began.
 var errChanged = errors.New("the channel was switched off or changed")
 
-// write sends a post. The channel is looked up again each time, because its owner can switch
-// it off, or give it another chat, while there's still more to say.
+// current looks the channel up again before each change to its chat, because its owner can switch it
+// off, or give it another chat, while there's still more to say.
+func (s *Service) current(ctx context.Context, r room) error {
+	if r.address == "" {
+		return nil
+	}
+	list, err := s.DB.ChatChannels(ctx)
+	if err == nil && !slices.ContainsFunc(list, func(c domain.Channel) bool { return c.ID == r.ID && c.ConfigEnc == r.ConfigEnc }) {
+		return errChanged
+	}
+	return err
+}
+
 func (s *Service) write(ctx context.Context, r room, p post) (string, error) {
-	if r.address != "" {
-		list, err := s.DB.ChatChannels(ctx)
-		if err != nil {
-			return "", err
-		}
-		if !slices.ContainsFunc(list, func(c domain.Channel) bool { return c.ID == r.ID && c.ConfigEnc == r.ConfigEnc }) {
-			return "", errChanged
-		}
+	if err := s.current(ctx, r); err != nil {
+		return "", err
 	}
 	if p.Kind != "draft" {
 		s.drafts.Delete(r.ID) // a message takes the draft away
@@ -377,7 +398,7 @@ func (s *Service) problem(ctx context.Context, r room, err error) {
 	}
 	for _, r := range r.all() { // it's the same bot and the same group
 		if why != r.LastError {
-			_ = s.DB.NoteChannelResult(ctx, r.ID, why, nil)
+			_ = s.DB.NoteProblem(ctx, r.Channel, why)
 		}
 	}
 }
@@ -390,21 +411,25 @@ func (s *Service) fails(ctx context.Context, r room, what string, err error) {
 		s.problem(ctx, r, err)
 		return
 	}
-	since, now := time.Time{}, s.Clock.Now()
-	if v, ok := s.failing.Load(what + r.ID); ok {
+	key, since, now := what+r.ID+r.ConfigEnc, time.Time{}, s.Clock.Now()
+	if v, ok := s.failing.Load(key); ok {
 		since = v.(time.Time)
 	}
 	switch {
 	case since.IsZero():
-		s.failing.Store(what+r.ID, now)
+		s.failing.Store(key, now)
 	case now.Sub(since) >= time.Minute:
-		_ = s.DB.NoteTrouble(ctx, r.ID, why)
+		_ = s.DB.NoteTrouble(ctx, r.Channel, why)
 	}
 }
 
 // works takes back what fails has shown, also before a restart.
 func (s *Service) works(ctx context.Context, r room, what string) {
-	if v, ok := s.failing.Swap(what+r.ID, time.Time{}); r.address != "" && (!ok || !v.(time.Time).IsZero()) {
-		_ = s.DB.EndTrouble(ctx, r.ID, unreachable, limited, contested)
+	key := what + r.ID + r.ConfigEnc
+	if v, ok := s.failing.Load(key); r.address == "" || ok && v.(time.Time).IsZero() {
+		return
+	}
+	if err := s.DB.EndTrouble(ctx, r.Channel, unreachable, limited, contested); err == nil {
+		s.failing.Store(key, time.Time{})
 	}
 }

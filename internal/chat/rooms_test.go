@@ -217,6 +217,11 @@ func TestSetupIsTriedAgain(t *testing.T) {
 			if want == 0 && len(app.sent()) == 0 {
 				t.Fatal("the room had to wait for the setup")
 			}
+			clk.Advance(59 * time.Second)
+			if s.refresh(t.Context(), []room{r}); bot.tries != min(want+1, 3) {
+				t.Fatal(name, "it had no minute to itself")
+			}
+			clk.Advance(time.Second)
 		}
 		// Somebody has to do something about this one, so it isn't asked for again and again.
 		bot.fails, bot.tries = []error{channels.ChatProblem("Allow the bot to pin messages in this group.")}, 0

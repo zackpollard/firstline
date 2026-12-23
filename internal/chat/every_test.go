@@ -507,3 +507,71 @@ func TestNewsAtTheEndOfALook(t *testing.T) {
 		t.Fatal("the chat isn't free after its channel went away")
 	}
 }
+
+// What was wrong with the old chat says nothing about the new one, and nothing changes in a chat
+// that was given up.
+func TestAnOldLookLeavesTheNewSettingsAlone(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		r.Channel = domain.Channel{UserID: r.UserID, Kind: r.Kind, Name: "Tablet", Enabled: true, ConfigEnc: "old"}
+		check(t, db.PutChannel(t.Context(), &r.Channel))
+		moved := r.Channel
+		moved.ConfigEnc = "new"
+		check(t, db.PutChannel(t.Context(), &moved))
+		says := func(want string) {
+			t.Helper()
+			if ch, err := db.Channel(t.Context(), r.ID); err != nil || ch.LastError != want {
+				t.Fatalf("the channel says %q, want %q: %v", ch.LastError, want, err)
+			}
+		}
+		for range 2 {
+			s.fails(t.Context(), r, "refresh", channels.StatusError(400))
+			s.fails(t.Context(), r, "refresh", errors.New("no connection"))
+			clk.Advance(time.Minute)
+		}
+		says("")
+		check(t, db.NoteTrouble(t.Context(), moved, unreachable))
+		s.works(t.Context(), r, "refresh")
+		says(unreachable)
+		topics := &topicRecorder{recorder: app}
+		r.app = topics
+		p := pass{Service: s, room: r, incident: i, posted: map[string]store.ChatPost{"topic": {Thread: "12"}}}
+		if err := p.topic(t.Context()); !errors.Is(err, errChanged) || len(topics.names) > 0 {
+			t.Fatal("the topic of a chat that was given up got a new name", err)
+		}
+	})
+}
+
+// What has passed is taken back, whatever an old look says and even if that fails at first.
+func TestTroubleIsTakenBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, _, _ := fixture(t, db, clk, true)
+		old := domain.Channel{UserID: r.UserID, Kind: r.Kind, Name: "Tablet", Enabled: true, ConfigEnc: "old"}
+		check(t, db.PutChannel(t.Context(), &old))
+		r.Channel = old
+		r.ConfigEnc = "new"
+		check(t, db.PutChannel(t.Context(), &r.Channel))
+		before := r
+		before.Channel = old
+		gone, stop := context.WithCancel(t.Context())
+		stop()
+		for name, first := range map[string]func(){
+			"an old look ends":     func() { s.works(t.Context(), before, "refresh") },
+			"the database refuses": func() { s.works(gone, r, "refresh") },
+		} {
+			for range 2 {
+				s.fails(t.Context(), r, "refresh", errors.New("no connection"))
+				clk.Advance(time.Minute)
+			}
+			first()
+			ch, err := db.Channel(t.Context(), r.ID)
+			if err != nil || ch.LastError != unreachable {
+				t.Fatalf("%s: the channel says %q: %v", name, ch.LastError, err)
+			}
+			s.works(t.Context(), r, "refresh")
+			if ch, err = db.Channel(t.Context(), r.ID); err != nil || ch.LastError != "" {
+				t.Fatalf("%s: it works again and says %q: %v", name, ch.LastError, err)
+			}
+		}
+	})
+}

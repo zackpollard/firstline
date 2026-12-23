@@ -380,6 +380,9 @@ func (p *pass) topic(ctx context.Context) error {
 	if p.posted["topic"].Fingerprint == state {
 		return nil
 	}
+	if err := p.current(ctx, p.room); err != nil {
+		return err
+	}
 	if err := editor.UpdateTopic(ctx, thread, title, string(p.incident.Status)); err != nil {
 		if errors.Is(err, channels.StatusError(429)) {
 			return nil // the name can wait, and the rest needn't wait for it

@@ -232,6 +232,17 @@ func (w *world) pass() {
 	}
 }
 
+// runs lets the chats follow the incidents for a while, as the server does.
+func (w *world) runs(d time.Duration) {
+	w.t.Helper()
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		next, err := w.chat.Tick(w.t.Context())
+		must(w.t, err)
+		time.Sleep(time.Until(next))
+	}
+	w.chat.Wait()
+}
+
 // press presses a button on the newest message in a chat that has all of the texts.
 func (w *world) press(chat, label string, texts ...string) {
 	w.t.Helper()
@@ -343,7 +354,10 @@ type fakeTelegram struct {
 	updates chan object
 	slow    string // the chat whose requests are never answered, or only after a while
 	after   time.Duration
-	refused string // the chat that isn't there any more
+	refused string        // the chat that isn't there any more
+	every   time.Duration // how long each answer takes, to anybody
+	silence int           // how many requests got no answer
+	stumble string        // what it has trouble with, the first time
 	mu      sync.Mutex
 	next    int64
 	sent    []request
@@ -397,14 +411,27 @@ func (f *fakeTelegram) Do(req *http.Request) (*http.Response, error) {
 		result = []object{}
 	default:
 		f.mu.Lock()
-		slow, after, refused := f.slow, f.after, f.refused
+		slow, after, refused, every := f.slow, f.after, f.refused, f.every
+		stumbles := f.stumble != "" && strings.Contains(string(raw), f.stumble)
+		if stumbles {
+			f.stumble = ""
+		}
 		f.mu.Unlock()
+		if err := f.takes(req, every); err != nil {
+			return nil, err
+		}
 		if slow != "" && strings.Contains(string(raw), `"chat_id":"`+slow+`"`) {
-			if after == 0 {
-				<-req.Context().Done()
-				return nil, req.Context().Err()
+			if after == 0 { // the real client gives up by itself
+				f.behave(func() { f.silence++ })
+				return nil, cmp.Or(f.takes(req, 10*time.Second), context.DeadlineExceeded)
 			}
-			time.Sleep(after)
+			if err := f.takes(req, after); err != nil {
+				return nil, err
+			}
+		}
+		if stumbles {
+			time.Sleep(3 * time.Second)
+			return &http.Response{StatusCode: 502, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":false,"error_code":502,"description":"Bad Gateway"}`))}, nil
 		}
 		id := f.keep(method, req.Header.Get("Content-Type"), raw)
 		if refused != "" && strings.Contains(string(raw), `"chat_id":"`+refused+`"`) {
@@ -414,6 +441,15 @@ func (f *fakeTelegram) Do(req *http.Request) (*http.Response, error) {
 	}
 	body, err := json.Marshal(object{"ok": true, "result": result})
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, err
+}
+
+func (f *fakeTelegram) takes(req *http.Request, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-req.Context().Done():
+		return req.Context().Err()
+	}
 }
 
 // behave changes how it answers from now on.

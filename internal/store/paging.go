@@ -65,11 +65,6 @@ func (s *Store) putChannel(ctx context.Context, c *domain.Channel) error {
 	return err
 }
 
-// NoteChannelResult records the last test or delivery without touching the settings.
-func (s *Store) NoteChannelResult(ctx context.Context, channelID, lastError string, testedAt *time.Time) error {
-	return s.execOne(ctx, `UPDATE channels SET last_error = ?, tested_at = COALESCE(?, tested_at) WHERE id = ?`, lastError, msPtr(testedAt), channelID)
-}
-
 func (s *Store) DeleteChannel(ctx context.Context, channelID string) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		if err := s.checkChannelChange(ctx, channelID, nil); err != nil {

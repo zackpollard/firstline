@@ -192,3 +192,80 @@ func TestNewsForABusyChat(t *testing.T) {
 		w.telegram.find(t, kim, "This is the second step.")
 	})
 }
+
+// Setting up the bot takes several requests, and none of the time for the posts.
+func TestASlowBotIsStillSetUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		w.open("Photos is down", "Photos", domain.SeverityCritical)
+		w.paged()
+		w.telegram.behave(func() { w.telegram.every = 3 * time.Second })
+		w.runs(time.Minute)
+		w.telegram.find(t, kim, "Photos is down", "Who has it")
+	})
+}
+
+// One that's too slow for that doesn't spend all of its time on it.
+func TestSettingUpCanWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		w.telegram.behave(func() { w.telegram.every = 4 * time.Second })
+		w.runs(10 * time.Minute)
+		tries := 0
+		for _, r := range w.telegram.sent {
+			if r.method == "getMyName" {
+				tries++
+			}
+		}
+		if tries < 3*5 || tries > 3*10 { // three chats
+			t.Fatal("it was tried", tries, "times")
+		}
+	})
+}
+
+// News that comes in during a look that fails once doesn't wait for the next round.
+func TestNewsDuringAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		photos := w.open("Photos is down", "Photos", domain.SeverityCritical)
+		for range 3 {
+			w.pass()
+		}
+		w.telegram.behave(func() { w.telegram.stumble = "the first step" })
+		for _, text := range []string{"This is the first step.", "This is the second step."} {
+			w.says(photos, text)
+			_, err := w.chat.Tick(t.Context())
+			must(t, err)
+			time.Sleep(time.Second)
+		}
+		w.chat.Wait()
+		w.telegram.find(t, kim, "This is the second step.")
+	})
+}
+
+// A chat that doesn't answer is shown on its channel's page, and isn't asked without a pause.
+func TestAChatThatDoesNotAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		w.open("Photos is down", "Photos", domain.SeverityCritical)
+		w.paged()
+		w.telegram.behave(func() { w.telegram.slow = kim })
+		w.runs(10 * time.Minute)
+		if n := w.telegram.silence; n < 20 || n > 40 { // one to set it up and one for the card
+			t.Error("it was asked", n, "times")
+		}
+		list, err := w.db.Channels(t.Context(), w.users[kim].ID)
+		must(t, err)
+		if len(list) != 1 || list[0].LastError != "The chat app could not be reached." {
+			t.Errorf("the channel doesn't say so: %+v", list)
+		}
+	})
+}
+
+// paged waits until the first pages are out.
+func (w *world) paged() {
+	w.t.Helper()
+	_, err := w.paging.Tick(w.t.Context())
+	must(w.t, err)
+	synctest.Wait()
+}

@@ -261,16 +261,23 @@ func (s *Store) ChatAcks(ctx context.Context, ch, rev, incident string) ([]ChatA
 	}, `SELECT d.id,p.title,p.body,COALESCE(p.acked_by,''),d.provider_ref,`+pageOver+` FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id WHERE r.channel_id=? AND r.revision=? AND p.incident_id=? AND d.provider_ref<>'' ORDER BY p.created_at DESC,d.id`, ch, rev, incident)
 }
 
+// NoteProblem shows what's wrong with a channel. This and the next two do nothing once its settings
+// have changed, because it was about the old ones.
+func (s *Store) NoteProblem(ctx context.Context, c domain.Channel, problem string) error {
+	_, err := s.exec(ctx, `UPDATE channels SET last_error=? WHERE id=? AND config_enc=?`, problem, c.ID, c.ConfigEnc)
+	return err
+}
+
 // NoteTrouble shows a problem that may pass by itself, unless the channel has one to show already.
-func (s *Store) NoteTrouble(ctx context.Context, channel, problem string) error {
-	_, err := s.exec(ctx, `UPDATE channels SET last_error=? WHERE id=? AND last_error=''`, problem, channel)
+func (s *Store) NoteTrouble(ctx context.Context, c domain.Channel, problem string) error {
+	_, err := s.exec(ctx, `UPDATE channels SET last_error=? WHERE id=? AND config_enc=? AND last_error=''`, problem, c.ID, c.ConfigEnc)
 	return err
 }
 
 // EndTrouble takes one of these away again, and leaves any other problem.
-func (s *Store) EndTrouble(ctx context.Context, channel string, problems ...string) error {
+func (s *Store) EndTrouble(ctx context.Context, c domain.Channel, problems ...string) error {
 	marks, args := in(problems)
-	_, err := s.exec(ctx, `UPDATE channels SET last_error='' WHERE id=? AND last_error IN `+marks, append([]any{channel}, args...)...)
+	_, err := s.exec(ctx, `UPDATE channels SET last_error='' WHERE id=? AND config_enc=? AND last_error IN `+marks, append([]any{c.ID, c.ConfigEnc}, args...)...)
 	return err
 }
 

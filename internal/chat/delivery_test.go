@@ -254,7 +254,7 @@ func TestAShortOutageIsNotShown(t *testing.T) {
 			look("")
 		}
 		// What was shown before a restart is over too, and what somebody has to do stays.
-		check(t, db.NoteChannelResult(t.Context(), r.ID, unreachable, nil))
+		check(t, db.NoteProblem(t.Context(), r.Channel, unreachable))
 		s = &Service{DB: db, Clock: clk, Log: s.Log, Ready: s.Ready}
 		look("")
 		more()
