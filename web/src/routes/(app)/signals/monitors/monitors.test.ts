@@ -352,8 +352,11 @@ describe('monitors', () => {
 			['Recipes website', 'firing']
 		] as const)
 			demo.world.patch(demo.world.db.checks, monitor(name).checkId, { state, stateSince: since });
+		// The page loads again five seconds after the last time at the soonest.
+		const now = Date.now;
+		vi.spyOn(Date, 'now').mockImplementation(() => now() + 5_000);
 		demo.world.publish('check.changed');
-		await waitFor(() => expect(said(box('Music website').closest('tbody')!)).toMatch(/^They disagree 2/), { timeout: 20_000 });
+		await waitFor(() => expect(said(box('Music website').closest('tbody')!)).toMatch(/^They disagree 2/));
 		// Nobody touched the last one, so it goes by what it says.
 		expect(boxes()).toEqual([false, true, false]);
 		await screen.findByText('1 monitor chosen');

@@ -38,6 +38,8 @@ export default defineConfig(({ mode }) => ({
 		environmentOptions: { jsdom: { url: 'http://localhost/app/' } },
 		include: ['src/**/*.test.ts'],
 		setupFiles: ['src/test-setup.ts'],
+		// Slow machines run these too.
+		testTimeout: 20_000,
 		restoreMocks: true
 	}
 }));
