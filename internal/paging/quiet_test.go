@@ -235,7 +235,8 @@ func TestTheFirstPageInAChatLeavesTheQuestionToIt(t *testing.T) {
 	}
 }
 
-// A chat keeps its own list of them, so a page doesn't tell its reader again. Others still hear it.
+// A chat keeps its own list of them, so a page doesn't tell its reader again. Others still hear it,
+// and so does somebody whose chat only got a card without a sound.
 func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
 	each(t, func(f *fixture) {
 		other := f.user("Bob", domain.RoleResponder)
@@ -266,7 +267,13 @@ func TestAQuietQuestionInTheChatIsNotMentioned(t *testing.T) {
 		now := f.clk.Now()
 		i.Status, i.ResolvedAt = domain.IncidentResolved, &now
 		must(f.t, f.db.UpdateIncident(f.ctx, &i))
-		want("the card has it now", f.u, 0)
+		want("nobody looks for it on a card that came without a sound", f.u, 1)
+		led := domain.Page{ID: id.New("pag"), IncidentID: i.ID, Status: domain.PageAcked, CreatedAt: now, UpdatedAt: now}
+		must(f.t, f.db.SavePage(f.ctx, domain.Page{}, led))
+		d := domain.PageDelivery{ID: id.New("dlv"), PageID: led.ID, UserID: f.u.ID, ChannelID: &chat.ID, ChannelKind: chat.Kind, CreatedAt: now, AckHash: id.New("ack")}
+		must(f.t, f.db.QueuePageDelivery(f.ctx, d))
+		must(f.t, f.db.RouteChat(f.ctx, d.ID, chat.ID, "one"))
+		want("a page led to the card, which has it now", f.u, 0)
 		want("nobody told Bob", other, 1)
 		say("card", "")
 		want("without a card", f.u, 1)

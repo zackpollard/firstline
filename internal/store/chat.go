@@ -113,12 +113,34 @@ func (s *Store) FollowChat(ctx context.Context, ch, rev string, every bool) erro
 	return err
 }
 
+// ChatIncident is one that a chat shows. Needs says how much somebody has to do with it.
+type ChatIncident struct {
+	ID    string
+	Needs Needs
+}
+type Needs int
+
+const (
+	NeedsNobody  Needs = iota
+	NeedsSomeone       // somebody was paged for it, or has it
+	NeedsAnswer        // a page, a question or an approval waits
+)
+
 // ChatIncidents are the open ones and yesterday's, and those with a question that still waits, or
 // was answered since yesterday. The chat was paged for them, has a card for them, or gets every
 // incident that wasn't over before it asked for that.
-func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]string, error) {
+func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]ChatIncident, error) {
 	yesterday, lastMonth := ms(s.clock.Now().Add(-24*time.Hour)), ms(s.clock.Now().Add(-30*24*time.Hour))
-	return all(ctx, s, scanString, `SELECT i.id FROM incidents i WHERE i.id IN (
+	return all(ctx, s, func(r scanner) (i ChatIncident, err error) {
+		err = r.Scan(&i.ID, &i.Needs)
+		return i, err
+	}, `SELECT i.id,CASE
+			WHEN i.resolved_at IS NULL AND (EXISTS (SELECT 1 FROM pages p WHERE p.incident_id=i.id AND NOT `+pageOver+`)
+				OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.status='open' AND NOT q.quiet)
+				OR EXISTS (SELECT 1 FROM tool_calls t WHERE t.incident_id=i.id AND t.status='pending_approval')) THEN 2
+			WHEN i.owner_kind='user' OR EXISTS (SELECT 1 FROM pages p WHERE p.incident_id=i.id) THEN 1
+			ELSE 0 END
+		FROM incidents i WHERE i.id IN (
 			SELECT id FROM incidents WHERE resolved_at IS NULL OR resolved_at>?
 			UNION SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?))
 		AND (EXISTS (SELECT 1 FROM pages p JOIN page_deliveries d ON d.page_id=p.id JOIN chat_routes r ON r.delivery_id=d.id

@@ -37,6 +37,7 @@ describe('channels', () => {
 		const topics = await within(dialog).findByRole('checkbox', { name: /One topic per incident/ });
 		const approve = within(dialog).getByRole('checkbox', { name: /Approve from this chat/ });
 		expect(topics).toHaveProperty('checked', true);
+		expect(within(dialog).getByRole('checkbox', { name: /Every incident/ })).toHaveProperty('checked', false);
 		expect(approve).toHaveProperty('checked', false);
 		await fireEvent.click(approve);
 		expect(approve).toHaveProperty('checked', true);
@@ -97,7 +98,7 @@ describe('channels', () => {
 			const { demo, dialog, saved, sent } = await editing();
 			await fireEvent.click(dialog.getByRole('checkbox', { name: /One topic per incident/ }));
 			saved.chatOptions = { topics: 'true', approve: 'false' }; // switched off elsewhere since
-			expect(await sent()).toEqual({ topics: 'false', approve: 'false' });
+			expect(await sent()).toEqual({ topics: 'false', everyIncident: 'false', approve: 'false' });
 			demo.stop();
 		});
 
@@ -107,7 +108,7 @@ describe('channels', () => {
 			await fireEvent.input(await dialog.findByLabelText(/^Bot token/), { target: { value: '1:new' } });
 			await fireEvent.input(dialog.getByLabelText(/^Numeric chat ID/), { target: { value: '99' } });
 			expect(dialog.getByRole('checkbox', { name: /Approve from this chat/ })).toHaveProperty('checked', false);
-			expect(await sent()).toEqual({ topics: 'true', approve: 'false' });
+			expect(await sent()).toEqual({ topics: 'true', everyIncident: 'false', approve: 'false' });
 			demo.stop();
 		});
 	});

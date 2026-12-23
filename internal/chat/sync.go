@@ -1,9 +1,9 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,66 +40,112 @@ type pass struct {
 	// own pages.
 	room     room
 	responds bool // somebody the chat belongs to may do more than look
+	needs    store.Needs
 	incident domain.Incident
 	calls    []domain.ToolCall
 	posted   map[string]store.ChatPost
 }
 
+// followed is an incident that a chat shows, and the first of its rooms that does.
+type followed struct {
+	store.ChatIncident
+	room room
+}
+
+// syncOne makes one post, or finds that there's nothing more to say. What waits for somebody goes
+// first, then what somebody was paged for, and whatever needs nobody takes turns after that.
 func (s *Service) syncOne(ctx context.Context, rooms []room) error {
-	first := map[string]room{} // by incident, the room that gets it
-	responds := false
-	for _, r := range rooms {
-		user, err := s.DB.User(ctx, r.UserID)
-		if err != nil {
-			return err
+	list, responds, err := s.follow(ctx, rooms)
+	if err != nil {
+		return err
+	}
+	needed, silent := list, []followed(nil)
+	if n := slices.IndexFunc(list, func(f followed) bool { return f.Needs == store.NeedsNobody }); n >= 0 {
+		needed, silent = list[:n], s.turns(rooms[0].rev, list[n:])
+	}
+	looks := map[string]*pass{}
+	for _, group := range [][]followed{needed, silent} {
+		for _, f := range group {
+			p := &pass{Service: s, responds: responds, needs: f.Needs}
+			if err := p.load(ctx, rooms, f); err != nil {
+				return err
+			}
+			for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
+				if err := bring(ctx); err != nil {
+					if errors.Is(err, errMore) && f.Needs == store.NeedsNobody {
+						s.served.Store(rooms[0].rev, f.ID)
+					}
+					return err
+				}
+			}
+			looks[f.ID] = p
 		}
-		if err := s.DB.FollowChat(ctx, r.ID, r.rev, r.app.Preferences().EveryIncident && user.Role.Can(domain.RoleViewer)); err != nil {
-			return err
-		}
-		list, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
-		if err != nil {
-			return err
-		}
-		responds = responds || user.Role.Can(domain.RoleResponder)
-		for _, incident := range list {
-			if _, ok := first[incident]; !ok {
-				first[incident] = r
+		// There can be many pages, and nobody waits for what they say now.
+		for _, f := range group {
+			for _, r := range rooms {
+				if err := looks[f.ID].pages(ctx, r); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	incidents := slices.Sorted(maps.Keys(first))
-	slices.Reverse(incidents) // newest first
-	var passes []*pass
 	var working *post
-	for _, incident := range incidents {
-		p := &pass{Service: s, responds: responds}
-		if err := p.load(ctx, rooms, first[incident], incident); err != nil {
-			return err
-		}
-		for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
-			if err := bring(ctx); err != nil {
-				return err
-			}
-		}
-		if working == nil {
-			working = p.working(ctx)
-		}
-		passes = append(passes, p)
-	}
-	// There can be many pages, and nobody waits for what they say now.
-	for _, p := range passes {
-		for _, r := range rooms {
-			if err := p.pages(ctx, r); err != nil {
-				return err
-			}
+	for _, f := range list {
+		if working = looks[f.ID].working(ctx); working != nil {
+			break
 		}
 	}
 	s.draft(ctx, rooms[0], working)
 	return nil
 }
 
-func (p *pass) load(ctx context.Context, rooms []room, first room, incident string) (err error) {
-	p.room = first
+// follow lists what a chat shows, by what's needed and then the newest first. It also reports whether
+// anybody there may do more than look.
+func (s *Service) follow(ctx context.Context, rooms []room) (list []followed, responds bool, err error) {
+	seen := map[string]bool{}
+	for _, r := range rooms {
+		user, err := s.DB.User(ctx, r.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		responds = responds || user.Role.Can(domain.RoleResponder)
+		if err := s.DB.FollowChat(ctx, r.ID, r.rev, r.app.Preferences().EveryIncident && user.Role.Can(domain.RoleViewer)); err != nil {
+			return nil, false, err
+		}
+		incidents, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, i := range incidents {
+			if !seen[i.ID] {
+				seen[i.ID] = true
+				list = append(list, followed{i, r})
+			}
+		}
+	}
+	slices.SortFunc(list, func(a, b followed) int {
+		return cmp.Or(cmp.Compare(b.Needs, a.Needs), strings.Compare(b.ID, a.ID))
+	})
+	return list, responds, nil
+}
+
+// turns starts after the incident that had the last post, so a few busy ones don't keep the others
+// from being shown.
+func (s *Service) turns(chat string, list []followed) []followed {
+	last, ok := s.served.Load(chat)
+	if !ok {
+		return list
+	}
+	n := slices.IndexFunc(list, func(f followed) bool { return f.ID < last.(string) })
+	if n < 0 {
+		return list
+	}
+	return slices.Concat(list[n:], list[:n])
+}
+
+func (p *pass) load(ctx context.Context, rooms []room, f followed) (err error) {
+	incident := f.ID
+	p.room = f.room
 	if len(rooms) > 1 {
 		order, err := p.DB.ChatOrder(ctx, p.room.rev, incident)
 		if err != nil {
@@ -279,7 +325,7 @@ func (p *pass) saveTopic(ctx context.Context, thread, fingerprint string) error 
 	return p.keep(ctx, v, "", nil, 0)
 }
 
-// pin keeps the card of an open incident at the top of the chat.
+// pin keeps the card of an open incident at the top of the chat, once somebody is needed.
 func (p *pass) pin(ctx context.Context) error {
 	card := p.posted["card"].Message
 	if card == "" || !p.room.app.Features().Edit {
@@ -294,7 +340,7 @@ func (p *pass) pin(ctx context.Context) error {
 		}
 		kind, card, state = "unpin", old, "closed:"+old
 	}
-	if before == state {
+	if before == state || kind == "pin" && before == "" && p.needs == store.NeedsNobody {
 		return nil
 	}
 	_, err := p.write(ctx, p.room, post{Kind: kind, Message: card})

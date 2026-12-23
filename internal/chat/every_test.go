@@ -1,7 +1,11 @@
 package chat
 
 import (
+	"errors"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +39,15 @@ func cards(app *recorder, title string) (sent, edited int, last post) {
 	return sent, edited, last
 }
 
+func pins(app *recorder) (n int) {
+	for _, p := range app.sent() {
+		if p.Kind == "pin" {
+			n++
+		}
+	}
+	return n
+}
+
 func TestEveryIncidentWithoutAPage(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, _, app := fixture(t, db, clk, true)
@@ -59,6 +72,9 @@ func TestEveryIncidentWithoutAPage(t *testing.T) {
 		if sent, _, card := cards(app, title); sent != 1 || card.Thread == "" || pressed(card, "Take over") == "" {
 			t.Fatal("no card in a topic of its own", app.sent())
 		}
+		if pins(app) != 1 {
+			t.Fatal("only the one that somebody was paged for is worth a pin", app.sent())
+		}
 		if sent, _, _ := cards(app, titleOf(before)); sent != 0 {
 			t.Fatal("that was over before anybody asked for it")
 		}
@@ -80,9 +96,6 @@ func TestEveryIncidentWithoutAPage(t *testing.T) {
 		check(t, s.syncRoom(t.Context(), r))
 		if sent, _, card := cards(app, title); sent != 1 || card.State.Status != "resolved" {
 			t.Fatal("the card still says it's open", card)
-		}
-		if last := app.last(); last.Kind != "unpin" {
-			t.Fatal("the card is still pinned", last)
 		}
 		if sent, _, _ := cards(app, titleOf(late)); sent != 0 {
 			t.Fatal("it was switched off")
@@ -118,6 +131,92 @@ func TestSinceWhenAChatGetsEveryIncident(t *testing.T) {
 		check(t, s.syncRoom(t.Context(), moved))
 		if sent, _, _ := cards(app, titleOf(i)); sent != 1 {
 			t.Fatal("the new chat got what was over before")
+		}
+	})
+}
+
+// What waits for somebody goes first. The others take turns, so a few busy ones don't hide the rest.
+func TestWhoGoesFirst(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, photos, app := fixture(t, db, clk, true)
+		app.every = true
+		var silent []domain.Incident
+		for n := range 4 {
+			clk.Advance(time.Second)
+			silent = append(silent, unpaged(t, db, "Service "+strconv.Itoa(n)))
+		}
+		asked := unpaged(t, db, "Uploads are slow")
+		check(t, db.InsertQuestion(t.Context(), &domain.Question{IncidentID: asked.ID, Body: "Can uploads wait?"}))
+		mine := unpaged(t, db, "Mail is late")
+		mine.OwnerKind, mine.OwnerID = domain.OwnerUser, r.UserID
+		check(t, db.UpdateIncident(t.Context(), &mine))
+		once := func() (post, bool) {
+			before := len(app.sent())
+			if err := s.syncOne(t.Context(), []room{r}); err != nil && !errors.Is(err, errMore) {
+				t.Fatal(err)
+			}
+			return app.last(), len(app.sent()) > before
+		}
+		var order []string
+		for {
+			p, more := once()
+			if !more {
+				break
+			}
+			if p.Kind == "card" {
+				order = append(order, p.Title)
+			}
+		}
+		want := []string{titleOf(photos), titleOf(asked), titleOf(mine)} // the fixture's page waits, and is the older one
+		slices.SortFunc(want[:2], func(a, b string) int { return strings.Compare(b, a) })
+		for n := range silent {
+			want = append(want, titleOf(silent[len(silent)-1-n]))
+		}
+		if !slices.Equal(order, want) {
+			t.Fatal(order, want)
+		}
+		if pins(app) != 3 {
+			t.Fatal("a pin that nobody needs", app.sent())
+		}
+		// The three newest change all the time, and the oldest once.
+		silent[0].Summary = "It's over soon."
+		check(t, db.UpdateIncident(t.Context(), &silent[0]))
+		seen := map[string]bool{}
+		for n := range 4 {
+			for k := 1; k < 4; k++ {
+				silent[k].Summary = strconv.Itoa(n)
+				check(t, db.UpdateIncident(t.Context(), &silent[k]))
+			}
+			p, _ := once()
+			seen[p.Title] = true
+		}
+		if len(seen) != 4 {
+			t.Fatal("somebody never gets a turn", seen)
+		}
+	})
+}
+
+// A question that can wait is easy to miss on a card that came without a sound, so the next page
+// still says it. It doesn't once a page led to the card.
+func TestAQuietQuestionOnASilentCard(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		app.every = true
+		silent := unpaged(t, db, "Films are missing")
+		check(t, s.syncRoom(t.Context(), r))
+		check(t, s.syncRoom(t.Context(), r))
+		over(t, db, clk, &silent)
+		over(t, db, clk, &i)
+		asked := quietly(t, db, silent, "Did somebody move the films?")
+		quietly(t, db, i, "Is the disk new?")
+		check(t, s.syncRoom(t.Context(), r))
+		if _, edited, card := cards(app, titleOf(silent)); edited == 0 || !strings.Contains(card.Plain(), "Did somebody move the films?") {
+			t.Fatal("it isn't on the card", card)
+		}
+		items, err := db.QuietItems(t.Context(), "delivery")
+		check(t, err)
+		if len(items) != 1 || items[0].ID != asked.ID {
+			t.Fatal(items)
 		}
 	})
 }

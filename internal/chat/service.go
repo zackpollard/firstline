@@ -40,6 +40,7 @@ type Service struct {
 	drafts     sync.Map // channel ID to the draft on show
 	approvals  sync.Map // channel ID to the lock on its approvals
 	failing    sync.Map // what was tried in a channel, to when it began to fail
+	served     sync.Map // a chat's revision to the incident that needs nobody and had the last post
 	replies    sync.WaitGroup
 }
 
