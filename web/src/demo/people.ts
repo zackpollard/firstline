@@ -383,7 +383,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 			return {
 				token,
 				secret: value,
-				command: `docker run -d --name firstline-runner --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v firstline-runner:/data \\\n  -e FIRSTLINE_RUNNER_URL=https://firstline.harbourlane.example \\\n  -e FIRSTLINE_RUNNER_TOKEN=${value} \\\n  ghcr.io/zackpollard/firstline:0.11.0 runner`
+				command: `docker run -d --name firstline-runner --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  -v firstline-runner:/data \\\n  -e FIRSTLINE_RUNNER_URL=https://firstline.harbourlane.example \\\n  -e FIRSTLINE_RUNNER_TOKEN=${value} \\\n  ghcr.io/zackpollard/firstline:0.12.0 runner`
 			};
 		},
 		withdrawRunnerToken: ({ path, user }) => {
