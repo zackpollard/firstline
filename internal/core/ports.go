@@ -131,9 +131,12 @@ type PageRequest struct {
 	RefID      string
 	// Urgent asks to ignore working hours. Always-page rules can also make a page urgent.
 	Urgent bool
+	// NotBefore lets a question wait to see whether everything recovers. Zero doesn't wait.
+	NotBefore time.Time
 }
 
 type Pager interface {
+	// Page returns nil for a question that waits, because there's no page yet.
 	Page(ctx context.Context, by domain.Actor, req PageRequest) (*domain.Page, error)
 	// Ack acknowledges a page for a user. Acknowledging twice is fine.
 	Ack(ctx context.Context, pageID, userID, via string) (*domain.Page, error)

@@ -4224,6 +4224,11 @@ export interface components {
             incidentId: string;
             /** @description Suggested answers; any text is accepted */
             options: string[];
+            /**
+             * Format: date-time
+             * @description Nobody is paged for it before then, and not at all if every check has recovered by then.
+             */
+            pageAt?: string;
             /** @description It waits without a page, and the incident can resolve without an answer. */
             quiet: boolean;
             runId: string | null;

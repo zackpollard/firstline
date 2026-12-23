@@ -87,6 +87,7 @@ type questionView struct {
 	Question string `json:"question"`
 	Status   string `json:"status"`
 	Answer   string `json:"answer,omitempty"`
+	Paging   string `json:"paging,omitempty"`
 }
 
 type callView struct {
@@ -151,7 +152,15 @@ func (s *Service) getIncident(ctx context.Context, c platformCall, _ none) (answ
 		return answer{}, err
 	}
 	for _, q := range questions {
-		v.Questions = append(v.Questions, questionView{Question: q.Body, Status: string(q.Status), Answer: q.Answer})
+		question := questionView{Question: q.Body, Status: string(q.Status), Answer: q.Answer}
+		switch {
+		case q.Status != domain.QuestionOpen:
+		case q.Quiet:
+			question.Paging = "nobody is paged for it"
+		case q.PageAt != nil:
+			question.Paging = "not before " + q.PageAt.UTC().Format(time.TimeOnly) + " UTC, and only if a check is still failing then"
+		}
+		v.Questions = append(v.Questions, question)
 	}
 	if v.Calls, err = s.recentCalls(ctx, i.ID, who); err != nil {
 		return answer{}, err

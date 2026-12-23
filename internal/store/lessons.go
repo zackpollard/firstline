@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Store) QuietQuestion(ctx context.Context, id string) error {
-	return s.execOne(ctx, "UPDATE questions SET quiet=TRUE WHERE id=?", id)
+	return s.execOne(ctx, "UPDATE questions SET quiet=TRUE, page_at=NULL WHERE id=?", id)
 }
 
 // reviewable is an incident that's over, or one that a person has kept open well after it

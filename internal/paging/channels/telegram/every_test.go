@@ -269,3 +269,50 @@ func (w *world) paged() {
 	must(w.t, err)
 	synctest.Wait()
 }
+
+// loud counts the messages to a chat that make a sound.
+func (f *fakeTelegram) loud(chat string) (n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.sent {
+		if r.chat == chat && strings.HasPrefix(r.method, "send") && !strings.HasSuffix(r.method, "Draft") && r.body["disable_notification"] != true {
+			n++
+		}
+	}
+	return n
+}
+
+// The responder fixes something, and asks about it before the last check has noticed.
+func TestAFixThatWorksMakesNoSound(t *testing.T) {
+	for name, back := range map[string]bool{"it works": true, "it doesn't": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, at(22, 3, 58))
+				o := w.open("The proxy is down", "Proxy", domain.SeverityMinor)
+				now := time.Now()
+				must(t, w.db.InsertToolCall(t.Context(), &domain.ToolCall{IncidentID: &o.id, Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte("{}"), Actor: o.caller.Actor, StartedAt: &now, FinishedAt: &now, Status: domain.CallSucceeded, Ran: domain.RanYes}))
+				out := w.call(o, "ask_human", `{"question":"I restarted it. Was this a test?"}`)
+				if !strings.Contains(out.Output, "up to two minutes") {
+					t.Error(out.Output)
+				}
+				w.pass()
+				if back {
+					w.recovers(o)
+				}
+				if n := w.telegram.loud(sam); n != 0 {
+					t.Fatal(n, "sounds right after the fix")
+				}
+				for range 5 {
+					w.pass()
+				}
+				want := 1
+				if back {
+					want = 0
+				}
+				if n := w.telegram.loud(sam); n != want {
+					t.Fatalf("%d sounds, want %d", n, want)
+				}
+			})
+		})
+	}
+}

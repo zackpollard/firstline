@@ -166,13 +166,19 @@ func (s *Store) LeaseHolder(ctx context.Context, name string) (string, error) {
 func (s *Store) TouchReplica(ctx context.Context, replicaID, version string) error {
 	now := ms(s.clock.Now())
 	_, err := s.exec(ctx, `INSERT INTO replicas (id, version, started_at, last_seen_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`, replicaID, version, now, now)
+		ON CONFLICT (id) DO UPDATE SET version = excluded.version, last_seen_at = excluded.last_seen_at`, replicaID, version, now, now)
 	return err
 }
 
 // LiveReplicas returns the IDs of replicas seen since a time.
 func (s *Store) LiveReplicas(ctx context.Context, since time.Time) ([]string, error) {
 	return all(ctx, s, func(r scanner) (v string, err error) { err = r.Scan(&v); return }, `SELECT id FROM replicas WHERE last_seen_at >= ? ORDER BY id`, ms(since))
+}
+
+// SameVersion reports whether all live replicas run the same version. During an upgrade the one that
+// leads may not know yet what a newer one writes.
+func (s *Store) SameVersion(ctx context.Context) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT COUNT(DISTINCT version) <= 1 FROM replicas WHERE last_seen_at >= ?`, ms(s.clock.Now().Add(-replicaAlive)))
 }
 
 func (s *Store) RemoveReplica(ctx context.Context, replicaID string) error {

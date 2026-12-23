@@ -405,6 +405,9 @@ func (f *fakePager) Page(_ context.Context, _ domain.Actor, r core.PageRequest) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r)
+	if !r.NotBefore.IsZero() {
+		return nil, f.fail
+	}
 	return &domain.Page{Status: f.status}, f.fail
 }
 

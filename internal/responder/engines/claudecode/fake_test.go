@@ -121,7 +121,10 @@ func fakeClaude(dir string, args []string) {
 
 func record(dir string, c call) {
 	raw, _ := json.Marshal(c)
-	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("call-%d.json", c.PID)), raw, 0o600)
+	// In one step, because a test may look at any moment.
+	path := filepath.Join(dir, fmt.Sprintf("call-%d.json", c.PID))
+	_ = os.WriteFile(path+".new", raw, 0o600)
+	_ = os.Rename(path+".new", path)
 }
 
 func play(recording, session string, stdin *bufio.Reader) {

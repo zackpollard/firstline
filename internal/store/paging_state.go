@@ -30,9 +30,9 @@ func (s *Store) PagingAlways(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Store) PagingFailing(ctx context.Context) (bool, error) {
-	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM pages p WHERE status='active' AND NOT EXISTS
- (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id AND d.sent_at IS NOT NULL)`)
-	return n > 0, err
+	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM pages p WHERE status='active' AND NOT EXISTS
+ (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id AND d.sent_at IS NOT NULL))
+ OR EXISTS (SELECT 1 FROM questions WHERE `+questionWaits+` AND page_at <= ?)`, ms(s.clock.Now()))
 }
 
 // PageNoted reports whether the timeline already has a note with this title about the page.

@@ -339,6 +339,67 @@ func TestAskingAPerson(t *testing.T) {
 	})
 }
 
+// A question in the middle of a fix doesn't page before it's clear whether that worked.
+func TestAskingRightAfterAChange(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		source := domain.Source{Kind: "kuma", Name: "Monitoring", Enabled: true}
+		must(t, e.s.CreateSource(bg, &source, "hash"))
+		join := func(name string) domain.Check {
+			c := domain.Check{SourceID: source.ID, ExternalKey: name, Name: name, State: domain.CheckFiring}
+			must(t, e.s.CreateCheck(bg, &c))
+			must(t, e.s.LinkCheck(bg, c.ID, e.incident.ID))
+			must(t, e.s.JoinIncidentCheck(bg, e.incident.ID, c.ID))
+			return c
+		}
+		asks := func(args, says string, want time.Time) {
+			t.Helper()
+			e.done("ask_human", args, says)
+			if r := e.pager.requests[len(e.pager.requests)-1]; !r.NotBefore.Equal(want) {
+				t.Errorf("%s: not before %v, want %v", args, r.NotBefore, want)
+			}
+		}
+		acted := func(class domain.ToolClass, status domain.ToolCallStatus) {
+			now := e.clk.Now()
+			must(t, e.s.InsertToolCall(bg, &domain.ToolCall{IncidentID: &e.incident.ID, Tool: "docker_restart", Class: class, Args: []byte("{}"), Actor: domain.AgentActor(e.run.ID), StartedAt: &now, FinishedAt: &now, Status: status}))
+		}
+		acted(domain.ClassOperate, domain.CallSucceeded)
+		asks(`{"question":"Is it back?"}`, "arrive as a message", time.Time{}) // no check says whether it is
+		web := join("web")
+		join("mail")
+		later := e.clk.Now().Add(settleTime)
+		e.clk.Advance(time.Minute)
+		acted(domain.ClassRead, domain.CallSucceeded)
+		acted(domain.ClassOperate, domain.CallDenied)
+		asks(`{"question":"Was this a test?"}`, "nobody is paged for up to two minutes", later)
+		asks(`{"question":"Fail over?","urgent":true,"urgent_reason":"Data is being lost."}`, "arrive as a message", time.Time{})
+		web.State, web.StateSince = domain.CheckUnknown, e.clk.Now()
+		must(t, e.s.ObserveCheck(bg, &web))
+		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, web.ID))
+		asks(`{"question":"Is it still watched?"}`, "nobody is paged for up to two minutes", later) // that's no recovery
+		web.State, web.StateSince = domain.CheckOK, e.clk.Now()
+		must(t, e.s.ObserveCheck(bg, &web))
+		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, web.ID))
+		asks(`{"question":"And the other one?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(settleTime))
+		// It was recorded by a replica whose clock is ahead.
+		at := e.clk.Now().Add(time.Hour)
+		must(t, e.s.InsertToolCall(bg, &domain.ToolCall{IncidentID: &e.incident.ID, Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte("{}"), Actor: domain.AgentActor(e.run.ID), StartedAt: &at, FinishedAt: &at, Status: domain.CallSucceeded}))
+		asks(`{"question":"Is it back now?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(settleTime))
+
+		// Whoever asked can see what became of it.
+		open, err := e.s.OpenQuestions(bg)
+		must(t, err)
+		at = e.clk.Now().Add(time.Minute)
+		must(t, e.s.PageQuestionAt(bg, open[0].ID, &at))
+		must(t, e.s.QuietQuestion(bg, open[1].ID))
+		shown := e.call(e.agent(), "get_incident", ``, domain.CallSucceeded).Output
+		for text, times := range map[string]int{"not before " + at.UTC().Format(time.TimeOnly) + " UTC": 1, "nobody is paged for it": 1, `"paging"`: 2} {
+			if n := strings.Count(shown, text); n != times {
+				t.Errorf("%q is there %d times, want %d: %s", text, n, times, shown)
+			}
+		}
+	})
+}
+
 func TestPagingAPerson(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.done("page_human", `{"reason":"The disk is dying.","urgent":true}`, "being paged")

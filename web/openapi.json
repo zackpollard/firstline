@@ -5221,6 +5221,11 @@
             },
             "type": "array"
           },
+          "pageAt": {
+            "description": "Nobody is paged for it before then, and not at all if every check has recovered by then.",
+            "format": "date-time",
+            "type": "string"
+          },
           "quiet": {
             "description": "It waits without a page, and the incident can resolve without an answer.",
             "type": "boolean"

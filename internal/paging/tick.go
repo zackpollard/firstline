@@ -91,6 +91,11 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 		return next, err
 	}
 	next = earlier(next, due)
+	ask, due, err := s.look(ctx, i, cfg, now)
+	if err != nil {
+		return next, err
+	}
+	next = earlier(next, due)
 	for _, reason := range remind {
 		if reason.Kind == domain.ReasonUnresolved && slices.ContainsFunc(reasons, func(v domain.PageReason) bool { return v.Kind == reason.Kind }) {
 			continue
@@ -106,7 +111,7 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 			retry = true
 		}
 	}
-	if !p.Status.Live() && len(reasons) == 0 && !retry {
+	if !p.Status.Live() && len(reasons) == 0 && !retry && !ask {
 		return next, nil
 	}
 	urgent, err := s.urgent(ctx, i, cfg)
@@ -115,7 +120,12 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	}
 	urgentReminder := slices.ContainsFunc(remind, func(r domain.PageReason) bool { return r.Kind == domain.ReasonUnresolved })
 	urgent = urgent || urgentReminder
-	if len(reasons) > 0 || retry || urgent && p.Urgency != domain.UrgencyUrgent {
+	if len(reasons) > 0 || retry || ask || urgent && p.Urgency != domain.UrgencyUrgent {
+		questions, err := s.take(ctx, i, now)
+		if err != nil {
+			return next, err
+		}
+		reasons = append(reasons, questions...)
 		var held bool
 		p, held, err = s.raise(ctx, i, r, reasons, urgent, now)
 		if err != nil {

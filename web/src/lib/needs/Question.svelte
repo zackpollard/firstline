@@ -19,6 +19,11 @@
 
 <article aria-label="Question from the responder">
 	<p class="text-ink-2">The responder asks, <Time at={question.createdAt} /></p>
+	{#if question.pageAt}
+		<p class="text-ink-2">
+			Nobody is paged for it before <Time at={question.pageAt} as="clock" />, and not at all if every check has recovered by then.
+		</p>
+	{/if}
 	<Markdown text={question.body} class="mt-1.5 text-lg" />
 	{#if question.options.length}
 		<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Suggested answers">

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -14,6 +15,18 @@ func (s *Store) ChecksRecovered(ctx context.Context, incidentID string) (bool, e
 			SELECT 1 FROM incident_check_states v WHERE v.incident_id = ? AND v.state <> 'ok' AND NOT EXISTS (SELECT 1 FROM checks WHERE id = v.check_id)
 			AND v.at = (SELECT MAX(at) FROM incident_check_states WHERE incident_id = v.incident_id AND check_id = v.check_id))
 		FROM incident_checks ic JOIN checks c ON c.id = ic.check_id WHERE ic.incident_id = ?`, incidentID, incidentID)
+}
+
+// LastChange is when an action last ended or a check last recovered, in an incident that has checks.
+// One that only stopped counting, because it was muted or isn't watched any more, didn't recover.
+func (s *Store) LastChange(ctx context.Context, incidentID string) (*time.Time, error) {
+	return one(ctx, s, func(r scanner) (at *time.Time, err error) {
+		err = r.Scan(timePtrCol{&at})
+		return at, err
+	}, `SELECT MAX(at) FROM (
+		SELECT MAX(finished_at) AS at FROM tool_calls WHERE incident_id = ? AND ran <> 'no' AND class IN ('operate', 'write', 'dangerous')
+		UNION ALL SELECT MAX(c.state_since) FROM incident_checks ic JOIN checks c ON c.id = ic.check_id WHERE ic.incident_id = ? AND c.state = 'ok') changes
+		WHERE EXISTS (SELECT 1 FROM incident_checks WHERE incident_id = ?)`, incidentID, incidentID, incidentID)
 }
 
 func (s *Store) IncidentCheckPage(ctx context.Context, incidentID string, state domain.CheckState, offset, limit int) ([]domain.IncidentCheck, error) {

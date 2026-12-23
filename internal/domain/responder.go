@@ -248,6 +248,8 @@ type Question struct {
 	AnsweredAt  *time.Time     `json:"answeredAt"`
 	AnsweredVia string         `json:"answeredVia,omitempty"`
 	Quiet       bool           `json:"quiet" doc:"It waits without a page, and the incident can resolve without an answer."`
+	// PageAt is set while it waits to see whether a fix worked.
+	PageAt *time.Time `json:"pageAt,omitempty" doc:"Nobody is paged for it before then, and not at all if every check has recovered by then."`
 }
 
 // ToolSpec describes a tool to a model. Schema is a JSON Schema object.

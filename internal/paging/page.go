@@ -41,6 +41,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		return nil, domain.Invalid("text", "give a reason to page outside working hours")
 	}
 	var page domain.Page
+	waits := false
 	err := s.d.Store.Tx(ctx, func(ctx context.Context) error {
 		i, err := s.d.Store.LockPagingIncident(ctx, req.IncidentID)
 		if err != nil {
@@ -61,6 +62,14 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		r, err := s.roster(ctx, now)
 		if err != nil {
 			return err
+		}
+		if req.Kind == domain.ReasonQuestion && !urgent && !req.Urgent {
+			if waits, err = s.canWait(ctx, i, r, req.NotBefore, now); err != nil {
+				return err
+			}
+			if waits {
+				return s.d.Store.PageQuestionAt(ctx, req.RefID, &req.NotBefore)
+			}
 		}
 		reason := domain.PageReason{Kind: req.Kind, Text: redact.Secrets(req.Text), RefID: req.RefID, At: now}
 		title := "Someone is needed"
@@ -108,8 +117,12 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		default:
 			return domain.Invalid("kind", "choose a page reason")
 		}
+		others, err := s.take(ctx, i, now)
+		if err != nil {
+			return err
+		}
 		var held bool
-		page, held, err = s.raise(ctx, i, r, []domain.PageReason{reason}, urgent || req.Urgent, now)
+		page, held, err = s.raise(ctx, i, r, append([]domain.PageReason{reason}, others...), urgent || req.Urgent, now)
 		if err != nil {
 			return err
 		}
@@ -125,7 +138,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil || waits {
 		return nil, err
 	}
 	return &page, nil

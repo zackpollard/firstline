@@ -129,6 +129,22 @@ describe('what needs you', () => {
 		demo.stop();
 	});
 
+	it('says when a question waits to see whether a fix worked', async () => {
+		const demo = await signInToDemo();
+		const { db } = demo.world;
+		const [question] = db.questions;
+		render(NeedsTestPage);
+		needs.open = true;
+		const asks = await screen.findByRole('article', { name: 'Question from the responder' });
+		expect(asks.textContent).not.toContain('Nobody is paged');
+		demo.world.patch(db.questions, question!.id, { pageAt: '2026-12-22T21:06:00Z' });
+		await shared.waiting.refresh();
+		await waitFor(() =>
+			expect(asks.textContent).toContain('Nobody is paged for it before 21:06, and not at all if every check has recovered')
+		);
+		demo.stop();
+	});
+
 	it('knows how the messages went without asking for the rooms', async () => {
 		const demo = await signInToDemo();
 		const answer = globalThis.fetch;

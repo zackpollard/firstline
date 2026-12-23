@@ -88,10 +88,10 @@ func (s *Store) InsertMessage(ctx context.Context, m *domain.Message) error {
 
 // Questions -------------------------------------------------------------------
 
-const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at, quiet, answered_via`
+const questionCols = `id, incident_id, run_id, body, options, status, answer, answered_by, created_at, answered_at, quiet, answered_via, page_at`
 
 func scanQuestion(r scanner) (q domain.Question, err error) {
-	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt}, &q.Quiet, &q.AnsweredVia)
+	err = r.Scan(&q.ID, &q.IncidentID, &q.RunID, &q.Body, jsonCol{&q.Options}, &q.Status, &q.Answer, &q.AnsweredBy, timeCol{&q.CreatedAt}, timePtrCol{&q.AnsweredAt}, &q.Quiet, &q.AnsweredVia, timePtrCol{&q.PageAt})
 	return q, err
 }
 
@@ -105,6 +105,20 @@ func (s *Store) IncidentQuestions(ctx context.Context, incidentID string) ([]dom
 
 func (s *Store) OpenQuestions(ctx context.Context) ([]domain.Question, error) {
 	return all(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE status = 'open' ORDER BY created_at, id`)
+}
+
+// questionWaits is a question that hasn't paged anybody yet, to see whether a fix worked. One from
+// before this opening is about to be withdrawn.
+const questionWaits = `status = 'open' AND NOT quiet AND page_at IS NOT NULL AND EXISTS (
+	SELECT 1 FROM incidents i WHERE i.id = questions.incident_id AND i.status <> 'resolved' AND i.active_since <= questions.created_at)`
+
+func (s *Store) WaitingQuestions(ctx context.Context, incidentID string) ([]domain.Question, error) {
+	return all(ctx, s, scanQuestion, `SELECT `+questionCols+` FROM questions WHERE incident_id = ? AND `+questionWaits+` ORDER BY created_at, id`, incidentID)
+}
+
+// PageQuestionAt sets when somebody is paged for a question at the earliest. Nil ends the wait.
+func (s *Store) PageQuestionAt(ctx context.Context, questionID string, at *time.Time) error {
+	return s.execOne(ctx, `UPDATE questions SET page_at = ? WHERE id = ?`, msPtr(at), questionID)
 }
 
 // InsertQuestion asks a question. A CreatedAt later than now is kept.
