@@ -10,3 +10,6 @@ CREATE TABLE chat_follows (
 -- posted before this counts as the oldest.
 ALTER TABLE chat_posts ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX chat_posts_incident ON chat_posts(incident_id);
+
+-- What was answered since yesterday.
+CREATE INDEX questions_answered ON questions(answered_at);

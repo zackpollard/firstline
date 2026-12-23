@@ -40,7 +40,9 @@ type Service struct {
 	drafts     sync.Map // channel ID to the draft on show
 	approvals  sync.Map // channel ID to the lock on its approvals
 	failing    sync.Map // what was tried in a channel, to when it began to fail
-	served     sync.Map // a chat's revision to the incident that needs nobody and had the last post
+	served     sync.Map // a chat's revision to the incident that needs nobody and had the last turn
+	busy       sync.Map // the revisions of the chats that are being brought up to date
+	working    sync.WaitGroup
 	replies    sync.WaitGroup
 }
 
@@ -161,11 +163,18 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	if err := s.DB.EndChatFollows(ctx); err != nil {
 		return time.Time{}, err
 	}
-	var wg sync.WaitGroup
+	var looks sync.WaitGroup
 	var more atomic.Bool
 	for _, rooms := range bots {
 		for _, chat := range chats(rooms) {
-			wg.Go(func() {
+			if _, busy := s.busy.LoadOrStore(chat[0].rev, true); busy {
+				more.Store(true)
+				continue
+			}
+			looks.Add(1)
+			s.working.Go(func() {
+				defer looks.Done()
+				defer s.busy.Delete(chat[0].rev)
 				s.guard(func() {
 					if s.refresh(ctx, chat) {
 						more.Store(true)
@@ -174,12 +183,21 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 			})
 		}
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() { looks.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second): // a slow one goes on beside the others
+		return s.Clock.Now(), nil
+	}
 	if more.Load() {
 		return s.Clock.Now(), nil
 	}
 	return s.Clock.Now().Add(18 * time.Second), nil
 }
+
+// Wait returns once no chat is being brought up to date. Call it when Tick won't run again.
+func (s *Service) Wait() { s.working.Wait() }
 
 // guard keeps one bad row from taking the process down. The loop does that for Tick itself,
 // but not for the goroutines it starts.
@@ -192,8 +210,8 @@ func (s *Service) guard(job func()) {
 	job()
 }
 
-// patience is how long one chat may take before the others get their next look. A slow one goes
-// on from there.
+// patience is how long one chat may go on with the settings it began with. A slow one goes on from
+// there in its next look.
 const patience = 15 * time.Second
 
 // refresh brings one chat up to date, and reports whether there's more to do at once.

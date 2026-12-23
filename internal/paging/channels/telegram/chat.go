@@ -284,11 +284,15 @@ func priority(p channels.ChatPost) channels.Priority {
 }
 
 // wait holds a message until the chat and the bot may send another. What isn't a message
-// doesn't take a turn.
+// doesn't take a turn, but many topics at once do.
 func (t Channel) wait(ctx context.Context, p channels.ChatPost) error {
 	switch p.Kind {
-	case "reaction", "topic", "pin", "unpin":
+	case "reaction", "pin", "unpin":
 		return nil
+	case "topic":
+		if !p.Idle {
+			return nil
+		}
 	}
 	if t.pacer == nil {
 		return nil

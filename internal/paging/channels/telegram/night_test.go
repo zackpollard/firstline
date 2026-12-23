@@ -51,11 +51,14 @@ func TestASlowChatHoldsUpNobody(t *testing.T) {
 		w.telegram.slow = alex
 		w.call(photos, "set_summary", `{"summary":"Uploads wait in the queue."}`)
 		start := time.Now()
-		for range 3 {
-			_, err := w.chat.Tick(t.Context())
-			must(t, err)
+		looks := func(n int) {
+			for range n {
+				_, err := w.chat.Tick(t.Context())
+				must(t, err)
+			}
 		}
-		if took := time.Since(start) / 3; took > 45*time.Second {
+		looks(3)
+		if took := time.Since(start) / 3; took > 3*time.Second {
 			t.Fatal("one look at the chats took ", took)
 		}
 		w.telegram.find(t, sam, "Uploads wait in the queue.")
@@ -65,10 +68,9 @@ func TestASlowChatHoldsUpNobody(t *testing.T) {
 			w.says(photos, fmt.Sprintf("This is step %d.", n))
 		}
 		start = time.Now()
-		_, err := w.chat.Tick(t.Context())
-		must(t, err)
-		if took := time.Since(start); took > 30*time.Second {
-			t.Fatal("one look at a slow chat took ", took)
+		looks(6) // it has a second for each message
+		if took := time.Since(start); took > 15*time.Second {
+			t.Fatal("the others had to wait for a slow chat for ", took)
 		}
 		w.telegram.find(t, sam, "This is step 4.")
 		for range 5 {

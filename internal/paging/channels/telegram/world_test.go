@@ -227,6 +227,7 @@ func (w *world) pass() {
 	for _, s := range []core.Ticker{w.tools, w.paging, w.chat} {
 		_, err := s.Tick(w.t.Context())
 		must(w.t, err)
+		w.chat.Wait()
 		w.settle()
 	}
 }

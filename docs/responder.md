@@ -74,7 +74,7 @@ If a command was sent and its result got lost, it's **unclear**, whatever happen
 
 These are clues about timing, not proof of cause. Correct an outcome in the incident room. Future briefs, `recall` and approval requests use the correction.
 
-Once every check has recovered, `ask_human` and responder notes wait without paging, and don't stop the incident from resolving. The console lists them under **When you have time**, on the incident and for a week on the overview, and doesn't count them in **Needs you**. Ordinary notifications can carry these items, unless you have the question in your chat already. A card that came without a sound doesn't count. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
+Once every check has recovered, `ask_human` and responder notes wait without paging, and don't stop the incident from resolving. The console lists them under **When you have time**, on the incident and for a week on the overview, and doesn't count them in **Needs you**. Ordinary notifications can carry these items, unless you have the question in your chat already. A chat that got the incident without a sound doesn't count. Use `page_human` for urgent risks, including cases where you cannot tell whether data is safe.
 
 **What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
 

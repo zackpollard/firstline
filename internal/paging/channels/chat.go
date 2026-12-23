@@ -74,6 +74,8 @@ type ChatPost struct {
 	Since                         time.Time
 	Message, Thread, Reply        string
 	Buttons                       []Button
+	// Idle is for a topic that nobody waits for. It should take a turn like a message.
+	Idle bool `json:",omitempty"`
 }
 
 // TopicEditor keeps a thread's title and icon in step with the incident.

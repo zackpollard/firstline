@@ -105,8 +105,8 @@ type QuietItem struct{ ID, Text, mentionedIn string }
 // QuietItems lists what a delivery that is already due could mention: what it took before, and
 // then what no other delivery has, or had when it failed. What its reader has in a chat already, in
 // a message of its own or on the card of an incident that's over, isn't said again. In a group that
-// can be where somebody else's channel posted it. The card only counts if a page led there, because
-// nobody looks for a question on one that came without a sound. Neither is what the chat is about to
+// can be where somebody else's channel posted it. It only counts if a page led there, because it's
+// easy to miss where everything came without a sound. Neither is what the chat is about to
 // ask, because the same page goes to a channel of one of these kinds.
 func (s *Store) QuietItems(ctx context.Context, deliveryID string, chats ...string) ([]QuietItem, error) {
 	marks, kinds := in(chats)
@@ -121,8 +121,8 @@ func (s *Store) QuietItems(ctx context.Context, deliveryID string, chats ...stri
  WHERE q.quiet AND q.status='open'
  AND NOT EXISTS (SELECT 1 FROM page_deliveries d JOIN channels c ON c.user_id=d.user_id JOIN chat_posts p ON p.channel_id=c.id OR p.revision IN (SELECT r.revision FROM chat_routes r WHERE r.channel_id=c.id)
   WHERE d.id=? AND c.enabled AND p.incident_id=q.incident_id AND p.message<>''
-  AND (p.item='question:'||q.id OR p.item='card' AND i.resolved_at IS NOT NULL
-   AND EXISTS (SELECT 1 FROM pages g CROSS JOIN page_deliveries l CROSS JOIN chat_routes r WHERE g.incident_id=q.incident_id AND l.page_id=g.id AND r.delivery_id=l.id AND r.revision=p.revision)))
+  AND (p.item='question:'||q.id OR p.item='card' AND i.resolved_at IS NOT NULL)
+  AND EXISTS (SELECT 1 FROM pages g CROSS JOIN page_deliveries l CROSS JOIN chat_routes r WHERE g.incident_id=q.incident_id AND l.page_id=g.id AND r.delivery_id=l.id AND r.revision=p.revision))
  AND NOT EXISTS (SELECT 1 FROM page_deliveries d JOIN pages p ON p.id=d.page_id JOIN page_deliveries o ON o.page_id=d.page_id AND o.user_id=d.user_id
   WHERE d.id=? AND p.incident_id=q.incident_id AND o.status NOT IN ('failed','dropped') AND o.channel_kind IN `+marks+`)
  AND (q.mentioned_in IN ('',?)

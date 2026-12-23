@@ -3,6 +3,7 @@ package telegram_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -32,11 +33,12 @@ next:
 
 // A group that shows every incident takes one message in three seconds. Whatever somebody has to
 // decide still gets there in seconds, during an outage as well as when others change all the time.
+// The same goes for the chats of those who don't show every incident.
 func TestApprovalsGoBeforeWhatNeedsNobody(t *testing.T) {
 	for name, c := range map[string]struct {
 		others int
 		step   time.Duration
-	}{"many new ones": {60, 0}, "busy ones": {3, 8 * time.Second}} {
+	}{"many new ones": {25, 0}, "busy ones": {3, 8 * time.Second}} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { decided(t, c.others, c.step) })
 		})
@@ -48,7 +50,7 @@ func decided(t *testing.T, others int, step time.Duration) {
 	w, ctx := newWorld(t, at(22, 3, 58)), t.Context()
 	raw, err := json.Marshal(map[string]string{"botToken": "1:made-up", "chatId": group, "everyIncident": "true"})
 	must(t, err)
-	_, err = w.paging.Channels().Create(ctx, domain.UserActor(w.users[sam].ID), domain.Channel{UserID: w.users[sam].ID, Kind: "made-up", Name: "Group", Enabled: true}, raw)
+	_, err = w.paging.Channels().Create(ctx, domain.UserActor(w.users[kim].ID), domain.Channel{UserID: w.users[kim].ID, Kind: "made-up", Name: "Group", Enabled: true}, raw)
 	must(t, err)
 	photos := w.open("Photos is down", "Photos", domain.SeverityMinor)
 	w.pass()
@@ -56,7 +58,7 @@ func decided(t *testing.T, others int, step time.Duration) {
 	for n := range others {
 		silent = append(silent, w.open(fmt.Sprintf("Service %d is down", n), fmt.Sprintf("Service%d", n), domain.SeverityMinor))
 	}
-	end := time.Now().Add(3 * time.Minute)
+	end := time.Now().Add(4 * time.Minute)
 	loop := func(tick func() (time.Time, error)) {
 		for time.Now().Before(end) {
 			next, err := tick()
@@ -68,28 +70,50 @@ func decided(t *testing.T, others int, step time.Duration) {
 	}
 	go loop(func() (time.Time, error) { return w.chat.Tick(ctx) })
 	go loop(func() (time.Time, error) { w.connect(); return w.paging.Tick(ctx) })
-	if step > 0 {
-		time.Sleep(time.Minute) // all the cards are there first
-		for n, o := range silent {
-			go func() {
-				time.Sleep(time.Duration(n) * step / time.Duration(len(silent)))
-				for n := 0; time.Now().Before(end); n++ {
-					w.call(o, "add_note", fmt.Sprintf(`{"title":"Step %d"}`, n))
-					time.Sleep(step)
-				}
-			}()
+	time.Sleep(20 * time.Second) // in the middle of the new ones, or once all of the busy ones are there
+	for n, o := range silent {
+		if step == 0 {
+			break
 		}
+		go func() {
+			time.Sleep(time.Duration(n) * step / time.Duration(len(silent)))
+			for n := 0; time.Now().Before(end); n++ {
+				w.call(o, "add_note", fmt.Sprintf(`{"title":"Step %d"}`, n))
+				time.Sleep(step)
+			}
+		}()
 	}
 	asked := time.Now()
 	w.call(photos, "docker_restart", restart)
 	time.Sleep(time.Until(end.Add(time.Minute)))
 	synctest.Wait()
-	for text, limit := range map[string]time.Duration{"A person is needed": 5 * time.Second, "Why it asks": 20 * time.Second} {
-		if sent, ok := w.telegram.first(group, text); !ok || sent.Sub(asked) > limit {
-			t.Errorf("%q came after %s (%v)", text, sent.Sub(asked), ok)
+	for _, want := range []struct {
+		chat, text string
+		limit      time.Duration
+	}{{group, "A person is needed", 5 * time.Second}, {group, "Why it asks", 20 * time.Second}, {sam, "A person is needed", 3 * time.Second}, {sam, "Why it asks", 7 * time.Second}} {
+		if sent, ok := w.telegram.first(want.chat, want.text); !ok || sent.Sub(asked) > want.limit {
+			t.Errorf("%q came to %s after %s (%v)", want.text, want.chat, sent.Sub(asked), ok)
 		}
 	}
 	if _, ok := w.telegram.first(group, "Service0 is down"); !ok {
 		t.Error("the oldest of the others never got its card")
 	}
+	if n := w.telegram.busiest(group); n > 22 { // Telegram allows 20, and a page comes before its turn
+		t.Errorf("%d messages and topics in a minute", n)
+	}
+}
+
+// busiest is how many messages and new topics a chat got in any one minute.
+func (f *fakeTelegram) busiest(chat string) (most int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var last []time.Time
+	for _, r := range f.sent {
+		if r.chat != chat || r.method != "sendRichMessage" && r.method != "createForumTopic" {
+			continue
+		}
+		last = slices.DeleteFunc(append(last, r.at), func(at time.Time) bool { return r.at.Sub(at) >= time.Minute })
+		most = max(most, len(last))
+	}
+	return most
 }

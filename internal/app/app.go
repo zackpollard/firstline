@@ -368,7 +368,11 @@ func (a *App) lead(ctx context.Context, _ int64) {
 		defer func() { <-done }()
 	}
 	loop.Run(ctx, a.clock, a.bus, a.log, a.health, a.tickers...)
-	a.agent.Wait() // turns run beside the loop, and must be over before another replica leads
+	// Turns and slow chats run beside the loop, and must be over before another replica leads.
+	a.agent.Wait()
+	if a.chat != nil {
+		a.chat.Wait()
+	}
 }
 
 // presence tells the other replicas this one is alive.

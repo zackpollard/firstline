@@ -21,8 +21,8 @@ var errMore = errors.New("more room updates")
 // syncRooms brings the rooms of one chat up to date with the database, a few posts at a time. It
 // reports whether there are more to come.
 func (s *Service) syncRooms(ctx context.Context, rooms []room) (more bool, err error) {
-	for range 6 {
-		err := s.syncOne(ctx, rooms)
+	for n := range 6 {
+		err := s.syncOne(ctx, rooms, n == 2)
 		if errors.Is(err, errChanged) {
 			return false, nil // the next pass has the new settings
 		}
@@ -53,8 +53,9 @@ type followed struct {
 }
 
 // syncOne makes one post, or finds that there's nothing more to say. What waits for somebody goes
-// first, then what somebody was paged for, and whatever needs nobody takes turns after that.
-func (s *Service) syncOne(ctx context.Context, rooms []room) error {
+// first, then what somebody was paged for, and whatever needs nobody takes turns after that. It gets
+// a share of the posts too, as long as nothing waits.
+func (s *Service) syncOne(ctx context.Context, rooms []room, share bool) error {
 	list, responds, err := s.follow(ctx, rooms)
 	if err != nil {
 		return err
@@ -63,8 +64,12 @@ func (s *Service) syncOne(ctx context.Context, rooms []room) error {
 	if n := slices.IndexFunc(list, func(f followed) bool { return f.Needs == store.NeedsNobody }); n >= 0 {
 		needed, silent = list[:n], s.turns(rooms[0].rev, list[n:])
 	}
+	groups := [][]followed{needed, silent}
+	if share && len(needed) > 0 && needed[0].Needs != store.NeedsAnswer {
+		slices.Reverse(groups)
+	}
 	looks := map[string]*pass{}
-	for _, group := range [][]followed{needed, silent} {
+	for _, group := range groups {
 		for _, f := range group {
 			p := &pass{Service: s, responds: responds, needs: f.Needs}
 			if err := p.load(ctx, rooms, f); err != nil {
@@ -72,8 +77,8 @@ func (s *Service) syncOne(ctx context.Context, rooms []room) error {
 			}
 			for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
 				if err := bring(ctx); err != nil {
-					if errors.Is(err, errMore) && f.Needs == store.NeedsNobody {
-						s.served.Store(rooms[0].rev, f.ID)
+					if ctx.Err() == nil { // or it was cut off before it had its turn
+						p.hadTurn()
 					}
 					return err
 				}
@@ -129,8 +134,15 @@ func (s *Service) follow(ctx context.Context, rooms []room) (list []followed, re
 	return list, responds, nil
 }
 
-// turns starts after the incident that had the last post, so a few busy ones don't keep the others
-// from being shown.
+// hadTurn notes that an incident which needs nobody had its turn, whatever came of it.
+func (p *pass) hadTurn() {
+	if p.needs == store.NeedsNobody {
+		p.Service.served.Store(p.room.rev, p.incident.ID)
+	}
+}
+
+// turns starts after the incident that had the last turn, so a few busy ones, or one that's refused
+// each time, don't keep the others from being shown.
 func (s *Service) turns(chat string, list []followed) []followed {
 	last, ok := s.served.Load(chat)
 	if !ok {
@@ -213,6 +225,7 @@ func (p *pass) failed(ctx context.Context, err error) error {
 		return errMore
 	case errors.Is(err, channels.StatusError(400)):
 		p.problem(ctx, p.room, err)
+		p.hadTurn()
 		return nil
 	}
 	return err
@@ -302,7 +315,7 @@ func (p *pass) card(ctx context.Context) error {
 		v.Thread = p.posted["topic"].Thread
 	}
 	if p.posted["card"].Message == "" && v.Thread == "" && p.room.app.Preferences().Topics && p.room.app.Features().Threads && p.incident.Status.Open() {
-		thread, err := p.write(ctx, p.room, post{Kind: "topic", Title: redact.StoredText(v.Title)})
+		thread, err := p.write(ctx, p.room, post{Kind: "topic", Title: redact.StoredText(v.Title), Idle: p.needs == store.NeedsNobody})
 		if err != nil {
 			if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
 				return err
@@ -340,7 +353,7 @@ func (p *pass) pin(ctx context.Context) error {
 		}
 		kind, card, state = "unpin", old, "closed:"+old
 	}
-	if before == state || kind == "pin" && before == "" && p.needs == store.NeedsNobody {
+	if before == state || kind == "pin" && p.needs == store.NeedsNobody && !strings.HasPrefix(before, pinned) {
 		return nil
 	}
 	_, err := p.write(ctx, p.room, post{Kind: kind, Message: card})
@@ -375,7 +388,10 @@ func (p *pass) topic(ctx context.Context) error {
 		}
 		p.problem(ctx, p.room, err) // the name isn't worth asking for again and again
 	}
-	return p.saveTopic(ctx, thread, state)
+	if err := p.saveTopic(ctx, thread, state); err != nil || p.needs != store.NeedsNobody {
+		return err
+	}
+	return errMore // what's needed is looked at again before the next topic
 }
 
 // confirmations takes the button off the ones that nobody pressed in time.

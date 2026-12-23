@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -152,7 +154,7 @@ func TestWhoGoesFirst(t *testing.T) {
 		check(t, db.UpdateIncident(t.Context(), &mine))
 		once := func() (post, bool) {
 			before := len(app.sent())
-			if err := s.syncOne(t.Context(), []room{r}); err != nil && !errors.Is(err, errMore) {
+			if err := s.syncOne(t.Context(), []room{r}, false); err != nil && !errors.Is(err, errMore) {
 				t.Fatal(err)
 			}
 			return app.last(), len(app.sent()) > before
@@ -205,6 +207,8 @@ func TestAQuietQuestionOnASilentCard(t *testing.T) {
 		silent := unpaged(t, db, "Films are missing")
 		check(t, s.syncRoom(t.Context(), r))
 		check(t, s.syncRoom(t.Context(), r))
+		early := quietly(t, db, silent, "Is the shelf new?") // it has a message of its own
+		check(t, s.syncRoom(t.Context(), r))
 		over(t, db, clk, &silent)
 		over(t, db, clk, &i)
 		asked := quietly(t, db, silent, "Did somebody move the films?")
@@ -215,7 +219,7 @@ func TestAQuietQuestionOnASilentCard(t *testing.T) {
 		}
 		items, err := db.QuietItems(t.Context(), "delivery")
 		check(t, err)
-		if len(items) != 1 || items[0].ID != asked.ID {
+		if len(items) != 2 || items[0].ID != early.ID || items[1].ID != asked.ID {
 			t.Fatal(items)
 		}
 	})
@@ -330,5 +334,133 @@ func TestTheFirstCardStays(t *testing.T) {
 		if order, err := db.ChatOrder(t.Context(), r.rev, photos.ID); err != nil || !slices.Equal(order, []string{other.ID, r.ID}) {
 			t.Fatal("the page moved it to another card", order, err)
 		}
+	})
+}
+
+// One that the app refuses, or fails with, takes its turn like the others.
+func TestAFailureTakesItsTurn(t *testing.T) {
+	for name, status := range map[string]channels.StatusError{"refused": 400, "failed": 500} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				s, r, _, app := fixture(t, db, clk, true)
+				check(t, s.syncRoom(t.Context(), r))
+				app.every = true
+				older := unpaged(t, db, "Uploads are slow")
+				clk.Advance(time.Second)
+				broken := unpaged(t, db, "Search failed")
+				tries := 0
+				for sent := 0; sent == 0; sent, _, _ = cards(app, titleOf(older)) {
+					if tries++; tries > 3 {
+						t.Fatal("it's always the same one that is tried", app.sent())
+					}
+					ctx, stop := context.WithCancel(t.Context())
+					app.hook = func(p post) error {
+						if p.Kind != "card" || p.Title != titleOf(broken) {
+							return nil
+						}
+						if status == 400 {
+							stop() // the time is over, and the next look begins somewhere
+						}
+						return status
+					}
+					_, _ = s.syncRooms(ctx, []room{r})
+					stop()
+				}
+			})
+		})
+	}
+}
+
+// What somebody was paged for doesn't take every turn once nobody has to answer there any more.
+func TestASilentOneGetsItsShare(t *testing.T) {
+	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
+		s, r, photos, app := fixture(t, db, clk, true)
+		check(t, s.syncRoom(t.Context(), r))
+		app.every = true
+		n := 0
+		app.after = func(p post) { // there's something new after each post
+			n++
+			photos.Summary = strconv.Itoa(n)
+			check(t, db.UpdateIncident(t.Context(), &photos))
+		}
+		silent := unpaged(t, db, "Uploads are slow")
+		photos.Summary = "It's back soon."
+		check(t, db.UpdateIncident(t.Context(), &photos))
+		check(t, s.syncRoom(t.Context(), r))
+		if sent, _, _ := cards(app, titleOf(silent)); sent != 0 {
+			t.Fatal("the page still waits, so that goes first")
+		}
+		exec(`UPDATE pages SET status='acked'`)
+		check(t, s.syncRoom(t.Context(), r))
+		if sent, _, _ := cards(app, titleOf(silent)); sent != 1 {
+			t.Fatal("it never gets its card", app.sent())
+		}
+	})
+}
+
+type topicRecorder struct {
+	*recorder
+	names []string
+}
+
+func (a *topicRecorder) UpdateTopic(_ context.Context, _, name, _ string) error {
+	a.names = append(a.names, name)
+	return nil
+}
+
+// Many topics get their icons at once, and what's needed is looked at in between.
+func TestOneTopicAtATime(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, _, app := fixture(t, db, clk, true)
+		app.every = true
+		editor := &topicRecorder{recorder: app}
+		r.app = editor
+		for n := range 3 {
+			unpaged(t, db, "Service "+strconv.Itoa(n))
+		}
+		for {
+			before := len(editor.names)
+			err := s.syncOne(t.Context(), []room{r}, false)
+			if len(editor.names) > before+1 && len(editor.names) != 1 {
+				t.Fatal("several at once", editor.names)
+			}
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, errMore) {
+				t.Fatal(err)
+			}
+		}
+		if len(editor.names) != 4 {
+			t.Fatal(editor.names)
+		}
+	})
+}
+
+// One that somebody had taken over, and that comes back by itself, needs nobody.
+func TestNoPinWhenItComesBack(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, _, app := fixture(t, db, clk, true)
+		check(t, s.syncRoom(t.Context(), r))
+		app.every = true
+		i := unpaged(t, db, "Uploads are slow")
+		step := func(what string, owner domain.OwnerKind, want int) {
+			t.Helper()
+			before := pins(app)
+			i.OwnerKind, i.OwnerID = owner, r.UserID
+			check(t, db.UpdateIncident(t.Context(), &i))
+			check(t, s.syncRoom(t.Context(), r))
+			if got := pins(app) - before; got != want {
+				t.Fatal(what, got, app.sent())
+			}
+		}
+		step("silent", domain.OwnerAgent, 0)
+		step("taken over", domain.OwnerUser, 1)
+		step("handed back", domain.OwnerAgent, 0)
+		over(t, db, clk, &i)
+		check(t, s.syncRoom(t.Context(), r))
+		i.Status, i.ResolvedAt = domain.IncidentInvestigating, nil
+		step("back", domain.OwnerAgent, 0)
+		step("taken over again", domain.OwnerUser, 1)
 	})
 }
