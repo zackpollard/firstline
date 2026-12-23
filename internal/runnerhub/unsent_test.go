@@ -17,7 +17,7 @@ import (
 )
 
 // waiting is a call that was allowed while its runner was away.
-func waiting(t *testing.T, s *store.Store, clk *clock.Fake, runnerID, tool string, run *domain.Run) string {
+func waiting(t *testing.T, s *store.Store, clk *clock.Fake, runnerID, tool string, run *domain.Run, revision ...string) string {
 	t.Helper()
 	now := clk.Now()
 	deadline := now.Add(time.Minute)
@@ -28,6 +28,12 @@ func waiting(t *testing.T, s *store.Store, clk *clock.Fake, runnerID, tool strin
 	}
 	if err := s.InsertToolCall(t.Context(), call); err != nil {
 		t.Fatal(err)
+	}
+	// Before it's queued, as in the product: a hub can look at the queue at any time.
+	for _, r := range revision {
+		if err := s.BindScript(t.Context(), *call, r); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.QueueRunnerCall(t.Context(), domain.RunnerCall{ID: call.ID, RunnerID: runnerID, Tool: tool, Args: call.Args, DeadlineAt: deadline}); err != nil {
 		t.Fatal(err)
@@ -109,10 +115,7 @@ func TestRunnerUpgradedWhileAScriptWaited(t *testing.T) {
 			t.Fatalf("an older runner got %+v", got)
 		}
 		unbound := waiting(t, s, clk, r.RunnerID, "script_tidy", nil)
-		bound := waiting(t, s, clk, r.RunnerID, "script_tidy", nil)
-		if err := s.BindScript(t.Context(), domain.ToolCall{ID: bound}, strings.Repeat("a", 64)); err != nil {
-			t.Fatal(err)
-		}
+		bound := waiting(t, s, clk, r.RunnerID, "script_tidy", nil, strings.Repeat("a", 64))
 		if got := read(newer); got.ID != bound || got.Revision != strings.Repeat("a", 64) {
 			t.Fatalf("got %+v, want the call for this version of the script", got)
 		}
@@ -155,10 +158,7 @@ func TestAReplacedConnectionWithdrawsNothing(t *testing.T) {
 		old := current(one)
 		clk.Advance(time.Second)
 		conn := connectAs(t, listen(t, two).URL, r.RunnerID, sk, "ready", offering("b"))
-		call := waiting(t, s, clk, r.RunnerID, "script_tidy", nil)
-		if err := s.BindScript(t.Context(), domain.ToolCall{ID: call}, strings.Repeat("b", 64)); err != nil {
-			t.Fatal(err)
-		}
+		call := waiting(t, s, clk, r.RunnerID, "script_tidy", nil, strings.Repeat("b", 64))
 		if err := one.sendQueued(t.Context(), old); err != nil {
 			t.Fatal(err)
 		}
