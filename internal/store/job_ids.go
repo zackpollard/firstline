@@ -13,7 +13,9 @@ import (
 // file, in the same transaction. The tables are as they were then, so a step has its own queries.
 var steps = map[int]func(*Store, context.Context) error{9: (*Store).hideJobIDs}
 
-// wrote is where a check's name or message can be, besides its alerts.
+// wrote is where a check's name or message can be, besides its alerts. The conversations of runs
+// in progress stay as they are: the API refuses the model's own thinking once a word has changed.
+// They're deleted when their run ends.
 var wrote = []texts{
 	{"incidents", "id", "", []string{"title", "public_title", "summary", "postmortem"}},
 	{"timeline", "id", "", []string{"title", "body", "data"}},
@@ -23,7 +25,6 @@ var wrote = []texts{
 	// The others can still run, with what was approved.
 	{"tool_calls", "id", " AND status NOT IN ('pending_approval', 'approved', 'running')", []string{"args", "reason", "output"}},
 	{"responder_messages", "id", "", []string{"body"}},
-	{"engine_transcripts", "run_id", "", []string{"messages"}},
 	{"memories", "id", "", []string{"title", "body"}},
 	{"experience", "component_id || '/' || version", "", []string{"document"}},
 	{"lessons", "incident_id || '/' || opening", "", []string{"result"}},

@@ -80,6 +80,10 @@ func TestJobIDsFromBeforeTheUpgrade(t *testing.T) {
 		ctx := t.Context()
 		s := service(db, clk)
 		left := storetest.Dump(t, raw)
+		if saved := `run_1|[{"text":"` + named + `"}]|1`; !strings.Contains(left["engine_transcripts"], saved) {
+			t.Error("the conversation of a run in progress has changed:", left["engine_transcripts"])
+		}
+		delete(left, "engine_transcripts")
 		for table, rows := range left {
 			for _, job := range []string{named, nobody, filed, loose, called} {
 				if at := strings.Index(rows, job); at >= 0 {
