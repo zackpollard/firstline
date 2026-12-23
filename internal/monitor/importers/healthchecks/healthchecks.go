@@ -114,7 +114,7 @@ func (c check) proposal() importers.Proposal {
 	p := importers.Proposal{
 		Key: uuid, Address: uuid, Labels: importers.Labels(strings.Fields(c.Tags)),
 		Monitor: importers.Monitor{
-			Kind: importers.Heartbeat, Name: cmp.Or(c.Name, c.Slug, "Job without a name"), Slug: c.Slug,
+			Kind: importers.Heartbeat, Name: cmp.Or(c.Name, importers.UnnamedJob(uuid)), Slug: c.Slug,
 			IntervalSeconds: c.Timeout, FailuresToFire: 1, Enabled: c.Status != "paused",
 			Config: importers.Config{Schedule: c.Schedule, Timezone: c.TZ, HeartbeatGrace: c.Grace},
 		},

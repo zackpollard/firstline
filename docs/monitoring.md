@@ -30,7 +30,7 @@ Redirects are followed, unless the monitor says not to. One from `https` to `htt
 
 A monitor can end up unable to check: its [runner](#from-a-runner) is away or doesn't allow the address, or the system refuses pings. Its state is then **unknown** and its page says why. That isn't an outage, so the monitor itself opens no incident. What was already down stays down until it has been seen working again, but the time in between doesn't count against it.
 
-You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. It counts from when the monitor was last really checked, even if the runner or Firstline restarts in between, and stays until it's checked again. When a runner is away, the check for its connection fires instead, after a minute, and the time from then on doesn't count. Both open a minor incident that only you see.
+You still hear about it. After five minutes, a check called **Monitors that can't be checked** fires and names the reason. It counts from when the monitor was last really checked, even if the runner or Firstline restarts in between, and stays until it's checked again. Only moving the monitor to another place starts the count again. When a runner is away, the check for its connection fires instead, after a minute, and the time from then on doesn't count. If you cut off or delete that runner, it does count, because nobody will check its monitors until you move them. Both open a minor incident that only you see.
 
 ## Jobs
 
@@ -75,6 +75,7 @@ The heartbeat's page then has each run with how long it took, how it ended and w
 Worth knowing:
 
 - A start alone doesn't count as a report. A job that starts every night and never finishes is still missed.
+- A heartbeat made with Firstline 0.10.0 or older doesn't fire for a run that never finishes, because a run may take longer than the heartbeat may be late by. Such a run only shows when the next report is missed. To change that, edit it and switch on **Fire when a run starts and doesn't finish in time** under **More options**. In a config file, write `ignoreUnfinished: false` under its `config`.
 - A new heartbeat waits for its first report, and only then expects the next one.
 - When the clocks go forward, a job due in the missing hour is expected right after the change. When they go back, one due in the repeated hour is expected once.
 - After a restart, Firstline gives jobs up to five minutes, plus the time they may be late by, before it calls one missed. What they reported meanwhile may not have arrived.
@@ -152,7 +153,7 @@ If you can't run the command, stop Uptime Kuma and choose `kuma.db` itself, whic
 
 **From Healthchecks,** enter its address and an API key that can read and write. Every check of the project comes in with its UUID and its slug. A job's address stays the same apart from the host. If the old host name can point at Firstline, you don't have to touch the jobs at all.
 
-- From then on a job's UUID opens its address here. So Firstline shows it only to whoever brings the job in, and a check from Healthchecks goes by a hash of it. A job without a name is called something like *Job without a name (3f9c21ab)*. If a rule or runbook in your config files names one by its UUID, write that name instead.
+- From then on a job's UUID opens its address here. So Firstline shows it only to whoever brings the job in, and a check from Healthchecks goes by a hash of it. A job without a name is called something like *Job without a name (3f9c21ab)*. If a rule or runbook in your config files names one by its UUID, write that name instead. If it was a rule, also open the check of that name under **Signals > Checks** and choose **Let the rules decide again**. Until then, the check keeps the settings it had before the upgrade, whatever the rule says.
 - With a ping key and slugs, enter the same key in Firstline. There's only one, so the jobs of a second project need theirs changed.
 - For an address nobody knows, Firstline answers 404. The hosted Healthchecks answers 200.
 - Reports by email, and schedules for systemd (`OnCalendar`), don't come in.

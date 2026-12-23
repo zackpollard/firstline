@@ -124,9 +124,10 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 
 func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, error) {
 	now := s.Clock.Now()
-	// A slow probe can outlast its interval. Hold the claim until its result must have
-	// committed, or the next run would discard it. The usual cadence returns with the result.
-	claimed := now.Add(max(interval(m), time.Duration(m.TimeoutSeconds)*time.Second+core.RunnerAnswerTime+commitTime))
+	// Hold the claim until the result must have committed, or the next run would discard it. The
+	// usual cadence returns with the result. A restart or an edit can lose that, so the claim
+	// mustn't last longer, or what's looked at once a day would wait for tomorrow.
+	claimed := now.Add(time.Duration(m.TimeoutSeconds)*time.Second + core.RunnerAnswerTime + commitTime)
 	if claimed.Equal(m.NextRunAt) {
 		claimed = claimed.Add(time.Millisecond)
 	}

@@ -103,6 +103,17 @@ func (w *watch) away(d time.Duration, each ...func()) {
 	w.connect()
 }
 
+func (w *watch) mute(checkID string, muted bool) error {
+	return w.db.RetryTx(w.Context(), func(ctx context.Context) error {
+		c, err := w.db.Check(ctx, checkID)
+		if err != nil {
+			return err
+		}
+		c.Muted = muted
+		return w.db.ConfigureCheck(ctx, &c)
+	})
+}
+
 func (w *watch) incidents() []domain.Incident {
 	w.Helper()
 	list, err := w.db.Incidents(w.Context(), store.IncidentFilter{Limit: 100})
@@ -319,6 +330,113 @@ func TestARunnerThatIsBackChecksEverything(t *testing.T) {
 		w.only("Connection to attic")
 		if n := w.asked.Load() - asked; n != 1 {
 			t.Error("asked", n, "times")
+		}
+	})
+}
+
+// The answer can be lost on the way, and tomorrow's check is no reason to leave it at that.
+func TestALookThatIsLostIsRepeatedSoon(t *testing.T) {
+	for name, lose := range map[string]func(w *watch, checkID string){
+		"Firstline restarts": func(w *watch, _ string) {
+			ctx, stop := context.WithCancel(w.Context())
+			defer stop()
+			w.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+				stop()
+				return domain.ProbeResult{}, ctx.Err()
+			}
+			_, err := w.remote.Tick(ctx)
+			must(w.T, err)
+			w.remote.round(w.T)
+			w.here.Store(false)
+			w.restart()
+			w.clk.Advance(20 * time.Second)
+			w.connect()
+		},
+		"somebody unmutes its check": func(w *watch, checkID string) {
+			w.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+				if err := w.mute(checkID, false); err != nil {
+					w.Error(err)
+				}
+				return domain.ProbeResult{}, nil
+			}
+			w.look()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				w := newWatch(t, db, clk)
+				h := w.monitor()
+				h.IntervalSeconds = 24 * 60 * 60
+				m, _ := add(t, w.s, h)
+				w.passes(5 * time.Minute)
+				must(t, w.mute(m.CheckID, true)) // like one that's still compared
+				w.away(3 * time.Minute)
+				asked := w.asked.Load()
+				lose(w, m.CheckID)
+				checkState(t, db, m.CheckID, domain.CheckUnknown)
+				must(t, w.mute(m.CheckID, false))
+				w.answer = fine
+				w.passes(20 * time.Minute)
+				checkState(t, db, m.CheckID, domain.CheckOK)
+				w.only("Connection to attic")
+				if n := w.asked.Load() - asked; n != 2 {
+					t.Error("asked", n, "times")
+				}
+			})
+		})
+	}
+}
+
+// What the old runner couldn't check, and for how long it was away, says nothing about the new one.
+func TestAMonitorThatMovesToAnotherRunner(t *testing.T) {
+	late := func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+		return domain.ProbeResult{NotChecked: "cellar didn't answer in time"}, nil
+	}
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		w := newWatch(t, db, clk)
+		cellar := newSite(t, db, "cellar")
+		cellar.connect()
+		h := w.monitor()
+		h.IntervalSeconds = 300
+		m, _ := add(t, w.s, h)
+		move := func(to *site) {
+			t.Helper()
+			w.site, w.s.Runners = to, to
+			_, err := w.s.Update(t.Context(), domain.System, reload(t, db, m), nil, &to.runner.ID)
+			must(t, err)
+		}
+		w.passes(4 * time.Minute)
+		attic := w.site
+		w.away(time.Hour) // like cellar
+
+		// Both have been away for the same hour, which can only be taken off once.
+		w.answer = refuses
+		w.passes(time.Minute)
+		cellar.here.Store(false)
+		move(cellar)
+		w.passes(time.Minute)
+		w.answer = late
+		w.connect()
+		w.passes(7 * time.Minute)
+		if list := w.incidents(); !slices.ContainsFunc(list, func(i domain.Incident) bool { return i.Title == cannotCheck && i.Status.Open() }) {
+			t.Fatalf("nobody hears that cellar can't check it: %+v", list)
+		}
+		w.answer = fine
+		w.passes(20 * time.Minute)
+		before := len(w.incidents())
+
+		// Cellar dies, and the first answer from attic is late.
+		w.here.Store(false)
+		w.passes(time.Hour)
+		attic.connect()
+		move(attic)
+		w.answer = late
+		w.passes(w.step)
+		w.answer = fine
+		w.passes(20 * time.Minute)
+		checkState(t, db, m.CheckID, domain.CheckOK)
+		if list := w.incidents(); len(list) != before+1 || list[0].Title != "Connection to cellar" {
+			t.Errorf("%+v", list)
 		}
 	})
 }

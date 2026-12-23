@@ -356,10 +356,11 @@ describe('monitors', () => {
 		expect(monitorBody(monitorValues(job))).toMatchObject({ config, intervalSeconds: 0 });
 		expect(target(job)).toBe('A report on the schedule 0 3 * * *, Europe/London');
 		expect(whenItFires(monitorValues(job))).toBe(
-			'It fires when a run on its schedule is 30 minutes late, or as soon as the job reports a failure.'
+			"It fires when a run on its schedule is 30 minutes late, or as soon as the job reports a failure. A run that starts and doesn't finish only shows when the next report is missed."
 		);
+		config.ignoreUnfinished = false;
 		expect(whenItFires({ ...monitorValues(job), failuresToFire: 2 })).toBe(
-			'It fires when it misses 2 runs of its schedule in a row, or when the job reports 2 failures in a row.'
+			"It fires when it misses 2 runs of its schedule in a row, or when the job reports 2 failures in a row. A run that starts and doesn't finish within 30 minutes is a failure too."
 		);
 	});
 
@@ -407,7 +408,7 @@ describe('monitors', () => {
 		expect(switched(monitor, false)).toEqual({ ...monitor, enabled: false });
 		expect(monitorBody(monitorValues(monitor)).failuresToFire).toBe(3);
 		expect(whenItFires(monitorValues(monitor))).toBe(
-			'It fires when 3 minutes pass without a report, or when the job reports 3 failures in a row.'
+			"It fires when 3 minutes pass without a report, or when the job reports 3 failures in a row. A run that starts and doesn't finish within 1 minute is a failure too."
 		);
 	});
 
@@ -415,7 +416,7 @@ describe('monitors', () => {
 		const at = (kind: 'heartbeat' | 'tcp', intervalSeconds: number, failuresToFire: number | null = null) =>
 			whenItFires({ ...values(kind), intervalSeconds, failuresToFire });
 		expect(at('heartbeat', 86_400)).toBe(
-			'It fires when 1 day and 1 hour pass without a report, or as soon as the job reports a failure.'
+			"It fires when 1 day and 1 hour pass without a report, or as soon as the job reports a failure. A run that starts and doesn't finish within 1 hour is a failure too."
 		);
 		expect(at('tcp', 60, 3)).toBe(
 			'It looks every minute and fires after 3 failures in a row, so 1 minute and 20 seconds after the first.'
@@ -550,7 +551,7 @@ describe('setup instructions', () => {
 		expect(shellQuoted("a'b")).toBe(`'a'\\''b'`);
 		expect(setupFor('netdata', address).steps[1]!.code!.text).toContain(`\n        '${address}'\n}`);
 		expect(heartbeatSetup(address)[2]!.code!.text).toContain(`url='${address}'\n`);
-		expect(heartbeatSetup(address, '0 3 * * *')[1]!.code!.text).toMatch(/^0 3 \* \* \* .*\/\$\?$/);
+		expect(heartbeatSetup(address, { schedule: '0 3 * * *' })[1]!.code!.text).toMatch(/^0 3 \* \* \* .*\/\$\?$/);
 	});
 
 	it('show a message that the mapping reads', () => {

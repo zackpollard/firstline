@@ -53,12 +53,21 @@
 				</Button>{/snippet}
 		</Notice>
 	{/if}
-	<Steps steps={heartbeatSetup(byKey ? pingAddress(monitor.slug) : url, monitor.config.schedule)} choice />
+	<Steps steps={heartbeatSetup(byKey ? pingAddress(monitor.slug) : url, monitor.config)} choice />
+
+	{#if monitor.config.ignoreUnfinished}
+		<Notice title="It doesn't fire for a run that never finishes">
+			Heartbeats made with 0.10.0 or older begin like that, because a run may take longer than they may be late by.
+			{monitor.managed
+				? 'To have it fire, set ignoreUnfinished: false under its config in your files.'
+				: 'To have it fire, choose Edit and look under More options.'}
+		</Notice>
+	{/if}
 
 	<section class="border-t-2 border-ink pt-3">
 		<h3 class="text-xl">What can go after the address</h3>
 		<dl class="mt-2 divide-y divide-line border-y border-line">
-			{#each heartbeatWays as { path, does } (path)}
+			{#each heartbeatWays(monitor.config) as { path, does } (path)}
 				<div class="grid gap-x-4 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
 					<dt class="font-mono text-sm leading-[1.7]">{path}</dt>
 					<dd class="text-ink-2">{does}</dd>

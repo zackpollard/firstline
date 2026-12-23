@@ -171,6 +171,7 @@ settings:
 - `runner` is the name of an enrolled runner. Its own file [has to allow it](runners.md#monitors).
 - `muted: true` keeps a monitor out of incidents and off the status page. Monitors that are still compared with another tool are written like that. Take it out when they should count.
 - `certWarnDays: 0` switches off the warning about a certificate.
+- `ignoreUnfinished: true` keeps a heartbeat from firing for a run that starts and doesn't finish in time. Those made with 0.10.0 or older have it already, and keep it until you write `false`.
 
 ## Repository credentials
 

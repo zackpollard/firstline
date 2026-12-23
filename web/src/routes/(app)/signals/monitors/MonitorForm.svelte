@@ -195,7 +195,7 @@
 		<Field
 			name="config.heartbeatGraceSeconds"
 			label="And may be late by"
-			help="Leave room for a run that takes longer than usual. A job that says when it starts has this long to finish."
+			help={`Leave room for a run that takes longer than usual.${values.config.ignoreUnfinished ? '' : ' A job that says when it starts has this long to finish.'}`}
 		>
 			<DurationInput in={[60, 3600, 86_400]} bind:value={it.values.config.heartbeatGraceSeconds} />
 		</Field>
@@ -223,11 +223,14 @@
 				<Field name="slug" label="Slug" optional help="With one, the job can also report with the ping key, at /ping/key/slug.">
 					<Input mono bind:value={it.values.slug} placeholder="nightly-backup" />
 				</Field>
-				{#if start.config.ignoreUnfinished}
+				<!-- Only older heartbeats have a say in this, and whoever switches it on can switch it off again. -->
+				{#if start.config.ignoreUnfinished !== null}
 					<Checkbox
 						bind:checked={() => !it.values.config.ignoreUnfinished, (on) => (it.values.config.ignoreUnfinished = !on)}
 						label="Fire when a run starts and doesn't finish in time"
-						help="It's off because this heartbeat is older than that. Before you switch it on, check that the time it may be late by is enough for a whole run."
+						help={start.config.ignoreUnfinished
+							? "It's off because this heartbeat is older than that. Before you switch it on, check that the time it may be late by is enough for a whole run."
+							: 'Without it, a run that never finishes only shows when the next report is missed.'}
 					/>
 				{/if}
 			{:else}

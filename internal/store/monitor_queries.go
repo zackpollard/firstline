@@ -84,12 +84,15 @@ func (s *Store) monitorMuted(ctx context.Context, monitorID string, muted bool) 
 	return err
 }
 
-// UpdateMonitor saves a monitor's settings, and has its runs and checks follow them.
+// UpdateMonitor saves a monitor's settings, and has its runs and checks follow them. What one runner
+// couldn't check, or for how long it was away, says nothing about another.
 func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
+	const stays = `CASE WHEN ? AND COALESCE(runner_id, '') = COALESCE(?, '') THEN `
 	if err := s.execOne(ctx, `UPDATE monitors SET name = ?, config = ?, slug = NULLIF(?, ''), runner_id = ?, interval_seconds = ?, timeout_seconds = ?, failures_to_fire = ?,
 		enabled = ?, failures = ?, next_run_at = ?, cut_off_at = CASE WHEN ? THEN cut_off_at END,
-		unchecked_since = CASE WHEN ? THEN unchecked_since END, away_ms = CASE WHEN ? THEN away_ms ELSE 0 END, updated_at = ? WHERE id = ?`,
-		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled, m.Enabled, m.Enabled, ms(m.UpdatedAt), m.ID); err != nil {
+		unchecked_since = `+stays+`unchecked_since END, away_ms = `+stays+`away_ms ELSE 0 END, updated_at = ? WHERE id = ?`,
+		m.Name, asJSON(m.Config), m.Slug, m.RunnerID, m.IntervalSeconds, m.TimeoutSeconds, m.FailuresToFire, m.Enabled, m.Failures, ms(m.NextRunAt), m.Enabled,
+		m.Enabled, m.RunnerID, m.Enabled, m.RunnerID, ms(m.UpdatedAt), m.ID); err != nil {
 		return err
 	}
 	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})

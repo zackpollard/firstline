@@ -31,7 +31,11 @@ export class MonitorActions {
 	runNow = async (monitor: Monitor) => {
 		const ran = await call(api.POST('/api/v1/monitors/{id}/run', at(monitor.id)));
 		await this.reload();
-		if (ran.runnerId) toast.ok(`${names.runner(ran.runnerId)} will check ${monitor.name} in a moment.`);
+		const runner = ran.runnerId && names.runner(ran.runnerId);
+		// Somebody may have put it right since, and only the runner can tell.
+		if (runner && ran.uncheckedSince && ran.lastError)
+			toast.error(`${runner} will be asked to check ${monitor.name} again. Last time: ${visible(ran.lastError)}`);
+		else if (runner) toast.ok(`${runner} will check ${monitor.name} in a moment.`);
 		else if (ran.uncheckedSince) toast.error(`Firstline couldn't check ${monitor.name}: ${visible(ran.lastError)}`);
 		else if (ran.lastError) toast.error(`${monitor.name} failed: ${visible(ran.lastError)}`);
 		else

@@ -109,6 +109,8 @@ func TestTheTimeThatARunnerIsAwayIsLeftOut(t *testing.T) {
 		clk.Advance(time.Hour)
 		connect()
 		counts(2*time.Minute + 59*time.Second)
+		must(t, s.UpdateMonitor(ctx, m)) // still from the same runner
+		counts(2*time.Minute + 59*time.Second)
 
 		unchecked(nil) // somebody looked
 		clk.Advance(time.Hour)

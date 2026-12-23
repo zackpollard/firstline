@@ -182,9 +182,12 @@ export function whenItFires(
 			: misses > 1
 				? `It fires when it misses ${misses} runs of its schedule in a row`
 				: `It fires when a run on its schedule is ${lengthOf(grace)} late`;
-		return misses > 1
-			? `${silence}, or when the job reports ${plural(misses, 'failure')} in a row.`
-			: `${silence}, or as soon as the job reports a failure.`;
+		const failure =
+			misses > 1 ? `when the job reports ${plural(misses, 'failure')} in a row` : 'as soon as the job reports a failure';
+		const hangs = values.config.ignoreUnfinished
+			? "A run that starts and doesn't finish only shows when the next report is missed."
+			: `A run that starts and doesn't finish within ${lengthOf(grace || interval)} is a failure too.`;
+		return `${silence}, or ${failure}. ${hangs}`;
 	}
 	const every = `It looks every ${each(interval)}`;
 	if (misses <= 1) return `${every} and fires the first time something is wrong.`;

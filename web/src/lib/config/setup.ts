@@ -1,4 +1,4 @@
-import type { Source } from '#lib/api/index.ts';
+import type { MonitorConfig, Source } from '#lib/api/index.ts';
 import { can, choices, providerOf, type Display, type Step } from './catalog.ts';
 import { exampleMessage, mappingOf } from './webhook.ts';
 
@@ -64,8 +64,8 @@ export function setupFor(kind: string, address: string = NO_ADDRESS, config?: un
 	return { steps: guide.steps.map(filled), test: filled(guide.test), notes: (guide.notes ?? []).map(filled) };
 }
 
-/** How a job tells a heartbeat how it went. The schedule is only for the example, if it has one. */
-export function heartbeatSetup(address: string = NO_ADDRESS, schedule = '30 2 * * *'): Step[] {
+/** How a job tells a heartbeat how it went. The schedule in its settings is only for the example. */
+export function heartbeatSetup(address: string = NO_ADDRESS, config: MonitorConfig = {}): Step[] {
 	const url = shellQuoted(address);
 	const curl = 'curl -fsS -m 10 --retry 5 -o /dev/null';
 	return [
@@ -75,10 +75,10 @@ export function heartbeatSetup(address: string = NO_ADDRESS, schedule = '30 2 * 
 		},
 		{
 			say: 'In a crontab, add it after the command. `$?` is how the command ended, so a failure is reported as well.',
-			code: { label: 'Crontab', text: `${schedule} /usr/local/bin/backup; ${curl} ${url}/$?` }
+			code: { label: 'Crontab', text: `${config.schedule ?? '30 2 * * *'} /usr/local/bin/backup; ${curl} ${url}/$?` }
 		},
 		{
-			say: 'In a script, you can also say when it starts and send what it said. Then you see how long each run took, and hear about one that never finishes.',
+			say: `In a script, you can also say when it starts and send what it said. Then you see how long each run took${config.ignoreUnfinished ? '' : ', and hear about one that never finishes'}.`,
 			code: {
 				label: 'Script',
 				text: [
@@ -95,13 +95,16 @@ export function heartbeatSetup(address: string = NO_ADDRESS, schedule = '30 2 * 
 }
 
 /** The rest of what a heartbeat's address can do, after `heartbeatSetup`. */
-export const heartbeatWays = [
-	{ path: '/start', does: 'It has started. It has to finish within the time that it may be late by.' },
+export const heartbeatWays = ({ ignoreUnfinished }: MonitorConfig) => [
+	{
+		path: '/start',
+		does: ignoreUnfinished ? 'It has started.' : 'It has started. It has to finish within the time that it may be late by.'
+	},
 	{ path: '/fail', does: 'It failed.' },
 	{ path: '/0 to /255', does: 'It ended with this exit code. Anything but 0 is a failure.' },
 	{ path: '/log', does: 'Only a note. What it sends is kept, and nothing else changes.' },
 	{ path: '?rid=', does: 'A UUID that tells runs apart when they overlap. Use the same one for the start and the end.' }
-] as const;
+];
 
 /** What a person would call a new source of this kind. One that takes anything has no usual name. */
 export function usualName(kind: string): string {

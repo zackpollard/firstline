@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/monitor/importers"
 )
@@ -52,6 +53,7 @@ func TestChecks(t *testing.T) {
 		change(&m)
 		return m
 	}
+	unnamed := sources.ByHash(sources.Signal{ExternalKey: uuid}, nil).Name
 	scheduled := `,"timeout":0,"schedule":"30 3 * * MON-FRI","tz":"Europe/London"`
 	for _, tc := range []struct {
 		name, changes string
@@ -62,8 +64,8 @@ func TestChecks(t *testing.T) {
 		{"a schedule", scheduled, with(func(m *importers.Monitor) {
 			m.IntervalSeconds, m.Config.Schedule, m.Config.Timezone = 0, "30 3 * * MON-FRI", "Europe/London"
 		}), nil},
-		{"without a name", `,"name":""`, with(func(m *importers.Monitor) { m.Name = "backup" }), nil},
-		{"without any", `,"name":"","slug":""`, with(func(m *importers.Monitor) { m.Name, m.Slug = "Job without a name", "" }), nil},
+		{"without a name", `,"name":""`, with(func(m *importers.Monitor) { m.Name = unnamed }), nil},
+		{"without a name and a slug", `,"name":"","slug":""`, with(func(m *importers.Monitor) { m.Name, m.Slug = unnamed, "" }), nil},
 		{"paused", `,"status":"paused"`, with(func(m *importers.Monitor) { m.Enabled = false }), []string{"It's paused there"}},
 		{"down", `,"status":"down"`, backup, nil},
 		{"particular", `,"methods":"POST","filter_http_body":true,"failure_kw":"ERROR"`, backup, []string{"There, only a POST", "There, words in what the job sends"}},

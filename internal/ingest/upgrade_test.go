@@ -132,6 +132,21 @@ func TestJobIDsFromBeforeTheUpgrade(t *testing.T) {
 				t.Errorf("%+v, was %+v", c, was)
 			}
 		}
+		// Once the files have the new name, the rule decides again when somebody tells it to. The guide says so.
+		rules[1].MatchName, rules[1].Impact = domain.UnnamedJob(id.Hash(filed)), new(domain.ImpactDegraded)
+		must(t, db.ReplaceCheckRules(ctx, rules))
+		for _, configured := range []bool{true, false} {
+			c, err := db.Check(ctx, "chk_filed")
+			must(t, err)
+			c.Configured = configured
+			must(t, db.ConfigureCheck(ctx, &c))
+			must(t, s.ApplyRules(ctx))
+			c, err = db.Check(ctx, "chk_filed")
+			must(t, err)
+			if (c.Impact == nil) != configured || *c.ComponentID != "cmp_2" {
+				t.Errorf("configured %v: %+v", configured, c)
+			}
+		}
 
 		// What Healthchecks says next is about the same checks.
 		for _, tc := range []struct{ checkID, code, name, status string }{{"chk_named", named, "Backup", "down"}, {"chk_nobody", nobody, "", "up"}} {

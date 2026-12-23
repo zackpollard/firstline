@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/integration"
 )
 
@@ -58,6 +59,10 @@ func (d Definition) SmallCopy() string {
 	}
 	return ""
 }
+
+// UnnamedJob is what a job without a name is called, by its UUID. Its check from the tool's source is
+// called the same, so rules and runbooks fit both.
+func UnnamedJob(uuid string) string { return domain.UnnamedJob(id.Hash(uuid)) }
 
 type Request struct {
 	integration.Runtime

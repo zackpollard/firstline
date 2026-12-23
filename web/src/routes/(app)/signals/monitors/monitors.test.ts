@@ -136,7 +136,39 @@ describe('monitors', () => {
 		await waitFor(() => expect(toast.list.map((t) => [t.tone, t.text])).toEqual([['bad', expect.stringMatching(why)]]));
 	});
 
-	it('offer to count unfinished runs only where that is off', async () => {
+	it('do not promise a check by a runner that has just refused one', async () => {
+		render(Monitors);
+		await fromMenu('More for Water meter', 'Check now');
+		await waitFor(() =>
+			expect(toast.list.map((t) => [t.tone, t.text])).toEqual([
+				['bad', expect.stringMatching(/^juno will be asked to check Water meter again\. Last time: juno d/)]
+			])
+		);
+	});
+
+	it('say so when they do not fire for a run that never finishes', async () => {
+		const promises = /hear about one that never finishes|has to finish within|doesn't finish within/;
+		for (const [ignoreUnfinished, managed, how] of [
+			[true, false, 'choose Edit and look under More options'],
+			[true, true, 'set ignoreUnfinished: false under its config'],
+			[false, false, '']
+		] as const) {
+			const m = monitor('Search index of Files');
+			Object.assign(m, { managed, config: { ...m.config, ignoreUnfinished } });
+			const { container } = open('Search index of Files');
+			(await button('How it reports in')).click();
+			const sheet = said(await screen.findByRole('dialog', { name: 'Search index of Files: how it reports in' }));
+			for (const text of [sheet, said(container)]) {
+				expect(promises.test(text)).toBe(!ignoreUnfinished);
+				expect(text.includes("doesn't finish only shows when the next report is missed")).toBe(ignoreUnfinished);
+			}
+			expect(sheet.includes("It doesn't fire for a run that never finishes")).toBe(ignoreUnfinished);
+			expect(sheet).toContain(how);
+			cleanup();
+		}
+	});
+
+	it('offer to count unfinished runs only where that was ever off', async () => {
 		const label = "Fire when a run starts and doesn't finish in time";
 		render(Monitors);
 		await fromMenu('More for Search index of Files', 'Edit');
@@ -150,6 +182,15 @@ describe('monitors', () => {
 		(await screen.findByLabelText(label)).click();
 		(await button('Save changes')).click();
 		await waitFor(() => expect(monitor('Search index of Files').config.ignoreUnfinished).toBe(false));
+		cleanup();
+		// It turned out to be too strict.
+		render(Monitors);
+		await fromMenu('More for Search index of Files', 'Edit');
+		const again = await screen.findByLabelText<HTMLInputElement>(label);
+		expect(again.checked).toBe(true);
+		again.click();
+		(await button('Save changes')).click();
+		await waitFor(() => expect(monitor('Search index of Files').config.ignoreUnfinished).toBe(true));
 	});
 
 	it('show what a job said, with the run that failed last open', async () => {
