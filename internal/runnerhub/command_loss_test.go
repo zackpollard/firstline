@@ -73,8 +73,16 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	identity := enroll(t, owner, issue(t, owner, name), pub, 200)
 	caps := runnerproto.Capabilities{Tools: []string{"run_command"}, CommandRevision: strings.Repeat("a", 64), CommandUID: "1000", CommandContainers: []string{"app"}, CommandSecrets: true}
+	// The hub looks at the queue by itself when a runner connects. Once that look has sent this call,
+	// only the test sends, so nothing can take the command before it's interrupted.
+	first := waiting(t, s, clk, identity.RunnerID, "host_info", nil)
 	peer := connectAs(t, url, identity.RunnerID, priv, "ready", caps)
 	defer peer.CloseNow()
+	looked, err := runnerproto.Read(ctx, peer)
+	check(err)
+	if looked.Call == nil || looked.Call.ID != first {
+		t.Fatalf("got %+v, want the call that waited", looked)
+	}
 	var c *connection
 	eventually(t, func() bool {
 		owner.mu.Lock()
@@ -93,7 +101,7 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 		return nil
 	}
 	cfg := requests.Catalog{Secrets: []requests.RequestSecret{{Name: "key", Runners: []string{name}}}}
-	_, err := service.Save(ctx, domain.System, requests.Settings{}, cfg)
+	_, err = service.Save(ctx, domain.System, requests.Settings{}, cfg)
 	check(err)
 	settings, err := service.Load(ctx)
 	check(err)
