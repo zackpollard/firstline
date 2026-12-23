@@ -29,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each slow package has a job of its own. Everything else is in the last one.
-        packages: [internal/chat$, internal/correlate$, internal/responder$, internal/paging$, internal/tools$, internal/e2e$, rest]
+        # Each slow package has a job of its own, and the slowest several. Everything else is in the last one.
+        part: [chat, correlate 1/2, correlate 2/2, e2e, monitor 1/3, monitor 2/3, monitor 3/3, paging, paging/channels/telegram, redact, responder, store, tools 1/2, tools 2/2, rest]
     services:
       postgres:
         image: postgres:18-alpine
@@ -47,12 +47,9 @@ jobs:
         run: |
           go build -ldflags "-X github.com/zackpollard/firstline/internal/version.Version=$GITHUB_SHA" -o "$RUNNER_TEMP/firstline" ./cmd/firstline
           test "$("$RUNNER_TEMP/firstline" version)" = "$GITHUB_SHA"
-      - run: |
-          slow='internal/(chat|correlate|responder|paging|tools|e2e)$'
-          if [ "$PACKAGES" = rest ]; then list=$(go list ./... | grep -vE "$slow"); else list=$(go list ./... | grep -E "$PACKAGES"); fi
-          go test -race -timeout 20m $list
+      - run: .github/scripts/test.sh "$PART"
         env:
-          PACKAGES: ${{ matrix.packages }}
+          PART: ${{ matrix.part }}
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: /dev/shm # hundreds of small databases, on a disk that syncs slowly
