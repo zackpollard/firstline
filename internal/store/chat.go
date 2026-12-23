@@ -88,15 +88,16 @@ func (s *Store) chatPost(ctx context.Context, ch, rev, which, id string) (ChatPo
 	return list[0], nil
 }
 
-// ChatOrder lists the channels of a chat that several people share, starting with the one that has
-// said something about the incident already, and then in the order they were paged. It's empty when
-// nobody was paged there and nothing was said yet.
+// ChatOrder lists the channels of a chat that several people share: those that said something about
+// the incident already, by who did first, and then the others in the order they were paged. It's
+// empty when nobody was paged there and nothing was said yet.
 func (s *Store) ChatOrder(ctx context.Context, rev, incident string) ([]string, error) {
 	return all(ctx, s, scanString, `SELECT channel FROM (
-		SELECT d.channel_id AS channel,1 AS silent,d.sent_at AS paged FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id
+		SELECT d.channel_id AS channel,NULL AS posted,d.sent_at AS paged FROM chat_routes r JOIN page_deliveries d ON d.id=r.delivery_id JOIN pages p ON p.id=d.page_id
 			WHERE r.revision=? AND p.incident_id=? AND d.sent_at IS NOT NULL AND d.channel_id IS NOT NULL
-		UNION ALL SELECT channel_id,0,NULL FROM chat_posts WHERE revision=? AND incident_id=? AND item NOT LIKE 'page:%') AS said
-		GROUP BY channel ORDER BY MIN(silent),CASE WHEN MIN(paged) IS NULL THEN 1 ELSE 0 END,MIN(paged),channel`, rev, incident, rev, incident)
+		UNION ALL SELECT channel_id,created_at,NULL FROM chat_posts WHERE revision=? AND incident_id=? AND item NOT LIKE 'page:%') AS said
+		GROUP BY channel ORDER BY CASE WHEN MIN(posted) IS NULL THEN 1 ELSE 0 END,MIN(posted),
+			CASE WHEN MIN(paged) IS NULL THEN 1 ELSE 0 END,MIN(paged),channel`, rev, incident, rev, incident)
 }
 
 // FollowChat says whether a chat gets every incident from now on, or only those it's paged for.
@@ -112,6 +113,20 @@ func (s *Store) FollowChat(ctx context.Context, ch, rev string, every bool) erro
 	}
 	return err
 }
+
+// EndChatFollows is for chats that aren't in use now. Switched on again, one starts with what's open
+// then, and not with everything that happened in between.
+func (s *Store) EndChatFollows(ctx context.Context) error {
+	idle, err := all(ctx, s, scanString, `SELECT channel_id FROM chat_follows WHERE channel_id NOT IN (`+usedChannels+`)`)
+	for _, ch := range idle {
+		if _, err := s.exec(ctx, `DELETE FROM chat_follows WHERE channel_id=? AND channel_id NOT IN (`+usedChannels+`)`, ch); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
+const usedChannels = `SELECT id FROM channels WHERE enabled AND user_id IN (SELECT id FROM users WHERE NOT disabled)`
 
 // ChatIncident is one that a chat shows. Needs says how much somebody has to do with it.
 type ChatIncident struct {
@@ -130,28 +145,31 @@ const (
 // was answered since yesterday. The chat was paged for them, has a card for them, or gets every
 // incident that wasn't over before it asked for that.
 func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]ChatIncident, error) {
+	// Both databases have to be led to start from the few incidents. SQLite does a CROSS JOIN in the
+	// order it's written, and otherwise reads all that was ever sent to the channel for each of them.
+	// PostgreSQL would read all pages for an EXISTS, but not to count those of one incident.
 	yesterday, lastMonth := ms(s.clock.Now().Add(-24*time.Hour)), ms(s.clock.Now().Add(-30*24*time.Hour))
 	return all(ctx, s, func(r scanner) (i ChatIncident, err error) {
 		err = r.Scan(&i.ID, &i.Needs)
 		return i, err
 	}, `SELECT i.id,CASE
-			WHEN i.resolved_at IS NULL AND (EXISTS (SELECT 1 FROM pages p WHERE p.incident_id=i.id AND NOT `+pageOver+`)
+			WHEN i.resolved_at IS NULL AND (0<(SELECT COUNT(*) FROM pages p WHERE p.incident_id=i.id AND `+pageWaiting+`)
 				OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.status='open' AND NOT q.quiet)
 				OR EXISTS (SELECT 1 FROM tool_calls t WHERE t.incident_id=i.id AND t.status='pending_approval')) THEN 2
-			WHEN i.owner_kind='user' OR EXISTS (SELECT 1 FROM pages p WHERE p.incident_id=i.id) THEN 1
+			WHEN i.owner_kind='user' OR 0<(SELECT COUNT(*) FROM pages p WHERE p.incident_id=i.id) THEN 1
 			ELSE 0 END
 		FROM incidents i WHERE i.id IN (
 			SELECT id FROM incidents WHERE resolved_at IS NULL OR resolved_at>?
-			UNION SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?))
-		AND (EXISTS (SELECT 1 FROM pages p JOIN page_deliveries d ON d.page_id=p.id JOIN chat_routes r ON r.delivery_id=d.id
-				WHERE p.incident_id=i.id AND d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL)
+			UNION ALL SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?))
+		AND (0<(SELECT COUNT(*) FROM pages p CROSS JOIN page_deliveries d CROSS JOIN chat_routes r
+				WHERE p.incident_id=i.id AND d.page_id=p.id AND r.delivery_id=d.id AND d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL)
 			OR EXISTS (SELECT 1 FROM chat_posts c WHERE c.channel_id=? AND c.revision=? AND c.incident_id=i.id AND c.item='card')
 			OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.channel_id=? AND f.revision=? AND (i.resolved_at IS NULL OR i.resolved_at>f.since)))
 		ORDER BY i.id DESC`, yesterday, lastMonth, yesterday, ch, rev, ch, rev, ch, rev)
 }
 func (s *Store) SaveChatPost(ctx context.Context, p ChatPost, account string, actions map[string]string, ttl time.Duration) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
-		if _, err := s.exec(ctx, `INSERT INTO chat_posts(channel_id,revision,incident_id,item,message,thread,fingerprint) VALUES(?,?,?,?,?,?,?) ON CONFLICT(channel_id,revision,incident_id,item) DO UPDATE SET message=excluded.message,thread=excluded.thread,fingerprint=excluded.fingerprint`, p.Channel, p.Revision, p.Incident, p.Item, p.Message, p.Thread, p.Fingerprint); err != nil {
+		if _, err := s.exec(ctx, `INSERT INTO chat_posts(channel_id,revision,incident_id,item,message,thread,fingerprint,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(channel_id,revision,incident_id,item) DO UPDATE SET message=excluded.message,thread=excluded.thread,fingerprint=excluded.fingerprint`, p.Channel, p.Revision, p.Incident, p.Item, p.Message, p.Thread, p.Fingerprint, ms(s.clock.Now())); err != nil {
 			return err
 		}
 		if _, err := s.exec(ctx, `DELETE FROM chat_actions WHERE channel_id=? AND revision=? AND message=?`, p.Channel, p.Revision, p.Message); err != nil {
@@ -189,7 +207,7 @@ func (s *Store) ClaimChatUpdate(ctx context.Context, key string, seq int64) (boo
 }
 
 func (s *Store) ChatChannels(ctx context.Context) ([]domain.Channel, error) {
-	return all(ctx, s, scanChannel, `SELECT `+channelCols+` FROM channels WHERE enabled AND user_id IN (SELECT id FROM users WHERE NOT disabled) ORDER BY id`)
+	return all(ctx, s, scanChannel, `SELECT `+channelCols+` FROM channels WHERE id IN (`+usedChannels+`) ORDER BY id`)
 }
 
 func (s *Store) RouteChat(ctx context.Context, delivery, channel, rev string) error {

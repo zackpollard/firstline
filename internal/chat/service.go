@@ -158,6 +158,9 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	if err := s.DB.EndChatFollows(ctx); err != nil {
+		return time.Time{}, err
+	}
 	var wg sync.WaitGroup
 	var more atomic.Bool
 	for _, rooms := range bots {

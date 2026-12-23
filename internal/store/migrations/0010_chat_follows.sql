@@ -5,3 +5,8 @@ CREATE TABLE chat_follows (
     revision TEXT NOT NULL,
     since BIGINT NOT NULL
 );
+
+-- In a group that several people share, the channel that posted first keeps an incident. What was
+-- posted before this counts as the oldest.
+ALTER TABLE chat_posts ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX chat_posts_incident ON chat_posts(incident_id);

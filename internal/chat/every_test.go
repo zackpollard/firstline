@@ -277,3 +277,58 @@ func TestEveryIncidentInAGroup(t *testing.T) {
 		}
 	})
 }
+
+// A channel that's off for a week starts again with what's open then.
+func TestEveryIncidentAfterAPause(t *testing.T) {
+	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
+		s, r, _, app := fixture(t, db, clk, true)
+		app.every = true
+		check(t, s.syncRoom(t.Context(), r))
+		check(t, db.EndChatFollows(t.Context()))
+		missed := unpaged(t, db, "Search failed")
+		clk.Advance(time.Minute)
+		over(t, db, clk, &missed)
+		check(t, s.syncRoom(t.Context(), r))
+		if sent, _, _ := cards(app, titleOf(missed)); sent != 1 {
+			t.Fatal("it was in use all along")
+		}
+		for name, switched := range map[string]string{"channel": `UPDATE channels SET enabled=?`, "person": `UPDATE users SET disabled=NOT ?`} {
+			exec(switched, false)
+			check(t, db.EndChatFollows(t.Context()))
+			clk.Advance(7 * 24 * time.Hour)
+			before, still := unpaged(t, db, "Mail is late "+name), unpaged(t, db, "Uploads are slow "+name)
+			over(t, db, clk, &before)
+			quietly(t, db, before, "Did somebody move it?")
+			clk.Advance(time.Hour)
+			exec(switched, true)
+			check(t, db.EndChatFollows(t.Context()))
+			check(t, s.syncRoom(t.Context(), r))
+			if sent, _, _ := cards(app, titleOf(before)); sent != 0 {
+				t.Fatal("that was over before it was in use again")
+			}
+			if sent, _, _ := cards(app, titleOf(still)); sent != 1 {
+				t.Fatal("no card for what's open", app.sent())
+			}
+		}
+	})
+}
+
+// Whoever posted first keeps the incident, whatever happens to the others.
+func TestTheFirstCardStays(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, photos, app := fixture(t, db, clk, true)
+		app.every, r.account = true, ""
+		theirs := &recorder{full: true, every: true}
+		other := second(t, db, r)
+		other.app = theirs
+		check(t, s.syncRoom(t.Context(), other)) // the first one's channel is off
+		clk.Advance(time.Minute)
+		check(t, s.syncRoom(t.Context(), r)) // and now the other one's is
+		rooms := []room{r, other}
+		introduce(rooms)
+		check(t, s.syncRoom(t.Context(), rooms...))
+		if order, err := db.ChatOrder(t.Context(), r.rev, photos.ID); err != nil || !slices.Equal(order, []string{other.ID, r.ID}) {
+			t.Fatal("the page moved it to another card", order, err)
+		}
+	})
+}
