@@ -100,16 +100,19 @@ func (s *Store) ChatOrder(ctx context.Context, rev, incident string) ([]string, 
 			CASE WHEN MIN(paged) IS NULL THEN 1 ELSE 0 END,MIN(paged),channel`, rev, incident, rev, incident)
 }
 
-// FollowChat says whether a chat gets every incident from now on, or only those it's paged for.
-func (s *Store) FollowChat(ctx context.Context, ch, rev string, every bool) error {
-	before, err := all(ctx, s, scanString, `SELECT revision FROM chat_follows WHERE channel_id=?`, ch)
+// FollowChat says whether a chat gets every incident from now on, or only those it's paged for. A
+// look that began before the channel was changed or switched off has no say in it any more.
+func (s *Store) FollowChat(ctx context.Context, ch domain.Channel, rev string, every bool) error {
+	before, err := all(ctx, s, scanString, `SELECT revision FROM chat_follows WHERE channel_id=?`, ch.ID)
+	const current = ` FROM channels WHERE id=? AND config_enc=? AND id IN (` + usedChannels + `)`
 	switch {
 	case err != nil || every && len(before) == 1 && before[0] == rev || !every && len(before) == 0:
 		return err
 	case every:
-		_, err = s.exec(ctx, `INSERT INTO chat_follows(channel_id,revision,since) VALUES(?,?,?) ON CONFLICT(channel_id) DO UPDATE SET revision=excluded.revision,since=excluded.since`, ch, rev, ms(s.clock.Now()))
+		_, err = s.exec(ctx, `INSERT INTO chat_follows(channel_id,revision,since) SELECT id,CAST(? AS TEXT),CAST(? AS BIGINT)`+current+`
+			ON CONFLICT(channel_id) DO UPDATE SET revision=excluded.revision,since=excluded.since`, rev, ms(s.clock.Now()), ch.ID, ch.ConfigEnc)
 	default:
-		_, err = s.exec(ctx, `DELETE FROM chat_follows WHERE channel_id=?`, ch)
+		_, err = s.exec(ctx, `DELETE FROM chat_follows WHERE channel_id IN (SELECT id`+current+`)`, ch.ID, ch.ConfigEnc)
 	}
 	return err
 }

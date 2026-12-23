@@ -48,30 +48,25 @@ func TestASlowChatHoldsUpNobody(t *testing.T) {
 		photos := w.open("Photos is down", "Photos", domain.SeverityCritical)
 		w.call(photos, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
 		w.pass()
-		w.telegram.slow = alex
+		w.telegram.behave(func() { w.telegram.slow = alex })
 		w.call(photos, "set_summary", `{"summary":"Uploads wait in the queue."}`)
-		start := time.Now()
-		looks := func(n int) {
-			for range n {
-				_, err := w.chat.Tick(t.Context())
-				must(t, err)
+		look := func(wait time.Duration) {
+			start := time.Now()
+			_, err := w.chat.Tick(t.Context())
+			must(t, err)
+			if took := time.Since(start); took > 3*time.Second {
+				t.Fatal("it waited for a slow chat for ", took)
 			}
+			time.Sleep(wait)
 		}
-		looks(3)
-		if took := time.Since(start) / 3; took > 3*time.Second {
-			t.Fatal("one look at the chats took ", took)
-		}
+		look(2 * time.Second)
 		w.telegram.find(t, sam, "Uploads wait in the queue.")
 		// It answers again, but takes its time.
-		w.telegram.after = 9 * time.Second
+		w.telegram.behave(func() { w.telegram.after = 9 * time.Second })
 		for n := range 5 {
 			w.says(photos, fmt.Sprintf("This is step %d.", n))
 		}
-		start = time.Now()
-		looks(6) // it has a second for each message
-		if took := time.Since(start); took > 15*time.Second {
-			t.Fatal("the others had to wait for a slow chat for ", took)
-		}
+		look(8 * time.Second) // a second for each message
 		w.telegram.find(t, sam, "This is step 4.")
 		for range 5 {
 			w.pass()
@@ -111,6 +106,7 @@ func (w *world) pages(photos ongoing) {
 	synctest.Wait()
 	_, err := w.chat.Tick(w.t.Context())
 	must(w.t, err)
+	w.chat.Wait()
 	<-done
 	w.keep("draft", sam, "Reading the log of photos-worker on web-1…")
 	w.pass()
@@ -225,6 +221,7 @@ func (w *world) proposesAChange(photos ongoing) {
 	must(w.t, w.db.InsertRepositoryChange(ctx, photos.id, store.Change{RepositoryChange: domain.RepositoryChange{ID: c.ID, Title: "Run two workers", State: "waiting"}, PatchEnc: sealed}))
 	_, err = w.chat.Tick(ctx) // and not the tools, which would look for that host
 	must(w.t, err)
+	w.chat.Wait()
 	w.keep("approval-change", sam, "Run two workers", "replicas: 2", "Approve")
 }
 

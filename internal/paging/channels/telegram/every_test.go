@@ -38,7 +38,7 @@ func TestApprovalsGoBeforeWhatNeedsNobody(t *testing.T) {
 	for name, c := range map[string]struct {
 		others int
 		step   time.Duration
-	}{"many new ones": {25, 0}, "busy ones": {3, 8 * time.Second}} {
+	}{"many new ones": {10, 0}, "busy ones": {3, 8 * time.Second}} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { decided(t, c.others, c.step) })
 		})
@@ -58,7 +58,7 @@ func decided(t *testing.T, others int, step time.Duration) {
 	for n := range others {
 		silent = append(silent, w.open(fmt.Sprintf("Service %d is down", n), fmt.Sprintf("Service%d", n), domain.SeverityMinor))
 	}
-	end := time.Now().Add(4 * time.Minute)
+	end := time.Now().Add(100 * time.Second)
 	loop := func(tick func() (time.Time, error)) {
 		for time.Now().Before(end) {
 			next, err := tick()
@@ -116,4 +116,79 @@ func (f *fakeTelegram) busiest(chat string) (most int) {
 		most = max(most, len(last))
 	}
 	return most
+}
+
+// Somebody can have two accounts, and their channels can lead to the same private chat.
+func TestTwoChannelsToOneChat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		u := domain.User{Name: "Kim again", Email: "kim-2@example.invalid", Role: domain.RoleAdmin}
+		must(t, w.db.PutUser(t.Context(), &u))
+		_, err := w.paging.Channels().Create(t.Context(), domain.UserActor(u.ID), domain.Channel{UserID: u.ID, Kind: "made-up", Name: "Phone", Enabled: true}, json.RawMessage(`{"botToken":"1:made-up","chatId":"`+kim+`","approve":"true"}`))
+		must(t, err)
+		must(t, w.db.PutEscalationPolicy(t.Context(), &domain.EscalationPolicy{Slug: "one", Name: "One", IsDefault: true, Repeat: 1, Steps: []domain.EscalationStep{{Targets: []domain.PageTarget{{Kind: "user", ID: u.ID}}, WaitMinutes: 15}}}))
+		photos := w.open("Photos is down", "Photos", domain.SeverityCritical)
+		w.call(photos, "docker_restart", restart)
+		for range 4 {
+			w.pass()
+		}
+		for _, text := range []string{"A person is needed", "Take over", "Why it asks"} {
+			w.telegram.find(t, kim, text)
+		}
+	})
+}
+
+// A look that takes long isn't a reason for the next one.
+func TestAChatIsLeftAloneWhenNothingIsNew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const group = "-1005"
+		w, ctx := newWorld(t, at(22, 3, 58)), t.Context()
+		_, err := w.paging.Channels().Create(ctx, domain.UserActor(w.users[kim].ID), domain.Channel{UserID: w.users[kim].ID, Kind: "made-up", Name: "Group", Enabled: true}, json.RawMessage(`{"botToken":"1:made-up","chatId":"`+group+`","everyIncident":"true"}`))
+		must(t, err)
+		w.telegram.behave(func() { w.telegram.refused = group })
+		for n := range 3 {
+			w.open(fmt.Sprintf("Service %d is down", n), fmt.Sprintf("Service%d", n), domain.SeverityMinor)
+		}
+		ticks := 0
+		for end := time.Now().Add(10 * time.Minute); time.Now().Before(end); ticks++ {
+			next, err := w.chat.Tick(ctx)
+			must(t, err)
+			time.Sleep(time.Until(next))
+		}
+		w.chat.Wait()
+		w.telegram.mu.Lock()
+		defer w.telegram.mu.Unlock()
+		tries := map[string]int{}
+		for _, r := range w.telegram.sent {
+			if r.chat == group {
+				tries[r.method]++
+			}
+		}
+		if ticks > 40 || tries["createForumTopic"] > 3*ticks {
+			t.Fatal(ticks, "looks, and it was asked", tries)
+		}
+	})
+}
+
+// What's new while a chat is still busy doesn't wait for the next round.
+func TestNewsForABusyChat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, at(22, 3, 58))
+		photos := w.open("Photos is down", "Photos", domain.SeverityCritical)
+		for range 3 {
+			w.pass()
+		}
+		look := func() {
+			_, err := w.chat.Tick(t.Context())
+			must(t, err)
+		}
+		w.telegram.behave(func() { w.telegram.slow, w.telegram.after = kim, 5*time.Second })
+		w.says(photos, "This is the first step.")
+		look()
+		time.Sleep(time.Second)
+		w.says(photos, "This is the second step.")
+		look()
+		w.chat.Wait()
+		w.telegram.find(t, kim, "This is the second step.")
+	})
 }

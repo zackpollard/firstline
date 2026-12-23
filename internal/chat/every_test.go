@@ -464,3 +464,46 @@ func TestNoPinWhenItComesBack(t *testing.T) {
 		step("taken over again", domain.OwnerUser, 1)
 	})
 }
+
+// A slow look at a chat can still be going on when its channel leads somewhere else.
+func TestAnOldLookDoesNotFollow(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		_, r, _, _ := fixture(t, db, clk, true)
+		old, i := domain.Channel{UserID: r.UserID, Kind: r.Kind, Name: "Tablet", Enabled: true, ConfigEnc: "config"}, unpaged(t, db, "Uploads are slow")
+		check(t, db.PutChannel(t.Context(), &old))
+		moved := old
+		check(t, db.FollowChat(t.Context(), old, r.rev, true))
+		moved.ConfigEnc = "another chat"
+		check(t, db.PutChannel(t.Context(), &moved))
+		check(t, db.FollowChat(t.Context(), moved, "new", true))
+		clk.Advance(time.Minute)
+		over(t, db, clk, &i)
+		for _, every := range []bool{true, false} {
+			check(t, db.FollowChat(t.Context(), old, r.rev, every))
+			if list, err := db.ChatIncidents(t.Context(), old.ID, "new"); err != nil || !slices.ContainsFunc(list, func(c store.ChatIncident) bool { return c.ID == i.ID }) {
+				t.Fatal("the new chat lost what ended after it began", every, list, err)
+			}
+		}
+	})
+}
+
+// News can come in when a look has just seen that there's nothing more to do.
+func TestNewsAtTheEndOfALook(t *testing.T) {
+	s := &Service{}
+	if !s.begin("chat") || s.begin("chat") || !s.begin("another") {
+		t.Fatal("it isn't one look at a time for each chat")
+	}
+	if s.over("chat", false) {
+		t.Fatal("it was over without a look at what came in")
+	}
+	if !s.over("chat", false) || !s.begin("chat") {
+		t.Fatal("the chat isn't free again")
+	}
+	if s.over("chat", true) {
+		t.Fatal("it was over with more to do")
+	}
+	s.free("chat")
+	if !s.begin("chat") {
+		t.Fatal("the chat isn't free after its channel went away")
+	}
+}

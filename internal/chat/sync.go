@@ -19,7 +19,8 @@ import (
 var errMore = errors.New("more room updates")
 
 // syncRooms brings the rooms of one chat up to date with the database, a few posts at a time. It
-// reports whether there are more to come.
+// reports whether there are more to come. If time runs out, that's only so when something was posted:
+// a chat that refuses everything, or doesn't answer, is left alone until the next look.
 func (s *Service) syncRooms(ctx context.Context, rooms []room) (more bool, err error) {
 	for n := range 6 {
 		err := s.syncOne(ctx, rooms, n == 2)
@@ -27,7 +28,7 @@ func (s *Service) syncRooms(ctx context.Context, rooms []room) (more bool, err e
 			return false, nil // the next pass has the new settings
 		}
 		if !errors.Is(err, errMore) {
-			return false, err
+			return n > 0 && ctx.Err() != nil, err
 		}
 	}
 	return true, nil
@@ -62,7 +63,7 @@ func (s *Service) syncOne(ctx context.Context, rooms []room, share bool) error {
 	}
 	needed, silent := list, []followed(nil)
 	if n := slices.IndexFunc(list, func(f followed) bool { return f.Needs == store.NeedsNobody }); n >= 0 {
-		needed, silent = list[:n], s.turns(rooms[0].rev, list[n:])
+		needed, silent = list[:n], s.turns(rooms[0].key(), list[n:])
 	}
 	groups := [][]followed{needed, silent}
 	if share && len(needed) > 0 && needed[0].Needs != store.NeedsAnswer {
@@ -114,7 +115,7 @@ func (s *Service) follow(ctx context.Context, rooms []room) (list []followed, re
 			return nil, false, err
 		}
 		responds = responds || user.Role.Can(domain.RoleResponder)
-		if err := s.DB.FollowChat(ctx, r.ID, r.rev, r.app.Preferences().EveryIncident && user.Role.Can(domain.RoleViewer)); err != nil {
+		if err := s.DB.FollowChat(ctx, r.Channel, r.rev, r.app.Preferences().EveryIncident && user.Role.Can(domain.RoleViewer)); err != nil {
 			return nil, false, err
 		}
 		incidents, err := s.DB.ChatIncidents(ctx, r.ID, r.rev)
@@ -137,7 +138,7 @@ func (s *Service) follow(ctx context.Context, rooms []room) (list []followed, re
 // hadTurn notes that an incident which needs nobody had its turn, whatever came of it.
 func (p *pass) hadTurn() {
 	if p.needs == store.NeedsNobody {
-		p.Service.served.Store(p.room.rev, p.incident.ID)
+		p.Service.served.Store(p.room.key(), p.incident.ID)
 	}
 }
 

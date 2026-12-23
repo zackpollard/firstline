@@ -343,6 +343,7 @@ type fakeTelegram struct {
 	updates chan object
 	slow    string // the chat whose requests are never answered, or only after a while
 	after   time.Duration
+	refused string // the chat that isn't there any more
 	mu      sync.Mutex
 	next    int64
 	sent    []request
@@ -395,18 +396,31 @@ func (f *fakeTelegram) Do(req *http.Request) (*http.Response, error) {
 	case "getForumTopicIconStickers":
 		result = []object{}
 	default:
-		if f.slow != "" && strings.Contains(string(raw), `"chat_id":"`+f.slow+`"`) {
-			if f.after == 0 {
+		f.mu.Lock()
+		slow, after, refused := f.slow, f.after, f.refused
+		f.mu.Unlock()
+		if slow != "" && strings.Contains(string(raw), `"chat_id":"`+slow+`"`) {
+			if after == 0 {
 				<-req.Context().Done()
 				return nil, req.Context().Err()
 			}
-			time.Sleep(f.after)
+			time.Sleep(after)
 		}
 		id := f.keep(method, req.Header.Get("Content-Type"), raw)
+		if refused != "" && strings.Contains(string(raw), `"chat_id":"`+refused+`"`) {
+			return &http.Response{StatusCode: 400, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))}, nil
+		}
 		result = object{"message_id": id, "message_thread_id": id}
 	}
 	body, err := json.Marshal(object{"ok": true, "result": result})
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, err
+}
+
+// behave changes how it answers from now on.
+func (f *fakeTelegram) behave(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
 }
 
 func (f *fakeTelegram) keep(method, content string, raw []byte) int64 {

@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -40,8 +39,9 @@ type Service struct {
 	drafts     sync.Map // channel ID to the draft on show
 	approvals  sync.Map // channel ID to the lock on its approvals
 	failing    sync.Map // what was tried in a channel, to when it began to fail
-	served     sync.Map // a chat's revision to the incident that needs nobody and had the last turn
-	busy       sync.Map // the revisions of the chats that are being brought up to date
+	served     sync.Map // a chat's key to the incident that needs nobody and had the last turn
+	mu         sync.Mutex
+	news       map[string]bool // the chats that are looked at now, and whether something is new since then
 	working    sync.WaitGroup
 	replies    sync.WaitGroup
 }
@@ -163,41 +163,99 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	if err := s.DB.EndChatFollows(ctx); err != nil {
 		return time.Time{}, err
 	}
-	var looks sync.WaitGroup
-	var more atomic.Bool
 	for _, rooms := range bots {
 		for _, chat := range chats(rooms) {
-			if _, busy := s.busy.LoadOrStore(chat[0].rev, true); busy {
-				more.Store(true)
-				continue
-			}
-			looks.Add(1)
-			s.working.Go(func() {
-				defer looks.Done()
-				defer s.busy.Delete(chat[0].rev)
-				s.guard(func() {
-					if s.refresh(ctx, chat) {
-						more.Store(true)
-					}
-				})
-			})
+			s.look(ctx, chat)
 		}
-	}
-	done := make(chan struct{})
-	go func() { looks.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second): // a slow one goes on beside the others
-		return s.Clock.Now(), nil
-	}
-	if more.Load() {
-		return s.Clock.Now(), nil
 	}
 	return s.Clock.Now().Add(18 * time.Second), nil
 }
 
 // Wait returns once no chat is being brought up to date. Call it when Tick won't run again.
 func (s *Service) Wait() { s.working.Wait() }
+
+// key tells the chats apart that are brought up to date by themselves: a group, however many people
+// share it, and each channel to a private chat.
+func (r room) key() string {
+	if r.account == "" {
+		return r.rev
+	}
+	return r.rev + r.ID
+}
+
+// look brings a chat up to date beside the others, so a slow one holds up nobody. If that's going on
+// already, it isn't over before it has seen what's new now.
+func (s *Service) look(ctx context.Context, chat []room) {
+	key := chat[0].key()
+	if !s.begin(key) {
+		return
+	}
+	s.working.Go(func() {
+		for {
+			more := false
+			s.guard(func() { more = s.refresh(ctx, chat) })
+			if s.over(key, more && ctx.Err() == nil) {
+				return
+			}
+			select { // several changes at once make one edit
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			chat = nil
+			s.guard(func() { chat = s.chat(ctx, key) }) // its settings can be new
+			if chat == nil {
+				s.free(key)
+				return
+			}
+		}
+	})
+}
+
+// begin reports whether a chat is free. Otherwise the look that's going on is told that there's news.
+func (s *Service) begin(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.news == nil {
+		s.news = map[string]bool{}
+	}
+	_, busy := s.news[key]
+	s.news[key] = busy
+	return !busy
+}
+
+// over frees the chat, unless there's more to do or there was news since the look began.
+func (s *Service) over(key string, more bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !more && !s.news[key] {
+		delete(s.news, key)
+		return true
+	}
+	s.news[key] = false
+	return false
+}
+
+func (s *Service) free(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.news, key)
+}
+
+// chat is one that's in use now, or nil.
+func (s *Service) chat(ctx context.Context, key string) []room {
+	bots, err := s.rooms(ctx)
+	if err != nil {
+		return nil // the next Tick comes soon
+	}
+	for _, rooms := range bots {
+		for _, chat := range chats(rooms) {
+			if chat[0].key() == key {
+				return chat
+			}
+		}
+	}
+	return nil
+}
 
 // guard keeps one bad row from taking the process down. The loop does that for Tick itself,
 // but not for the goroutines it starts.
@@ -223,7 +281,7 @@ func (s *Service) refresh(ctx context.Context, rooms []room) (more bool) {
 	}
 	more, err := s.syncRooms(chat, rooms)
 	if err != nil && chat.Err() != nil {
-		return true // that's our own limit, and nothing the app did wrong
+		return more // that's our own limit, and nothing the app did wrong
 	}
 	for _, r := range rooms {
 		if err != nil {
