@@ -164,6 +164,54 @@ func TestInvalidDescriptions(t *testing.T) {
 	}
 }
 
+// The settings alone have to say how something is connected, because nothing else is stored.
+func TestWays(t *testing.T) {
+	field := func(name string, required bool) integration.Field {
+		return integration.Field{Name: name, Label: name, Type: "text", Required: required}
+	}
+	fields := []integration.Field{field("bot", true), field("room", true), field("title", false), field("address", true)}
+	bot, address := integration.Way{Label: "a bot", Fields: []string{"bot", "room", "title"}}, integration.Way{Label: "an address", Fields: []string{"address", "title"}}
+	made := func(ways ...integration.Way) (i integration.Info, refused bool) {
+		i = example("ways")
+		i.Fields = fields
+		i.Display.Ways = ways
+		return i, panics(func() { new(integration.Registry[int]).Register(i, 1) })
+	}
+	with := func(w integration.Way, change func(*integration.Way)) integration.Way { change(&w); return w }
+	for name, ways := range map[string][]integration.Way{
+		"only one":           {with(bot, func(w *integration.Way) { w.Fields = []string{"bot", "room", "title", "address"} })},
+		"no label":           {bot, with(address, func(w *integration.Way) { w.Label = "" })},
+		"the same label":     {bot, with(address, func(w *integration.Way) { w.Label = "a bot" })},
+		"a field in none":    {bot, with(address, func(w *integration.Way) { w.Fields = []string{"address"} }), with(bot, func(w *integration.Way) { w.Label, w.Fields = "c", nil })},
+		"an unknown field":   {bot, with(address, func(w *integration.Way) { w.Fields = []string{"address", "other"} })},
+		"nothing of its own": {bot, with(address, func(w *integration.Way) { w.Fields = []string{"title"} })},
+		"an empty step":      {bot, with(address, func(w *integration.Way) { w.Steps = []integration.Step{{}} })},
+	} {
+		if _, refused := made(ways...); !refused {
+			t.Error("it takes ways with", name)
+		}
+	}
+	i, refused := made(bot, address)
+	if refused {
+		t.Fatal("it refuses two good ways")
+	}
+	for name, c := range map[string]struct {
+		cfg   map[string]string
+		field string
+	}{
+		"a bot":             {map[string]string{"bot": "a", "room": "b"}, ""},
+		"a bot with more":   {map[string]string{"bot": "a", "room": "b", "title": "c", "address": ""}, ""},
+		"an address":        {map[string]string{"address": "a", "title": "c"}, ""},
+		"a bot without all": {map[string]string{"bot": "a"}, "room"},
+		"both at once":      {map[string]string{"bot": "a", "room": "b", "address": "c"}, "config"},
+		"none of them":      {map[string]string{}, "bot"},
+	} {
+		if field, why := i.Check(c.cfg); field != c.field || (why == "") != (c.field == "") {
+			t.Errorf("%s: %q %q", name, field, why)
+		}
+	}
+}
+
 func TestFields(t *testing.T) {
 	i := integration.Info{Fields: []integration.Field{
 		{Name: "mode", Type: "select", Options: []string{"one", "two"}, Required: true},

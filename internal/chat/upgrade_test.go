@@ -12,6 +12,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -75,4 +76,69 @@ container: "photos"`
 			t.Error("the question can't be answered", p)
 		}
 	})
+}
+
+// Somebody upgrades from 0.12.1 while Telegram shows an incident. It goes on with the messages that
+// are there, from the same place in its queue.
+func TestAnIncidentFromBeforeTheUpgrade(t *testing.T) {
+	rev := id.Hash("config")
+	storetest.Upgraded(t, 11, strings.ReplaceAll(fmt.Sprintf(`
+ INSERT INTO users(id,email,name,role,created_at,updated_at) VALUES('usr_1','oncall@example.invalid','On call','admin',NOW,NOW);
+ INSERT INTO channels(id,user_id,kind,name,config_enc,created_at,updated_at) VALUES('chn_1','usr_1','telegram','Phone','config',NOW,NOW);
+ INSERT INTO incidents(id,number,title,status,severity,opened_at,active_since,updated_at) VALUES('inc_1',1,'Photos is down','investigating','major',NOW,NOW,NOW);
+ INSERT INTO questions(id,incident_id,body,status,quiet,created_at) VALUES('qst_1','inc_1','Is the disk new?','open',FALSE,NOW);
+ INSERT INTO pages(id,incident_id,urgency,status,title,body,reasons,created_at,updated_at) VALUES('pag_1','inc_1','urgent','active','Photos is down','Look.','[]',NOW,NOW);
+ INSERT INTO page_deliveries(id,page_id,user_id,channel_id,channel_kind,step,round,status,attempts,provider_ref,ack_hash,created_at,sent_at) VALUES('dlv_1','pag_1','usr_1','chn_1','telegram',0,0,'sent',1,'77','hash',NOW,NOW);
+ INSERT INTO chat_routes(delivery_id,channel_id,revision) VALUES('dlv_1','chn_1','%[1]s');
+ INSERT INTO chat_posts(channel_id,revision,incident_id,item,message,thread,fingerprint,created_at) VALUES
+  ('chn_1','%[1]s','inc_1','topic','','7','',NOW),('chn_1','%[1]s','inc_1','card','8','7','old',NOW),('chn_1','%[1]s','inc_1','question:qst_1','9','7','old',NOW),('chn_1','%[1]s','inc_1','pin','','','open:8',NOW);
+ INSERT INTO cursors(name,seq,updated_at) VALUES('bot',50,NOW);`, rev), "NOW", fmt.Sprint(storetest.Start.Add(-5*time.Minute).UnixMilli())), func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ch, err := db.Channel(t.Context(), "chn_1")
+		check(t, err)
+		app := &recorder{full: true}
+		r := room{ch, app, rev, "12", "12", "Example", "12", nil}
+		s := &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }, Conversation: answering{db: db}}
+		pager(t, s, db, clk)
+		check(t, s.syncRoom(t.Context(), r))
+		for _, p := range app.sent() {
+			if p.Message == "" {
+				t.Errorf("it was posted once more: %+v", p)
+			}
+		}
+		answers := func(update int64, text string) string {
+			u := says(update, 9, text)
+			u.Thread = "7"
+			take(t, s, []room{r}, u)
+			q, err := db.Question(t.Context(), "qst_1")
+			check(t, err)
+			return q.Answer
+		}
+		if got := answers(49, "From before the upgrade."); got != "" {
+			t.Error("an update counted a second time:", got)
+		}
+		if got := answers(50, "Yes, it is."); got != "Yes, it is." {
+			t.Error("the next update was lost:", got)
+		}
+	})
+}
+
+// What was posted is compared with these. If they change, the next version edits every message there
+// is, and the ones from before a rollback again.
+func TestFingerprintsStayTheSame(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
+	for want, p := range map[string]post{
+		"134e18f448842c31791ae3ddf28229abbd5440bf32c3325565392e51c0765768": {
+			Kind: "card", Title: "Photos is down", State: channels.State{Severity: "major", Status: "investigating"}, Since: at,
+			Facts:   []fact{{Label: "Affected", Value: "Photos", At: at, After: "."}},
+			Body:    []block{{Kind: "fold", Summary: "Recent steps", At: at, Children: []block{{Text: "a", Spans: []span{{Text: "b", Bold: true, At: at}}}}}},
+			Buttons: []button{{Label: "Take over", Value: "take", Style: "primary"}, {Label: "Open", URL: "https://firstline.example", Row: 1}},
+		},
+		"00ddbdf3853ec2df3a3049b291d1a2bcb15f17447270fcbbce767328563424cd": {
+			Kind: "approval", Title: "Restart photos?", Code: "docker restart photos", Buttons: []button{{Label: "Approved by Sam", Done: true}},
+		},
+	} {
+		if got := fingerprint(p); got != want {
+			t.Errorf("the fingerprint of a %s is %s", p.Kind, got)
+		}
+	}
 }
