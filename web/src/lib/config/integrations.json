@@ -266,9 +266,52 @@
     {
       "kind": "slack",
       "name": "Slack",
-      "description": "Post to a Slack channel.",
-      "capabilities": [],
+      "description": "Work an incident and talk to the responder in Slack.",
+      "capabilities": ["ack", "chat"],
       "fields": [
+        {
+          "name": "appToken",
+          "label": "App-level token",
+          "help": "Starts with xapp-.",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "botToken",
+          "label": "Bot token",
+          "help": "Starts with xoxb-.",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "channel",
+          "label": "Channel or account",
+          "help": "The ID of a channel that the bot is in, or your own once you’ve linked it.",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "topics",
+          "label": "One thread per incident",
+          "help": "Everything about an incident goes under its card. Otherwise it goes in the channel.",
+          "type": "boolean",
+          "default": "true",
+          "required": false
+        },
+        {
+          "name": "everyIncident",
+          "label": "Every incident",
+          "help": "Also shows the ones that don’t need you. Slack has no silent messages: in a channel only a page mentions you, but in your private chat each message makes a sound. So use this in a channel.",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "approve",
+          "label": "Approve from this chat",
+          "help": "Anyone who can use this Slack account on an unlocked phone or computer can approve.",
+          "type": "boolean",
+          "required": false
+        },
         {
           "name": "url",
           "label": "Webhook URL",
@@ -277,6 +320,46 @@
         }
       ],
       "display": {
+        "chat": {
+          "address": "channel",
+          "approval": "approve",
+          "help": "Open the bot in Slack and send it the code. For a channel, link your account first and then choose the channel.",
+          "rooms": true
+        },
+        "ways": [
+          {
+            "label": "a bot",
+            "help": "Buttons, threads and answers. Firstline connects to Slack, so Slack doesn’t have to reach it.",
+            "fields": ["appToken", "botToken", "channel", "topics", "everyIncident", "approve"],
+            "steps": [
+              {
+                "say": "[Make an app in Slack](https://api.slack.com/apps?new_app=1\u0026manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Firstline%22%2C%22description%22%3A%22Pages%2C%20incidents%20and%20approvals%22%7D%2C%22features%22%3A%7B%22app_home%22%3A%7B%22home_tab_enabled%22%3Afalse%2C%22messages_tab_enabled%22%3Atrue%2C%22messages_tab_read_only_enabled%22%3Afalse%7D%2C%22bot_user%22%3A%7B%22display_name%22%3A%22Firstline%22%2C%22always_online%22%3Atrue%7D%2C%22slash_commands%22%3A%5B%7B%22command%22%3A%22%2Ffirstline%22%2C%22description%22%3A%22Shows%20how%20things%20are%22%2C%22usage_hint%22%3A%22status%2C%20incidents%2C%20oncall%2C%20responder%20or%20help%22%7D%5D%7D%2C%22oauth_config%22%3A%7B%22scopes%22%3A%7B%22bot%22%3A%5B%22channels%3Ahistory%22%2C%22channels%3Aread%22%2C%22chat%3Awrite%22%2C%22commands%22%2C%22groups%3Ahistory%22%2C%22groups%3Aread%22%2C%22im%3Ahistory%22%2C%22im%3Awrite%22%2C%22reactions%3Awrite%22%5D%7D%7D%2C%22settings%22%3A%7B%22event_subscriptions%22%3A%7B%22bot_events%22%3A%5B%22message.channels%22%2C%22message.groups%22%2C%22message.im%22%5D%7D%2C%22interactivity%22%3A%7B%22is_enabled%22%3Atrue%7D%2C%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Atrue%2C%22token_rotation_enabled%22%3Afalse%7D%7D). Choose your workspace and press **Create**. The form has all that Firstline needs. If it’s empty, choose **From a manifest** and paste this.",
+                "code": {
+                  "label": "App manifest",
+                  "text": "{\n  \"display_information\": {\"name\": \"Firstline\", \"description\": \"Pages, incidents and approvals\"},\n  \"features\": {\n    \"app_home\": {\"home_tab_enabled\": false, \"messages_tab_enabled\": true, \"messages_tab_read_only_enabled\": false},\n    \"bot_user\": {\"display_name\": \"Firstline\", \"always_online\": true},\n    \"slash_commands\": [\n      {\"command\": \"/firstline\", \"description\": \"Shows how things are\", \"usage_hint\": \"status, incidents, oncall, responder or help\"}\n    ]\n  },\n  \"oauth_config\": {\n    \"scopes\": {\n      \"bot\": [\n        \"channels:history\", \"channels:read\", \"chat:write\", \"commands\",\n        \"groups:history\", \"groups:read\", \"im:history\", \"im:write\", \"reactions:write\"\n      ]\n    }\n  },\n  \"settings\": {\n    \"event_subscriptions\": {\"bot_events\": [\"message.channels\", \"message.groups\", \"message.im\"]},\n    \"interactivity\": {\"is_enabled\": true},\n    \"org_deploy_enabled\": false,\n    \"socket_mode_enabled\": true,\n    \"token_rotation_enabled\": false\n  }\n}"
+                }
+              },
+              {
+                "say": "Under **Basic Information → App-Level Tokens**, generate a token with the scope `connections:write`. That’s the app-level token."
+              },
+              {
+                "say": "Under **OAuth \u0026 Permissions**, install the app to your workspace. Then copy the bot token."
+              },
+              {
+                "say": "To use a channel, send this there. Your private chat with the bot doesn’t need it.",
+                "code": {
+                  "label": "Invitation",
+                  "text": "/invite @Firstline"
+                }
+              }
+            ]
+          },
+          {
+            "label": "a webhook address",
+            "help": "Only posts pages. A page links to where you can acknowledge it.",
+            "fields": ["url"]
+          }
+        ],
         "icon": "message"
       }
     },
