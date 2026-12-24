@@ -197,7 +197,8 @@ it('connects a store from what its kind asks for, and says whose keys it lists',
 	expect(catalog().secretStores[2]).toEqual({
 		name: 'third',
 		kind: 'infisical',
-		config: { address: 'https://app.infisical.com', projectId: 'jobs', environment: 'prod', folder: '/' }
+		config: { address: 'https://app.infisical.com', projectId: 'jobs', environment: 'prod', folder: '/' },
+		askForKeys: false
 	});
 
 	await screen.findByText('third');
@@ -226,13 +227,40 @@ it('asks for what the chosen kind of store needs, and explains its keys', async 
 	expect(catalog().secretStores.at(-1)).toEqual({
 		name: 'vault',
 		kind: 'onepassword',
-		config: { address: 'http://connect.example:8080' }
+		config: { address: 'http://connect.example:8080' },
+		askForKeys: false
 	});
 	await screen.findByText('1Password · http://connect.example:8080');
 	await press('Allow a secret');
 	await pick(/^Source/, 'vault');
 	await screen.findByLabelText('Secret reference in the store');
 	expect(document.getElementById('key-help')!.textContent).toContain('Firstline/Queue/password');
+});
+
+it('lets the responder ask for any key in one store, and only while its switch is on', async () => {
+	demo = await signInToDemo();
+	const [keys] = catalog().secretStores;
+	catalog().secretStores = [
+		{ ...keys!, askForKeys: undefined },
+		{ ...keys!, name: 'other' }
+	];
+	render(Named, { secrets: true });
+	const said = 'The responder may ask for any key, one use at a time';
+	expect(await screen.findAllByText(said)).toHaveLength(1);
+	const flip = async (on: boolean) => {
+		await press('Edit', 0);
+		const box = await screen.findByRole<HTMLInputElement>('switch', { name: /^The responder may ask for any key in here/ });
+		expect(box.checked).toBe(!on);
+		await fireEvent.click(box);
+		await press('Save store');
+		await closed('Save store');
+	};
+	await flip(true);
+	expect(catalog().secretStores.map((s) => s.askForKeys)).toEqual([true, true]);
+	await waitFor(() => expect(screen.getAllByText(said)).toHaveLength(2));
+	await flip(false);
+	expect(catalog().secretStores.map((s) => s.askForKeys)).toEqual([false, true]);
+	await waitFor(() => expect(screen.getAllByText(said)).toHaveLength(1));
 });
 
 it("shows what's wrong with a store beside the field, and keeps the login of one that changes", async () => {

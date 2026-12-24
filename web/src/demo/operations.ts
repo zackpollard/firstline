@@ -257,7 +257,7 @@ export function handlers(world: World, story: Story): Handlers {
 					if (f.type === 'secret') delete s.config[f.name];
 			return (world.db.catalog = body);
 		},
-		testSecretStore: () => [{ key: 'DEPLOY_READ' }, { key: 'QUEUE_READ' }],
+		testSecretStore: () => ['BACKUP_PASSWORD', 'BACKUP_REPORT_URL', 'DEPLOY_READ', 'QUEUE_READ'].map((key) => ({ key })),
 		tryRequest: ({ path }) => ({
 			output:
 				'HTTP 200 in 38 ms\n' +

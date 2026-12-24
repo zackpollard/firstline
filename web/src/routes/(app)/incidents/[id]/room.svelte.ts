@@ -2,6 +2,7 @@ import { getContext, setContext } from 'svelte';
 import { api, ApiError, call, type Incident, type IncidentDetail, type Room, type TimelineEntry } from '#lib/api/index.ts';
 import { names, resource, shared, type Resource } from '#lib/data/index.ts';
 import { compareTimes } from '#lib/format.ts';
+import { needsAdmin } from '#lib/needs/needs.svelte.ts';
 import { setByHand } from '#lib/room/affected.ts';
 import { checksOf, commandUnderway, resolvesWhen, unansweredPage } from '#lib/room/incident.ts';
 import { onStatusPage } from '#lib/room/public.ts';
@@ -98,7 +99,7 @@ export class RoomState {
 			approvals: this.pending,
 			questions: this.asking.length,
 			running: busy && named(busy.tool, busy.runnerId),
-			mine: session.can('responder') && (session.can('admin') || !this.pending.some((c) => c.tool === 'propose_change'))
+			mine: session.can('responder') && !this.pending.some(needsAdmin)
 		});
 	});
 

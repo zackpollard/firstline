@@ -1,5 +1,5 @@
 import { sampleMemories } from './memories.ts';
-import { argumentLines } from './approval.ts';
+import { approvalAction, argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
@@ -8,6 +8,19 @@ import { proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts'
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+
+/** What the search for a key gives: names and never a value. */
+const BACKUP_KEYS = `{
+  "store": "keys",
+  "keys": [
+    {
+      "key": "BACKUP_PASSWORD"
+    },
+    {
+      "key": "BACKUP_REPORT_URL"
+    }
+  ]
+}`;
 
 /**
  * A believable week in a small household's homelab. Photos is down right now: its database ran out of
@@ -525,7 +538,7 @@ export function seed(now: number): Db {
 		const spec =
 			name === proposalTool.name
 				? proposalTool
-				: name === 'repo_show'
+				: name === 'repo_show' || name === 'find_key'
 					? { class: 'read' as const }
 					: name === 'recall' || name === 'remember'
 						? { class: 'platform' as const }
@@ -560,7 +573,7 @@ export function seed(now: number): Db {
 		toolCalls.push(made);
 		const on = runnerId ? ` on ${runnerId.replace('run_', '')}` : '';
 		if (made.status === 'pending_approval') {
-			const body = `${name}${on} (${made.class})\n${argumentLines(args)}\n${made.decisionWhy}`;
+			const body = `${approvalAction(made, runnerId?.replace('run_', ''))}\n${made.decisionWhy}`;
 			entry(incidentId, msAgo, 'page', agent(runId), `Someone is needed: approval for ${name}${on}`, body, {
 				pageId: 'pag_142',
 				toolCallId: made.id
@@ -950,6 +963,39 @@ export function seed(now: number): Db {
 		'refused',
 		'Update the Recipes health check',
 		'The probe fails on /health. The release notes list /ready instead.'
+	);
+
+	call(backup, backupRun, 6 * MIN, 'find_key', null, { store: 'keys', text: 'backup' }, BACKUP_KEYS);
+	const key = { variable: 'PASSWORD', store: 'keys', key: 'BACKUP_PASSWORD' };
+	call(
+		backup,
+		backupRun,
+		5 * MIN,
+		'run_command',
+		'run_atlas',
+		{
+			command:
+				'export RESTIC_PASSWORD="$PASSWORD" RESTIC_REPOSITORY=/mnt/juno/backup\nrestic unlock\nrestic snapshots --latest 1',
+			expected: 'The old lock is gone, and the newest snapshot is listed.',
+			seconds: 60,
+			uid: '1000',
+			keys: [key],
+			_oneTimeKeys: [key]
+		},
+		'',
+		{
+			reason:
+				'The worker stopped halfway and left a lock, so no new backup can start. Only the password of the backup opens it, and the store has no key that can do less. “unlock” takes away old locks and leaves the snapshots alone.',
+			decision: 'ask',
+			decisionWhy: 'A person must approve each command.',
+			ruleId: 'pol_script',
+			once: true,
+			status: 'pending_approval',
+			startedAt: null,
+			deadlineAt: null,
+			finishedAt: null,
+			expiresAt: soon(53 * MIN)
+		}
 	);
 
 	const runOf = (number: number, startedAgo: number, extra: Partial<Run> = {}): Run => ({
@@ -1345,7 +1391,8 @@ export function seed(now: number): Db {
 		rule('read', 3, 'Reading is fine', 'allow', { classes: ['platform', 'read'] }),
 		rule('restart', 4, 'Restarts, a few times', 'allow', { classes: ['operate'], maxPerIncident: 3 }),
 		rule('write', 5, 'Changes need a person', 'ask', { classes: ['write'] }),
-		rule('dangerous', 6, 'Nothing dangerous', 'deny', { classes: ['dangerous'] })
+		rule('script', 6, 'Scripts on atlas need a person', 'ask', { tools: ['run_command'], runners: ['atlas'] }),
+		rule('dangerous', 7, 'Nothing dangerous', 'deny', { classes: ['dangerous'] })
 	];
 	const runner = (name: string, online: boolean, seen: number, extra = {}) => ({
 		id: `run_${name}`,
@@ -1589,7 +1636,19 @@ export function seed(now: number): Db {
 		},
 		catalog: {
 			revision: 'demo',
-			secretStores: [],
+			secretStores: [
+				{
+					name: 'keys',
+					kind: 'infisical',
+					config: {
+						address: 'https://keys.harbourlane.example',
+						projectId: '6b1f7c1e-2d53-4c0b-9a40-7f1f6f0f2a11',
+						environment: 'prod',
+						folder: '/'
+					},
+					askForKeys: true
+				}
+			],
 			secrets: [
 				{
 					name: 'storage_token',

@@ -4,7 +4,7 @@ import { patternProblem } from '../lib/room/grant.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
 import { likelyCause } from '../lib/room/affected.ts';
 import { forbiddenPhrase, joinNames } from '../lib/room/public.ts';
-import { roomCall, withApproval } from './approval.ts';
+import { needsAdmin, roomCall, withApproval } from './approval.ts';
 import type { Actor, Incident, OnCall, Page, PageDelivery, User } from './db.ts';
 import { pause, refuse } from './helpers.ts';
 import type { Handlers, Story } from './operations.ts';
@@ -445,6 +445,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			const call = world.find(world.db.toolCalls, path.id);
 			if (call.tool === 'propose_change' && (user.role !== 'admin' || body.grant))
 				throw new Refusal(403, 'An admin can decide this change once.');
+			if (needsAdmin(call) && body.approve && user.role !== 'admin') throw new Refusal(403, 'Only an admin can approve this.');
+			if (call.once && body.grant) throw refuse('grant', 'approve one command at a time');
 			if (call.status === 'expired') throw new Refusal(409, 'This approval request expired before anyone decided.');
 			if (call.status !== 'pending_approval') {
 				const by = world.db.users.find((u) => u.id === call.decidedBy)?.name;
@@ -458,10 +460,10 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				if (why) throw new Refusal(409, `This call can't go ahead because ${why}.`);
 			};
 			if (body.approve) {
-				const offers = world.db.runners.some((r) => r.id === call.runnerId && r.online && !r.revokedAt);
-				refuseIf(!!call.runnerId && !offers && `the runner isn't connected or no longer offers ${call.tool}`);
-				const denied = judge(world, { tool: call.tool, mode: world.db.settings.responder.mode }).effect === 'deny';
-				refuseIf(denied && "policy doesn't allow it any more");
+				const host = world.db.runners.find((r) => r.id === call.runnerId && r.online && !r.revokedAt);
+				refuseIf(!!call.runnerId && !host && `the runner isn't connected or no longer offers ${call.tool}`);
+				const asked = { tool: call.tool, mode: world.db.settings.responder.mode, ...(host && { runner: host.name }) };
+				refuseIf(judge(world, asked).effect === 'deny' && "policy doesn't allow it any more");
 			}
 			if (body.approve && body.grant) checkGrant(call.args, body.grant);
 

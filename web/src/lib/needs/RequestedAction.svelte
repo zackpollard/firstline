@@ -12,16 +12,34 @@
 	let { call }: { call: Pick<ToolCall, 'approvalAction' | 'class'> } = $props();
 	// The first line names the action. The server marks each script line and escapes controls in other arguments.
 	const lines = $derived(visible(call.approvalAction ?? '').split('\n'));
+	// A script stands apart from what Firstline says around it. The text stays the same, line by line.
+	const parts = $derived.by(() => {
+		const all: { script: boolean; text: string }[] = [];
+		for (const line of lines.slice(1)) {
+			const script = line.startsWith('│ ');
+			const last = all.at(-1);
+			if (last?.script === script) last.text += '\n' + line;
+			else all.push({ script, text: line });
+		}
+		return all;
+	});
 </script>
 
 {#if call.approvalAction}
 	<div class="rounded-md bg-sunken p-3.5">
 		<p class="font-mono text-lg font-semibold wrap-anywhere">{lines[0]}</p>
-		{#if lines.length > 1}<p
-				class="mt-2 border-t border-line pt-2 font-mono text-sm leading-[1.7] wrap-anywhere whitespace-pre-wrap"
+		{#if parts.length}<div
+				class="mt-2 space-y-2 border-t border-line pt-2 font-mono text-sm leading-[1.7] wrap-anywhere whitespace-pre-wrap"
 			>
-				{lines.slice(1).join('\n')}
-			</p>{/if}
+				{#each parts as part, i (i)}
+					<!-- What wraps in a script stays behind its bar, so that nothing of it looks like Firstline's own words. -->
+					<p>
+						{#if part.script}{#each part.text.split('\n') as line, n (n)}<span class="block pl-[2ch] -indent-[2ch]">
+									{line + '\n'}
+								</span>{/each}{:else}{part.text}{/if}
+					</p>
+				{/each}
+			</div>{/if}
 	</div>
 	<p class="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm">
 		<Status group="toolClass" value={call.class} /><span class="text-ink-2">{word('toolClass', call.class).means}</span>

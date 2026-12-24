@@ -6,7 +6,7 @@
 	import ProviderFields from '#lib/config/ProviderFields.svelte';
 	import Steps from '#lib/config/Steps.svelte';
 	import { channelConfig, startValues } from '#lib/people/channels.ts';
-	import { Choice, Field, Form, form, Input, Markdown } from '#lib/ui/index.ts';
+	import { Choice, Field, Form, form, Input, Markdown, Switch } from '#lib/ui/index.ts';
 
 	interface Props {
 		/** The store to change. Without one it's a new one. */
@@ -19,8 +19,13 @@
 	const start = (kind: string) => startValues(providerOf('stores', kind)!);
 	const first = initial?.kind ?? providers('stores')[0]!.kind;
 	const draft = form(
-		{ name: initial?.name ?? '', kind: first, config: { ...start(first), ...initial?.config } },
-		({ name, kind, config }) => save({ name, kind, config: channelConfig(providerOf('stores', kind)!, config) })
+		{
+			name: initial?.name ?? '',
+			kind: first,
+			config: { ...start(first), ...initial?.config },
+			askForKeys: initial?.askForKeys ?? false
+		},
+		({ config, ...store }) => save({ ...store, config: channelConfig(providerOf('stores', store.kind)!, config) })
 	);
 	const provider = $derived(providerOf('stores', draft.values.kind)!);
 	const guide = $derived(initial ? undefined : provider.display.guide);
@@ -46,4 +51,9 @@
 	{:else if provider.fields.some((f) => f.type === 'secret')}
 		<p class="text-ink-2">Leave the login blank to keep it. A new address needs it again.</p>
 	{/if}
+	<Switch
+		label="The responder may ask for any key in here, one use at a time"
+		help="During an incident it can search the names of all keys that this login sees, never their values, and an admin has to approve each script that gets one."
+		bind:checked={draft.values.askForKeys}
+	/>
 </Form>

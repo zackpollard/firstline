@@ -113,8 +113,8 @@
 		);
 	}
 
-	// Bookkeeping tools do what this page has its own controls for.
-	const offered = (list: ToolSpec[]) => list.filter((t) => t.class !== 'platform');
+	// Bookkeeping tools do what this page has its own controls for, and only the responder looks for keys.
+	const offered = (list: ToolSpec[]) => list.filter((t) => t.class !== 'platform' && t.name !== 'find_key');
 	const ran = $derived(result && named(result.tool, result.runnerId));
 	const after = $derived(result && aftermath(result));
 </script>

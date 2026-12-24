@@ -96,7 +96,10 @@
 	{#snippet children(current)}
 		{const list = $derived(current.list)}
 		{#if secrets}
-			<Section title="Secret stores" help="Where you keep secrets already. Firstline reads one when a request needs it.">
+			<Section
+				title="Secret stores"
+				help="Where you keep secrets already. Firstline reads one when a request or a script needs it."
+			>
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secretStores')}>Connect a store</Button>{/snippet}
 				{#each list.secretStores as s, i}
 					{const gone = $derived(missing('stores', s.kind))}
@@ -104,6 +107,11 @@
 						<div class="min-w-0 grow basis-64 break-words">
 							<strong>{s.name}</strong>
 							<p>{details(s)}</p>
+							<p class="text-sm text-ink-2">
+								{s.askForKeys
+									? 'The responder may ask for any key, one use at a time'
+									: 'The responder sees only what’s allowed below'}
+							</p>
 							{#if gone}
 								<p class="flex gap-1.5 text-sm font-medium text-bad-text">
 									<Glyph shape="cross" class="mt-[0.2em] text-bad" /><span>
@@ -121,7 +129,7 @@
 			</Section>
 			<Section
 				title="Secret access"
-				help="Choose a stored name or a reference, then where it may go: addresses for requests, with the port if there is one, and runners for scripts. A request sent from a runner needs both."
+				help="Choose a stored name or a reference, then where it may go: addresses for requests, with the port if there is one, and runners for scripts. A request sent from a runner needs both. For a runner that isn't listed, an admin has to approve each script that gets the secret."
 			>
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secrets')}>Allow a secret</Button>{/snippet}
 				{#each list.secrets as s, i}

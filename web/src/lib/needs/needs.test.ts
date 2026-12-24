@@ -4,8 +4,14 @@ import { live } from '#lib/data/index.ts';
 import { clearShared, shared } from '#lib/data/shared.svelte.ts';
 import { toast } from '#lib/ui/index.ts';
 import { signInToDemo } from '../../test-helpers.ts';
-import { needs, shortHeadline } from './needs.svelte.ts';
+import { headline, needs, shortHeadline } from './needs.svelte.ts';
 import NeedsTestPage from './NeedsTestPage.svelte';
+
+/** Outside of a component, nothing asks for the names of the hosts. */
+const headlines = async () => {
+	await shared.runners.refresh();
+	return needs.groups.map(headline);
+};
 
 describe('what needs you', () => {
 	afterEach(() => {
@@ -18,7 +24,7 @@ describe('what needs you', () => {
 	it('counts in the tab title, and shows the exact action to approve', async () => {
 		await signInToDemo();
 		render(NeedsTestPage);
-		await waitFor(() => expect(document.title).toBe('(4) Overview · Firstline'));
+		await waitFor(() => expect(document.title).toBe('(5) Overview · Firstline'));
 		(
 			await screen.findByRole('button', { name: /Acknowledge the page, approve storage__set_quota and answer a question/ })
 		).click();
@@ -30,6 +36,10 @@ describe('what needs you', () => {
 		expect(approval.textContent).toContain('storage__set_quota (write)');
 		expect(approval.textContent).toContain('dataset: "tank/apps/photos-db"\nquota: "60G"');
 		expect(approval.textContent).toContain("The responder's claim, not checked: The database needs room");
+
+		within(approval).getByRole('button', { name: 'Reject' }).click();
+		await within(approval).findByRole('textbox', { name: /Tell the responder why/ });
+		expect(approval.textContent).not.toContain('rejected key');
 	});
 
 	it('says less where there is less room', async () => {
@@ -50,7 +60,52 @@ describe('what needs you', () => {
 		within(approval).getByRole('button', { name: 'Approve' }).click();
 		await waitFor(() => expect(screen.queryByRole('article', { name: 'Approve storage__set_quota' })).toBeNull());
 		expect(demo.world.db.grants[0]?.args).toEqual({ dataset: 'tank/apps/photos-db', quota: '60G' });
-		expect(document.title).toBe('(2) Overview · Firstline');
+		expect(document.title).toBe('(3) Overview · Firstline');
+		demo.stop();
+	});
+
+	it('says which key a script gets for one run, and lets an admin approve it once', async () => {
+		const demo = await signInToDemo();
+		render(NeedsTestPage);
+		await waitFor(async () => expect(await headlines()).toContain('Review a proposed change and approve run_command on atlas'));
+		needs.open = true;
+		const approval = await screen.findByRole('article', { name: 'Approve run_command' });
+		expect(approval.textContent).toContain('Run a script on atlas with a secret for this one run');
+		expect(approval.textContent).toContain("For this one run only, the script gets what isn't allowed on atlas otherwise:");
+		expect(approval.textContent).toContain('PASSWORD on atlas is the key "BACKUP_PASSWORD" from the store keys');
+		expect(approval.textContent).not.toContain('You can reject it');
+		expect(within(approval).queryByRole('checkbox')).toBeNull();
+		within(approval).getByRole('button', { name: 'Approve' }).click();
+		await waitFor(() => expect(screen.queryByRole('article', { name: 'Approve run_command' })).toBeNull());
+		expect(demo.world.db.toolCalls.find((c) => c.tool === 'run_command')?.decidedBy).toBe('usr_priya');
+		expect(demo.world.db.grants).toEqual([]);
+		demo.stop();
+	});
+
+	it('leaves the yes to a key for one run to an admin, and the no to everybody who responds', async () => {
+		const demo = await signInToDemo('usr_tom');
+		render(NeedsTestPage);
+		await waitFor(async () => expect(await headlines()).toContain('Get an admin to approve run_command on atlas'));
+		const [first, second] = needs.groups;
+		expect(shortHeadline({ ...first!, needs: [...second!.needs, ...first!.needs.slice(0, 1)] })).toBe(
+			'Get an admin and acknowledge'
+		);
+		needs.open = true;
+		const approval = await screen.findByRole('article', { name: 'Approve run_command' });
+		expect(approval.textContent).toContain('Only an admin can approve this. You can reject it.');
+		const approve = within(approval).getByRole('button', { name: /^Approve/ });
+		expect(approve.getAttribute('aria-disabled')).toBe('true');
+		approve.click();
+		within(approval).getByRole('button', { name: 'Reject' }).click();
+		expect(
+			(await within(approval).findByRole('textbox', { name: /Tell the responder why/ })).getAttribute('aria-describedby')
+		).toBe(within(approval).getByText(/^It can't ask for a rejected key again in this incident, even if you say so here\./).id);
+		within(approval).getByRole('button', { name: 'Reject it' }).click();
+		await waitFor(() => expect(screen.queryByRole('article', { name: 'Approve run_command' })).toBeNull());
+		expect(demo.world.db.toolCalls.find((c) => c.tool === 'run_command')).toMatchObject({
+			status: 'rejected',
+			decidedBy: 'usr_tom'
+		});
 		demo.stop();
 	});
 
@@ -217,7 +272,7 @@ describe('what needs you', () => {
 		const page = demo.world.db.pages[0]!;
 		demo.world.patch(demo.world.db.pages, page.id, { reasons: page.reasons.filter((reason) => reason.refId) });
 		render(NeedsTestPage);
-		await waitFor(() => expect(needs.count).toBe(3));
+		await waitFor(() => expect(needs.count).toBe(4));
 		needs.open = true;
 		(await screen.findByRole('button', { name: "I've got it" })).click();
 		await waitFor(() => expect(demo.world.db.pages[0]!.status).toBe('acked'));

@@ -1,8 +1,8 @@
-import type { Page } from '#lib/api/index.ts';
+import type { Page, ToolCall } from '#lib/api/index.ts';
 import { names, shared } from '#lib/data/shared.svelte.ts';
 import { listed } from '#lib/format.ts';
 import { session } from '#lib/session.svelte.ts';
-import { collectNeeds, type NeedGroup } from './collect.ts';
+import { collectNeeds, type Need, type NeedGroup } from './collect.ts';
 
 /** What Firstline needs from a person right now, wherever they are in the app. */
 class Needs {
@@ -50,11 +50,15 @@ export const deliveriesOf = (page: Page) => (shared.waiting.error ? undefined : 
 /** Whether that isn't known. Then it has to be said, because silence means that a page got through. */
 export const reachUnknown = (page: Page): boolean => page.status === 'active' && !deliveriesOf(page);
 
+/** Whether a call waits for an admin's yes, and whoever is signed in isn't one. A responder can still say no. */
+export const needsAdmin = (call: Pick<ToolCall, 'adminOnly'>): boolean => !!call.adminOnly && !session.can('admin');
+
 /** The same in as few words as there's room for beside the number on a phone: "Acknowledge, approve and answer". */
 export function shortHeadline(group: NeedGroup): string {
 	if (group.needs.length === 1) return headline(group);
 	const verbs = { page: 'acknowledge', approval: 'approve', question: 'answer' };
-	const sentence = listed([...new Set(group.needs.map((need) => verbs[need.kind]))]);
+	const verb = (need: Need) => (need.kind === 'approval' && needsAdmin(need.call) ? 'get an admin' : verbs[need.kind]);
+	const sentence = listed([...new Set(group.needs.map(verb))]);
 	return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
@@ -66,7 +70,7 @@ export function headline(group: NeedGroup): string {
 				return need.page.status === 'exhausted' ? 'acknowledge the page that nobody answered' : 'acknowledge the page';
 			case 'approval':
 				if (need.call.tool === 'propose_change') return 'review a proposed change';
-				return `approve ${need.call.tool}${need.call.runnerId ? ` on ${names.runner(need.call.runnerId)}` : ''}`;
+				return `${needsAdmin(need.call) ? 'get an admin to ' : ''}approve ${need.call.tool}${need.call.runnerId ? ` on ${names.runner(need.call.runnerId)}` : ''}`;
 			case 'question':
 				return 'answer a question';
 		}

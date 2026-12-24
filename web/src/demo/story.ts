@@ -127,6 +127,20 @@ export function tellStory(world: World, lively: boolean): Story & { stop(): void
 					deadlineAt: new Date(Date.now() + 30_000).toISOString()
 				})
 			);
+			if (call.tool === 'run_command') {
+				after(3.5, () => {
+					world.setCall(callId, {
+						status: 'succeeded',
+						output:
+							'successfully removed 1 locks\nID        Time                 Host   Paths\n4c81d02e  2026-12-21 04:12:09  atlas  /srv\n1 snapshots\n',
+						finishedAt: world.now()
+					});
+					if (!incidentId) return;
+					world.say(incidentId, 'in', 'approval', `${call.tool} was approved and succeeded.`);
+					after(2, () => says(incidentId, 'The lock is gone, so the next backup can start once the health check is fixed.'));
+				});
+				return;
+			}
 			after(3.5, () => {
 				world.setCall(callId, {
 					status: 'succeeded',
@@ -152,16 +166,13 @@ export function tellStory(world: World, lively: boolean): Story & { stop(): void
 			});
 		},
 		rejected(callId, comment) {
-			const { incidentId } = world.find(world.db.toolCalls, callId);
+			const { incidentId, tool } = world.find(world.db.toolCalls, callId);
 			if (!incidentId) return;
-			after(3, () =>
-				says(
-					incidentId,
-					comment
-						? `Understood: “${comment}” I’ll leave the quota alone and look for another way.`
-						: 'Understood. I’ll leave the quota alone and look for another way.'
-				)
-			);
+			const then =
+				tool === 'run_command'
+					? 'I won’t ask for that key again. Somebody has to remove the lock by hand before the next backup.'
+					: 'I’ll leave the quota alone and look for another way.';
+			after(3, () => says(incidentId, comment ? `Understood: “${comment}” ${then}` : `Understood. ${then}`));
 		},
 		answered(questionId) {
 			const { incidentId, answer } = world.find(world.db.questions, questionId);

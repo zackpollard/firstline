@@ -203,10 +203,27 @@ describe('the demo API', () => {
 
 		expect((await send('POST', '/incidents/inc_142/status', { status: 'resolved' })).status).toBe(200);
 		expect(await get<Waiting>('/waiting')).toEqual({
-			approvals: [expect.objectContaining({ tool: 'propose_change', incidentId: 'inc_143' })],
+			approvals: [
+				expect.objectContaining({ tool: 'propose_change', incidentId: 'inc_143' }),
+				expect.objectContaining({ tool: 'run_command', incidentId: 'inc_143' })
+			],
 			questions: [],
 			pages: []
 		});
+	});
+
+	it('gives a script its key once, when an admin says so', async () => {
+		vi.useFakeTimers();
+		const { id } = (await get<Waiting>('/waiting')).approvals.find((c) => c.tool === 'run_command')!;
+		const [admin] = demo.world.db.users;
+		demo.world.db.users[0] = { ...admin!, role: 'responder' };
+		expect((await send('POST', `/toolcalls/${id}/decide`, { approve: true })).status).toBe(403);
+		demo.world.db.users[0] = admin!;
+		expect((await send('POST', `/toolcalls/${id}/decide`, { approve: true, grant: {} })).status).toBe(422);
+		expect((await send('POST', `/toolcalls/${id}/decide`, { approve: true })).status).toBe(200);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(demo.world.find(demo.world.db.toolCalls, id).status).toBe('succeeded');
+		expect(demo.world.db.messages.at(-1)!.body).toContain('The lock is gone');
 	});
 
 	it('keeps an impact that was set by hand until someone clears it', async () => {

@@ -8,8 +8,10 @@
 	import { api, ApiError, call as request, type ToolCall } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import CallStatus from '#lib/parts/CallStatus.svelte';
 	import { Button, Checkbox, Field, Notice, Textarea, Time, toast } from '#lib/ui/index.ts';
+	import { needsAdmin } from './needs.svelte.ts';
 	import RequestedAction from './RequestedAction.svelte';
 
 	interface Props {
@@ -88,8 +90,20 @@
 		</Notice>
 	{/if}
 
+	{#if needsAdmin(call)}
+		<p class="mt-3 font-medium">Only an admin can approve this.{session.can('responder') ? ' You can reject it.' : ''}</p>
+	{/if}
 	{#if rejecting}
-		<Field label="Tell the responder why" optional class="mt-4"><Textarea bind:value={comment} rows={2} autofocus /></Field>
+		<Field
+			label="Tell the responder why"
+			optional
+			help={call.tool === 'run_command' && call.adminOnly
+				? "It can't ask for a rejected key again in this incident, even if you say so here. To let it, send it a message in the incident afterwards."
+				: undefined}
+			class="mt-4"
+		>
+			<Textarea bind:value={comment} rows={2} autofocus />
+		</Field>
 		<div class="mt-3 flex flex-wrap gap-2.5">
 			<Button look="danger" needs="responder" {blocked} onclick={() => decide(false)}>Reject it</Button>
 			<Button look="quiet" onclick={() => void back()}>Back</Button>
@@ -98,7 +112,7 @@
 		<div class="mt-4 flex flex-wrap gap-2.5">
 			<Button
 				look="call"
-				needs="responder"
+				needs={call.adminOnly ? 'admin' : 'responder'}
 				class="min-w-32"
 				disabled={!call.approvalAction}
 				{blocked}
