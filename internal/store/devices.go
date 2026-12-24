@@ -23,10 +23,10 @@ func (s *Store) PrunePairings(ctx context.Context, before time.Time) (int64, err
 	return s.exec(ctx, `DELETE FROM pairings WHERE expires<=?`, ms(before))
 }
 
-const deviceCols = `channel_id, key_hash, platform, version, speaks, arrived_at`
+const deviceCols = `channel_id, key_hash, platform, version, speaks, phone, arrived_at`
 
 func scanDevice(r scanner) (d domain.Device, err error) {
-	err = r.Scan(&d.ChannelID, &d.KeyHash, &d.Platform, &d.Version, &d.Speaks, timePtrCol{&d.ArrivedAt})
+	err = r.Scan(&d.ChannelID, &d.KeyHash, &d.Platform, &d.Version, &d.Speaks, &d.Phone, timePtrCol{&d.ArrivedAt})
 	return d, err
 }
 
@@ -46,9 +46,9 @@ func (s *Store) DeviceByKey(ctx context.Context, keyHash string) (domain.Device,
 
 // PutDevice saves what an app said about itself. When something last arrived isn't its to say here.
 func (s *Store) PutDevice(ctx context.Context, d domain.Device) error {
-	_, err := s.exec(ctx, `INSERT INTO devices (channel_id,key_hash,platform,version,speaks) VALUES (?,?,?,?,?)
- ON CONFLICT (channel_id) DO UPDATE SET key_hash=excluded.key_hash,platform=excluded.platform,version=excluded.version,speaks=excluded.speaks`,
-		d.ChannelID, d.KeyHash, d.Platform, d.Version, d.Speaks)
+	_, err := s.exec(ctx, `INSERT INTO devices (channel_id,key_hash,platform,version,speaks,phone) VALUES (?,?,?,?,?,?)
+ ON CONFLICT (channel_id) DO UPDATE SET key_hash=excluded.key_hash,platform=excluded.platform,version=excluded.version,speaks=excluded.speaks,phone=excluded.phone`,
+		d.ChannelID, d.KeyHash, d.Platform, d.Version, d.Speaks, d.Phone)
 	return err
 }
 
@@ -58,10 +58,11 @@ func (s *Store) ForgetDevice(ctx context.Context, channelID string) error {
 	return err
 }
 
-// DeviceArrived remembers that a device says when something arrives, so that its silence means something.
-func (s *Store) DeviceArrived(ctx context.Context, channelID string, at time.Time) error {
-	_, err := s.exec(ctx, `INSERT INTO devices (channel_id,arrived_at) VALUES (?,?)
- ON CONFLICT (channel_id) DO UPDATE SET arrived_at=excluded.arrived_at`, channelID, ms(at))
+// DeviceArrived remembers that a device says when something arrives, so that its silence means
+// something if it's a phone. An app is on one whatever its report looks like.
+func (s *Store) DeviceArrived(ctx context.Context, channelID string, phone bool, at time.Time) error {
+	_, err := s.exec(ctx, `INSERT INTO devices (channel_id,phone,arrived_at) VALUES (?,?,?)
+ ON CONFLICT (channel_id) DO UPDATE SET phone=(devices.phone OR excluded.phone),arrived_at=excluded.arrived_at`, channelID, phone, ms(at))
 	return err
 }
 

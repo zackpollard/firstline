@@ -118,7 +118,7 @@ func (c *Channels) pair(ctx context.Context, a app) (key string, ch domain.Chann
 			if err != nil {
 				return err
 			}
-			d := domain.Device{ChannelID: ch.ID, KeyHash: &hash}
+			d := domain.Device{ChannelID: ch.ID, KeyHash: &hash, Phone: true}
 			a.describe(&d)
 			if err := c.s.d.Store.PutDevice(ctx, d); err != nil {
 				return err
@@ -181,19 +181,21 @@ func (c *Channels) tell(ctx context.Context, d domain.Device, a app) error {
 	})
 }
 
-// addressed adds what only a device can use: where it says that the message arrived.
-func (s *Service) addressed(ctx context.Context, ch domain.Channel, token string, m *channels.Message) {
+// addressed adds what only a device can use: where it says that the message arrived. It returns
+// whether not saying so would mean something.
+func (s *Service) addressed(ctx context.Context, ch domain.Channel, token string, m *channels.Message) (counts bool) {
 	if e, _ := channels.Providers.Lookup(string(ch.Kind)); !e.Has("subscription") {
-		return
+		return false
 	}
 	m.SentAt, m.ArrivedURL = s.d.Clock.Now(), s.d.PublicURL.JoinPath("ack", token, "arrived").String()
 	device, err := s.d.Store.Device(ctx, ch.ID)
 	if err != nil {
 		// The page still goes out, and the next step waits as long as it always did.
 		s.d.Log.Warn("Could not look up a device", "error", err)
-		return
+		return false
 	}
 	m.Reports = device.ArrivedAt != nil
+	return m.Reports && device.Phone
 }
 
 const testToken = "test."
@@ -208,7 +210,9 @@ func (s *Service) arrivedHandler(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Access-Control-Allow-Origin", "*") // as for the link itself
-	if err := s.arrived(r.Context(), r.PathValue("token")); err != nil {
+	// Browsers on phones say so in what they call themselves. Tablets and computers don't.
+	phone := strings.Contains(r.UserAgent(), "Mobile")
+	if err := s.arrived(r.Context(), r.PathValue("token"), phone); err != nil {
 		if !errors.Is(err, domain.ErrNotFound) {
 			s.d.Log.Error("Could not record that a page arrived", "error", err)
 		}
@@ -219,7 +223,7 @@ func (s *Service) arrivedHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // arrived takes a device's word that it showed a message.
-func (s *Service) arrived(ctx context.Context, token string) error {
+func (s *Service) arrived(ctx context.Context, token string, phone bool) error {
 	now := s.d.Clock.Now()
 	if rest, ok := strings.CutPrefix(token, testToken); ok {
 		channelID, _, _ := strings.Cut(rest, ".")
@@ -229,7 +233,7 @@ func (s *Service) arrived(ctx context.Context, token string) error {
 		if _, err := s.d.Store.Channel(ctx, channelID); err != nil {
 			return err
 		}
-		return s.d.Store.DeviceArrived(ctx, channelID, now)
+		return s.d.Store.DeviceArrived(ctx, channelID, phone, now)
 	}
 	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(token))
 	if err != nil || d.ArrivedAt != nil {
@@ -248,7 +252,7 @@ func (s *Service) arrived(ctx context.Context, token string) error {
 			return err
 		}
 		if d.ChannelID != nil {
-			if err := s.d.Store.DeviceArrived(ctx, *d.ChannelID, now); err != nil {
+			if err := s.d.Store.DeviceArrived(ctx, *d.ChannelID, phone, now); err != nil {
 				return err
 			}
 		}

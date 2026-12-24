@@ -177,6 +177,9 @@ func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time
 		if err = s.d.Store.StopPageDeliveries(ctx, updated); err != nil {
 			return due, err
 		}
+		if err = s.silentNote(ctx, p, r, now); err != nil {
+			return due, err
+		}
 	}
 	for _, d := range queue {
 		d.ID = id.New("dlv")

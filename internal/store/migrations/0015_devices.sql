@@ -5,6 +5,7 @@ CREATE TABLE devices (
     platform   TEXT NOT NULL DEFAULT '',  -- android or ios
     version    TEXT NOT NULL DEFAULT '',  -- of the app
     speaks     INTEGER NOT NULL DEFAULT 0, -- the version of docs/apps.md that the app knows
+    phone      BOOLEAN NOT NULL DEFAULT FALSE, -- whether it's with somebody at night, unlike a computer
     arrived_at BIGINT                     -- when it last said that something arrived; empty if it never has
 );
 

@@ -35,11 +35,13 @@ type Channel struct {
 
 // Device is the browser or app behind a channel that pushes to it.
 type Device struct {
-	ChannelID string     `json:"-"`
-	KeyHash   *string    `json:"-"`
-	Platform  string     `json:"platform" enum:",android,ios" doc:"Empty for a browser"`
-	Version   string     `json:"version" doc:"The app's version"`
-	Speaks    int        `json:"-"`
+	ChannelID string  `json:"-"`
+	KeyHash   *string `json:"-"`
+	Platform  string  `json:"platform" enum:",android,ios" doc:"Empty for a browser"`
+	Version   string  `json:"version" doc:"The app's version"`
+	Speaks    int     `json:"-"`
+	// Phone is whether its silence means something. A computer is off at night.
+	Phone     bool       `json:"-"`
 	ArrivedAt *time.Time `json:"arrivedAt" doc:"When it last said that a page or a test arrived. Null if it never has."`
 }
 

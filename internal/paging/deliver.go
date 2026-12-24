@@ -211,9 +211,9 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if err == nil {
 		send, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		s.addressed(ctx, ch, token, &message)
+		counts := s.addressed(ctx, ch, token, &message)
 		result, err = provider.Send(send, message)
-		if err == nil && message.Reports {
+		if err == nil && counts {
 			by := s.d.Clock.Now().Add(arrival)
 			d.ArriveBy = &by
 		}
