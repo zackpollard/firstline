@@ -1,5 +1,6 @@
 <!-- Shows a code that makes the app on someone's phone a way to page them. -->
 <script lang="ts">
+	import Moon from '@lucide/svelte/icons/moon';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import { api, call, type Channel } from '#lib/api/index.ts';
 	import { Button, Glyph } from '#lib/ui/index.ts';
@@ -7,8 +8,10 @@
 	interface Props {
 		/** The person's channels. The list is loaded again when a phone was paired. */
 		channels: readonly Channel[];
+		/** Opens what makes that phone loud enough for the night. */
+		onnight: (channel: Channel) => void;
 	}
-	let { channels }: Props = $props();
+	let { channels, onnight }: Props = $props();
 
 	let shown = $state.raw<{ link: string; qr: string; until: number; before: ReadonlySet<string> }>();
 	let left = $state(0);
@@ -46,8 +49,9 @@
 	{#if paired}
 		<div class="min-w-0 flex-1 basis-64" role="status">
 			<p class="flex items-center gap-2 font-semibold"><Glyph shape="ok" class="text-ok" />{paired.name} is paired</p>
-			<p class="text-ink-2">It asks for a test by itself. Check that it's loud enough to wake you.</p>
+			<p class="text-ink-2">It asks for a test by itself. Check that it arrived.</p>
 		</div>
+		<Button icon={Moon} onclick={() => onnight(paired)}>Will it wake you?</Button>
 		<Button onclick={() => (shown = undefined)}>Done</Button>
 	{:else if shown}
 		<img width="208" height="208" src={shown.qr} alt="A code for the app on your phone" />

@@ -242,6 +242,14 @@ func TestTestReachesThePhone(t *testing.T) {
 		if d, err := f.db.Device(f.ctx, other.ID); err != nil || d.ArrivedAt != nil {
 			t.Fatal(d, err)
 		}
+		for _, address := range []string{"/ack/test/arrived", "/ack/test./arrived", "/ack/test.x/arrived", "/ack/test." + ch.ID + "/arrived", "/ack/test." + ch.ID + ".x.y/arrived"} {
+			p.says(address, 404)
+		}
+		// A phone shows the same message once, and this has to be another one.
+		p.ask("POST", "/device/test", "", 200)
+		if p.last()["arrivedUrl"] == m["arrivedUrl"] {
+			t.Fatal("the second test looks like the first one again")
+		}
 		p.answers(500)
 		if v := p.ask("POST", "/device/test", "", 502); v["error"] != "push" || v["message"] != "The test didn't go out: the provider returned HTTP 500." {
 			t.Fatal(v)

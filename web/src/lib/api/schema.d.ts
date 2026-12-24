@@ -237,6 +237,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/{id}/night-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the test in two hours, when the phone sleeps
+         * @description Needs the viewer role.
+         */
+        post: operations["planNightTest"];
+        /**
+         * Call that test off
+         * @description Needs the viewer role.
+         */
+        delete: operations["cancelNightTest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/{id}/test": {
         parameters: {
             query?: never;
@@ -2895,6 +2919,11 @@ export interface components {
             lastError: string;
             managed: boolean;
             name: string;
+            /**
+             * Format: date-time
+             * @description When a test goes out that was asked for ahead, for a phone that sleeps by then
+             */
+            nightTestAt?: string;
             /** Format: int64 */
             position: number;
             /** @example topic alerts on ntfy.sh */
@@ -3649,6 +3678,11 @@ export interface components {
             url: string;
         };
         Me: {
+            /**
+             * Format: date-time
+             * @description When this sign-in ends, however often it's used
+             */
+            signInEnds?: string;
             statusTitle: string;
             statusUrl: string;
             tokenScope?: string;
@@ -5640,6 +5674,66 @@ export interface operations {
         };
     };
     deleteChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    planNightTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Channel"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    cancelNightTest: {
         parameters: {
             query?: never;
             header?: never;

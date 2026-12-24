@@ -90,3 +90,18 @@ func awake(u domain.User, now time.Time) bool {
 	}
 	return false
 }
+
+// daytime reports whether somebody may be bothered with what isn't a page.
+func daytime(u domain.User, now time.Time) bool {
+	in, _ := hours(u, now)
+	hour := local(u, now).Hour()
+	return awake(u, now) || in && hour >= 9 && hour < 21
+}
+
+func local(u domain.User, t time.Time) time.Time {
+	loc, err := time.LoadLocation(u.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return t.In(loc)
+}

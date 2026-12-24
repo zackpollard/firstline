@@ -74,6 +74,8 @@ type Operations =
 	| 'updateChannel'
 	| 'deleteChannel'
 	| 'testChannel'
+	| 'planNightTest'
+	| 'cancelNightTest'
 	| 'createRunnerToken'
 	| 'withdrawRunnerToken'
 	| 'replacePolicyRules'
@@ -369,6 +371,21 @@ export function people(world: World): Pick<Handlers, Operations> {
 			await pause(900);
 			world.patch(world.db.channels, path.id, { testedAt: world.now() });
 			if (channel.lastError) throw refuse('channel', channel.lastError);
+		},
+		planNightTest: ({ path, user }) => {
+			const channel = world.find(world.db.channels, path.id);
+			mine(user, channel.userId);
+			const later = world.patch(world.db.channels, path.id, {
+				nightTestAt: new Date(Date.now() + 2 * 3_600_000).toISOString()
+			});
+			world.publish('settings.changed', null, path.id);
+			return later;
+		},
+		cancelNightTest: ({ path, user }) => {
+			const channel = world.find(world.db.channels, path.id);
+			mine(user, channel.userId);
+			delete channel.nightTestAt;
+			world.publish('settings.changed', null, path.id);
 		},
 
 		// Runners, policy and the responder -------------------------------------

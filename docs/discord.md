@@ -23,7 +23,7 @@ The link that adds the bot asks for what it uses and nothing more: View Channel,
 
 - **A page in a channel mentions you.** That takes a linked account. Until then it mentions nobody, and rings only for those who get a notification for every message there.
 - **Everything else is a silent message**, in a channel and in your private chat with the bot. Changes to a card make no sound either.
-- **Do Not Disturb silences pages too**, and so does muting the server or the channel. Discord can also hold back notifications on your phone while it’s open on a computer. If a page has to wake you, add a second channel, such as a phone call.
+- **Do Not Disturb silences pages too**, and so does muting the server or the channel. Discord can also hold back notifications on your phone while it’s open on a computer. If a page has to wake you, add a second channel, such as a phone call or [an app that sounds in silent mode](phone.md).
 
 ## In a channel
 

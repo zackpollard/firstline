@@ -10,6 +10,7 @@
 	import ConnectionNotice from './ConnectionNotice.svelte';
 	import Mark from './Mark.svelte';
 	import Rail from './Rail.svelte';
+	import SignInNotice from './SignInNotice.svelte';
 
 	let { children }: { children: Snippet } = $props();
 	let main = $state<HTMLElement>();
@@ -45,6 +46,7 @@
 		</header>
 		<NeedsStrip />
 		<ConnectionNotice />
+		<SignInNotice />
 		<main
 			id="main"
 			bind:this={main}

@@ -107,7 +107,16 @@ func Definition() channels.Definition {
 				integration.Optional("device", "Device", "text"),
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "receipt"}, {Name: "repeat"}},
-			Display:      integration.Display{Icon: "bell"},
+			Display: integration.Display{Icon: "bell", Guide: &integration.Guide{
+				Steps: []integration.Step{
+					{Say: "**On an iPhone**, turn on critical alerts for **emergency priority** in Pushover's settings, and choose how loud they are. Pages then sound in silent mode and through a Focus. They're off until you do that."},
+					{Say: "**On Android**, hold **Do Not Disturb** in the quick settings until its own page opens. Press **Apps**, then **Add apps**, choose Pushover and allow all its notifications. For silent mode, let Pushover play its sounds as alarms, which is in its own settings."},
+				},
+				Test: integration.Step{Say: "Switch the phone to silent, lock it and send a test. It has to sound, and again a minute later."},
+				Notes: []integration.Step{
+					{Say: "A page repeats every minute for an hour, until somebody acknowledges it. Only one that isn't urgent and reaches you within the hours you chose sounds just once."},
+				},
+			}},
 		},
 		Example: `{"token":"private-value","user":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {

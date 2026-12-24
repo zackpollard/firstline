@@ -51,6 +51,8 @@ Errors end up in the log, the database and the console, so they mustn't repeat a
 
 `Build` makes a channel from checked settings, and `Send` sends one page. `channels.Request` and `channels.Post` keep addresses and answers out of errors, and notice a rate limit. A library that does its own requests needs `ResponseError` and `Unreachable` for that. Shorten the text to the provider's limit with `Message.Fit`, which leaves the links whole, and set `Longest` so that the contract tries a page that's too long.
 
+Send as loud as the provider can, because the page may have to wake somebody. Only `Message.CanWait` allows a quieter level, for a page that isn't urgent and reaches somebody within the hours they chose. If the phone needs settings of its own for that, say which in `Display.Guide`. The console shows them beside the channel, with the test. `Message.Final` means that nobody has to respond: a test, which is as loud as an urgent page, or a word to somebody about their own phone.
+
 Return `ErrRefused` when trying again can't help, `ErrInvalidReply` when nobody can tell whether the page arrived, and `Expired` when the address is gone for good, which switches the channel off.
 
 The settings are stored encrypted as a whole. Leaving them out of an edit keeps them, and an object replaces them all.

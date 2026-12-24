@@ -13,6 +13,7 @@ vi.mock('qrcode', () => ({ toDataURL: async () => 'data:image/png;base64,AAAA' }
 
 const phone = (id: string, name: string, platform = 'android') =>
 	({ id, name, kind: 'webpush', device: { platform, version: '1.0', arrivedAt: null } }) as Channel;
+const onnight = vi.fn();
 const link = 'firstline://pair?code=once&server=https%3A%2F%2Ffirstline.example.com&v=1';
 
 beforeEach(() => {
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 async function open(channels: Channel[]) {
-	const view = render(PairApp, { channels });
+	const view = render(PairApp, { channels, onnight });
 	await fireEvent.click(screen.getByRole('button', { name: 'Pair a phone' }));
 	await vi.advanceTimersByTimeAsync(0);
 	return view;
@@ -42,6 +43,8 @@ it('shows a code until the phone is there', async () => {
 	await rerender({ channels: [...old, phone('chn_3', 'Pixel 9')] });
 	expect(screen.getByRole('status').textContent).toContain('Pixel 9 is paired');
 	expect(screen.queryByRole('img')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Will it wake you?' }));
+	expect(onnight).toHaveBeenCalledWith(expect.objectContaining({ id: 'chn_3' }));
 });
 
 it('takes a code away that no longer works', async () => {

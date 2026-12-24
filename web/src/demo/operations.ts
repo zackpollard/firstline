@@ -132,7 +132,8 @@ export function handlers(world: World, story: Story): Handlers {
 			version: 'demo',
 			statusTitle: world.db.settings.statusPage.title,
 			// A published copy, which has a path here.
-			statusUrl: 'https://pages.harbourlane.example/status'
+			statusUrl: 'https://pages.harbourlane.example/status',
+			signInEnds: new Date(Date.now() + 61 * 86_400_000).toISOString()
 		}),
 		changePassword: ({ body }) => {
 			if (body.current !== PASSWORD) throw refuse('current', "isn't your password");

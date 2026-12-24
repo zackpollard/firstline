@@ -19,3 +19,9 @@ CREATE TABLE pairings (
 -- When a phone that usually says so should have said that the page arrived, and when it did.
 ALTER TABLE page_deliveries ADD COLUMN arrive_by BIGINT;
 ALTER TABLE page_deliveries ADD COLUMN arrived_at BIGINT;
+
+-- When the test goes out that somebody asked for two hours earlier, to see whether it wakes them.
+ALTER TABLE channels ADD COLUMN night_test_at BIGINT;
+
+-- When somebody last heard that this sign-in is about to end.
+ALTER TABLE sessions ADD COLUMN warned_at BIGINT;

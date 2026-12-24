@@ -201,10 +201,13 @@ func (s *Service) addressed(ctx context.Context, ch domain.Channel, token string
 const testToken = "test."
 
 // testToken is for a message that isn't about a page. All it's good for is to say that this
-// channel's device got something.
+// channel's device got something. Every message has another one, because a phone shows the same
+// message only once.
 func (s *Service) testToken(channelID string) string {
-	return testToken + channelID + "." + s.token(testToken+channelID)
+	return s.signed(testToken + channelID + "." + id.Token(""))
 }
+
+func (s *Service) signed(test string) string { return test + "." + s.token(test) }
 
 func (s *Service) arrivedHandler(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -226,10 +229,11 @@ func (s *Service) arrivedHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Service) arrived(ctx context.Context, token string, phone bool) error {
 	now := s.d.Clock.Now()
 	if rest, ok := strings.CutPrefix(token, testToken); ok {
-		channelID, _, _ := strings.Cut(rest, ".")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(s.testToken(channelID))) != 1 {
+		test := token[:max(strings.LastIndex(token, "."), 0)]
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.signed(test))) != 1 {
 			return domain.ErrNotFound
 		}
+		channelID, _, _ := strings.Cut(rest, ".")
 		if _, err := s.d.Store.Channel(ctx, channelID); err != nil {
 			return err
 		}

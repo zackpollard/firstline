@@ -246,11 +246,18 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - `GET /oncall` gives two counts for each person: `channels` for what an ordinary page can use, and `urgentChannels` for all that are enabled.
 - With no component policy and no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
+**Levels.** Every page goes out at a provider's loudest level, except one that isn't urgent and reaches somebody within their hours. Those have to leave some time of the week free: without hours, or with some that cover everything, it can be that person's night. Then it's as loud as an urgent page. The provider sees `CanWait` only when a lower level is right, so an adapter that ignores it is loud.
+
+**Notices** (`paging.Notices`) are messages about a person's own phone. They have a loop beside the paging tick, so they can't hold up a page, and no page, delivery or timeline.
+
+- `POST /channels/{id}/night-test` sets `channels.night_test_at` two hours ahead. The leader sends the test when it's due, tries again for five minutes unless the provider refuses, and clears the time once it's over. It goes out at least once: a change of leader in the middle can send it twice.
+- A sign-in on a phone or tablet that ends within 7 days, and again within 2, is announced to its owner through every enabled channel that isn't for urgent pages only, a phone call or a group. That's in their hours, or between 9:00 and 21:00 without any. `sessions.warned_at` is set before anything is sent, so it goes out at most once. Nobody hears of a sign-in when the same kind of browser has a newer one.
+
 **Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement says who saw the page and how they responded. It doesn't change the owner. Exhaustion says nobody answered.
 
 `GET /waiting` and the overview include held and active pages and the newest exhausted page until another page takes over. Each page carries its status and the deliveries of its current round. Only pages from the current opening of an open incident appear.
 
-**Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
+**Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider. ntfy and the console's service worker send that POST themselves. Any website may read the answer, so that ntfy's web app can say whether it worked: the link is the credential, and no cookie counts there.
 
 Firstline polls Pushover receipts while the newest page is waiting. The paging tick asks at least every ten seconds, with at least five seconds between requests for a receipt. Only Twilio uses callbacks. Its messages also carry the signed link.
 
@@ -538,7 +545,7 @@ Monitor validation names nested fields by their path, such as `config.url`, for 
 
 State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
 
-Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies. They count only under `/api/`: public pages are cached, and signed links work whoever is signed in. When the database can't say who is asking, the answer is 503 and not 401.
+Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies. One lasts 30 days from its last use and 90 days in all, and `signInEnds` in `GET /me` is the end of those 90. They count only under `/api/`: public pages are cached, and signed links work whoever is signed in. When the database can't say who is asking, the answer is 503 and not 401.
 
 ## 12. Several replicas
 

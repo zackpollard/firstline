@@ -23,6 +23,9 @@ func (n Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	headers := map[string]string{"Title": channels.Headline(m.Title), "Priority": loudest}
 	if m.CanWait {
 		headers["Priority"] = "4"
+		if m.Final {
+			headers["Priority"] = "3"
+		}
 	}
 	if m.URL != "" {
 		headers["Click"] = m.URL
@@ -57,7 +60,17 @@ func Definition() channels.Definition {
 				integration.Optional("password", "Password", "secret"),
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}},
-			Display:      integration.Display{Icon: "bell"},
+			Display: integration.Display{Icon: "bell", Guide: &integration.Guide{
+				Steps: []integration.Step{
+					{Say: "**On an iPhone**, turn on **Critical alerts for max priority** in the ntfy app's settings. Pages then sound in silent mode and through a Focus. It's off until you do that, and older versions than 1.9 don't have it."},
+					{Say: "**On Android**, turn on **Keep alerting for highest priority** in the ntfy app's settings. A page then sounds until you look at it, at the volume of your alarms, which silent mode leaves alone."},
+					{Say: "**On Android with ntfy.sh**, open the topic too and choose **Enable instant delivery** in its menu. Otherwise a page can wait until you pick the phone up. With a server of your own, and in the app from F-Droid, it's always on."},
+				},
+				Test: integration.Step{Say: "Switch the phone to silent, lock it and send a test. It has to sound."},
+				Notes: []integration.Step{
+					{Say: "On an iPhone, ntfy loses some messages at the moment (December 2026), mostly in the first 23 minutes of an hour. That goes for a server of your own too, because they all reach iPhones through ntfy.sh. Until [it's fixed](https://github.com/binwiederhier/ntfy/issues/2249), add a second channel such as Pushover."},
+				},
+			}},
 		},
 		Example: `{"topic":"pages","token":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {

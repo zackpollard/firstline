@@ -52,6 +52,9 @@ type User struct {
 	LastLoginAt   *time.Time    `json:"lastLoginAt"`
 }
 
+// SessionMax is how long a sign-in lasts at most, however often it's used.
+const SessionMax = 90 * 24 * time.Hour
+
 type Session struct {
 	Current    bool      `json:"current"`
 	ID         string    `json:"id"`
@@ -61,6 +64,8 @@ type Session struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 	ExpiresAt  time.Time `json:"expiresAt"`
+	// WarnedAt is when the person last heard that it's about to end.
+	WarnedAt *time.Time `json:"-"`
 }
 
 // TokenScope limits what an API token can do.

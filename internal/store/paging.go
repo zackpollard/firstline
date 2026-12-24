@@ -12,11 +12,11 @@ import (
 
 // Channels --------------------------------------------------------------------
 
-const channelCols = `id, user_id, kind, name, config_enc, summary, hook_hash, position, urgent_only, enabled, managed, tested_at, last_error, created_at, updated_at`
+const channelCols = `id, user_id, kind, name, config_enc, summary, hook_hash, position, urgent_only, enabled, managed, tested_at, last_error, created_at, updated_at, night_test_at`
 
 func scanChannel(r scanner) (c domain.Channel, err error) {
 	err = r.Scan(&c.ID, &c.UserID, &c.Kind, &c.Name, &c.ConfigEnc, &c.Summary, &c.HookHash, &c.Position, &c.UrgentOnly, &c.Enabled, &c.Managed,
-		timePtrCol{&c.TestedAt}, &c.LastError, timeCol{&c.CreatedAt}, timeCol{&c.UpdatedAt})
+		timePtrCol{&c.TestedAt}, &c.LastError, timeCol{&c.CreatedAt}, timeCol{&c.UpdatedAt}, timePtrCol{&c.NightTestAt})
 	return c, err
 }
 
@@ -56,12 +56,12 @@ func (s *Store) putChannel(ctx context.Context, c *domain.Channel) error {
 		c.CreatedAt = now
 	}
 	c.UpdatedAt = now
-	_, err := s.exec(ctx, `INSERT INTO channels (`+channelCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO channels (`+channelCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, config_enc = excluded.config_enc, summary = excluded.summary, hook_hash = excluded.hook_hash,
 			position = excluded.position, urgent_only = excluded.urgent_only, enabled = excluded.enabled, managed = excluded.managed,
 			tested_at = excluded.tested_at, last_error = excluded.last_error, updated_at = excluded.updated_at`,
 		c.ID, c.UserID, string(c.Kind), c.Name, c.ConfigEnc, c.Summary, c.HookHash, c.Position, c.UrgentOnly, c.Enabled, c.Managed,
-		msPtr(c.TestedAt), c.LastError, ms(c.CreatedAt), ms(c.UpdatedAt))
+		msPtr(c.TestedAt), c.LastError, ms(c.CreatedAt), ms(c.UpdatedAt), msPtr(c.NightTestAt))
 	return err
 }
 

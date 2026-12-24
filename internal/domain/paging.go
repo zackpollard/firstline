@@ -27,6 +27,7 @@ type Channel struct {
 	Managed      bool              `json:"managed"`
 	Unlinked     bool              `json:"unlinked,omitempty" doc:"A chat that nobody is linked to yet, so only Acknowledge works there"`
 	TestedAt     *time.Time        `json:"testedAt"`
+	NightTestAt  *time.Time        `json:"nightTestAt,omitempty" doc:"When a test goes out that was asked for ahead, for a phone that sleeps by then"`
 	LastError    string            `json:"lastError"`
 	Device       *Device           `json:"device,omitempty" doc:"What the browser or app behind a \"This device\" channel says about itself"`
 	CreatedAt    time.Time         `json:"createdAt"`
