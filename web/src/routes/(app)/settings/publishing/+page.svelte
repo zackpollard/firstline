@@ -5,7 +5,7 @@
 	import { api, call, type PublishTarget, type PublishTargetStatus } from '#lib/api/index.ts';
 	import { byline, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { resource, shared } from '#lib/data/index.ts';
-	import { listed, visible } from '#lib/format.ts';
+	import { dotted, listed, visible } from '#lib/format.ts';
 	import { destination, targetBody } from '#lib/people/publishing.ts';
 	import { cantSave, saveSettings } from '#lib/people/settings.ts';
 	import SettingsLocked from '#lib/people/SettingsLocked.svelte';
@@ -114,7 +114,7 @@
 							<div class={['min-w-0 flex-1 basis-72', !target.enabled && 'text-ink-3']}>
 								<p class="flex flex-wrap items-baseline gap-x-2.5">
 									<span class="text-lg font-semibold">{target.id}</span><span class="text-ink-2">
-										{[nameOf('targets', target.kind), byline(providerOf('targets', target.kind))].filter(Boolean).join(' · ')}
+										{dotted([nameOf('targets', target.kind), byline(providerOf('targets', target.kind))])}
 									</span>
 								</p>
 								<p class="font-mono text-sm break-all text-ink-2">{destination(target)}</p>

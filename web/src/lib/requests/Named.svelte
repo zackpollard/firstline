@@ -14,6 +14,8 @@
 	} from '#lib/api/index.ts';
 	import { byline, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { resource } from '#lib/data/index.ts';
+	import { dotted } from '#lib/format.ts';
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import { Button, Dialog, Section, Loadable, confirm, toast } from '#lib/ui/index.ts';
 	import Glyph from '#lib/ui/Glyph.svelte';
 	import RequestForm from './RequestForm.svelte';
@@ -22,6 +24,11 @@
 	import Trial from './Trial.svelte';
 	let { secrets = false, stored = [] }: { secrets?: boolean; stored?: string[] } = $props();
 	const data = resource((signal) => versioned(api.GET('/api/v1/requests', { signal })), { on: ['settings.changed'] });
+	const plugins = resource((signal) => call(api.GET('/api/v1/plugins', { signal })), { on: ['settings.changed'] });
+	const pluginOf = (request: string) => {
+		const from = plugins.data?.find((p) => p.requests.includes(request));
+		return from ? { plugin: from.id, paused: !from.enabled } : {};
+	};
 	type Kind = 'secrets' | 'secretStores' | 'requests';
 	let kind = $state<Kind>('requests');
 	let base = $state.raw<Versioned<Catalog>>();
@@ -79,9 +86,7 @@
 	/** What tells a store apart, in the order its kind asks for it. */
 	function details(s: SecretStore) {
 		const provider = providerOf('stores', s.kind);
-		return [nameOf('stores', s.kind), byline(provider), ...(provider?.fields.map((f) => s.config[f.name]) ?? [])]
-			.filter(Boolean)
-			.join(' · ');
+		return dotted([nameOf('stores', s.kind), byline(provider), ...(provider?.fields.map((f) => s.config[f.name]) ?? [])]);
 	}
 	/** What the store that a secret is in calls a key. */
 	const keyIn = (stores: readonly SecretStore[], name: string | undefined) =>
@@ -163,6 +168,7 @@
 							<p>{r.description}</p>
 							<p class="font-mono text-sm break-words text-ink-2">{r.method} {r.url}</p>
 							{#if r.runner}<p class="text-sm text-ink-2">Sent from {r.runner}</p>{/if}
+							<FromPlugin from={pluginOf(r.name)} />
 						</div>
 						<div class="flex flex-wrap gap-2">
 							<Button

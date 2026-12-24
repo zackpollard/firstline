@@ -14,6 +14,7 @@
 		{ href: resolve('settings/people'), label: 'People' },
 		{ href: resolve('settings/tokens'), label: 'API tokens', needs: 'admin' },
 		{ href: resolve('settings/secrets'), label: 'Secrets', needs: 'admin' },
+		{ href: resolve('settings/plugins'), label: 'Plugins', needs: 'admin' },
 		{ href: resolve('settings/subscribers'), label: 'Subscribers', needs: 'admin' },
 		{ href: resolve('settings/publishing'), label: 'Publishing', needs: 'admin' },
 		{ href: resolve('settings/retention'), label: 'Retention' },
