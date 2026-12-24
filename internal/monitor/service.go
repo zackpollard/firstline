@@ -13,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/limit"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -35,7 +36,7 @@ type Deps struct {
 type Service struct {
 	Deps
 	slots               chan struct{}
-	clients, heartbeats limiter
+	clients, heartbeats limit.Counter
 	bodyTime            time.Duration
 	fileLimit           int64
 	// Only Tick uses these. Its context ends with this replica's time as leader, so a new
@@ -47,7 +48,8 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second, fileLimit: fileLimit}
+	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second, fileLimit: fileLimit,
+		clients: limit.Counter{Every: time.Minute}, heartbeats: limit.Counter{Every: time.Minute}}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }
