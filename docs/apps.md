@@ -397,9 +397,11 @@ A phone doesn't say that it would keep a page quiet. So the app looks for that w
 | --- | --- | --- |
 | Both | Notifications are allowed, for the app and for both categories of messages | Nothing is seen |
 | Android | The app has access to Do Not Disturb, and the category for loud pages may go through it | A page is quiet during Do Not Disturb |
+| Android | Do Not Disturb lets alarms sound (`PRIORITY_CATEGORY_ALARMS`). The app can only look it up with that access. | A page shows during Do Not Disturb, but makes no sound |
 | Android | The volume of alarms isn't zero | A page makes no sound |
 | Android | [**Pause app activity if unused**](https://developer.android.com/topic/performance/app-hibernation) is off (`getUnusedAppRestrictionsStatus`). A pager is an app that nobody opens for months. | After a few months, Android takes the permission for notifications away and brings no messages any more |
 | Android | The app's battery use isn't **Restricted** (`isBackgroundRestricted`) | A page can come late or not at all |
+| Android | Something brings the messages. If that's another app than Play services, Android lets it work in deep sleep (`isIgnoringBatteryOptimizations`). | Without one, no page comes. If it has to sleep, a page can come late or not at all. |
 | iPhone | Sounds, the lock screen and time-sensitive notifications are on | A page is easy to miss, and a Focus holds it back |
 | iPhone | Critical alerts are allowed, once the app may ask for them | A silent iPhone stays silent |
 
