@@ -1,0 +1,7 @@
+request: immich-storage
+settings: { url: https://photos.example.invalid }
+answers:
+  - request: GET https://photos.example.invalid/api/server/storage
+    status: 200
+    json: { diskSize: 3.6 TiB, diskUse: 3.5 TiB, diskAvailable: 96.1 GiB, diskSizeRaw: 3958241859993, diskUseRaw: 3855057027891, diskAvailableRaw: 103184832102, diskUsagePercentage: 97.39 }
+returns: { Size: 3.6 TiB, Free: 96.1 GiB, Used percent: 97.39 }

@@ -1,0 +1,7 @@
+request: immich-version
+settings: { url: "http://immich-server:2283" }
+answers:
+  - request: GET http://immich-server:2283/api/server/version
+    status: 200
+    json: { major: 2, minor: 4, patch: 1, prerelease: null }
+returns: { Major: 2, Minor: 4, Patch: 1 }

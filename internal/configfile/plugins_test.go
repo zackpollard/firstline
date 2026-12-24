@@ -1,7 +1,9 @@
 package configfile
 
 import (
+	"bytes"
 	"encoding/pem"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	plugins "github.com/zackpollard/firstline/internal/plugin/service"
 	"github.com/zackpollard/firstline/internal/requests"
@@ -148,7 +151,8 @@ func TestPluginsThatCannotBePinned(t *testing.T) {
 	must(t, os.WriteFile(outside, []byte(first), 0600))
 	for text, want := range map[string]string{
 		"plugins: [{from: acme.json}]\n":                          "Pin the plugin's file with its sha256",
-		"plugins: [{from: acme.json, sha256: latest}]\n":          "Pin the plugin's file with its sha256",
+		"plugins: [{from: acme.json, sha256: latest}]\n":          "This isn't a sha256",
+		pin("acme.json", first)[:90] + "\n":                       "This isn't a sha256",
 		"plugins: [{sha256: " + file.Digest(nil) + "}]\n":         "Say where the plugin's file is",
 		pin("missing.json", first):                                "There's no plugin at missing.json",
 		pin("../outside.json", first):                             "Name a file inside this folder",
@@ -186,4 +190,157 @@ func TestPluginFromAnAddress(t *testing.T) {
 	if p, err := db.Plugin(t.Context(), "acme"); err != nil || p.Origin != srv.URL+"/acme.json" {
 		t.Fatal(p.Origin, err)
 	}
+}
+
+// The console shows the digest in groups, and tools on Windows print it in capitals.
+func TestSpellingsOfADigest(t *testing.T) {
+	db, clk := storetest.New(t)
+	f := newFolder(t, fixture(db, clk))
+	first, _ := acme(t)
+	must(t, os.WriteFile(filepath.Join(f.dir, "acme.json"), []byte(first), 0600))
+	want := file.Digest([]byte(first))
+	f.apply("plugins:\n  - from: acme.json\n    sha256: " + strings.ToUpper(want) + "\n")
+	if plan := f.apply("plugins:\n  - from: acme.json\n    sha256: " + want[:4] + " " + want[4:8] + " " + want[8:] + "\n"); len(plan) != 0 {
+		t.Fatal(plan)
+	}
+	if p, err := db.Plugin(t.Context(), "acme"); err != nil || p.SHA256 != want {
+		t.Fatal(p.SHA256, err)
+	}
+}
+
+// An address can hold a login. It has to be in the config file, and stays out of everything else.
+func TestAPinnedAddressKeepsItsToken(t *testing.T) {
+	first, second := acme(t)
+	broken := strings.Replace(first, `"format": 1`, `"format": 1, "code": "x"`, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/first":
+			w.Write([]byte(first))
+		case "/broken":
+			w.Write([]byte(broken))
+		default:
+			http.Error(w, "", http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+	cert := filepath.Join(t.TempDir(), "root.crt")
+	must(t, os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600))
+	t.Setenv("SSL_CERT_FILE", cert)
+	db, clk := storetest.New(t)
+	d := fixture(db, clk)
+	var log bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&log, nil))
+	f := newFolder(t, d)
+	s := New(d)
+	named := strings.Replace(srv.URL, "https://", "https://ada:quiet@", 1)
+	for text, want := range map[string]string{
+		pin(srv.URL+"/first?token=quiet", second):              srv.URL + "/first isn't the one",
+		pin(srv.URL+"/first?token=quiet#quiet", second):        srv.URL + "/first isn't the one",
+		pin(srv.URL+"/broken?token=quiet", broken):             srv.URL + "/broken can't be used",
+		pin(srv.URL+"/other?token=quiet", second):              "status 403",
+		pin(named+"/first", first):                             "without a name or password",
+		pin("https:/example.com/acme.json?token=quiet", first): "There's no plugin at https:/example.com/acme.json in",
+		pin("https://ada:quiet/x@example.com/a.json", first):   "must start with https://",
+	} {
+		s.Load(t.Context(), f.write(text).dir)
+		if !strings.Contains(s.Problem(), want) {
+			t.Errorf("%q isn't %q", s.Problem(), want)
+		}
+		if all := s.Problem() + log.String(); strings.Contains(all, "quiet") {
+			t.Fatal("the token got out:", all)
+		}
+	}
+	// With the file in place already, nobody asks the address, so nothing else checks it either.
+	f.apply(pin(srv.URL+"/first", first))
+	for _, from := range []string{named + "/first?token=quiet", srv.URL + "/first#quiet"} {
+		if plan := f.apply(pin(from, first)); len(plan) != 0 {
+			t.Error(plan)
+		}
+		if p, err := db.Plugin(t.Context(), "acme"); err != nil || p.Origin != srv.URL+"/first" {
+			t.Error(p.Origin, err)
+		}
+	}
+	f.apply(pin("https://ada:quiet/x@example.com/a.json", first))
+	if p, err := db.Plugin(t.Context(), "acme"); err != nil || strings.Contains(p.Origin, "quiet") {
+		t.Error(p.Origin, err)
+	}
+}
+
+// What show --content prints can go into the files as it is, once its fields are replaced.
+func TestPluginContentLoads(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		packed, err := filepath.Glob("../plugin/file/testdata/1/*.json")
+		must(t, err)
+		text, books, slugs := "secrets:\n  - {name: login, hosts: [app.example.com]}\n", []string{}, []string{}
+		var offered []file.Content
+		merged := map[string]string{}
+		for _, name := range packed {
+			raw, err := os.ReadFile(name)
+			must(t, err)
+			p, err := file.Read(raw, "dev")
+			must(t, err)
+			offered = append(offered, p.Content)
+			out, err := PluginContent(p.Content)
+			must(t, err)
+			out = strings.NewReplacer("${url}", "https://app.example.com", "${room}", "north", "{{secret.token}}", "{{secret.login}}", "{{secret.key}}", "{{secret.login}}").Replace(out)
+			parts := strings.Split(out, "\n# The rest goes into runbooks/")
+			for _, list := range []string{"requests", "checkRules"} {
+				_, items, found := strings.Cut(parts[0], "\n"+list+":\n")
+				if !found {
+					t.Fatalf("%s has no %s:\n%s", name, list, out)
+				}
+				if list == "requests" {
+					items, _, _ = strings.Cut(items, "\ncheckRules:")
+				}
+				merged[list] += strings.TrimRight(items, "\n") + "\n"
+			}
+			for _, part := range parts[1:] {
+				file, book, _ := strings.Cut(part, ".md\n")
+				book, _, _ = strings.Cut(book, "\n# These files can't hold a tool server.")
+				slugs, books = append(slugs, file), append(books, book)
+			}
+		}
+		text += "requests:\n" + merged["requests"] + "checkRules:\n" + merged["checkRules"]
+		must(t, os.MkdirAll(filepath.Join(f.dir, "runbooks"), 0700))
+		for i, slug := range slugs {
+			must(t, os.WriteFile(filepath.Join(f.dir, "runbooks", slug+".md"), []byte(books[i]), 0600))
+		}
+		must(t, db.PutSealedSecret(ctx, "login", "sealed"))
+		f.apply(text)
+
+		catalog, err := (requests.Service{DB: db}).Load(ctx)
+		must(t, err)
+		rules, err := db.CheckRules(ctx)
+		must(t, err)
+		n, r := 0, 0
+		fill := file.Filling{Values: map[string]string{"url": "https://app.example.com", "room": "north"}, Secrets: map[string]string{"token": "login", "key": "login"}}
+		for _, c := range offered {
+			for _, want := range c.Requests {
+				filled, err := fill.Request(want)
+				must(t, err)
+				if content.Sum(catalog.Requests[n]) != content.Sum(content.ToRequest(filled)) {
+					t.Errorf("%+v\n%+v", catalog.Requests[n], content.ToRequest(filled))
+				}
+				n++
+			}
+			for _, want := range c.CheckRules {
+				if content.Sum(rules[r]) != content.Sum(content.ToRule(want)) {
+					t.Errorf("%+v\n%+v", rules[r], want)
+				}
+				r++
+			}
+			for _, want := range c.Runbooks {
+				got, err := db.RunbookBySlug(ctx, want.Slug)
+				must(t, err)
+				if filled := content.ToRunbook(fill.Runbook(want)); strings.TrimSpace(got.Body) != strings.TrimSpace(filled.Body) || got.Title != want.Title || len(got.Checks) != len(want.Checks) {
+					t.Errorf("%+v\n%+v", got, filled)
+				}
+			}
+		}
+		if n < 9 || n != len(catalog.Requests) {
+			t.Error(n, len(catalog.Requests))
+		}
+	})
 }

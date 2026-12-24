@@ -1,0 +1,93 @@
+format: 1
+id: home-assistant
+name: Home Assistant
+version: 1.0.0
+by: Firstline
+home: https://github.com/zackpollard/firstline/tree/main/plugins/examples/home-assistant
+
+content:
+  fields:
+    - { name: url, label: Address, type: url, required: true, help: "The one you open in a browser, such as http://homeassistant.example:8123." }
+    - name: token
+      label: Long-lived access token
+      type: secret
+      required: true
+      help: >-
+        Make one under your profile in Home Assistant, Security. It can do everything that its user can, so make a user
+        for Firstline. Checking the configuration and restarting need an administrator.
+
+  requests:
+    - name: home-assistant-status
+      description: Says whether Home Assistant has finished starting, its version, and whether it's in recovery or safe mode.
+      class: read
+      method: GET
+      url: "${url}/api/config"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+      # The rest of this answer says where the house is.
+      answer:
+        fields:
+          - { name: State, path: state }
+          - { name: Version, path: version }
+          - { name: Recovery mode, path: recovery_mode }
+          - { name: Safe mode, path: safe_mode }
+
+    - name: home-assistant-entity
+      description: >-
+        Says the state of one entity and since when it has it. "unavailable" means that its integration can't reach it.
+      class: read
+      method: GET
+      url: "${url}/api/states/{entity}"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+      args:
+        # Without people, phones, cameras and alarms, because where somebody is has no place in an incident.
+        entity:
+          description: The ID of the entity, such as sensor.freezer_temperature
+          pattern: "(automation|binary_sensor|button|climate|cover|event|fan|light|media_player|number|select|sensor|switch|update|water_heater)\\.[a-z0-9_]{1,200}"
+      answer:
+        fields:
+          - { name: State, path: state }
+          - { name: Since, path: last_changed }
+
+    - name: home-assistant-check-config
+      description: Checks the configuration files without changing anything. Run this before any restart.
+      class: read
+      method: POST
+      url: "${url}/api/config/core/check_config"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+      answer:
+        fields:
+          - { name: Result, path: result }
+          - { name: Errors, path: errors }
+
+    - name: home-assistant-reload-integration
+      description: >-
+        Reloads the integration that an entity belongs to, which often brings unavailable devices back. Everything else
+        goes on running. The other devices of that integration are gone for a few seconds.
+      class: operate
+      method: POST
+      url: "${url}/api/services/homeassistant/reload_config_entry"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+      body: { entity_id: "{entity}" }
+      args:
+        entity:
+          description: An entity of the integration, such as sensor.freezer_temperature
+          pattern: "[a-z_]{1,50}\\.[a-z0-9_]{1,200}"
+
+    - name: home-assistant-restart
+      description: >-
+        Restarts Home Assistant. No automation runs for a minute or more. It refuses if the configuration is broken. The
+        answer may get lost, because it's what restarts.
+      class: operate
+      method: POST
+      url: "${url}/api/services/homeassistant/restart"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+
+  checkRules:
+    # An update or a restart takes a few minutes, and nobody has to hear of it.
+    - name: restarts
+      matchName: "Home Assistant"
+      graceSeconds: 300
+
+  toolServers:
+    # Needs the integration "Model Context Protocol Server" in Home Assistant.
+    - { slug: home_assistant, name: Home Assistant, url: "${url}/api/mcp", class: write }

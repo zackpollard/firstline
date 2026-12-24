@@ -1,0 +1,7 @@
+request: home-assistant-check-config
+settings: { url: https://home.example.invalid }
+answers:
+  - request: POST https://home.example.invalid/api/config/core/check_config
+    status: 200
+    json: { result: invalid, errors: "Integration not found: frontend:" }
+returns: { Result: invalid, Errors: "Integration not found: frontend:" }

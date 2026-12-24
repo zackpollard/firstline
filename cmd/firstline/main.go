@@ -33,6 +33,7 @@ Usage: firstline <command>
   responder        off, on or status for the command-line switch
   watchdog         watch a Firstline server from another machine
   apply            apply config files now; --dry-run shows what would change
+  plugin           write a plugin: new, test, show and pack
   reset-password   set a new password for an account: reset-password <email>
   claude           run the installed Claude Code; "claude login" signs it in
   healthcheck      exit 0 when the server, runner or watchdog here is healthy
@@ -87,6 +88,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return app.ApplyCommand(ctx, cfg, log, args, out)
 		}
 		return app.ResetPasswordCommand(ctx, cfg, log, args, os.Stdin, out)
+	case "plugin":
+		return pluginCommand(ctx, args, out)
 	case "claude":
 		return claudecode.Main(ctx, args, os.LookupEnv)
 	case "healthcheck":

@@ -1,0 +1,90 @@
+format: 1
+id: immich
+name: Immich
+version: 1.0.0
+by: Firstline
+home: https://github.com/zackpollard/firstline/tree/main/plugins/examples/immich
+
+content:
+  fields:
+    - { name: url, label: Address, type: url, required: true, help: "The one you open in a browser, or the one inside your network, such as http://immich-server:2283." }
+    - name: key
+      label: API key
+      type: secret
+      required: true
+      help: >-
+        Make one as an admin of Immich, under Account settings, API keys. It needs server.storage and queue.read,
+        and queue.update if you add the request that lets a queue go on.
+
+  requests:
+    - name: immich-queues
+      description: >-
+        Lists Immich's queues with how many jobs wait, run and failed in each, and which are paused. Look here when
+        thumbnails, search or faces are missing for new photos. Needs Immich 2.4 or newer.
+      class: read
+      method: GET
+      url: "${url}/api/queues"
+      headers: { x-api-key: "{{secret.key}}" }
+      answer:
+        fields:
+          - { name: Queues, path: "*" }
+        limit: 30
+
+    - name: immich-storage
+      description: Says how full the disk is that Immich keeps photos on. Look here first when uploads fail.
+      class: read
+      method: GET
+      url: "${url}/api/server/storage"
+      headers: { x-api-key: "{{secret.key}}" }
+      answer:
+        fields:
+          - { name: Size, path: diskSize }
+          - { name: Free, path: diskAvailable }
+          - { name: Used percent, path: diskUsagePercentage }
+
+    - name: immich-version
+      description: Says which version of Immich is running. Compare it with the day the trouble started.
+      class: read
+      method: GET
+      url: "${url}/api/server/version"
+      answer:
+        fields:
+          - { name: Major, path: major }
+          - { name: Minor, path: minor }
+          - { name: Patch, path: patch }
+
+    - name: immich-resume-queue
+      description: Lets a paused queue of Immich go on. It starts no jobs that weren't waiting already. Needs Immich 2.4 or newer.
+      class: operate
+      method: PUT
+      url: "${url}/api/queues/{queue}"
+      headers: { x-api-key: "{{secret.key}}" }
+      body: { isPaused: false }
+      args:
+        queue:
+          description: The name of the queue, as immich-queues lists it
+          values:
+            - thumbnailGeneration
+            - metadataExtraction
+            - videoConversion
+            - smartSearch
+            - faceDetection
+            - facialRecognition
+            - duplicateDetection
+            - ocr
+            - sidecar
+            - library
+            - backgroundTask
+            - storageTemplateMigration
+            - backupDatabase
+      answer:
+        fields:
+          - { name: Paused, path: isPaused }
+          - { name: Waiting, path: statistics.waiting }
+
+  checkRules:
+    # Photos can still be seen and uploaded without it. Only search and faces stand still.
+    - name: machine-learning
+      matchName: "Immich machine learning*"
+      impact: degraded
+      graceSeconds: 300

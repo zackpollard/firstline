@@ -1,0 +1,7 @@
+request: home-assistant-status
+settings: { url: "http://homeassistant.example.invalid:8123/" }
+answers:
+  - request: GET http://homeassistant.example.invalid:8123/api/config
+    status: 200
+    json: { state: RUNNING, version: 2026.12.1, recovery_mode: false, safe_mode: false, latitude: 1.5, longitude: 2.5, location_name: Home, components: [api, sun] }
+returns: { State: RUNNING, Version: 2026.12.1, Recovery mode: false, Safe mode: false }

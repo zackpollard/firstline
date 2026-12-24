@@ -1,0 +1,8 @@
+request: home-assistant-entity
+settings: { url: https://home.example.invalid }
+args: { entity: sensor.freezer_temperature }
+answers:
+  - request: GET https://home.example.invalid/api/states/sensor.freezer_temperature
+    status: 200
+    json: { entity_id: sensor.freezer_temperature, state: unavailable, attributes: { friendly_name: Freezer }, last_changed: "2026-12-20T03:12:44.018+00:00", last_updated: "2026-12-20T03:12:44.018+00:00" }
+returns: { State: unavailable, Since: "2026-12-20T03:12:44.018+00:00" }
