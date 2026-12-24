@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
@@ -16,10 +17,30 @@ import (
 )
 
 // A retry can reconstruct the same link without storing the bearer token.
-func (s *Service) token(deliveryID string) string {
-	mac := hmac.New(sha256.New, s.d.Box.Derive("page acknowledgement"))
+func (s *Service) token(deliveryID string) string { return s.sign("page acknowledgement", deliveryID) }
+
+func (s *Service) sign(purpose, deliveryID string) string {
+	mac := hmac.New(sha256.New, s.d.Box.Derive(purpose))
 	mac.Write([]byte(deliveryID))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// PageButton is the value of a page's button in a chat. Everybody there can look it up, so it isn't
+// the link's: that one works for whoever has it, and this only for an account that may press. Telegram
+// takes 64 characters.
+func (s *Service) PageButton(deliveryID string) string {
+	const enough = 22 // 128 bits
+	return deliveryID + "." + s.sign("page button", deliveryID)[:enough]
+}
+
+// Pressed finds the delivery that a button belongs to. Whether the account may press it is up to
+// the caller.
+func (s *Service) Pressed(ctx context.Context, value string) (domain.PageDelivery, error) {
+	deliveryID, _, _ := strings.Cut(value, ".")
+	if hmac.Equal([]byte(value), []byte(s.PageButton(deliveryID))) {
+		return s.d.Store.PageDelivery(ctx, deliveryID)
+	}
+	return s.d.Store.DeliveryByAckHash(ctx, id.Hash(value)) // up to 0.12.1 a button had the link's value
 }
 
 func nameOf(u domain.User) string {

@@ -164,7 +164,7 @@ func TestAcknowledgeBeforeThePageIsRecorded(t *testing.T) {
 				pager(t, s, db, clk)
 				token := s.Paging.PageButton("delivery")
 				exec(`DELETE FROM chat_routes`)
-				exec(`UPDATE page_deliveries SET ack_hash=?,`+state, id.Hash(token))
+				exec(`UPDATE page_deliveries SET ` + state)
 				take(t, s, []room{r}, press(1, 77, token, "12"))
 				page, err := db.PageState(t.Context(), "page")
 				check(t, err)

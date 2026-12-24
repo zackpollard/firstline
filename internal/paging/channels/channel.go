@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,13 +21,16 @@ import (
 )
 
 type Message struct {
-	State  State     `json:"-"`
-	Since  time.Time `json:"-"`
-	Title  string    `json:"title"`
-	Body   string    `json:"body"`
-	URL    string    `json:"url"`
-	AckURL string    `json:"ackUrl,omitempty"`
-	Urgent bool      `json:"urgent"`
+	State State     `json:"-"`
+	Since time.Time `json:"-"`
+	Title string    `json:"title"`
+	Body  string    `json:"body"`
+	URL   string    `json:"url"`
+	// AckURL acknowledges it for whoever opens it, and Button is the value of a button that does so in
+	// a chat, where the app says who pressed.
+	AckURL string `json:"ackUrl,omitempty"`
+	Button string `json:"-"`
+	Urgent bool   `json:"urgent"`
 	// Final means nobody has to respond, as with a test message.
 	Final bool `json:"final"`
 	// Asks is the action that waits for approval, for a channel without room for the body.
@@ -40,8 +42,8 @@ type Message struct {
 // Post is a page in a chat, with a button to acknowledge it.
 func (m Message) Post() ChatPost {
 	p := ChatPost{Kind: "page", Title: m.Title, Text: m.Body, Since: m.Since, State: m.State, For: m.Account}
-	if m.AckURL != "" {
-		p.Buttons = append(p.Buttons, Button{Label: "Acknowledge", Style: "primary", Value: path.Base(m.AckURL)})
+	if m.Button != "" {
+		p.Buttons = append(p.Buttons, Button{Label: "Acknowledge", Style: "primary", Value: m.Button})
 	}
 	if m.URL != "" {
 		p.Buttons = append(p.Buttons, Button{Label: "Open", URL: m.URL})

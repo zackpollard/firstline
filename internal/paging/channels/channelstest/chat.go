@@ -519,10 +519,13 @@ func (x *trial) limits() {
 
 func (x *trial) sound() {
 	owner, _ := x.app.People()
-	page := channels.Message{Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.example/app/incidents/9", AckURL: "https://firstline.example/ack/" + value[2:], Account: owner}
+	page := channels.Message{Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.example/app/incidents/9", AckURL: "https://firstline.example/ack/secret", Button: value, Account: owner}
 	ch, ok := x.chat.(channels.Channel)
 	if !ok {
 		x.out.Add("a chat has to be a channel")
+		return
+	}
+	if !x.ready() {
 		return
 	}
 	sent, err := ch.Send(x.Context(), page)
@@ -534,8 +537,16 @@ func (x *trial) sound() {
 	if !p.Loud || slices.ContainsFunc(p.Mentions, func(who string) bool { return who != owner }) {
 		x.out.Add("a page has to be heard by the person it's for, and mention nobody else. It mentions %v", p.Mentions)
 	}
-	if !x.app.Press(owner, sent.Ref, "Acknowledge", "") && x.chat.Features().Buttons {
-		x.out.Add("a page can't be acknowledged from its message")
+	if x.chat.Features().Buttons {
+		if !x.app.Press(owner, sent.Ref, "Acknowledge", "") {
+			x.out.Add("a page can't be acknowledged from its message")
+		} else if u := x.next(); u.Token != page.Button {
+			x.out.Add("the button of a page has to bring its value, and not %q", u.Token)
+		}
+		if slices.ContainsFunc(append(p.Links, Link{Text: p.Text}), func(l Link) bool { return strings.Contains(l.Text+l.URL, page.AckURL) }) ||
+			slices.ContainsFunc(p.Buttons, func(b Button) bool { return b.URL == page.AckURL }) {
+			x.out.Add("a page shows the link that acknowledges it for everybody who can read it")
+		}
 	}
 	for _, kind := range []string{"card", "approval", "question", "text", "notice", "detail"} {
 		if p := x.shown(x.write(channels.ChatPost{Kind: kind, Title: "Photos is down", Text: "Uploads fail."})); p.Loud != x.chat.Features().Rings || len(p.Mentions) > 0 {

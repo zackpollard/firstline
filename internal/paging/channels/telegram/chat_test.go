@@ -155,7 +155,7 @@ func TestMessages(t *testing.T) {
 	if err := bot.Answer(ctx, updates[1].Update, "You aren’t linked to this chat."); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bot.Send(ctx, channels.Message{Title: "Photos is down", Body: "Uploads are failing.", Since: time.Unix(1797912000, 0), State: channels.State{Severity: "critical"}, URL: "https://example.invalid/app/incidents/143", AckURL: "https://example.invalid/ack/sample"}); err != nil {
+	if _, err := bot.Send(ctx, channels.Message{Title: "Photos is down", Body: "Uploads are failing.", Since: time.Unix(1797912000, 0), State: channels.State{Severity: "critical"}, URL: "https://example.invalid/app/incidents/143", Button: "sample"}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Unix(1797912000, 0)
@@ -444,7 +444,7 @@ func TestALimitOnTheChatDoesNotHoldUpAPage(t *testing.T) {
 			now = now.Add(5 * time.Second) // its turn comes
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			if _, err := bot.Send(ctx, channels.Message{Title: "Photos is down", Body: "Uploads are failing.", AckURL: "https://example.invalid/ack/sample"}); err != nil {
+			if _, err := bot.Send(ctx, channels.Message{Title: "Photos is down", Body: "Uploads are failing.", Button: "sample"}); err != nil {
 				t.Fatal("the page didn't go out", err)
 			}
 		})
@@ -494,7 +494,7 @@ func TestAnAddressWithoutADot(t *testing.T) {
 		bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
 		for name, err := range map[string]error{
 			"a page": func() error {
-				_, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: address + "/app/incidents/143", AckURL: address + "/ack/sample"})
+				_, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: address + "/app/incidents/143", Button: "sample"})
 				return err
 			}(),
 			"a card": write(t.Context(), bot, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Acknowledge", Value: "take"}, {Label: "Open", URL: address + "/app/incidents/143"}}}),
@@ -528,7 +528,7 @@ func TestARefusedPageIsSentAsPlainAsPossible(t *testing.T) {
 	}))
 	defer server.Close()
 	bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "fake"}
-	result, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: "https://firstline.example/app/incidents/143", AckURL: "https://firstline.example/ack/sample"})
+	result, err := bot.Send(t.Context(), channels.Message{Title: "Photos is down", Body: "Uploads are failing.", URL: "https://firstline.example/app/incidents/143", Button: "sample"})
 	if err != nil || result.Ref != "87" || sent != 2 || !strings.Contains(last, `"callback_data":"sample"`) || !strings.Contains(last, "Uploads are failing.") || !strings.Contains(last, "Open: https://firstline.example/app/incidents/143") {
 		t.Fatal(result, err, sent, last)
 	}

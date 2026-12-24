@@ -27,7 +27,7 @@ func (s *service) shows(id string) channelstest.Post {
 
 var alarm = channels.Message{
 	Title: "Photos is down", Body: "Uploads fail.", URL: "https://firstline.example/app/incidents/9",
-	AckURL: "https://firstline.example/ack/code", Account: "@" + sam,
+	AckURL: "https://firstline.example/ack/code", Button: "dlv_1.code", Account: "@" + sam,
 }
 
 // A page only reaches somebody's phone if it calls them, and everything else mustn't.

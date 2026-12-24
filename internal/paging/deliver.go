@@ -197,7 +197,7 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	token := s.token(d.ID)
 	provider, err := s.provider(ctx, ch, token)
 	var result channels.Result
-	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent}
+	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Button: s.PageButton(d.ID), Urgent: p.Urgency == domain.UrgencyUrgent}
 	if e, _ := channels.Providers.Lookup(string(ch.Kind)); err == nil && !message.Urgent && !e.Has("title") {
 		// The page matters more than what can wait.
 		if e := s.mentionQuiet(ctx, d, &message); e != nil {

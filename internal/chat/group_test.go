@@ -55,7 +55,6 @@ func TestWhoCanAcknowledge(t *testing.T) {
 				s, r, _, app := fixture(t, db, clk, true)
 				pager(t, s, db, clk)
 				token := s.Paging.PageButton("delivery")
-				exec(`UPDATE page_deliveries SET ack_hash=?`, id.Hash(token))
 				take(t, s, c.change(t, db, []room{r}), press(1, 77, token, c.by))
 				state, err := db.PageState(t.Context(), "page")
 				check(t, err)

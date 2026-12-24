@@ -2,7 +2,11 @@ package paging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -64,6 +68,57 @@ func TestAckLink(t *testing.T) {
 		call("GET", token, 404)
 		if f.latest().Status != domain.PageActive {
 			t.Fatal("old token acknowledged the next page")
+		}
+	})
+}
+
+// Everybody in a group can look up the value of a button there. It must be of no use elsewhere, and
+// nobody can make one up.
+func TestTheButtonOfAPageIsNotItsLink(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.channel(f.u, "telegram", `{"botToken":"123:bot","chatId":"-42"}`)
+		var button, all string
+		f.route(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Markup struct {
+					Rows [][]struct {
+						Value string `json:"callback_data"`
+					} `json:"inline_keyboard"`
+				} `json:"reply_markup"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			if strings.HasSuffix(r.URL.Path, "/sendRichMessage") {
+				must(t, json.Unmarshal(raw, &body))
+				button, all = body.Markup.Rows[0][0].Value, string(raw)
+			}
+			fmt.Fprint(w, `{"ok":true,"result":{"message_id":7}}`)
+		})
+		f.request(false)
+		f.tick()
+		d := f.latest().Deliveries[0]
+		if button == "" || strings.Contains(all, f.s.token(d.ID)) {
+			t.Fatal("the message has the link's token, or no button", all)
+		}
+		for _, method := range []string{"GET", "POST"} {
+			w := httptest.NewRecorder()
+			f.s.AckHandler().ServeHTTP(w, httptest.NewRequest(method, "/ack/"+button, nil))
+			if w.Code != 404 {
+				t.Error(method, "takes the button for the link:", w.Code)
+			}
+		}
+		if f.latest().Status != domain.PageActive {
+			t.Fatal("somebody without an account acknowledged it")
+		}
+		for name, value := range map[string]string{"new": button, "from before the upgrade": f.s.token(d.ID)} {
+			if got, err := f.s.Pressed(f.ctx, value); err != nil || got.ID != d.ID {
+				t.Error("a button that's", name, "isn't known:", got.ID, err)
+			}
+		}
+		for _, value := range []string{"", d.ID, d.ID + ".", button[:len(button)-1], d.ID + "x" + button[len(d.ID):], d.ID + "." + f.s.token(d.ID)[:22]} {
+			if got, err := f.s.Pressed(f.ctx, value); !errors.Is(err, domain.ErrNotFound) {
+				t.Errorf("%q counts as the button of %q: %v", value, got.ID, err)
+			}
 		}
 	})
 }

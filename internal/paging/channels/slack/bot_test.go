@@ -261,7 +261,7 @@ func TestRefusals(t *testing.T) {
 
 // Somebody has to be told, whatever Slack has against how it's built.
 func TestAPageThatIsRefusedGoesOutSimpler(t *testing.T) {
-	page := channels.Message{Title: "Photos is <down>", Body: "A person is needed.", URL: "http://localhost:8080/app/incidents/9", AckURL: "https://firstline.example/ack/" + value[2:], Account: sam}
+	page := channels.Message{Title: "Photos is <down>", Body: "A person is needed.", URL: "http://localhost:8080/app/incidents/9", Button: value, Account: sam}
 	for _, blocks := range []bool{true, false} {
 		in(t, func(t *testing.T, s *workspace) {
 			s.refuse = func(_ string, in object) string {

@@ -93,7 +93,7 @@ func (s *Service) button(ctx context.Context, out *response, from sender, u chan
 // date in both cases. Until somebody has linked a group, everybody in it answers for the person
 // who was paged there, like before there was anything to link.
 func (s *Service) acknowledge(ctx context.Context, out *response, from sender, u channels.Incoming) error {
-	d, err := s.DB.DeliveryByAckHash(ctx, id.Hash(u.Token))
+	d, err := s.Paging.Pressed(ctx, u.Token)
 	if err != nil {
 		return err
 	}

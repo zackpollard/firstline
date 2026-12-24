@@ -21,6 +21,7 @@ type broken struct {
 	channels.Linker
 	channels.Finder
 	write    func(context.Context, channels.ChatPost) (string, error)
+	page     func(*channels.Message)
 	comes    func(*channels.Incoming)
 	features func(*channels.Features)
 	tell     func(context.Context, channels.Incoming, channels.Answer) error
@@ -185,6 +186,12 @@ func TestChatProblems(t *testing.T) {
 		"has to be the same as when it came in": func(b *broken) {
 			b.comes = func(u *channels.Incoming) { u.Event = time.Now().String() }
 		},
+		"shows the link that acknowledges it for everybody": func(b *broken) {
+			b.page = func(m *channels.Message) { m.Body += "\n" + m.AckURL }
+		},
+		"the button of a page has to bring its value": func(b *broken) {
+			b.page = func(m *channels.Message) { m.Button = "secret" }
+		},
 		"an edit has to change the message": writes(func(p *channels.ChatPost) { p.Message = "" }),
 		"has to be a 400":                   fails(channels.ErrNoThread),
 		"has to be ErrNoThread":             fails(channels.StatusError(400)),
@@ -300,6 +307,9 @@ func TestChatProblems(t *testing.T) {
 type sends struct{ b *broken }
 
 func (s sends) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
+	if s.b.page != nil {
+		s.b.page(&m)
+	}
 	id, err := s.b.Write(ctx, m.Post())
 	return channels.Result{Ref: id}, err
 }

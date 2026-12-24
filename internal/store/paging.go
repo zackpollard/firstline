@@ -284,6 +284,10 @@ func (s *Store) PageDeliveries(ctx context.Context, pageIDs ...string) ([]domain
 	return all(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE page_id IN `+list+` ORDER BY created_at, id`, args...)
 }
 
+func (s *Store) PageDelivery(ctx context.Context, deliveryID string) (domain.PageDelivery, error) {
+	return one(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE id = ?`, deliveryID)
+}
+
 func (s *Store) DeliveryByAckHash(ctx context.Context, hash string) (domain.PageDelivery, error) {
 	return one(ctx, s, scanDelivery, `SELECT `+deliveryCols+` FROM page_deliveries WHERE ack_hash = ?`, hash)
 }

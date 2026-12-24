@@ -248,6 +248,3 @@ func (c *Channels) mergeChat(ch domain.Channel, raw json.RawMessage) (json.RawMe
 	merged, err := json.Marshal(old)
 	return merged, true, err
 }
-
-// PageButton reuses the original delivery token when the topic becomes available.
-func (s *Service) PageButton(delivery string) string { return s.token(delivery) }

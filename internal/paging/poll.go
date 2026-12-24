@@ -232,7 +232,7 @@ func (s *Service) consumeUpdate(ctx context.Context, bot mailbox, u channels.Upd
 
 func (s *Service) button(ctx context.Context, bot mailbox, u channels.Update) (mailbox, domain.PageDelivery, error) {
 	var none mailbox
-	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(u.Token))
+	d, err := s.Pressed(ctx, u.Token)
 	if err != nil {
 		return none, d, err
 	}
