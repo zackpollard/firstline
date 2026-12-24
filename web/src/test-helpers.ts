@@ -40,9 +40,11 @@ export class FakeEventSource extends EventTarget {
 	}
 }
 
+let latest: ReturnType<typeof createDemo> | undefined;
+
 /** Runs the demo's API behind `fetch` and signs someone in. */
 export async function signInToDemo(userId = 'usr_priya') {
-	const demo = createDemo();
+	const demo = (latest = createDemo());
 	vi.stubGlobal('fetch', (input: Request | string, init?: RequestInit) => {
 		const request = new Request(input, init);
 		request.headers.set('cookie', `firstline_demo=${userId}`);
@@ -50,7 +52,8 @@ export async function signInToDemo(userId = 'usr_priya') {
 	});
 	await session.load(fetch);
 	FakeEventSource.last.open();
-	demo.world.subscribe(undefined, (event) => FakeEventSource.last.send(event));
+	// A tool that an earlier test started can still end. Its event would make this demo's next one look old.
+	demo.world.subscribe(undefined, (event) => demo === latest && FakeEventSource.last.send(event));
 	return demo;
 }
 
