@@ -38,6 +38,26 @@ jobs:
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - uses: docker/build-push-action@v7
         with:
+          load: true
+          tags: built
+          build-args: |
+            VERSION=${{ steps.build.outputs.version }}
+            IMAGE=ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+      - name: No other process of the server's user can read its environment
+        run: |
+          docker run --detach --name built --env FIRSTLINE_TEST=private-value built
+          for _ in {1..60}; do docker exec built firstline healthcheck && break; sleep 1; done
+          docker exec built firstline healthcheck
+          docker exec built bash -ec '
+            sees() { tr "\0" "\n" 2>/dev/null < "/proc/$1/environ" | grep -q private-value; }
+            sees $$
+            for p in /proc/[0-9]*; do
+              if [[ $p != /proc/$$ ]] && sees "${p#/proc/}"; then echo "this one: $(tr "\0" " " < "$p/cmdline")"; exit 1; fi
+            done'
+          docker rm --force built
+      - uses: docker/build-push-action@v7
+        with:
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
