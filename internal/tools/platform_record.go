@@ -40,7 +40,7 @@ func (s *Service) recordTools() []platformTool {
 			s.setSummary),
 		onIncident("add_note",
 			"Write something on the internal timeline: a finding, a theory you ruled out, the reason for a decision, or that an action didn't work.",
-			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The finding in a few words."},"body":{"type":"string","maxLength":4000,"description":"Details, if they help. Markdown."},"action_failed":{"type":"boolean","description":"Set it when you've seen that the last action taken here didn't fix the problem. That is remembered next time, and a later recovery isn't credited to it."}},"required":["title"],"additionalProperties":false}`,
+			`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120,"description":"The finding in a few words."},"body":{"type":"string","maxLength":4000,"description":"Details, if they help. Markdown."},"action_failed":{"type":"boolean","description":"Set it when you've seen, two minutes or more after the last action taken here, that it didn't fix the problem. If it returned an error you needn't wait. That is remembered next time, and a later recovery isn't credited to it."}},"required":["title"],"additionalProperties":false}`,
 			s.addNote),
 		whileOpen("hold_resolve",
 			"Stop the incident from resolving by itself when its checks recover, or let it again. Hold it when a recovery wouldn't mean the problem is gone, such as a service that keeps failing every few minutes.",
@@ -176,6 +176,11 @@ type noteArgs struct {
 }
 
 func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answer, error) {
+	if a.ActionFailed {
+		if err := s.tooEarly(ctx, c); err != nil {
+			return answer{}, err
+		}
+	}
 	title, body := plainText(a.Title), plainText(a.Body)
 	recovered, err := s.Store.ChecksRecovered(ctx, c.incident.ID)
 	if err != nil {

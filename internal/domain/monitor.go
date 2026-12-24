@@ -111,7 +111,9 @@ func (m Monitor) UncheckedFor(now time.Time) time.Duration {
 }
 
 // CertificateKey is the external key of the check for the monitor's certificate.
-func (m Monitor) CertificateKey() string { return m.ID + ":certificate" }
+func (m Monitor) CertificateKey() string { return m.ID + CertificateSuffix }
+
+const CertificateSuffix = ":certificate"
 
 func (m Monitor) CertificateName() string { return "Certificate of " + m.Name }
 

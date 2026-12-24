@@ -32,6 +32,9 @@ type Attempt struct {
 
 	call         attemptCall
 	componentIDs []string
+	// stillFailed means that one of its checks said after it ended that it still fails, and hasn't
+	// recovered since.
+	stillFailed bool
 }
 
 const (
@@ -257,10 +260,14 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 			continue
 		}
 		a.Checks = append(a.Checks, states[0].checkID)
+		a.stillFailed = a.stillFailed || c.stillFailed(states[next:])
 		state, fixed := states[next-1].state, false
 		for _, v := range states[next:] {
 			if v.at.After(c.end()) {
 				break
+			}
+			if v.state == unseen && f.onlyAnotherEnded(c, v.at) {
+				continue // which takes back nothing that was seen after this one
 			}
 			state = v.state
 			switch {
@@ -306,7 +313,7 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 	case left:
 		return unclear, "A check left the incident without recovering"
 	case missing && !a.Undecided:
-		return unclear, "Nothing could check whether it helped"
+		return unclear, "Nothing checked in time whether it helped"
 	case waiting || missing:
 		return unclear, "No recovery confirmed"
 	}
@@ -317,6 +324,25 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		return unclear, "It returned an error"
 	}
 	return helped, "All checks recovered within ten minutes"
+}
+
+// onlyAnotherEnded reports whether checks were in doubt at a time because of another action than this
+// one. DoubtChecks notes that at the very time that the action ended.
+func (f attemptFacts) onlyAnotherEnded(c attemptCall, at time.Time) bool {
+	return (c.finished == nil || !c.finished.Equal(at)) && slices.ContainsFunc(f.calls[c.incidentID], func(o attemptCall) bool {
+		return o.class.Acts() && o.finished != nil && o.finished.Equal(at)
+	})
+}
+
+// stillFailed reports whether the last word on a check since a call ended, whenever it came, is that
+// it fails.
+func (c attemptCall) stillFailed(since []checkState) (failed bool) {
+	for _, v := range since {
+		if c.finished != nil && !v.at.Before(*c.finished) && v.state != unseen {
+			failed = v.state == domain.CheckFiring
+		}
+	}
+	return failed
 }
 
 // since lists what happened after an action started, oldest first. said is true once Firstline

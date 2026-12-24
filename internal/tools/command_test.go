@@ -163,7 +163,7 @@ func (e *env) commands() {
 }
 
 func TestACommandThatJustFailed(t *testing.T) {
-	const failed, just = `{"title":"Still down","action_failed":true}`, "This just ran and didn't help. A person must approve each command."
+	const just = "This just ran and didn't help. A person must approve each command."
 	script := func(command string) string {
 		return `{"runner":"web-1","command":"` + command + `","expected":"It starts.","seconds":5,"reason":"recover"}`
 	}
@@ -186,7 +186,7 @@ func TestACommandThatJustFailed(t *testing.T) {
 				e.tick()
 				e.settled(first.CallID, domain.CallSucceeded)
 				e.tick()
-				e.call(e.agent(), "add_note", failed, domain.CallSucceeded)
+				e.stillDown()
 
 				again := e.call(e.agent(), tool, tc.same, domain.CallPendingApproval)
 				if why := e.row(again.CallID).DecisionWhy; !strings.HasPrefix(why, just) || !strings.Contains(why, "last day: 1") {
@@ -227,9 +227,10 @@ func TestALostCommandIsNotAFailure(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.commands()
 		e.rules(domain.PolicyRule{Effect: domain.EffectAllow})
-		e.runners.reply = func(context.Context, runnerCall) (core.RunnerResult, error) {
+		lost := func(context.Context, runnerCall) (core.RunnerResult, error) {
 			return core.RunnerResult{}, context.DeadlineExceeded
 		}
+		e.runners.reply = lost
 		const args = `{"runner":"web-1","command":"rm app.lock","expected":"It starts.","seconds":5,"reason":"recover"}`
 		id := e.call(e.agent(), "run_command", args, domain.CallPendingApproval).CallID
 		e.decide(id, core.ApprovalDecision{Approve: true})
@@ -246,7 +247,9 @@ func TestALostCommandIsNotAFailure(t *testing.T) {
 		if !strings.HasSuffix(notice, " was approved, and nobody knows how it ended. It may have run, so check before repeating it.") {
 			t.Error(notice)
 		}
-		e.call(e.agent(), "add_note", `{"title":"Still down","action_failed":true}`, domain.CallSucceeded)
+		e.runners.reply = nil
+		e.stillDown()
+		e.runners.reply = lost
 		again := e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
 		if why := e.row(again.CallID).DecisionWhy; strings.Contains(why, "didn't help") {
 			t.Error(why)

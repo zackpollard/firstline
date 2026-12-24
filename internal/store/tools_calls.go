@@ -85,10 +85,22 @@ func (s *Store) HoldRunningCall(ctx context.Context, callID string) error {
 	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = status WHERE id = ? AND status = 'running'`, callID)
 }
 
-// FinishToolCall records the result of a running call.
+// FinishToolCall records the result of a running call. When an action ends, its incident's checks are
+// in doubt from that moment on.
 func (s *Store) FinishToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, ran domain.ToolRan, output string, isError bool) error {
-	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, ran = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
-		string(status), ran, output, isError, ms(s.clock.Now()), callID)
+	now := s.clock.Now()
+	err := s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, ran = ?, output = ?, is_error = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
+		string(status), ran, output, isError, ms(now), callID)
+	if err != nil || ran == domain.RanNo {
+		return err
+	}
+	incidentID, err := one(ctx, s, scanString, `SELECT incident_id FROM tool_calls WHERE id = ? AND incident_id IS NOT NULL AND class IN ('operate', 'write', 'dangerous')`, callID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return s.DoubtChecks(ctx, incidentID, now)
 }
 
 func (s *Store) moveToolCall(ctx context.Context, query string, args ...any) error {

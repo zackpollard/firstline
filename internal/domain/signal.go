@@ -194,6 +194,9 @@ func (c Check) Counts() bool {
 	return c.State == CheckFiring && !c.Muted && c.EffectiveImpact() != ImpactNone
 }
 
+// InIncident reports whether an incident waits for the check to recover.
+func (c Check) InIncident() bool { return c.IncidentID != nil && c.Counts() }
+
 // CheckImpacts returns the worst current check impact on each affected component.
 func CheckImpacts(checks []Check) map[string]Impact {
 	out := map[string]Impact{}

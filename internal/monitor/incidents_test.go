@@ -543,6 +543,113 @@ func TestAnActionWhoseChecksNobodyCouldLookAt(t *testing.T) {
 	}
 }
 
+// Waiting for the next look at something that's checked once a day would leave everybody guessing.
+func TestAMonitorLooksOftenAfterAnAction(t *testing.T) {
+	for name, works := range map[string]bool{"it helps": true, "it takes a minute to help": true, "it doesn't help": false} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				ctx := t.Context()
+				w := newWatch(t, db, clk)
+				v := w.monitor()
+				v.IntervalSeconds = 24 * 60 * 60
+				m, _, err := w.s.Create(ctx, domain.System, v, core.CheckSettings{})
+				must(t, err)
+				w.answer = failing
+				w.passes(10 * time.Minute)
+				inc := w.only("Web")
+				before := w.asked.Load()
+				w.passes(2 * time.Minute)
+				if w.asked.Load() != before {
+					t.Fatal("it already looks often")
+				}
+				checks, err := db.LookAgain(ctx, inc.ID)
+				must(t, err)
+				if !slices.Equal(checks, []string{m.CheckID}) {
+					t.Fatal(checks)
+				}
+				if name == "it helps" {
+					w.answer = fine
+				}
+				w.passes(time.Minute)
+				if n := w.asked.Load() - before; n < 1 || n > 2 {
+					t.Error("asked", n, "times in the first minute")
+				}
+				if works {
+					w.answer = fine
+				}
+				w.passes(10 * time.Minute)
+				n := w.asked.Load() - before
+				w.passes(2 * time.Minute)
+				if later := w.asked.Load() - before; later != n || n > 8 || !works && n < 4 {
+					t.Errorf("asked %d times, and then %d", n, later)
+				}
+				checkState(t, db, m.CheckID, map[bool]domain.CheckState{true: domain.CheckOK, false: domain.CheckFiring}[works])
+			})
+		})
+	}
+}
+
+// What Firstline finds out by itself is known after an action too, although it says nothing new.
+func TestAnActionThatChangesNothing(t *testing.T) {
+	for title, fails := range map[string]func(w *watch){
+		"Certificate of Web": func(w *watch) {
+			until := w.clk.Now().Add(24 * time.Hour)
+			w.answer = func(context.Context, domain.Monitor) (domain.ProbeResult, error) {
+				return domain.ProbeResult{LatencyMS: 5, Certificate: &domain.Certificate{NotBefore: until.AddDate(0, 0, -90), NotAfter: until}}, nil
+			}
+		},
+		"Connection to attic":            func(w *watch) { w.here.Store(false) },
+		"Monitors that can't be checked": func(w *watch) { w.answer = refuses },
+	} {
+		t.Run(title, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				ctx := t.Context()
+				w := newWatch(t, db, clk)
+				h := w.monitor()
+				h.Config.URL = "https://photos.internal"
+				h.IntervalSeconds = 60 * 60
+				add(t, w.s, h)
+				w.passes(time.Minute)
+				fails(w)
+				w.step = time.Minute
+				w.passes(70 * time.Minute)
+				w.step = 10 * time.Second
+				inc := w.only(title)
+				began := clk.Now()
+				ended := clk.Advance(time.Second)
+				must(t, db.InsertToolCall(ctx, &domain.ToolCall{IncidentID: &inc.ID, Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte(`{}`),
+					Actor: domain.AgentActor("run"), StartedAt: &began, FinishedAt: &ended, Status: domain.CallSucceeded}))
+				_, err := db.LookAgain(ctx, inc.ID)
+				must(t, err)
+				must(t, db.DoubtChecks(ctx, inc.ID, ended))
+				w.passes(time.Minute)
+				checks, err := db.FiringIncidentChecks(ctx, inc.ID)
+				must(t, err)
+				if len(checks) != 1 || !checks[0].LastSeenAt.After(ended) {
+					t.Errorf("a minute after it ended at %s: %+v", ended, checks)
+				}
+				w.passes(12 * time.Minute)
+				list, err := db.Attempts(ctx, inc)
+				must(t, err)
+				if len(list) != 1 || list[0].Outcome != "didn't help" {
+					t.Errorf("%+v", list)
+				}
+				// Without a change, it's no news.
+				before, err := db.LastEventSeq(ctx)
+				must(t, err)
+				w.passes(5 * time.Minute)
+				events, err := db.EventsAfter(ctx, before, 500)
+				must(t, err)
+				for _, e := range events {
+					if e.Type == core.EventCheckChanged && e.ObjectID == checks[0].ID {
+						t.Errorf("%+v", e)
+					}
+				}
+			})
+		})
+	}
+}
+
 // Nobody looked at it any more by the time that its incident opened.
 func TestAnIncidentThatOpensUnwatched(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

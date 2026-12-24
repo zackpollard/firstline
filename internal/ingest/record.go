@@ -154,7 +154,11 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 			sig.OccurredAt = last.OccurredAt.Add(time.Millisecond)
 		}
 	}
+	// A source that repeats itself with the same time says since when it's so. With another time, that's
+	// when it looked.
+	looked := s.Clock.Now()
 	if sig.IdempotencyKey != last.IdempotencyKey {
+		looked = sig.OccurredAt
 		inserted, err := s.Store.InsertAlert(ctx, &domain.Alert{
 			SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey, State: sig.State,
 			Title: cmp.Or(sig.Name, c.Name), Summary: sig.Summary, Payload: short(cmp.Or(sig.Payload, payload)), OccurredAt: sig.OccurredAt,
@@ -179,7 +183,7 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 		c.Labels = sig.Labels
 	}
 	c.Summary, c.URL = sig.Summary, sig.URL
-	return s.Store.ObserveCheck(ctx, c)
+	return s.Store.ObserveCheckAt(ctx, c, looked)
 }
 
 func short(payload string) string {

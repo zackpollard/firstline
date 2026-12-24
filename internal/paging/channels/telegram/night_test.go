@@ -140,6 +140,9 @@ func (w *world) restarts(photos ongoing) {
 	w.press(sam, "Yes, run it", "Restart photos-worker")
 	w.pass()
 	w.keep("succeeded", sam, "Succeeded · Restart photos-worker on web-1")
+	w.until(at(22, 4, 6))
+	w.hosts.replies = []core.RunnerResult{{Output: "04:05:40 no more jobs"}}
+	w.call(photos, "docker_logs", `{"runner":"web-1","container":"photos-worker","since":"2m"}`)
 	w.call(photos, "add_note", `{"title":"Uploads still wait after the restart","action_failed":true}`)
 	w.pass()
 	w.keep("didnt-help", sam, "Succeeded · Didn't help · Restart photos-worker on web-1")
@@ -147,7 +150,6 @@ func (w *world) restarts(photos ongoing) {
 
 // repeats has the responder try once more what just didn't help, which it may not do by itself.
 func (w *world) repeats(photos ongoing) {
-	w.until(at(22, 4, 5))
 	args := `{"runner":"web-1","unit":"photos-queue.service","reason":"The queue refuses new connections."}`
 	broken := core.RunnerResult{Output: "Job for photos-queue.service failed because the control process exited with error code.", IsError: true}
 	w.hosts.replies = []core.RunnerResult{broken, broken}

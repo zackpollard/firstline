@@ -47,12 +47,12 @@ func (w *world) triedTwice() (first, second string) {
 
 const triedTwice = `{"rules": [
 	{"when": "didn't help on", "do": [
-		{"tool": "run_command", "args": {"runner": "atlas", "command": "echo removing the lock\necho \"${#TOKEN} characters\"\n", "secrets": "TOKEN=queue", "expected": "The lock is gone.", "seconds": 5, "reason": "It may be locked again."}}
+		{"tool": "run_command", "args": {"runner": "atlas", "command": "echo removing the lock\necho \"${#TOKEN} characters\"\nexit 1\n", "secrets": "TOKEN=queue", "expected": "The lock is gone.", "seconds": 5, "reason": "It may be locked again."}}
 	]},
 	{"when": "Photos", "do": [
-		{"tool": "run_command", "args": {"runner": "atlas", "command": "echo removing the lock\necho \"${#TOKEN} characters\"", "secrets": "TOKEN=queue", "expected": "removing the lock", "seconds": 5, "reason": "The index is locked."}}
+		{"tool": "run_command", "args": {"runner": "atlas", "command": "echo removing the lock\necho \"${#TOKEN} characters\"\nexit 1", "secrets": "TOKEN=queue", "expected": "removing the lock", "seconds": 5, "reason": "The index is locked."}}
 	]},
-	{"when": "was approved and finished", "do": [
+	{"when": "was approved but failed", "do": [
 		{"tool": "add_note", "args": {"title": "Still down after removing the lock", "action_failed": true}},
 		{"tool": "run_command", "args": {"runner": "atlas", "command": "echo rebuilding the index", "expected": "rebuilding", "seconds": 5, "reason": "The index is broken."}}
 	]}
@@ -63,7 +63,7 @@ func TestACommandIsRememberedNextTime(t *testing.T) {
 	w := newWorld(t, options{play: triedTwice, settings: map[string]any{"correlation": map[string]any{"reopenSeconds": 0}}})
 	first, second := w.triedTwice()
 
-	const lock, index = `run_command on atlas (with the secret queue): "echo removing the lock\necho \"${#TOKEN} characters\""`, `run_command on atlas: "echo rebuilding the index"`
+	const lock, index = `run_command on atlas (with the secret queue): "echo removing the lock\necho \"${#TOKEN} characters\"\nexit 1"`, `run_command on atlas: "echo rebuilding the index"`
 	var before api.Room
 	w.call("GET", "/incidents/"+first+"/room", nil, &before)
 	var got []string

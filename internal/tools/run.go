@@ -263,6 +263,9 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 	defer cancel()
 	var done domain.ToolCall
 	err := s.Store.Tx(ctx, func(ctx context.Context) (err error) {
+		if err := s.lookAgain(ctx, call, res); err != nil {
+			return err
+		}
 		done, err = s.finishIn(ctx, call, &res)
 		return err
 	})
@@ -382,6 +385,13 @@ func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner s
 		data += "\n\n" + res.output
 	} else {
 		notice += " " + res.output
+	}
+	next, err := s.outlook(ctx, call)
+	if err != nil {
+		return err
+	}
+	if next != "" {
+		notice += "\n" + next
 	}
 	return s.tell(ctx, call, "", notice, data)
 }

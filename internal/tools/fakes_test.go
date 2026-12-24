@@ -213,6 +213,14 @@ func (e *env) call(caller core.ToolCaller, tool, args string, want domain.ToolCa
 	return out
 }
 
+// stillDown has the responder look once an action had its time, and record that it didn't help.
+func (e *env) stillDown() {
+	e.t.Helper()
+	e.later(domain.SettleTime)
+	e.call(e.agent(), "docker_logs", `{"runner":"web-1","container":"photos"}`, domain.CallSucceeded)
+	e.call(e.agent(), "add_note", `{"title":"Still down","action_failed":true}`, domain.CallSucceeded)
+}
+
 func (e *env) refused(caller core.ToolCaller, tool, args, why string) {
 	e.t.Helper()
 	before := e.calls()

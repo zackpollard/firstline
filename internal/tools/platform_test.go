@@ -366,7 +366,7 @@ func TestAskingRightAfterAChange(t *testing.T) {
 		asks(`{"question":"Is it back?"}`, "arrive as a message", time.Time{}) // no check says whether it is
 		web := join("web")
 		join("mail")
-		later := e.clk.Now().Add(settleTime)
+		later := e.clk.Now().Add(domain.SettleTime)
 		e.clk.Advance(time.Minute)
 		acted(domain.ClassRead, domain.CallSucceeded)
 		acted(domain.ClassOperate, domain.CallDenied)
@@ -379,11 +379,11 @@ func TestAskingRightAfterAChange(t *testing.T) {
 		web.State, web.StateSince = domain.CheckOK, e.clk.Now()
 		must(t, e.s.ObserveCheck(bg, &web))
 		must(t, e.s.ClearIncidentCheck(bg, e.incident.ID, web.ID))
-		asks(`{"question":"And the other one?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(settleTime))
+		asks(`{"question":"And the other one?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(domain.SettleTime))
 		// It was recorded by a replica whose clock is ahead.
 		at := e.clk.Now().Add(time.Hour)
 		must(t, e.s.InsertToolCall(bg, &domain.ToolCall{IncidentID: &e.incident.ID, Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte("{}"), Actor: domain.AgentActor(e.run.ID), StartedAt: &at, FinishedAt: &at, Status: domain.CallSucceeded}))
-		asks(`{"question":"Is it back now?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(settleTime))
+		asks(`{"question":"Is it back now?"}`, "nobody is paged for up to two minutes", e.clk.Now().Add(domain.SettleTime))
 
 		// Whoever asked can see what became of it.
 		open, err := e.s.OpenQuestions(bg)

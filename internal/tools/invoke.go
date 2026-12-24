@@ -73,6 +73,9 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	}
 	out := outcomeOf(done, res.untrusted)
 	out.History = history
+	if out.Next, err = s.outlook(ctx, done); err != nil {
+		s.Log.Error("couldn't say when an action can be judged", "call", call.ID, "tool", call.Tool, "error", err)
+	}
 	return out, nil
 }
 

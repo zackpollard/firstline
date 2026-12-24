@@ -150,6 +150,8 @@ const (
 	settleTime = 2 * time.Minute
 	// longUnchecked is how long nobody can look at an address before somebody hears about it.
 	longUnchecked = 5 * time.Minute
+	// repeatAfter is short enough for a tick to come within a minute.
+	repeatAfter = 30 * time.Second
 )
 
 // watchRunners says which monitors aren't checked, and keeps a check for each runner in use and one
@@ -202,7 +204,7 @@ func (s *Service) unchecked(ctx context.Context, on runnersInUse, now time.Time)
 			sig.Summary += fmt.Sprintf(". %d more can't be checked either", more)
 		}
 	}
-	if check.State == sig.State && check.Summary == sig.Summary {
+	if nothingNew(check, sig) && !dueAgain(check, now) {
 		return nil
 	}
 	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
@@ -249,7 +251,7 @@ func (s *Service) connections(ctx context.Context, on runnersInUse, settled bool
 		}
 		if !exists {
 			made = append(made, ownCheck(sig))
-		} else if check.State == sig.State && check.Summary == sig.Summary {
+		} else if nothingNew(check, sig) && !dueAgain(check, now) {
 			continue
 		}
 		signals = append(signals, sig)
@@ -278,6 +280,12 @@ func (s *Service) connections(ctx context.Context, on runnersInUse, settled bool
 		}))
 	}
 	return errors.Join(errs...)
+}
+
+// dueAgain reports whether an incident should hear again what a check said before. After an action,
+// that's how it's known that nothing got better.
+func dueAgain(c domain.Check, now time.Time) bool {
+	return c.InIncident() && now.Sub(c.LastSeenAt) >= repeatAfter
 }
 
 // ownCheck is one that Firstline makes beside a monitor's. Without being configured, a rule for

@@ -959,6 +959,130 @@ func TestIdleFollowupSurvivesRestart(t *testing.T) {
 	})
 }
 
+// acts records an action that ended just now.
+func (h *harness) acts(run domain.Run, change ...func(*domain.ToolCall)) domain.ToolCall {
+	h.t.Helper()
+	now := h.clock.Now()
+	c := domain.ToolCall{IncidentID: &run.IncidentID, RunID: &run.ID, Actor: domain.AgentActor(run.ID), Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte(`{"container":"web"}`),
+		Decision: domain.EffectAllow, Status: domain.CallSucceeded, StartedAt: &now, FinishedAt: &now}
+	for _, f := range change {
+		f(&c)
+	}
+	must(h.t, h.store.InsertToolCall(h.ctx, &c))
+	return c
+}
+
+// A responder that restarts something and ends its turn comes back once that had its time. A tool that
+// only reports changes says nothing while the restart didn't help, and a quarter of an hour is long.
+func TestItComesBackToAnAction(t *testing.T) {
+	for _, kind := range []string{"plain", "with a question", "that failed", "that merged a change", "that recovers", "while a person leads", "by that person", "before one that failed", "before one that failed, while a person leads"} {
+		t.Run(kind, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				h.settings.set(func(s *domain.Settings) { s.Paging.UnresolvedMinutes = 0 })
+				i := h.incident()
+				run, err := h.service.Start(h.ctx, domain.UserActor(h.user.ID), i.ID)
+				must(t, err)
+				h.clock.Advance(time.Minute)
+				action := h.acts(*run, func(c *domain.ToolCall) {
+					if kind == "that failed" {
+						c.Status, c.Ran, c.IsError = domain.CallFailed, domain.RanYes, true
+					}
+					if kind == "that merged a change" {
+						c.Tool, c.Class, c.Args = "propose_change", domain.ClassWrite, []byte(`{"title":"Raise the limit"}`)
+					}
+					if kind == "by that person" {
+						c.RunID, c.Actor = nil, domain.UserActor(h.user.ID)
+					}
+				})
+				another := strings.HasPrefix(kind, "before one that failed")
+				if another {
+					h.clock.Advance(10 * time.Second)
+					h.acts(*run, func(c *domain.ToolCall) { c.Status, c.Ran, c.IsError = domain.CallFailed, domain.RanYes, true })
+				}
+				led := strings.HasSuffix(kind, "while a person leads") || kind == "by that person"
+				if led {
+					h.own(i.ID, domain.OwnerUser, h.user.ID)
+				}
+				if kind == "with a question" {
+					must(t, h.store.InsertQuestion(h.ctx, &domain.Question{IncidentID: i.ID, RunID: &run.ID, Body: "Did you change anything?"}))
+				}
+				h.clock.Advance(20 * time.Second)
+				h.settled()
+				list := h.messages(i.ID, domain.MessageFollowup)
+				due := action.FinishedAt.Add(domain.SettleTime)
+				if kind == "by that person" {
+					if len(list) != 0 {
+						t.Fatalf("they look themselves: %+v", list)
+					}
+					return
+				}
+				if kind == "that failed" || kind == "that merged a change" {
+					if len(list) != 1 || !list[0].DeliverAfter.Equal(h.clock.Now().Add(15*time.Minute)) {
+						t.Fatalf("an error says enough, and nobody knows when a host has a change: %+v", list)
+					}
+					return
+				}
+				if len(list) != 1 || !list[0].DeliverAfter.Equal(due) {
+					t.Fatalf("it's asked to look at %+v, want %s", list, due)
+				}
+
+				// Another turn before that changes nothing.
+				h.say(i.ID, "How is it going?")
+				h.restart()
+				h.settled()
+				h.settled()
+				if n := len(h.messages(i.ID, domain.MessageFollowup)); n != 1 || h.run(i.ID).Turns != 2 {
+					t.Fatalf("%d follow-ups after %d turns", n, h.run(i.ID).Turns)
+				}
+				h.engine.said()
+				if kind == "that recovers" {
+					links, err := h.store.IncidentChecks(h.ctx, i.ID)
+					must(t, err)
+					c, err := h.store.Check(h.ctx, links[0].CheckID)
+					must(t, err)
+					h.clear(i, c)
+					h.tick()
+					h.clock.Advance(settle)
+					h.settled()
+					wantContains(t, strings.Join(h.engine.said(), ""), "Nothing on this incident is firing now.")
+					h.clock.Advance(domain.SettleTime)
+					h.settled()
+					if said := h.engine.said(); len(said) != 0 || len(h.messages(i.ID, domain.MessageFollowup)) != 0 {
+						t.Errorf("it heard %q after the recovery", said)
+					}
+					return
+				}
+				h.clock.Advance(due.Sub(h.clock.Now()) - time.Second)
+				h.settled()
+				if said := h.engine.said(); len(said) != 0 {
+					t.Fatalf("too early: %q", said)
+				}
+				h.clock.Advance(time.Second)
+				h.settled()
+				said := h.engine.said()
+				if len(said) != 1 {
+					t.Fatalf("it heard %q", said)
+				}
+				outside, _ := split(said[0])
+				wantContains(t, outside, "docker_restart ended two minutes ago, at "+stamp(*action.FinishedAt), "get_checks")
+				if strings.Contains(outside, "action_failed") == another {
+					t.Errorf("a note is about the last action: %s", outside)
+				}
+
+				// From here on it's like any other pause.
+				list = h.messages(i.ID, domain.MessageFollowup)
+				if kind == "with a question" || led {
+					if len(list) != 1 {
+						t.Errorf("it's asked again while a person has it: %+v", list)
+					}
+				} else if len(list) != 2 || !list[1].DeliverAfter.Equal(h.clock.Now().Add(15*time.Minute)) {
+					t.Errorf("%+v", list)
+				}
+			})
+		})
+	}
+}
+
 func TestNoAutomaticFollowupWhileWaitingOrRecovered(t *testing.T) {
 	for _, kind := range []string{"question", "approval", "scheduled", "recovered"} {
 		t.Run(kind, func(t *testing.T) {

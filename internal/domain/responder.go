@@ -118,6 +118,10 @@ func (c ToolClass) Valid() bool {
 // Acts reports whether the class changes something outside Firstline.
 func (c ToolClass) Acts() bool { return c == ClassOperate || c == ClassWrite || c == ClassDangerous }
 
+// SettleTime is how long an action or a recovery gets to show its effect: nobody is paged about it
+// before that, and no action counts as failed.
+const SettleTime = 2 * time.Minute
+
 type Effect string
 
 const (
@@ -192,6 +196,19 @@ func (r ToolRan) FailureNotice() string {
 	default:
 		return "It may have run, so check before repeating it."
 	}
+}
+
+// Merges reports whether the action is a change to a repository. Hosts pick that up by themselves, and
+// nobody knows when.
+func (c ToolCall) Merges() bool { return c.Tool == "propose_change" }
+
+// Settles is when an action can be judged at the earliest. ok is false for one that's still running
+// or never ran, and for one that returned an error, which says enough.
+func (c ToolCall) Settles() (at time.Time, ok bool) {
+	if !c.Class.Acts() || c.FinishedAt == nil || c.Ran == RanNo || c.Ran == RanYes && c.IsError {
+		return at, false
+	}
+	return c.FinishedAt.Add(SettleTime), true
 }
 
 // ToolCall is the audit record of one tool call, whoever made it.

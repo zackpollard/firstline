@@ -40,7 +40,7 @@ func (s *Service) lookupTools() []platformTool {
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
-			"The checks behind this incident, with their state, labels and latest alerts as the monitoring tools sent them. One of Firstline's own also has its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
+			"The checks behind this incident, with their state, when they last reported it, whether that was after the last action here ended, their labels, and their latest alerts as the monitoring tools sent them. One of Firstline's own also has when it looks next, its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
 			`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"state":{"type":"string","enum":["firing","ok","unknown"]}},"additionalProperties":false}`, s.getChecks),
 		define("list_runners",
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
@@ -336,6 +336,10 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 	if err != nil {
 		return answer{}, err
 	}
+	last, err := s.Store.LastAction(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
 	type alertView struct {
 		At      time.Time `json:"at"`
 		State   string    `json:"state"`
@@ -344,9 +348,13 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		Payload string    `json:"payload,omitempty"`
 	}
 	type view struct {
-		Name    string            `json:"name"`
-		State   string            `json:"state"`
-		Since   time.Time         `json:"since"`
+		Name  string    `json:"name"`
+		State string    `json:"state"`
+		Since time.Time `json:"since"`
+		// Reported is when it last said so. SinceAction is left out when nothing has been done.
+		Reported    time.Time `json:"reportedAt"`
+		SinceAction *bool     `json:"reportedSinceLastAction,omitempty"`
+
 		Cleared *time.Time        `json:"clearedAt,omitempty"`
 		Impact  string            `json:"impact"`
 		Summary string            `json:"summary,omitempty"`
@@ -361,7 +369,10 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		if err != nil {
 			return answer{}, err
 		}
-		v := view{Name: k.Name, State: string(k.State), Since: k.StateSince, Cleared: j.ClearedAt, Impact: string(k.EffectiveImpact()), Summary: k.Summary, Labels: k.Labels, URL: k.URL, Alerts: []alertView{}}
+		v := view{Name: k.Name, State: string(k.State), Since: k.StateSince, Reported: k.LastSeenAt, Cleared: j.ClearedAt, Impact: string(k.EffectiveImpact()), Summary: k.Summary, Labels: k.Labels, URL: k.URL, Alerts: []alertView{}}
+		if last != nil {
+			v.SinceAction = new(last.FinishedAt != nil && k.LastSeenAt.After(*last.FinishedAt))
+		}
 		alerts, err := s.Store.Alerts(ctx, alertsShown, k.ID)
 		if err != nil {
 			return answer{}, err
@@ -391,6 +402,9 @@ type monitorView struct {
 	// From is the runner that checks it. Without one, that's Firstline.
 	From     string     `json:"checkedFrom,omitempty"`
 	CutOffAt *time.Time `json:"cutOffAt,omitempty"`
+	// NextLookAt is for what Firstline looks at itself, and ReportDueBy for a job.
+	NextLookAt  *time.Time `json:"nextLookAt,omitempty"`
+	ReportDueBy *time.Time `json:"reportDueBy,omitempty"`
 	// While nobody can look at it, LastError says why, and not what's wrong with the address. That
 	// takes a minute when a runner's connection has just broken.
 	UncheckedSince *time.Time `json:"notCheckedSince,omitempty"`
@@ -415,6 +429,13 @@ func (s *Service) monitorOf(ctx context.Context, c domain.Check) (*monitorView, 
 		return nil, err
 	}
 	v := &monitorView{Kind: string(m.Kind), LastMS: m.LastLatencyMS, CutOffAt: m.CutOffAt, UncheckedSince: m.UncheckedSince, LastError: m.LastError}
+	switch {
+	case !m.Enabled:
+	case m.Kind == domain.MonitorHeartbeat:
+		v.ReportDueBy = &m.NextRunAt
+	default:
+		v.NextLookAt = &m.NextRunAt
+	}
 	if m.RunnerID != nil {
 		r, err := s.Store.Runner(ctx, *m.RunnerID)
 		if v.From = r.Name; errors.Is(err, domain.ErrNotFound) {

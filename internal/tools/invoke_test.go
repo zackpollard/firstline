@@ -603,11 +603,11 @@ func TestActionHistoryAndDeploymentOverride(t *testing.T) {
 }
 
 func TestRepeatingWhatJustFailedNeedsAPerson(t *testing.T) {
-	const failed, other = `{"title":"Still down","action_failed":true}`, `{"runner":"web-1","container":"photos-db","reason":"it may be the cause"}`
+	const other = `{"runner":"web-1","container":"photos-db","reason":"it may be the cause"}`
 	each(t, func(t *testing.T, e *env) {
 		e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded)
 		e.tick()
-		e.call(e.agent(), "add_note", failed, domain.CallSucceeded)
+		e.stillDown()
 		again := e.call(e.agent(), "docker_restart", restart, domain.CallPendingApproval)
 		if why := e.row(again.CallID).DecisionWhy; !strings.Contains(why, "didn't help") {
 			t.Error(why)
@@ -616,14 +616,14 @@ func TestRepeatingWhatJustFailedNeedsAPerson(t *testing.T) {
 		e.tick() // runs it
 		e.settled(again.CallID, domain.CallSucceeded)
 		e.tick()
-		e.call(e.agent(), "add_note", failed, domain.CallSucceeded)
+		e.stillDown()
 
 		// Something else may have made the difference.
 		e.call(e.agent(), "docker_restart", other, domain.CallSucceeded)
 		e.tick()
 		e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded)
 		e.tick()
-		e.call(e.agent(), "add_note", failed, domain.CallSucceeded)
+		e.stillDown()
 		e.call(e.person(), "docker_restart", restart, domain.CallSucceeded)
 	})
 }
@@ -636,7 +636,7 @@ func TestAGrantCoversRepeatingWhatJustFailed(t *testing.T) {
 			t.Helper()
 			e.clk.Advance(time.Second)
 			e.tick()
-			e.call(e.agent(), "add_note", `{"title":"Still down","action_failed":true}`, domain.CallSucceeded)
+			e.stillDown()
 			e.clk.Advance(time.Second)
 		}
 		e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded)

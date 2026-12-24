@@ -192,6 +192,11 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 				return err
 			}
 		}
+		if still == 0 { // hearing that is enough to look
+			if err := s.d.Store.DropFollowups(ctx, run.ID, lookMark); err != nil {
+				return err
+			}
+		}
 		for _, c := range append(firing, recovered...) {
 			if err := s.d.Store.TellCheck(ctx, run.ID, c.CheckID, told[c.CheckID], c.mark()); err != nil {
 				return err

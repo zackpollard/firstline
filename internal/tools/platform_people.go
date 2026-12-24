@@ -12,9 +12,6 @@ import (
 	"github.com/zackpollard/firstline/internal/redact"
 )
 
-// settleTime is how long a change gets to show its effect before a question about it pages somebody.
-const settleTime = 2 * time.Minute
-
 const nobodyYet = " Nobody is in working hours, so they'll hear about it when their hours start. If it can't wait, page_human with urgent set."
 
 // peopleTools reach people, or the responder itself later on.
@@ -94,7 +91,7 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 			if now := s.Clock.Now(); now.Before(*changed) {
 				changed = &now
 			}
-			req.NotBefore = changed.Add(settleTime)
+			req.NotBefore = changed.Add(domain.SettleTime)
 		}
 	}
 	page, err := s.Pager.Page(ctx, c.call.Actor, req)

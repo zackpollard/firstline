@@ -549,6 +549,37 @@ func TestRepeatsAreQuiet(t *testing.T) {
 	})
 }
 
+// Uptime Kuma sends when it looked, and Alertmanager since when something is down. A look can be from
+// before somebody did something about it, and its message from after that.
+func TestWhenASourceLooked(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		s := service(db, clk)
+		src, _, err := s.Create(ctx, domain.System, "kuma", "kuma", nil)
+		must(t, err)
+		says := func(at, want time.Time) {
+			t.Helper()
+			must(t, s.Record(ctx, src.ID, "", []domain.Signal{{ExternalKey: "1", State: domain.CheckFiring, OccurredAt: at}}))
+			c, err := db.CheckByKey(ctx, src.ID, "1")
+			must(t, err)
+			if !c.LastSeenAt.Equal(want) {
+				t.Errorf("at %s it was last seen at %s, want %s", clk.Now(), c.LastSeenAt, want)
+			}
+		}
+		down := clk.Now()
+		says(down, down)
+		now := clk.Advance(time.Minute)
+		says(down, now) // down since then, and still down
+		clk.Advance(time.Minute)
+		late := now.Add(30 * time.Second)
+		says(late, late)
+		now = clk.Advance(time.Minute)
+		says(time.Time{}, now)
+		says(now.Add(-time.Second), now) // what's known already stays
+		says(now.Add(time.Hour), now)    // its clock is ahead of ours
+	})
+}
+
 func TestRefusedAndFailedAlertsAreLogged(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

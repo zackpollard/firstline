@@ -46,6 +46,12 @@ func (s *Store) LastRunMessage(ctx context.Context, runID string, kinds ...domai
 	return m, err == nil, err
 }
 
+// DropFollowups takes back what a run was going to be told later, by what the RefID starts with.
+func (s *Store) DropFollowups(ctx context.Context, runID, mark string) error {
+	_, err := s.exec(ctx, `DELETE FROM responder_messages WHERE run_id = ? AND kind = 'followup' AND delivered_at IS NULL AND ref_id LIKE ?`, runID, mark+"%")
+	return err
+}
+
 // LastTurnEnd is the last delivery or interruption of this run.
 func (s *Store) LastTurnEnd(ctx context.Context, run domain.Run) (*time.Time, error) {
 	return one(ctx, s, func(r scanner) (at *time.Time, err error) { err = r.Scan(timePtrCol{&at}); return },

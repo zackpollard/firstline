@@ -199,7 +199,7 @@ func (c ToolCall) ApprovalClaim() string {
 }
 
 func (c ToolCall) ApprovalText(runner string) string {
-	if c.Tool == "propose_change" {
+	if c.Merges() {
 		var a struct {
 			Title, Repository string
 			Files             []string

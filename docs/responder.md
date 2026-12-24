@@ -65,8 +65,14 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 **What was tried** shows the checks’ response to each action:
 
 - **helped**: all affected checks recovered within ten minutes, and nothing else explains it.
-- **didn't help**: they didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
-- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, nothing could look at one in time because its runner was away for example, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+- **didn't help**: one still failed when it reported after the action and didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
+- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, one didn't report in time, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+
+What a check said before an action doesn't count for it, also if the report arrives after it with an earlier time. Two actions in a row are judged each for itself: what the checks said after the first still counts for that one. A tool that only reports changes stays silent when nothing got better, so after ten minutes such an action is unclear and not a failure. Your own answer or the responder's says more then.
+
+So that nobody has to guess, Firstline's own monitors behind the incident look right after an action, and then more often for five minutes. A job can't be asked, so its next report counts. The responder reads which checks haven't reported yet and when they will. For two minutes it can't record that the action failed, unless that returned an error. After that it needs something that shows it: a report that one of the action's checks still fails, a look of its own or word from a person. If it ends its turn meanwhile, it comes back once the two minutes are over.
+
+A merged change isn't on any host yet, so the responder isn't sent back to it after two minutes. A check that still fails may be about the old version then, so that alone doesn't let it record a failure. It has to look first.
 
 This covers restarts, [commands and network connections](#approving-a-command), and named requests that change something. A request with class `read` only asks, so it isn't listed. For a script you see where it ran, the script and the names of its secrets.
 
@@ -210,7 +216,7 @@ If another workflow with `workflow_dispatch` deploys or publishes something, hav
 
 ## Limits
 
-Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. If it stops while checks still fire and nobody else has the incident, it looks again after 15 minutes, and pages you if it gets no further. An incident never waits silently for an agent that isn't coming.
+Each incident has a limit on the agent's working time, its actions and its cost. It's told what it has left, and again when half is gone. When it reaches a limit, it stops and pages you with where it got to. The same happens when it can't work at all: not signed in, over a plan limit, or crashing. If it stops while checks still fire and nobody else has the incident, it looks again two minutes after its last action, or else after 15 minutes, and pages you if it gets no further. An incident never waits silently for an agent that isn't coming.
 
 ## More tools
 

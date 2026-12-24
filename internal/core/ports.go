@@ -163,6 +163,9 @@ type ToolOutcome struct {
 	Ran    domain.ToolRan
 	// History says how often an action ran on its target lately, in Firstline's own words.
 	History string
+	// Next says when an action can be judged and by what, in Firstline's own words. The names of
+	// checks in it are marked as untrusted.
+	Next string
 	// Output is safe to give to a model: capped, redacted, and not yet wrapped as untrusted.
 	Output  string
 	IsError bool
@@ -183,6 +186,9 @@ func (o ToolOutcome) ForModel(source string) string {
 	}
 	if o.History != "" {
 		text = o.History + "\n" + text
+	}
+	if o.Next != "" {
+		text += "\n" + o.Next
 	}
 	return text
 }

@@ -241,7 +241,8 @@ func (s *Service) finish(ctx context.Context, m domain.Monitor, claimed time.Tim
 	return []domain.Signal{{ExternalKey: m.ID, Name: m.Name, State: state, Summary: m.LastError}}, nil
 }
 
-// certificate says when the certificate runs out, unless its check says that already.
+// certificate says when the certificate runs out, unless its check says that already. An incident hears it
+// each time, so that it's known after an action if the old one is still there.
 func (s *Service) certificate(ctx context.Context, m domain.Monitor, cert *domain.Certificate, now time.Time) ([]domain.Signal, error) {
 	if cert == nil || !m.WatchesCertificate() {
 		return nil, nil
@@ -263,8 +264,12 @@ func (s *Service) certificate(ctx context.Context, m domain.Monitor, cert *domai
 		made.Muted = own.Muted
 		return []domain.Signal{sig}, s.Store.CreateCheck(ctx, &made)
 	}
-	if err != nil || c.State == sig.State && c.Summary == sig.Summary {
+	if err != nil || nothingNew(c, sig) && !c.InIncident() {
 		return nil, err
 	}
 	return []domain.Signal{sig}, nil
+}
+
+func nothingNew(c domain.Check, sig domain.Signal) bool {
+	return c.State == sig.State && c.Summary == sig.Summary
 }

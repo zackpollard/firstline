@@ -172,24 +172,41 @@ func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 	})
 }
 
-// ObserveCheck saves what a source reported: name, state, times, summary, labels, URL and reported impact.
+// ObserveCheck saves what a source reports now: name, state, times, summary, labels, URL and reported impact.
 func (s *Store) ObserveCheck(ctx context.Context, c *domain.Check) error {
+	return s.ObserveCheckAt(ctx, c, s.clock.Now())
+}
+
+// ObserveCheckAt is for a source that says when it looked. The message can arrive after an action that
+// the look came before.
+func (s *Store) ObserveCheckAt(ctx context.Context, c *domain.Check, looked time.Time) error {
 	// What a muted check reports doesn't count for its incident until it's back.
 	if c.IncidentID != nil && !c.Muted && c.EffectiveImpact() != domain.ImpactNone {
-		was, err := one(ctx, s, scanPair, `SELECT state, COALESCE((SELECT state FROM incident_check_states WHERE incident_id = ? AND check_id = checks.id ORDER BY at DESC LIMIT 1), '')
-			FROM checks WHERE id = ?`, *c.IncidentID, c.ID)
+		type before struct {
+			state, recorded string
+			at              time.Time
+		}
+		was, err := one(ctx, s, func(r scanner) (v before, err error) {
+			err = r.Scan(&v.state, &v.recorded, timeCol{&v.at})
+			return v, err
+		}, `SELECT c.state, COALESCE(i.state, ''), COALESCE(i.at, 0) FROM checks c LEFT JOIN incident_check_states i ON i.incident_id = ? AND i.check_id = c.id
+			AND i.at = (SELECT MAX(at) FROM incident_check_states WHERE incident_id = ? AND check_id = ?) WHERE c.id = ?`, *c.IncidentID, *c.IncidentID, c.ID, c.ID)
 		switch {
 		case err != nil:
-		case was[0] != string(c.State):
-			err = s.addCheckState(ctx, *c.IncidentID, c.ID, c.StateSince, c.State)
-		case was[1] == string(unseen) && c.State == domain.CheckFiring: // somebody can look again
-			err = s.addCheckState(ctx, *c.IncidentID, c.ID, s.clock.Now(), c.State)
+		case was.state != string(c.State):
+			// A source can say late that this was so before anybody began to wait for a look.
+			if _, err = s.exec(ctx, `DELETE FROM incident_check_states WHERE incident_id = ? AND check_id = ? AND state = ? AND at > ?`,
+				*c.IncidentID, c.ID, string(unseen), ms(c.StateSince)); err == nil {
+				err = s.addCheckState(ctx, *c.IncidentID, c.ID, c.StateSince, c.State)
+			}
+		case was.recorded == string(unseen) && c.State == domain.CheckFiring && !looked.Before(was.at): // somebody has looked again
+			err = s.addCheckState(ctx, *c.IncidentID, c.ID, looked, c.State)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	c.LastSeenAt = s.clock.Now()
+	c.LastSeenAt = latest(c.LastSeenAt, looked)
 	return s.execOne(ctx, `UPDATE checks SET name = ?, state = ?, state_since = ?, bad_since = ?, reported_impact = ?, summary = ?, url = ?, labels = ?, last_seen_at = ? WHERE id = ?`,
 		c.Name, string(c.State), ms(c.StateSince), msPtr(c.BadSince), string(c.ReportedImpact), c.Summary, c.URL, asJSON(c.Labels), ms(c.LastSeenAt), c.ID)
 }
@@ -226,13 +243,14 @@ func (s *Store) LogUnknown(ctx context.Context, c domain.Check, why string, at t
 	return at, err
 }
 
-// unseen is what an incident's record says of a check of ours that's down while nobody can look at it.
+// unseen is what an incident's record says of a check that was down when last seen: nobody can look
+// at it any more, or nobody has since an action ended.
 const unseen domain.CheckState = "unseen"
 
 // LoseSight notes that nobody can look at what's down any more.
 func (s *Store) LoseSight(ctx context.Context, c domain.Check, why string, at time.Time) error {
 	at, err := s.LogUnknown(ctx, c, why, at)
-	if err != nil || c.IncidentID == nil || !c.Counts() {
+	if err != nil || !c.InIncident() {
 		return err
 	}
 	return s.addCheckState(ctx, *c.IncidentID, c.ID, at, unseen)
