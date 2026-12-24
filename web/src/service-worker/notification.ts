@@ -1,3 +1,8 @@
+// Part of the worker, because a browser loads the pictures before it shows anything. With their addresses, a page
+// waits for a minute and a half when the phone can't reach the server, for example from outside its network.
+import badge from '../../static/badge-96.png?inline';
+import icon from '../../static/icon-192.png?inline';
+
 /** What the server sends with Web Push, as docs/apps.md describes it. Kept apart from the worker so it can be tested. */
 export interface Alert {
 	title: string;
@@ -44,13 +49,13 @@ export function read({ data, notification }: Arrived, home: string): Alert {
 	return { title: 'Firstline needs you', body: 'Open the console to see why.', url: home, loud: true };
 }
 
-export function show(alert: Alert, home: string): Shown {
+export function show(alert: Alert): Shown {
 	return {
 		title: alert.title,
 		options: {
 			body: alert.body,
-			icon: `${home}icon-192.png`,
-			badge: `${home}badge-96.png`,
+			icon,
+			badge,
 			// Pages about one incident replace each other, and still make a sound each time. A browser refuses to
 			// show one that should sound again and has no tag, so there always is one.
 			tag: alert.url,

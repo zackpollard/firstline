@@ -56,7 +56,7 @@ self.addEventListener('push', (event) => {
 	// Browsers drop the subscription of a site that takes a push without showing anything, so an
 	// unreadable one still shows up.
 	const alert = read(event, shell);
-	const { title, options } = show(alert, shell);
+	const { title, options } = show(alert);
 	event.waitUntil(self.registration.showNotification(title, options).then(() => reportArrival(alert.arrivedUrl)));
 });
 
@@ -69,7 +69,7 @@ self.addEventListener('notificationclick', (event) => {
 /** Acknowledges on the spot, also while the phone is locked, and says how that went. */
 async function answer(alert: Alert, link: string) {
 	const outcome = await acknowledge(link);
-	const { title, options } = answerFor(alert, outcome, shell);
+	const { title, options } = answerFor(alert, outcome);
 	await self.registration.showNotification(title, options);
 	if (outcome.does === 'acknowledged' || outcome.does === 'ended') return;
 	// The page behind the link says what's wrong and has the button too. A browser may find that the press

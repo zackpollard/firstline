@@ -37,17 +37,17 @@ async function press(link: string, signal: AbortSignal): Promise<Outcome> {
 }
 
 /** What takes the place of a notification whose “Acknowledge” was pressed. */
-export function answerFor(alert: Alert, { does, text }: Outcome, home: string): Shown {
+export function answerFor(alert: Alert, { does, text }: Outcome): Shown {
 	if (does === 'show' || does === 'again') {
 		// It stays, makes its sound and has its buttons again, because somebody believes that it's done.
 		const why = text ?? "Firstline can't be reached, and goes on paging.";
-		return show({ ...alert, title: 'Not acknowledged', body: `${alert.title}\n${why}`, loud: true }, home);
+		return show({ ...alert, title: 'Not acknowledged', body: `${alert.title}\n${why}`, loud: true });
 	}
 	const over =
 		does === 'ended'
 			? { title: alert.title, body: text! }
 			: { title: text ? `Acknowledged by ${text}` : 'Acknowledged', body: alert.title };
-	const { title, options } = show({ ...over, url: alert.url, loud: false }, home);
+	const { title, options } = show({ ...over, url: alert.url, loud: false });
 	// A newer page about the same incident can be there already, and has to stay.
 	const tag = does === 'ended' ? `${alert.url} over` : options.tag;
 	return { title, options: { ...options, tag, silent: true, renotify: false } };

@@ -8,16 +8,21 @@ const push = (text: string) => ({ data: { text: () => text } });
 const page = { title: 'Photos is down', body: 'It needs you.', url: '/app/incidents/142', ackUrl: '/ack/abc', loud: true };
 
 it('offers to acknowledge when the page can be', () => {
-	const { title, options } = show(read(push(JSON.stringify(page)), '/app/'), '/app/');
+	const { title, options } = show(read(push(JSON.stringify(page)), '/app/'));
 	expect(title).toBe('Photos is down');
 	expect(options.actions?.map((a) => a.action)).toEqual(['ack', 'open']);
 	expect(options.tag).toBe('/app/incidents/142');
 });
 
+it('needs nothing from the server to be shown', () => {
+	const { options } = show(read(push(JSON.stringify(page)), '/app/'));
+	for (const picture of [options.icon, options.badge]) expect(picture).toMatch(/^data:image\/png;base64,/);
+});
+
 it('offers only to open messages that need no answer', () => {
 	// What the server sends when someone tests a channel. It has no address, and a notification needs a tag.
 	const test = { title: 'Firstline test', body: 'An urgent page comes like this.', url: '', loud: true, final: true };
-	const { options } = show(read(push(JSON.stringify(test)), '/app/'), '/app/');
+	const { options } = show(read(push(JSON.stringify(test)), '/app/'));
 	expect(options.actions?.map((a) => a.action)).toEqual(['open']);
 	expect(options.data).toMatchObject({ url: '/app/' });
 	expect(options.tag).toBe('/app/');
@@ -31,7 +36,7 @@ it('is only quieter when the server says so', () => {
 		[{ ...page, loud: false }, false],
 		[{ ...page, loud: 'no' }, true]
 	] as const) {
-		const { options } = show(read(push(JSON.stringify(sent)), '/app/'), '/app/');
+		const { options } = show(read(push(JSON.stringify(sent)), '/app/'));
 		expect(options.requireInteraction).toBe(want);
 		expect(!!options.vibrate).toBe(want);
 	}

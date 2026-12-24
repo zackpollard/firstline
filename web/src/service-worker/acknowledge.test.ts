@@ -81,18 +81,18 @@ describe('the answer in place of the page', () => {
 	const alert = { title: 'Photos is down', body: 'It needs you.', url: '/app/incidents/142', ackUrl: '/ack/abc', loud: false };
 
 	it('makes no sound when it worked', () => {
-		const { title, options } = answerFor(alert, { does: 'acknowledged', text: 'Grace' }, '/app/');
+		const { title, options } = answerFor(alert, { does: 'acknowledged', text: 'Grace' });
 		expect(title).toBe('Acknowledged by Grace');
 		expect(options).toMatchObject({ body: 'Photos is down', silent: true, renotify: false, tag: '/app/incidents/142' });
 		expect(options.requireInteraction).toBe(false);
 		expect(options.vibrate).toBeUndefined(); // a browser refuses to show a silent one that vibrates
 		expect(options.actions?.map((a) => a.action)).toEqual(['open']);
 		expect(options.data).toMatchObject({ url: '/app/incidents/142' });
-		expect(answerFor(alert, { does: 'acknowledged' }, '/app/').title).toBe('Acknowledged');
+		expect(answerFor(alert, { does: 'acknowledged' }).title).toBe('Acknowledged');
 	});
 
 	it('says that the page is over, and leaves a newer one about the incident alone', () => {
-		const { title, options } = answerFor(alert, { does: 'ended', text: 'A newer page replaced it.' }, '/app/');
+		const { title, options } = answerFor(alert, { does: 'ended', text: 'A newer page replaced it.' });
 		expect(title).toBe('Photos is down');
 		expect(options).toMatchObject({ body: 'A newer page replaced it.', silent: true, renotify: false });
 		expect(options.tag).not.toBe('/app/incidents/142');
@@ -104,7 +104,7 @@ describe('the answer in place of the page', () => {
 			[{ does: 'again' }, "Firstline can't be reached, and goes on paging."],
 			[{ does: 'show', text: 'Open Firstline to do it.' }, 'Open Firstline to do it.']
 		] as const) {
-			const { title, options } = answerFor(alert, outcome, '/app/');
+			const { title, options } = answerFor(alert, outcome);
 			expect(title).toBe('Not acknowledged');
 			expect(options.body).toBe(`Photos is down\n${why}`);
 			expect(options).toMatchObject({ renotify: true, requireInteraction: true, tag: '/app/incidents/142' });
