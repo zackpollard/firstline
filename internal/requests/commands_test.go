@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -238,7 +239,7 @@ func TestOneTimeValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := Service{DB: db, Box: box}
+		s := Service{DB: db, Box: box, Log: slog.New(slog.DiscardHandler)}
 		reads := 0
 		onShelf = func(key string) (string, error) {
 			reads++

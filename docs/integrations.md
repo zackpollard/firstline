@@ -128,6 +128,7 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 - Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.
 - The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. A store without a login has no such field.
 - Return `integration.Invalid` from `Build` for what the fields can't say, such as two ways to sign in at once.
+- A store that holds on to something, such as a process or a connection, needs a `Close() error`. Firstline calls it once for each store that `Build` returned, as soon as it has the secrets.
 
 ## Importers
 

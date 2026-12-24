@@ -118,6 +118,7 @@ func (s Service) run(ctx context.Context, o Order, call string, ready func(conte
 func (s Service) values(ctx context.Context, by domain.Actor, v Settings, names []string, what map[string]string) (map[string]string, error) {
 	values := map[string]string{}
 	opened := map[string]*openStore{}
+	defer s.closeAll(opened)
 	for _, n := range names {
 		if err := s.DB.AppendAudit(ctx, by, "secret.use", "secret", n, n, what); err != nil {
 			return nil, errors.New("could not record secret use")

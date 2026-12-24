@@ -11,6 +11,9 @@ import (
 // Store is one store with its settings. It's opened for one request or one test and then
 // dropped, so it can sign in once and keep what it got. Two calls never run at the same time.
 // Errors go to the responder, so they say in fixed words what went wrong.
+//
+// One that holds on to something, such as a process, is an io.Closer too. It's closed once, before
+// the request is sent, and also when it was only opened to find out whether its settings work.
 type Store interface {
 	// Check signs in, or finds out in another way that the settings work. It reads no secret.
 	Check(ctx context.Context) error
