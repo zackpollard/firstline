@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         # Each slow package has a job of its own, and the slowest several. Everything else is in the last one.
-        part: [chat, correlate 1/2, correlate 2/2, e2e, monitor 1/3, monitor 2/3, monitor 3/3, paging, paging/channels/telegram, redact, responder, store, tools 1/2, tools 2/2, rest]
+        part: [chat, correlate 1/2, correlate 2/2, e2e, monitor 1/3, monitor 2/3, monitor 3/3, paging, paging/channels/telegram, plugin/run, redact, responder, store, tools 1/2, tools 2/2, rest]
     services:
       postgres:
         image: postgres:18-alpine
@@ -53,6 +53,19 @@ jobs:
           FIRSTLINE_TEST_POSTGRES_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: /dev/shm # hundreds of small databases, on a disk that syncs slowly
+
+  plugins:
+    # The lock knows both processors, and each has calls of its own.
+    strategy:
+      fail-fast: false
+      matrix: { runner: [ubuntu-latest, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: .github/scripts/plugins.sh
 
   web:
     runs-on: ubuntu-latest
