@@ -3,7 +3,7 @@ import { hoursAt, minutesOf } from '../lib/people/hours.ts';
 import { turnAt } from '../lib/people/schedule.ts';
 import { withApproval } from './approval.ts';
 import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
-import { channelKinds, chatApp, fieldsAsked } from './people-channels.ts';
+import { channelKinds, chatApp, fieldsAsked, summaryOf } from './people-channels.ts';
 import { free, pause, refuse, secret, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
 import { proposalTool, platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
@@ -184,7 +184,6 @@ export function people(world: World): Pick<Handlers, Operations> {
 	}
 	/** When whoever opened the link to a bot has done there what it asks for. */
 	let linkedAt = 0;
-	const summaryOf = (kind: string) => channelKinds.find((k) => k.kind === kind)?.name ?? kind;
 
 	// The responder -----------------------------------------------------------
 
@@ -316,7 +315,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 			checkConfig(body.kind, body.config);
 			const { endpoint } = (body.config ?? {}) as { endpoint?: string };
 			const made = {
-				...{ id: world.id('chn'), userId: path.id, kind: body.kind, name: body.name, summary: summaryOf(body.kind) },
+				...{ id: world.id('chn'), userId: path.id, kind: body.kind, name: body.name, summary: summaryOf(body.kind, body.config) },
 				...{ position: body.position ?? 0, urgentOnly: body.urgentOnly ?? false, enabled: body.enabled ?? true },
 				...{ managed: false, testedAt: null, lastError: '', ...stamp() },
 				...chatSettings(body.kind, body.config),
@@ -344,7 +343,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 			if (config && !switches) checkConfig(channel.kind, config);
 			const fresh = config
 				? {
-						...{ lastError: '', summary: summaryOf(channel.kind), testedAt: null },
+						...{ lastError: '', summary: switches ? channel.summary : summaryOf(channel.kind, config), testedAt: null },
 						// Switches alone leave the others as they are.
 						...chatSettings(channel.kind, switches ? { ...channel.chatOptions, ...config } : config)
 					}

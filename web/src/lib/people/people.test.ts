@@ -115,7 +115,7 @@ describe('channels', () => {
 
 	describe('of a group nobody is linked to', () => {
 		const telegram = 'chn_tom_telegram';
-		const only = 'Nobody is linked to this group yet, so only Acknowledge works there.';
+		const only = 'Nobody is linked to this chat yet, so only Acknowledge works there.';
 		/** Tom's channel as such a group, as the person given sees it. */
 		async function group(as: string, managed = false) {
 			const demo = await signInToDemo(as);

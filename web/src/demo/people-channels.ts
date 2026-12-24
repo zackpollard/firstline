@@ -12,6 +12,13 @@ export const channelKinds: ChannelKindInfo[] = integrations.channels.map(({ kind
 	...(unavailable[kind] && { unavailable: unavailable[kind] })
 }));
 
+/** Where a channel goes, as its owner sees it in the list. */
+export function summaryOf(kind: string, config: unknown): string {
+	const display: Display | undefined = integrations.channels.find((k) => k.kind === kind)?.display;
+	const chat = display?.chat && (config as Record<string, string> | undefined)?.[display.chat.address];
+	return chat ? `chat ${chat}` : (channelKinds.find((k) => k.kind === kind)?.name ?? kind);
+}
+
 /** The fields of the way to connect a kind that the settings are for, or undefined if they mix two. */
 export function fieldsAsked(kind: string, given: Record<string, string>): readonly ChannelField[] | undefined {
 	const fields = channelKinds.find((k) => k.kind === kind)?.fields ?? [];

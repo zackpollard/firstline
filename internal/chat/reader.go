@@ -314,7 +314,7 @@ func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incomin
 func (s *Service) stranger(ctx context.Context, out *response, bot string, r room, from sender, u channels.Incoming) error {
 	out.answer = "You aren’t linked to this chat."
 	if len(from.rooms) > 0 && !slices.ContainsFunc(from.rooms, func(r room) bool { return r.member != "" }) {
-		out.answer = "Nobody is linked to this group yet, so only Acknowledge works. Link it on the channel’s page."
+		out.answer = "Nobody is linked to this chat yet, so only Acknowledge works. Link it on the channel’s page."
 	}
 	if u.Account == "" {
 		return nil

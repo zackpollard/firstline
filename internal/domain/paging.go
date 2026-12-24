@@ -25,7 +25,7 @@ type Channel struct {
 	UrgentOnly   bool              `json:"urgentOnly" doc:"Used only for urgent pages"`
 	Enabled      bool              `json:"enabled"`
 	Managed      bool              `json:"managed"`
-	Unlinked     bool              `json:"unlinked,omitempty" doc:"A group chat that nobody is linked to yet, so only Acknowledge works there"`
+	Unlinked     bool              `json:"unlinked,omitempty" doc:"A chat that nobody is linked to yet, so only Acknowledge works there"`
 	TestedAt     *time.Time        `json:"testedAt"`
 	LastError    string            `json:"lastError"`
 	CreatedAt    time.Time         `json:"createdAt"`

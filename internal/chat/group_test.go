@@ -85,7 +85,7 @@ func TestOtherButtonsNeedALink(t *testing.T) {
 		group := r
 		group.account, group.member = "", ""
 		take(t, s, []room{group}, press(1, 2, over, "55"))
-		if want := "Nobody is linked to this group yet, so only Acknowledge works. Link it on the channel’s page."; app.said() != want {
+		if want := "Nobody is linked to this chat yet, so only Acknowledge works. Link it on the channel’s page."; app.said() != want {
 			t.Fatal(app.said())
 		}
 		other := second(t, db, r)

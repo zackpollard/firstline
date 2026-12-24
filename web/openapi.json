@@ -586,7 +586,7 @@
             ]
           },
           "unlinked": {
-            "description": "A group chat that nobody is linked to yet, so only Acknowledge works there",
+            "description": "A chat that nobody is linked to yet, so only Acknowledge works there",
             "type": "boolean"
           },
           "updatedAt": {

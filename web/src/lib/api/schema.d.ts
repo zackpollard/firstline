@@ -2879,7 +2879,7 @@ export interface components {
             summary: string;
             /** Format: date-time */
             testedAt: string | null;
-            /** @description A group chat that nobody is linked to yet, so only Acknowledge works there */
+            /** @description A chat that nobody is linked to yet, so only Acknowledge works there */
             unlinked?: boolean;
             /** Format: date-time */
             updatedAt: string;

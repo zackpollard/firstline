@@ -86,8 +86,11 @@ describe('a kind with several ways to connect it', () => {
 		button('Link my account').click();
 		await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(/^Room/).value).toBe('@sam'), { timeout: 3_000 });
 		button('Find a chat').click();
-		await fireEvent.change(await screen.findByLabelText('Chats of the bot'), { target: { value: 'hall' } });
+		const chats = await screen.findByLabelText<HTMLSelectElement>('Chats of the bot');
+		expect(chats.selectedOptions[0]!.text).toBe('Your private chat');
+		await fireEvent.change(chats, { target: { value: 'hall' } });
 		expect(screen.getByLabelText<HTMLInputElement>(/^Room/).value).toBe('hall');
+		expect([...chats.options].map((option) => option.text)).toContain('Your private chat');
 		expect(screen.getByRole<HTMLAnchorElement>('link', { name: 'Add the bot to another chat' }).href).toBe(
 			'https://example.invalid/add'
 		);

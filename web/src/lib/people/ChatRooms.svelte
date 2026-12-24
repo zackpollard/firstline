@@ -9,8 +9,10 @@
 		config: Record<string, string> | undefined;
 		/** The ID of the chosen chat. It can also be typed, or come from linking an account. */
 		value: string;
+		/** The person's own chat with the bot, once they linked their account. */
+		own?: string | undefined;
 	}
-	let { kind, config, value = $bindable() }: Props = $props();
+	let { kind, config, value = $bindable(), own }: Props = $props();
 	let rooms = $state<readonly { id: string; name: string }[]>([]);
 	let add = $state('');
 	let status = $state('');
@@ -46,7 +48,8 @@
 	}
 	const options = $derived([
 		{ value: '', label: 'Choose a chat' },
-		...(value && !rooms.some((room) => room.id === value) ? [{ value, label: value }] : []),
+		...(own ? [{ value: own, label: 'Your private chat' }] : []),
+		...(value && value !== own && !rooms.some((room) => room.id === value) ? [{ value, label: value }] : []),
 		...rooms.map((room) => ({ value: room.id, label: room.name || room.id }))
 	]);
 </script>

@@ -15,11 +15,12 @@
 			{#if !choice}<span class="sign figures text-xl leading-[1.2] text-ink-2" aria-hidden="true">{i + 1}</span>{/if}
 			<div class="min-w-0 space-y-2">
 				<Markdown text={step.say} />
-				<!-- Scripts keep their lines, because a wrapped one reads like two. -->
+				<!-- Scripts keep their lines, because a wrapped one reads like two. A long one scrolls, so the next step stays near. -->
 				{#if step.code}<CodeBlock
 						code={step.code.text}
 						label={step.code.label}
 						title
+						class="[&>pre]:max-h-64"
 						wrap={!step.code.text.includes('\n')}
 					/>{/if}
 			</div>

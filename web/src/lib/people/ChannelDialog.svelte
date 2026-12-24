@@ -31,15 +31,16 @@
 	let chosen = $state<ChannelKindInfo>();
 	let replacing = $state(false);
 	let connected = $state(0);
-	let proof = $state<{ bot: string; code: string }>();
+	let proof = $state<{ bot: string; code: string; account: string }>();
 	const kind = $derived(channel ? kinds.find((k) => k.kind === channel.kind) : chosen);
 	const label = (k: string) => nameOf('channels', k);
 	/** It's one browser's address, which only that browser can give. */
 	const enrolled = (k: ChannelKindInfo) => can(providerOf('channels', k.kind), 'subscription');
-	const chat = $derived(kind && providerOf('channels', kind.kind)?.display.chat);
+	const display = $derived(kind && providerOf('channels', kind.kind)?.display);
+	const chat = $derived(display?.chat);
 	const settings = $derived(!channel || replacing);
 	/** Some kinds can be connected in several ways. A stored channel keeps the one it has. */
-	const ways = $derived((settings && kind && providerOf('channels', kind.kind)?.display.ways) || []);
+	const ways = $derived((settings && display?.ways) || []);
 	const way = $derived(ways[connected]);
 	const fields = $derived(kind ? (settings ? fieldsOf(kind, way) : kind.fields.filter((f) => f.type === 'boolean')) : []);
 	const start = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -52,7 +53,7 @@
 
 	const draft = form({ name: '', urgentOnly: false, config: {} as Record<string, string> }, async (values) => {
 		const body = {
-			...(settings && proof && proof.bot === JSON.stringify(bot) && { linkCode: proof.code }),
+			...(settings && proved && { linkCode: proved.code }),
 			...{ name: values.name, urgentOnly: values.urgentOnly, position: channel?.position ?? position },
 			...{ kind: kind!.kind as Channel['kind'], enabled: channel?.enabled ?? true },
 			...(settings ? { config: channelConfig({ fields }, values.config) } : switched(values.config))
@@ -66,6 +67,7 @@
 
 	/** What was entered of the bot, once that's enough to talk to it. A link counts for that bot alone. */
 	const bot = $derived(chat && botConfig(fields, chat.address, draft.values.config));
+	const proved = $derived(proof?.bot === JSON.stringify(bot) ? proof : undefined);
 
 	function choose(next: ChannelKindInfo | undefined) {
 		chosen = next;
@@ -130,7 +132,7 @@
 		>
 			<p class="-mb-1 text-ink-2">
 				{kind.description}
-				{#if !ways.length}{kind.canAck
+				{#if !display?.ways}{kind.canAck
 						? 'Acknowledge a page from the message itself.'
 						: 'The message links to a page where you can acknowledge.'}{/if}
 			</p>
@@ -155,7 +157,7 @@
 							config={bot}
 							help={chat.help}
 							onlink={(account, code) => {
-								proof = { bot: JSON.stringify(bot), code };
+								proof = { bot: JSON.stringify(bot), code, account };
 								if (chat) draft.values.config[chat.address] = account;
 							}}
 						/>
@@ -169,6 +171,7 @@
 						<ChatRooms
 							kind={kind.kind}
 							config={bot}
+							own={proved?.account}
 							bind:value={() => draft.values.config[field.name] ?? '', (id) => (draft.values.config[field.name] = id)}
 						/>
 					{/if}

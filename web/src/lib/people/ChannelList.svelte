@@ -157,7 +157,7 @@
 								{/if}
 							</p>
 							{#if channel.unlinked && !gone}
-								<p class="mt-1 text-sm text-warn-text">Nobody is linked to this group yet, so only Acknowledge works there.</p>
+								<p class="mt-1 text-sm text-warn-text">Nobody is linked to this chat yet, so only Acknowledge works there.</p>
 								{#if self}
 									<Button size="small" class="mt-2" onclick={() => (linking = channel)}>Link my account</Button>
 								{/if}
