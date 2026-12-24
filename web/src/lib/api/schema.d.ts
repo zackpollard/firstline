@@ -2868,8 +2868,19 @@ export interface components {
             /** @description Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8 */
             endpointHash?: string;
             id: string;
-            /** @enum {string} */
-            kind: "pushover" | "ntfy" | "telegram" | "email" | "webpush" | "twilio_sms" | "twilio_voice" | "discord" | "slack" | "webhook";
+            /**
+             * @example pushover
+             * @example ntfy
+             * @example telegram
+             * @example email
+             * @example webpush
+             * @example twilio_sms
+             * @example twilio_voice
+             * @example discord
+             * @example slack
+             * @example webhook
+             */
+            kind: string;
             lastError: string;
             managed: boolean;
             name: string;
@@ -2891,8 +2902,19 @@ export interface components {
             /** @description Fields from the channel kind. Left out when editing, the stored ones are kept. */
             config?: unknown;
             enabled?: boolean;
-            /** @enum {string} */
-            kind: "pushover" | "ntfy" | "telegram" | "email" | "webpush" | "twilio_sms" | "twilio_voice" | "discord" | "slack" | "webhook";
+            /**
+             * @example pushover
+             * @example ntfy
+             * @example telegram
+             * @example email
+             * @example webpush
+             * @example twilio_sms
+             * @example twilio_voice
+             * @example discord
+             * @example slack
+             * @example webhook
+             */
+            kind: string;
             /** @description Private Start code when linking a group channel */
             linkCode?: string;
             name: string;
@@ -4097,8 +4119,19 @@ export interface components {
             /** Format: int64 */
             attempts: number;
             channelId: string | null;
-            /** @enum {string} */
-            channelKind: "pushover" | "ntfy" | "telegram" | "email" | "webpush" | "twilio_sms" | "twilio_voice" | "discord" | "slack" | "webhook";
+            /**
+             * @example pushover
+             * @example ntfy
+             * @example telegram
+             * @example email
+             * @example webpush
+             * @example twilio_sms
+             * @example twilio_voice
+             * @example discord
+             * @example slack
+             * @example webhook
+             */
+            channelKind: string;
             /** Format: date-time */
             createdAt: string;
             error: string;
@@ -4240,8 +4273,12 @@ export interface components {
             enabled: boolean;
             endpoint?: string;
             id: string;
-            /** @enum {string} */
-            kind: "directory" | "s3" | "github";
+            /**
+             * @example directory
+             * @example s3
+             * @example github
+             */
+            kind: string;
             path?: string;
             prefix?: string;
             region?: string;
@@ -4365,8 +4402,11 @@ export interface components {
         };
         ResponderSettings: {
             enabled: boolean;
-            /** @enum {string} */
-            engine: "claude-code" | "anthropic";
+            /**
+             * @example claude-code
+             * @example anthropic
+             */
+            engine: string;
             /** @description Standing instructions from the operator */
             instructions: string;
             /** Format: int64 */
@@ -4721,8 +4761,16 @@ export interface components {
             createdAt: string;
             enabled: boolean;
             id: string;
-            /** @enum {string} */
-            kind: "kuma" | "healthchecks" | "alertmanager" | "grafana" | "netdata" | "webhook" | "builtin";
+            /**
+             * @example kuma
+             * @example healthchecks
+             * @example alertmanager
+             * @example grafana
+             * @example netdata
+             * @example webhook
+             * @example builtin
+             */
+            kind: string;
             lastError?: string;
             /** Format: date-time */
             lastSeenAt: string | null;
@@ -4735,8 +4783,15 @@ export interface components {
         };
         SourceCreate: {
             config?: unknown;
-            /** @enum {string} */
-            kind: "kuma" | "healthchecks" | "alertmanager" | "grafana" | "netdata" | "webhook";
+            /**
+             * @example kuma
+             * @example healthchecks
+             * @example alertmanager
+             * @example grafana
+             * @example netdata
+             * @example webhook
+             */
+            kind: string;
             name: string;
         };
         SourceEdit: {

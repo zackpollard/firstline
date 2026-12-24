@@ -5,6 +5,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
@@ -35,7 +36,7 @@ func (e *ConflictError) Error() string { return e.Message }
 func (e *ConflictError) Unwrap() error { return ErrConflict }
 
 // UnknownKindError is about stored data or a file that names an integration this version of
-// Firstline doesn't have, for example after a downgrade.
+// Firstline doesn't have, for example after a downgrade or without the plugin that had it.
 type UnknownKindError struct {
 	// Field is the setting that names it. Kind is empty when it isn't named, only needed.
 	Field, What, Kind string
@@ -47,11 +48,23 @@ func (e *UnknownKindError) Error() string {
 	if e.Kind == "" {
 		return "this version of Firstline has no " + e.What
 	}
+	// Only what a plugin brings has a dot in its kind, so another version wouldn't help.
+	if plugin, _, ok := strings.Cut(e.Kind, "."); ok {
+		return fmt.Sprintf("no plugin here has the %s %q. Check that the plugin %q is installed and switched on", e.What, e.Kind, plugin)
+	}
 	return fmt.Sprintf("this version of Firstline has no %s called %q", e.What, e.Kind)
 }
 
 // Unwrap makes it a mistake wherever somebody enters it.
 func (e *UnknownKindError) Unwrap() error { return &InvalidError{Field: e.Field, Message: e.Error()} }
+
+// UnknownKind says that there's no integration of the kind somebody named, or that they named none.
+func UnknownKind(what, kind string) error {
+	if kind == "" {
+		return Invalid("kind", "is required")
+	}
+	return &UnknownKindError{Field: "kind", What: what, Kind: kind}
+}
 
 // Conflict reports that the state of something doesn't allow a change, and why.
 func Conflict(format string, args ...any) error {

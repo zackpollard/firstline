@@ -114,7 +114,7 @@ func (s *Service) check(ctx context.Context, dir string, data map[string]string,
 		s.Log.Error("Could not apply configuration files, so nothing was changed", "error", err)
 	}
 	if now.skipped != "" && now.skipped != previous.skipped {
-		s.Log.Error("This version of Firstline doesn't have everything that the configuration files name. The rest was applied", "skipped", now.skipped)
+		s.Log.Error("Firstline doesn't have everything that the configuration files name. The rest was applied", "skipped", now.skipped)
 	}
 	if len(plan) > 0 {
 		s.Log.Info("Applied configuration files", "changes", plan)

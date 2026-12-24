@@ -9,11 +9,20 @@ import (
 
 	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
+	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
+// kinds asks the registries each time, because plugins come and go.
+var kinds = domain.Kinds{Engine: engines.Providers.Known, Target: targets.Providers.Known}
+
 // providerProblem names what's switched on and needs an integration that this version of
-// Firstline doesn't have, for example after a downgrade. Everything else goes on working.
+// Firstline doesn't have, for example after a downgrade, or one from a plugin that isn't there.
+// Everything else goes on working.
 func (a *API) providerProblem(ctx context.Context) (string, error) {
 	var lines []string
 	skipped := ""
@@ -29,12 +38,12 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 			lines = append(lines, fmt.Sprintf("%s: %v", name, err))
 		}
 	}
-	sources, err := a.Store.Sources(ctx)
+	connected, err := a.Store.Sources(ctx)
 	if err != nil {
 		return "", err
 	}
-	for _, v := range sources {
-		if v.Enabled && v.Kind != domain.SourceBuiltin && !slices.Contains(domain.SourceKinds(), any(string(v.Kind))) {
+	for _, v := range connected {
+		if v.Enabled && v.Kind != domain.SourceBuiltin && !sources.Providers.Known(string(v.Kind)) {
 			add(v.Managed, fmt.Sprintf("Source %q", v.Name), &domain.UnknownKindError{What: "alert source", Kind: string(v.Kind)})
 		}
 	}
@@ -46,12 +55,12 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 		if u.Disabled {
 			continue
 		}
-		channels, err := a.Store.Channels(ctx, u.ID)
+		theirs, err := a.Store.Channels(ctx, u.ID)
 		if err != nil {
 			return "", err
 		}
-		for _, v := range channels {
-			if v.Enabled && !slices.Contains(domain.ChannelKinds(), any(string(v.Kind))) {
+		for _, v := range theirs {
+			if v.Enabled && !channels.Providers.Known(string(v.Kind)) {
 				add(v.Managed, fmt.Sprintf("Channel %q of %s", v.Name, u.Name), &domain.UnknownKindError{What: "paging channel", Kind: string(v.Kind)})
 			}
 		}
@@ -68,7 +77,7 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 		settings.Responder = domain.DefaultSettings().Responder
 	}
 	settings.Publish.Targets = slices.DeleteFunc(slices.Clone(settings.Publish.Targets), func(t domain.PublishTarget) bool { return !t.Enabled })
-	for _, u := range settings.Unknown() {
+	for _, u := range settings.Unknown(kinds) {
 		if u.Field == "engine" {
 			add(slices.Contains(managed, "responder"), "Responder", u)
 		} else {
@@ -93,7 +102,7 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, v := range named.Stores {
-		if !slices.Contains(domain.SecretStoreKinds(), any(v.Kind)) {
+		if !secretstores.Providers.Known(v.Kind) {
 			add(named.Managed["store/"+v.Name], fmt.Sprintf("Secret store %q", v.Name), &domain.UnknownKindError{What: "secret store", Kind: v.Kind})
 		}
 	}

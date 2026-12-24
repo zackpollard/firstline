@@ -3,6 +3,7 @@ package configfile
 import (
 	"bytes"
 	"encoding/json"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
@@ -276,6 +280,54 @@ requests:
 		c.Load(ctx, f.write(text).dir)
 		if now, err = s.Load(ctx); err != nil || c.Problem() != "" || c.Skipped() != "" || len(now.Stores) != 2 || len(now.Secrets) != 3 || len(now.Requests) != 3 {
 			t.Errorf("problem %q, skipped %q, %v", c.Problem(), c.Skipped(), now.Catalog)
+		}
+	})
+}
+
+// Files are read again when a plugin comes or goes, and its kinds are asked for each time.
+func TestFilesCanNameAPluginsKind(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		// Both databases are tested at once, in one program.
+		plugin := "acme-" + path.Base(t.Name())
+		kind := plugin + ".bell"
+		info := integration.Info{Kind: kind, Name: "Acme bell", Description: "A test.", Plugin: &integration.PluginRef{ID: plugin, Name: "Acme", By: "Acme", Version: "1.0.0"}}
+		leave := func() {
+			must(t, sources.Providers.Replace(plugin, nil))
+			must(t, targets.Providers.Replace(plugin, nil))
+		}
+		t.Cleanup(leave)
+		must(t, sources.Providers.Replace(plugin, []integration.Entry[sources.Definition]{{Info: info, Provider: sources.Definition{Info: info}}}))
+		must(t, targets.Providers.Replace(plugin, []integration.Entry[targets.Definition]{{Info: info, Provider: targets.Definition{Info: info}}}))
+
+		f := newFolder(t, fixture(db, clk))
+		text := strings.ReplaceAll(`components: [{slug: web, name: Web}]
+sources: [{name: Door, kind: KIND, token: "${ONE}"}]
+settings: {publish: {targets: [{id: copy, kind: KIND}]}}
+`, "KIND", kind)
+		f.apply(text)
+		before, err := db.Sources(ctx)
+		must(t, err)
+		if len(before) != 1 || string(before[0].Kind) != kind {
+			t.Fatal(before)
+		}
+
+		leave()
+		what := func(family string) string {
+			return `no plugin here has the ` + family + ` "` + kind + `". Check that the plugin "` + plugin + `" is installed and switched on`
+		}
+		wants := []string{`firstline.yaml:3: publish: ` + what("publish target"), `firstline.yaml:2: Source "Door": ` + what("alert source")}
+		f.refuse(text, wants...)
+		s := New(f.d)
+		s.Load(ctx, f.write(strings.Replace(text, "name: Web", "name: Website", 1)).dir)
+		if s.Problem() != "" || s.Skipped() != strings.Join(wants, "\n") {
+			t.Errorf("problem %q, skipped %q", s.Problem(), s.Skipped())
+		}
+		if c, err := db.ComponentBySlug(ctx, "web"); err != nil || c.Name != "Website" {
+			t.Error("the rest wasn't applied", c, err)
+		}
+		if after, err := db.Sources(ctx); err != nil || len(after) != 1 || after[0].ID != before[0].ID {
+			t.Error("the source didn't wait for its plugin", after, err)
 		}
 	})
 }

@@ -16,8 +16,10 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 type position struct {
@@ -73,6 +75,9 @@ func (f *files) lacks(pos position, what string, err error) {
 	}
 	f.skipped = append(f.skipped, fmt.Errorf("%s:%d: %s: %w", pos.file, pos.line, what, err))
 }
+
+// available asks the registries each time, because plugins come and go.
+var available = domain.Kinds{Engine: engines.Providers.Known, Target: targets.Providers.Known}
 
 func unknown(err error) bool {
 	_, ok := errors.AsType[*domain.UnknownKindError](err)
@@ -326,7 +331,7 @@ func (f *files) sections(name string, node ast.Node) {
 			f.bad(pos, "Invalid settings")
 			continue
 		}
-		value, kinds, err := domain.SettingsSection(key, data)
+		value, kinds, err := domain.SettingsSection(key, data, available)
 		if err != nil {
 			f.bad(pos, "%s: %v", key, err)
 			continue

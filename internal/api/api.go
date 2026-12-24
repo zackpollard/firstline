@@ -111,21 +111,17 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerAdmin()
 	a.documentVersions()
 	schemas := a.OpenAPI().Components.Schemas.Map()
-	enum := func(schema, property string, values []any) {
-		field := schemas[schema].Properties[property]
-		field.Enum = values
-		field.PrecomputeMessages()
-	}
-	enum("SourceCreate", "kind", domain.SourceKinds())
-	enum("Source", "kind", append(domain.SourceKinds(), string(domain.SourceBuiltin)))
-	enum("Channel", "kind", domain.ChannelKinds())
-	enum("ChannelBody", "kind", domain.ChannelKinds())
-	enum("PageDelivery", "channelKind", domain.ChannelKinds())
-	enum("PublishTarget", "kind", domain.TargetKinds())
-	enum("ResponderSettings", "engine", domain.EngineKinds())
-	// Not an enum, because clients send all stores back to change anything, and one that another
-	// version left behind has to get through.
-	schemas["SecretStore"].Properties["kind"].Examples = domain.SecretStoreKinds()
+	// Not enums, because plugins add kinds while Firstline runs, and what another version left behind
+	// has to get through. The services say what's wrong with one that isn't there.
+	examples := func(schema, property string, values []any) { schemas[schema].Properties[property].Examples = values }
+	examples("SourceCreate", "kind", domain.SourceKinds())
+	examples("Source", "kind", append(domain.SourceKinds(), string(domain.SourceBuiltin)))
+	examples("Channel", "kind", domain.ChannelKinds())
+	examples("ChannelBody", "kind", domain.ChannelKinds())
+	examples("PageDelivery", "channelKind", domain.ChannelKinds())
+	examples("PublishTarget", "kind", domain.TargetKinds())
+	examples("ResponderSettings", "engine", domain.EngineKinds())
+	examples("SecretStore", "kind", domain.SecretStoreKinds())
 	// MarshalJSON also exposes the effective impact.
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]

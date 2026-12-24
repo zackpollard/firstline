@@ -46,7 +46,7 @@ func parse(ctx context.Context, d sources.Definition, body []byte, h http.Header
 }
 
 func unknownKind(src domain.Source) error {
-	return &domain.UnknownKindError{Field: "kind", What: "alert source", Kind: string(src.Kind)}
+	return domain.UnknownKind("alert source", string(src.Kind))
 }
 
 func decodeRequest(ctx context.Context, body []byte, h http.Header, src domain.Source) ([]domain.Signal, error) {

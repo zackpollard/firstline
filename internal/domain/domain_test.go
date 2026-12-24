@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,12 +203,18 @@ func TestHiddenCharactersInAScript(t *testing.T) {
 	}
 }
 
+// builtIn is what there is without any plugin.
+var builtIn = Kinds{
+	Engine: func(kind string) bool { return slices.Contains(EngineKinds(), any(kind)) },
+	Target: func(kind string) bool { return slices.Contains(TargetKinds(), any(kind)) },
+}
+
 func TestSettingsSectionStartsFromDefaults(t *testing.T) {
-	value, _, err := SettingsSection("statusPage", []byte(`{}`))
+	value, _, err := SettingsSection("statusPage", []byte(`{}`), builtIn)
 	if err != nil || !reflect.DeepEqual(*value.(*StatusPageSettings), DefaultSettings().StatusPage) {
 		t.Fatal(value, err)
 	}
-	value, _, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`))
+	value, _, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`), builtIn)
 	want := PublishSettings{Targets: []PublishTarget{{ID: "new", Kind: "directory", Path: "site"}}}
 	if err != nil || !reflect.DeepEqual(*value.(*PublishSettings), want) {
 		t.Fatal(value, err)
@@ -216,15 +223,15 @@ func TestSettingsSectionStartsFromDefaults(t *testing.T) {
 
 // Settings from another version still count. Whoever saves new ones decides about the rest.
 func TestSettingsWithUnknownIntegrations(t *testing.T) {
-	_, unknown, err := SettingsSection("responder", []byte(`{"engine":"gone"}`))
+	_, unknown, err := SettingsSection("responder", []byte(`{"engine":"gone"}`), builtIn)
 	if err != nil || len(unknown) != 1 || unknown[0].Error() != `this version of Firstline has no responder engine called "gone"` {
 		t.Fatal(unknown, err)
 	}
-	_, unknown, err = SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"directory","path":"site"},{"id":"b","kind":"gone"}]}`))
+	_, unknown, err = SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"directory","path":"site"},{"id":"b","kind":"gone"}]}`), builtIn)
 	if err != nil || len(unknown) != 1 || unknown[0].Kind != "gone" || !errors.As(error(unknown[0]), new(*InvalidError)) {
 		t.Fatal(unknown, err)
 	}
-	if _, _, err := SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"gone"},{"id":"a","kind":"gone"}]}`)); err == nil {
+	if _, _, err := SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"gone"},{"id":"a","kind":"gone"}]}`), builtIn); err == nil {
 		t.Fatal("two targets with one id")
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
-	"slices"
 	"time"
 )
 
@@ -54,7 +53,7 @@ func WholeMatch(expr string) (*regexp.Regexp, error) {
 // SettingsSection reads a whole section and checks it. What's left out, in an item of a list
 // too, gets its default. Unknown fields are refused. Unknown kinds of integration are for the
 // caller to refuse, because one that's stored already must not get in the way of the rest.
-func SettingsSection(section string, body json.RawMessage) (value any, unknown []*UnknownKindError, err error) {
+func SettingsSection(section string, body json.RawMessage, has Kinds) (value any, unknown []*UnknownKindError, err error) {
 	s := DefaultSettings()
 	var target any
 	switch section {
@@ -81,17 +80,21 @@ func SettingsSection(section string, body json.RawMessage) (value any, unknown [
 	if err := s.Validate(); err != nil {
 		return nil, nil, err
 	}
-	return target, s.Unknown(), nil
+	return target, s.Unknown(has), nil
 }
 
-// Unknown lists the integrations in the settings that this version doesn't have.
-func (s Settings) Unknown() []*UnknownKindError {
+// Kinds reports whether there's an integration of a kind right now. What there is changes with the
+// plugins, and the packages that know it import this one.
+type Kinds struct{ Engine, Target func(kind string) bool }
+
+// Unknown lists the integrations in the settings that there aren't.
+func (s Settings) Unknown(has Kinds) []*UnknownKindError {
 	var out []*UnknownKindError
-	if !slices.Contains(EngineKinds(), any(s.Responder.Engine)) {
+	if !has.Engine(s.Responder.Engine) {
 		out = append(out, &UnknownKindError{Field: "engine", What: "responder engine", Kind: s.Responder.Engine})
 	}
 	for _, t := range s.Publish.Targets {
-		if !slices.Contains(TargetKinds(), any(t.Kind)) {
+		if !has.Target(t.Kind) {
 			out = append(out, &UnknownKindError{Field: "targets", What: "publish target", Kind: t.Kind, ID: t.ID})
 		}
 	}

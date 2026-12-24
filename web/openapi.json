@@ -545,7 +545,7 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
+            "examples": [
               "pushover",
               "ntfy",
               "telegram",
@@ -628,7 +628,7 @@
             "type": "boolean"
           },
           "kind": {
-            "enum": [
+            "examples": [
               "pushover",
               "ntfy",
               "telegram",
@@ -4668,7 +4668,7 @@
             ]
           },
           "channelKind": {
-            "enum": [
+            "examples": [
               "pushover",
               "ntfy",
               "telegram",
@@ -5189,7 +5189,7 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
+            "examples": [
               "directory",
               "s3",
               "github"
@@ -5628,7 +5628,7 @@
             "type": "boolean"
           },
           "engine": {
-            "enum": [
+            "examples": [
               "claude-code",
               "anthropic"
             ],
@@ -6819,7 +6819,7 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
+            "examples": [
               "kuma",
               "healthchecks",
               "alertmanager",
@@ -6874,7 +6874,7 @@
         "properties": {
           "config": {},
           "kind": {
-            "enum": [
+            "examples": [
               "kuma",
               "healthchecks",
               "alertmanager",

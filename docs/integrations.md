@@ -143,7 +143,7 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 
 ## When a provider is gone
 
-After a downgrade, or when somebody removes a provider, the database and config files still name it. Firstline starts and works without it:
+After a downgrade, or when somebody removes a provider or its plugin, the database and config files still name it. Firstline starts and works without it:
 
 - Its page in the console says that this version doesn't have it, and admins see the whole list on the overview. It can be deleted there.
 - A source answers its messages with the reason, and its checks stay as they were.
@@ -154,6 +154,8 @@ After a downgrade, or when somebody removes a provider, the database and config 
 - A change that waits for a code host is withdrawn, and one that has started ends as unknown.
 - The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. If a secret store isn't here yet, or still has another kind, that goes for its secrets too, and for the requests that use them. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
 - The watchdog skips the channel and logs that. It refuses to start when it has no other.
+
+Nobody can choose it again meanwhile. The API's description names the kinds that are built in, as examples, because plugins add others. So whoever sends one that isn't there gets a 422 that names it.
 
 ## What stays outside
 

@@ -108,7 +108,7 @@ func TestConsoleMovesMonitorsIn(t *testing.T) {
 		if w := c.upload(t, domain.RoleResponder, "/monitor-imports/kuma/file", file); w.Code != 403 {
 			t.Error("a responder can upload:", w.Code)
 		}
-		if w := c.upload(t, domain.RoleAdmin, "/monitor-imports/abacus/file", file); w.Code != 404 {
+		if w := c.upload(t, domain.RoleAdmin, "/monitor-imports/abacus/file", file); w.Code != 422 || !strings.Contains(w.Body.String(), `no importer called \"abacus\"`) {
 			t.Error(w.Code, w.Body)
 		}
 		var problem struct {

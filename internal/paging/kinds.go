@@ -29,7 +29,7 @@ func (c *Channels) Kinds() []core.ChannelKindInfo {
 func (c *Channels) validate(kind domain.ChannelKind, raw json.RawMessage) (string, error) {
 	e, ok := channels.Providers.Lookup(string(kind))
 	if !ok {
-		return "", &domain.UnknownKindError{Field: "kind", What: "paging channel", Kind: string(kind)}
+		return "", domain.UnknownKind("paging channel", string(kind))
 	}
 	return e.Name, e.Provider.Validate(raw)
 }

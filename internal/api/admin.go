@@ -156,7 +156,7 @@ func (a *API) registerAdmin() {
 		if err != nil {
 			return Settings{}, err
 		}
-		value, unknown, err := domain.SettingsSection(in.Section, in.Body)
+		value, unknown, err := domain.SettingsSection(in.Section, in.Body, kinds)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -166,7 +166,7 @@ func (a *API) registerAdmin() {
 			if err != nil {
 				return Settings{}, err
 			}
-			left := stored.Unknown()
+			left := stored.Unknown(kinds)
 			for _, u := range unknown {
 				if !slices.ContainsFunc(left, func(l *domain.UnknownKindError) bool { return *l == *u }) {
 					return Settings{}, u
