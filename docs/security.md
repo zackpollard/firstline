@@ -48,7 +48,7 @@ Firstline separates the responder’s observations from instructions people wrot
 
 Scripts that ran are part of that experience. A stored secret only appears by its name. A password or token written into a script is masked when Firstline recognises it, as in `DB_PASSWORD=…`, `--token …` or an address with a password. It misses others, such as `curl -u name:password`. Don't approve a script with a password in it. Use a [stored secret](runners.md#secrets-for-scripts).
 
-A review receives recorded outcomes, changes, incident notes and the time containers last started, without raw tool output. It cannot page, approve or operate systems. It can only write about components of the incident it looks at, and policy applies to what it saves. Only a signed-in person with responder access can correct outcomes, pin lines or promote observations. A record of each version remains after an edit.
+A review receives recorded outcomes, changes, incident notes, the time containers last started, and excerpts of what the responder read, masked and marked as untrusted. The responder read the same text with more rights. A line planted in a log can at most keep the review from asking a question that could wait, and the incident shows the line. The review cannot page, approve or operate systems. It can only write about components of the incident it looks at, and policy applies to what it saves. Only a signed-in person with responder access can correct outcomes, pin lines or promote observations. A record of each version remains after an edit.
 
 ### Memories
 

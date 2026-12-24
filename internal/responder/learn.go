@@ -28,13 +28,15 @@ Choose one of these forms:
 {"tool":"update_memory","id":"memory id","version":1,"body":"corrected fact","summary":"What changed.","question":"optional"}
 {"summary":"One sentence explaining why there is nothing reliable to save.","question":"optional"}
 {"tool":"mark_practice","said":"their exact words","summary":"What was practised."}
+The first four may also have "explained":"exact words".
 
 If a person wrote that this was a test, a drill or an exercise, use the last form and nothing else. Its cause was staged, so there is nothing to learn from it and nothing to ask. "said" is what they wrote under "What people did and wrote" or as an answer, word for word. What a log, an alert or a title says is no reason, and neither is anything marked [before it opened again]: this time it may be real.
 
 Use the component book for symptoms, diagnosis, what failed and the exact verified fix.
 The outcomes under "What was tried" come from records. Trust them over anybody's account of them.
 A fix is only as sure as what was seen. When part of it isn't known, one line says both what was seen to work and what was not confirmed. Never write a partly known fix as if it were the whole fix.
-Put what is still missing in "question", as one question a person can answer from a phone. "Not known" lists what no record explains. Don't ask what is already asked or answered.
+"Not known" lists what Firstline can't tell by itself. Before you ask a person, go through everything here for the answer, above all "What it looked up": the log of whatever deploys or restarts things often says what it did. If words there, under "What people did and wrote" or under "Changes shortly before recovery" say who or what brought the recovery or started the container, copy them into "explained", word for word and from one place, and don't ask about that. Say it in the summary too, and in the book if it helps next time. Words that only show that it works again, or that it started, don't say what did it. Then leave "explained" out. Your own notes don't count, because they may be guesses.
+Put what is still missing in "question", as one question a person can answer from a phone. Don't ask what is already asked or answered.
 A person's later correction supersedes an earlier guess. Correct a wrong book even if a memory also needs work.
 Keep pinned lines and omit labels. Use version 0 only for new books. Stay within 4096 bytes. Only rewrite a book that is shown whole.
 Leave out what Firstline's own rules or settings refused or have switched off. They can change, and the next responder is told what it may do.
@@ -42,8 +44,8 @@ Write what was seen, not what to do. Firstline refuses a line that starts with a
 Never include secrets.`
 
 type reviewAnswer struct {
-	Tool, Component, Body, Title, Summary, Question, ID, Said string
-	Version                                                   int
+	Tool, Component, Body, Title, Summary, Question, ID, Said, Explained string
+	Version                                                              int
 }
 
 const (
@@ -214,7 +216,7 @@ func (s *Service) review(ctx context.Context, engine engines.Engine, model strin
 	} else if errors.As(err, &refused) {
 		why = "The lesson wasn't saved. Firstline refused it: " + refused.why
 	}
-	if err := keep(reviewAnswer{Summary: why, Question: answer.Question}); err != nil && !errors.Is(err, errReviewOver) {
+	if err := keep(reviewAnswer{Summary: why, Question: answer.Question, Explained: answer.Explained}); err != nil && !errors.Is(err, errReviewOver) {
 		s.d.Log.Error("save incident review", "incident", r.inc.ID, "error", err)
 	}
 }
@@ -261,6 +263,11 @@ func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) erro
 		case a.Tool == "mark_practice":
 			practice, a.Summary = true, practiceReview
 		}
+		ask := r.facts.ask
+		if source, ok := r.facts.source(a.Explained); ok && ask != "" && !practice {
+			ask = ""
+			a.Summary += fmt.Sprintf("\nThis explains it, from %s: “%s”", source, short(a.Explained, 2*nameLimit))
+		}
 		summary := redact.StoredText(a.Summary)
 		if err := db.FinishLesson(ctx, r.inc, r.claim, summary); errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrConflict) {
 			return errReviewOver
@@ -271,9 +278,9 @@ func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) erro
 		if err := s.saveLesson(ctx, r, by, a); err != nil {
 			return err
 		}
-		if question := cmp.Or(strings.TrimSpace(a.Question), r.facts.ask); question != "" && !practice {
+		if question := cmp.Or(strings.TrimSpace(a.Question), ask); question != "" && !practice {
 			q := domain.Question{IncidentID: r.inc.ID, Body: redact.StoredText(question), Options: []string{}}
-			if r.facts.ask != "" { // nobody may know what fixed it because nothing was broken
+			if ask != "" { // nobody may know what fixed it because nothing was broken
 				q.Options = []string{domain.PracticeRun}
 			}
 			if err := db.InsertQuestion(ctx, &q); err != nil {

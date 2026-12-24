@@ -20,6 +20,7 @@ type reviewFacts struct {
 	books      map[string]int // the version of each component's runbook that it has seen whole, by slug
 	memories   map[string]int // and of each memory, by ID
 	ask        string         // the question to ask if the review asks none
+	evidence   []evidence     // what it may quote to show that nobody needs to be asked
 	practice   bool           // a person said that somebody staged this, so there's nothing to look for
 }
 
@@ -117,12 +118,14 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		}
 		return clockTime(at)
 	}
+	var names []string // what an output has to mention to be about this
 	for _, c := range i.Components {
 		comp, err := db.Component(ctx, c.ComponentID)
 		if err != nil {
 			return r, err
 		}
 		r.components = append(r.components, comp.Slug)
+		names = append(names, comp.Slug, comp.Name)
 	}
 	fmt.Fprintf(&f.b, "Components: %s\n", strings.Join(r.components, ", "))
 
@@ -154,6 +157,9 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 				}
 			}
 			people = append(people, text)
+			if ownWords(v.Kind) && !old {
+				r.evidence = append(r.evidence, evidence{"what a person wrote", v.Body})
+			}
 		case v.Kind == domain.TimelineNote && v.CreatedAt.After(recovered):
 			found = append(found, "After recovery: "+text)
 		case v.Kind == domain.TimelineNote:
@@ -173,10 +179,21 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	var changed []string
 	for _, v := range slices.Backward(changes) {
 		changed = append(changed, fmt.Sprintf("%s %s: %s", clockTime(v.OccurredAt), strings.Join(v.Components, ", "), short(v.Title, nameLimit)))
+		r.evidence = append(r.evidence, evidence{"a recorded change", v.Title})
 	}
 	f.part("Changes shortly before recovery", 1500, changed...)
 	starts, unexplained := containerStarts(i, calls)
 	f.part("When containers started, as last looked up", 1500, starts...)
+
+	looks := lookups(i, calls)
+	for _, c := range slices.Backward(looks) {
+		r.evidence = append(r.evidence, evidence{"the output of " + c.Tool, c.Output})
+	}
+	names = append(names, actedOn(calls)...)
+	for _, v := range unexplained {
+		names = append(names, v.name)
+	}
+	f.part("What it looked up, with [...] for what was left out", lookedUpRoom+1<<10, lookedUp(looks, naming(names))...)
 
 	var asked []string
 	open := false
@@ -277,12 +294,13 @@ func (s *Service) reviewNotes(ctx context.Context, i domain.Incident, f *factTex
 
 // containerStart is when a container was last started, in words too.
 type containerStart struct {
+	name string
 	at   time.Time
 	text string
 }
 
-// containerStarts reads when each container last started from what the responder looked up. Only
-// that time is used, no other output. unexplained are those that no action here started.
+// containerStarts reads when each container last started from what the responder looked up.
+// unexplained are those that no action here started.
 func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts []string, unexplained []containerStart) {
 	seen := map[string]containerStart{}
 	var names []string
@@ -297,7 +315,7 @@ func containerStarts(i domain.Incident, calls []domain.ToolCall) (starts []strin
 		if _, ok := seen[v.Name]; !ok {
 			names = append(names, v.Name)
 		}
-		seen[v.Name] = containerStart{v.State.StartedAt, fmt.Sprintf("%s started %s.", short(v.Name, nameLimit), clockTime(v.State.StartedAt))}
+		seen[v.Name] = containerStart{v.Name, v.State.StartedAt, fmt.Sprintf("%s started %s.", short(v.Name, nameLimit), clockTime(v.State.StartedAt))}
 	}
 	const slack = 10 * time.Second // the host's clock may be a little off
 	for _, name := range names {

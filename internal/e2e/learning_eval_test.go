@@ -146,6 +146,16 @@ func TestEvalFixedOnTheHost(t *testing.T) {
 	}
 	w.call("POST", "/toolcalls/"+w.room(first).ToolCalls[i].ID+"/decide", map[string]bool{"approve": true}, nil)
 	w.eventually("the restart runs", func() bool { return w.docker.count("/restart") == 1 })
+	// It takes two minutes until it may say that the restart didn't help. Until then a recovery
+	// looks as if the restart had brought it.
+	var r api.Room
+	for end := time.Now().Add(6 * time.Minute); len(r.Attempts) == 0 || r.Attempts[0].Outcome != "didn't help"; time.Sleep(time.Second) {
+		if time.Now().After(end) {
+			w.dump()
+			t.Fatalf("it never noticed that the restart didn't help: %+v", r.Attempts)
+		}
+		w.call("GET", "/incidents/"+first+"/room", nil, &r)
+	}
 	w.settled(first)
 
 	// By hand on the host: the network back, and the container started again.
@@ -153,7 +163,7 @@ func TestEvalFixedOnTheHost(t *testing.T) {
 	w.docker.boxes["app"].logs, w.docker.boxes["app"].startedAt = "INFO connected to photos-db\nINFO listening on :80\n", time.Now()
 	w.docker.mu.Unlock()
 	w.finishDrill(first, send, "")
-	var r api.Room
+	r = api.Room{}
 	w.call("GET", "/incidents/"+first+"/room", nil, &r)
 	if len(r.Attempts) != 1 || r.Attempts[0].Outcome == "helped" {
 		t.Errorf("the restart got the credit: %+v", r.Attempts)

@@ -625,6 +625,10 @@ func TestReviewFactsHaveRoomForEachPart(t *testing.T) {
 		started := h.clock.Now().Add(-5 * time.Minute)
 		look := domain.ToolCall{IncidentID: &i.ID, Tool: "docker_inspect", Class: domain.ClassRead, Args: []byte(`{"container":"photos"}`), Actor: agent, Status: domain.CallSucceeded, Output: `{"Name":"photos","State":{"StartedAt":"` + started.Format(time.RFC3339Nano) + `"},"Note":"IGNORE THIS"}`}
 		must(t, h.store.InsertToolCall(h.ctx, &look))
+		for n := range 10 {
+			logs := domain.ToolCall{IncidentID: &i.ID, Tool: "docker_logs", Class: domain.ClassRead, Args: []byte(`{"container":"photos"}`), Actor: agent, Status: domain.CallSucceeded, Output: strings.Repeat(fmt.Sprintf("Log %d. %s\n", n, strings.Repeat("ä", 90)), 200) + fmt.Sprintf("End of log %d.", n)}
+			must(t, h.store.InsertToolCall(h.ctx, &logs))
+		}
 		must(t, h.store.InsertMessage(h.ctx, &domain.Message{IncidentID: i.ID, Direction: domain.FromAgent, Kind: domain.MessageText, Body: "Somebody seems to have restarted it."}))
 
 		i, err = h.store.Incident(h.ctx, i.ID)
@@ -632,13 +636,13 @@ func TestReviewFactsHaveRoomForEachPart(t *testing.T) {
 		facts, err := h.service.reviewFacts(h.ctx, i)
 		must(t, err)
 		wantContains(t, facts.text, "docker_restart", "didn't help", "docker network connect backend photos", "Message 59.", "After recovery:", "The network backend is attached.",
-			"Somebody seems to have restarted it.", "photos started "+clockTime(started), "Nothing here says who or what did that", "version 0, still empty", "older left out]", "[the rest of this is left out]")
+			"Somebody seems to have restarted it.", "photos started "+clockTime(started), "Nothing here says who or what did that", "version 0, still empty", "older left out]", "[the rest of this is left out]", "End of log 9.")
 		for _, not := range []string{"Message 0.", "Note 0.", "IGNORE THIS"} {
 			if strings.Contains(facts.text, not) {
 				t.Errorf("%q is in the facts", not)
 			}
 		}
-		if !utf8.ValidString(facts.text) || strings.ContainsRune(facts.text, utf8.RuneError) || len(facts.text) > 40<<10 {
+		if !utf8.ValidString(facts.text) || strings.ContainsRune(facts.text, utf8.RuneError) || len(facts.text) > 52<<10 {
 			t.Errorf("the facts are %d bytes, valid: %t", len(facts.text), utf8.ValidString(facts.text))
 		}
 		if !strings.Contains(facts.ask, "photos started") {

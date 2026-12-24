@@ -88,6 +88,8 @@ A question that comes right after the responder changed something, or after a ch
 
 If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part, unless you wrote something after it happened. It reads your answer the next time something is wrong with the same component.
 
+Before it asks, the review goes through what the incident already holds: what people wrote, recorded changes, and what the responder read, such as the log of the tool that deploys your apps. If that says who or what brought the recovery, you aren't asked, and **What it learned** shows the words it relies on. Firstline checks that they're really there. A note by the responder isn't enough, because it may have guessed.
+
 ### Practice runs
 
 To see how the responder does, stop something and let it work. Tell it that this is a test or a drill, in the incident room or in your chat, while it works or before the incident ends. It records that with your words, and goes on as it would otherwise. The review afterwards asks nothing and saves nothing, because the cause was staged. Later incidents and approvals still show what was tried, marked as a practice run.
@@ -254,10 +256,10 @@ The client can use `recall`, `remember` and `update_memory`, and record deploys 
 
 ## Check it for yourself
 
-`internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. It uses your signed-in Claude Code installation and consumes model usage. Run it after changing the prompt, the tools or the model.
+`internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. It uses your signed-in Claude Code installation and consumes model usage. Run it after changing the prompt, the tools or the model. `internal/responder/review_eval_test.go` gives it the records of an incident to review.
 
 ```sh
-FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m ./internal/e2e
+FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m ./internal/e2e ./internal/responder
 ```
 
 ## Ask an app a question
