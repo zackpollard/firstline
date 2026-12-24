@@ -369,7 +369,7 @@ func (s *Service) sameServer(ctx context.Context, call domain.ToolCall) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(servers, func(m domain.MCPServer) bool { return m.Slug == slug && m.Enabled })
+	i := slices.IndexFunc(servers, func(m domain.MCPServer) bool { return m.Slug == slug && m.Counts() })
 	if i < 0 {
 		return refused("the tool server " + slug + " isn't connected any more")
 	}

@@ -61,6 +61,9 @@ func (v Settings) at(o Order) (Request, error) {
 	if i < 0 || o.Version == "" || o.Version != v.Version(o.Name) {
 		return Request{}, ErrChanged
 	}
+	if v.Plugins[o.Name].Paused {
+		return Request{}, ErrPaused
+	}
 	return v.Requests[i], nil
 }
 

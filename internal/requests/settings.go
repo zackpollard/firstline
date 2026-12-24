@@ -92,6 +92,8 @@ type Settings struct {
 	// Versions has a hash for each request, secret and store of what an approval rests on, and when
 	// that last changed.
 	Versions map[string]string
+	// Plugins has the requests that came from a plugin, by name.
+	Plugins map[string]domain.FromPlugin `json:"-"`
 }
 
 // Version is what an approval of a request rests on. One for a runner is saved under another
@@ -108,8 +110,20 @@ func (s Service) Load(ctx context.Context) (Settings, error) {
 	if raw != nil {
 		err = json.Unmarshal(raw, &v)
 	}
+	if err != nil {
+		return v, err
+	}
+	v.Plugins, err = s.DB.FromPlugins(ctx, "request")
+	for name := range v.Plugins {
+		if v.Managed["request/"+name] {
+			delete(v.Plugins, name) // the config files took it over
+		}
+	}
 	return v, err
 }
+
+// ErrPaused is a request whose plugin is switched off.
+const ErrPaused = Stopped("the plugin it came from is switched off")
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -188,6 +202,14 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			key = store.ThroughRunner + r.Name
 		}
 		v.renew(old, key, hash)
+	}
+	// Requests go by their name, so one that's added later under the same name is something else.
+	for _, r := range old.Requests {
+		if _, from := old.Plugins[r.Name]; from && !seen[r.Name] {
+			if err := s.DB.ForgetPluginItem(ctx, "request", r.Name); err != nil {
+				return Catalog{}, err
+			}
+		}
 	}
 	v.Revision = id.New("req")
 	if err := s.DB.PutSetting(ctx, setting, v, false); err != nil {

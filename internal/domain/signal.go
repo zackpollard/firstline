@@ -257,11 +257,12 @@ type CheckRule struct {
 	Managed      bool              `json:"managed"`
 	CreatedAt    time.Time         `json:"createdAt"`
 	UpdatedAt    time.Time         `json:"updatedAt"`
+	FromPlugin
 }
 
 // Matches reports whether the rule applies to a check.
 func (r CheckRule) Matches(c Check) bool {
-	if r.SourceID != nil && *r.SourceID != c.SourceID || r.MatchName != "" && !Glob(r.MatchName, c.Name) {
+	if r.Paused || r.SourceID != nil && *r.SourceID != c.SourceID || r.MatchName != "" && !Glob(r.MatchName, c.Name) {
 		return false
 	}
 	for name, glob := range r.MatchLabels {

@@ -33,6 +33,7 @@ type tool struct {
 	runners    []domain.Runner // the connected ones that offer it
 	external   bool
 	repository bool
+	plugin     string // where a request came from. Its words are the plugin's then
 	request    *namedRequest
 	keys       bool                   // the search for keys in the stores
 	stores     []requests.SecretStore // whose keys a script can ask for
@@ -373,6 +374,11 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	case spec.ScriptRevision != "" && !person:
 		object, _ = markForeign(object, source).(map[string]any)
 		spec.Description = redact.Untrusted(source, visibleLines(spec.Description))
+	case t.plugin != "" && !person:
+		source := "plugin " + t.plugin
+		object, _ = markForeign(object, source).(map[string]any)
+		spec.Description = "A request that came with the plugin " + t.plugin + ". This is how the plugin describes it:\n" +
+			redact.Untrusted(source, visibleLines(spec.Description))
 	}
 	if t.external {
 		server, _, _ := strings.Cut(spec.Name, "__")

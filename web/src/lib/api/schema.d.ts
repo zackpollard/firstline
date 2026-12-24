@@ -3083,6 +3083,10 @@ export interface components {
             /** @example photos* */
             matchName: string;
             muted: boolean;
+            /** @description That plugin is switched off, and this with it */
+            paused?: boolean;
+            /** @description The ID of the plugin it came from */
+            plugin?: string;
             /** Format: int64 */
             position: number;
             sourceId: string | null;
@@ -3598,6 +3602,10 @@ export interface components {
             lastError: string;
             managed: boolean;
             name: string;
+            /** @description That plugin is switched off, and this with it */
+            paused?: boolean;
+            /** @description The ID of the plugin it came from */
+            plugin?: string;
             /** @description Globs of tools that only read */
             readTools: string[];
             /** @description Prefix of its tool names */
@@ -4684,8 +4692,14 @@ export interface components {
             components: string[];
             /** Format: date-time */
             createdAt: string;
+            /** @description It came from a plugin, and the responder doesn't see it until somebody takes it over */
+            draft?: boolean;
             id: string;
             managed: boolean;
+            /** @description That plugin is switched off, and this with it */
+            paused?: boolean;
+            /** @description The ID of the plugin it came from */
+            plugin?: string;
             slug: string;
             title: string;
             /** Format: date-time */
@@ -4695,6 +4709,11 @@ export interface components {
             body: string;
             checks?: string[];
             components?: string[];
+            /**
+             * @description Send false to take a plugin's draft over. That needs updatedAt, and a person rather than a token.
+             * @enum {boolean}
+             */
+            draft?: false;
             slug: string;
             title: string;
             /**

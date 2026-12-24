@@ -65,7 +65,7 @@ func (a *apply) knowledge(ctx context.Context) error {
 		v := x.v
 		old := existing[v.Slug]
 		r := old
-		r.Title, r.Body, r.Slug, r.Managed = v.Title, v.Body, v.Slug, true
+		r.Title, r.Body, r.Slug, r.Managed, r.Draft = v.Title, v.Body, v.Slug, true, false
 		r.Components, r.Checks = append([]string{}, v.Components...), append([]string{}, v.Checks...)
 		if a.change("runbook "+v.Slug, r.ID, old.Managed, !reflect.DeepEqual(old, r)) {
 			if err := a.Store.PutRunbook(ctx, &r); err != nil {

@@ -132,6 +132,12 @@ func (a *Admin) Tools(ctx context.Context, serverID string) ([]domain.ToolSpec, 
 	return specs, err
 }
 
+// Valid checks what a server says about itself, without asking it.
+func Valid(s domain.MCPServer) error {
+	_, err := validServer(s)
+	return err
+}
+
 func validServer(s domain.MCPServer) (*url.URL, error) {
 	address, err := url.Parse(s.URL)
 	switch {
