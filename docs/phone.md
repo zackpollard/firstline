@@ -47,6 +47,8 @@ Firstline notices when a page doesn't arrive on a phone that usually says so, an
 
 **Pair a phone** under **On call > Channels** shows a code for the app. It works once, for ten minutes, and whoever scans it gets your pages. The app says by itself what would keep a page quiet on that phone, and takes you to the setting. Its channel has a **Night** button like the others.
 
+On Android, a page sounds as an alarm: also in silent mode, and through Do Not Disturb once you allow it. It goes on for two minutes, or until you touch the notification. **Acknowledge** works on the lock screen without unlocking the phone, unless it's set to hide there what messages say. Pages come through Google, which can't read them. If they shouldn't go through Google at all, or your phone has no Google services, install an app that supports [UnifiedPush](https://unifiedpush.org), such as ntfy, and choose it in the app.
+
 The app only pages. For everything else it opens the console in the phone's browser, so sign in there once.
 
 ## Try it at night
