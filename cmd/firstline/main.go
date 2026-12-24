@@ -18,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
+	plugin "github.com/zackpollard/firstline/internal/plugin/run"
 	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/version"
@@ -44,6 +45,11 @@ Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
 var errOff = errors.New("responder off")
 
 func main() {
+	// A plugin's process reads no settings and hears no signals. Its server starts it, and nobody
+	// else has a use for it, so the usage doesn't mention it.
+	if len(os.Args) > 1 && os.Args[1] == plugin.Command {
+		os.Exit(plugin.Child(os.Args[2:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
