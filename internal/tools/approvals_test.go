@@ -217,6 +217,7 @@ func TestApprovalIsForTheServerTheApproverSaw(t *testing.T) {
 			must(e.t, e.s.PutMCPServer(bg, m))
 		}, "changed since this was asked for"},
 		"disabled":     {func(e *env, m *domain.MCPServer) { m.Enabled = false; must(e.t, e.s.PutMCPServer(bg, m)) }, "isn't connected any more"},
+		"paused":       {func(e *env, m *domain.MCPServer) { e.plugin(false, "toolServer", m.ID) }, "isn't connected any more"},
 		"replaced":     {func(e *env, m *domain.MCPServer) { must(e.t, e.s.DeleteMCPServer(bg, m.ID)); e.connect("ops") }, "changed since this was asked for"},
 		"disconnected": {func(e *env, m *domain.MCPServer) { must(e.t, e.s.DeleteMCPServer(bg, m.ID)) }, "isn't connected any more"},
 	} {

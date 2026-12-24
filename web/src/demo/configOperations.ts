@@ -59,6 +59,7 @@ type Mine =
 	| 'completeMaintenance'
 	| 'cancelMaintenance'
 	| 'postMaintenanceUpdate'
+	| 'listIntegrations'
 	| 'listRunbooks'
 	| 'createRunbook'
 	| 'updateRunbook'
@@ -111,13 +112,6 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 
 	// Signals -------------------------------------------------------------------
 
-	const applyRules = () => {
-		world.db.checks = world.db.checks.map((c) =>
-			c.configured || c.managed ? c : { ...c, ...outcomeOf(world.db.checkRules, c) }
-		);
-		world.publish('check.changed');
-		world.recompute();
-	};
 	const newCheck = (values: Pick<Check, 'sourceId' | 'externalKey' | 'name'> & Partial<Check>): Check => {
 		const now = world.now();
 		const check: Check = {
@@ -536,7 +530,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				});
 				world.moveCheck(next, check.componentId, next.componentId);
 			}
-			if (configured === false) applyRules();
+			if (configured === false) world.applyRules();
 			else {
 				world.publish('check.changed');
 				world.recompute();
@@ -575,7 +569,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			}));
 			world.db.checkRules = [...files, ...rules].map((r, position) => ({ ...r, position }));
 			changed(user, 'checkrules.replace', 'checkrules', '');
-			applyRules();
+			world.applyRules();
 			return world.db.checkRules;
 		},
 
@@ -813,6 +807,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return say(window, body.body, me(user));
 		},
 
+		// A plugin has no code yet, so none adds one.
+		listIntegrations: () => ({ sources: [], channels: [], stores: [], targets: [], importers: [] }),
 		listRunbooks: () => world.db.runbooks.toSorted((a, b) => a.title.localeCompare(b.title)),
 		createRunbook: ({ body, user }) => {
 			const made = {
@@ -820,6 +816,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				...body,
 				id: world.id('rbk'),
 				slug: slugFor(world.db.runbooks, body.slug),
+				draft: false,
 				managed: false,
 				...stamp()
 			};
@@ -832,8 +829,13 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			if (body.updatedAt && body.updatedAt !== old.updatedAt)
 				throw new Refusal(409, `${old.title} was saved since you opened it. Open it again, so that what was added isn't lost.`);
 			slugFor(world.db.runbooks, body.slug, path.id);
-			const next = world.patch(world.db.runbooks, path.id, { components: [], checks: [], ...body });
-			changed(user, 'runbook.save', 'runbook', path.id);
+			const next = world.patch(world.db.runbooks, path.id, {
+				components: [],
+				checks: [],
+				...body,
+				draft: body.draft ?? old.draft
+			});
+			changed(user, old.draft && !next.draft ? 'runbook.adopt' : 'runbook.save', 'runbook', path.id);
 			return next;
 		},
 		deleteRunbook: ({ path, user }) => {

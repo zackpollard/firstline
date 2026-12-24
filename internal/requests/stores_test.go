@@ -1,10 +1,12 @@
 package requests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -24,13 +26,24 @@ import (
 // shelf is a store unlike Infisical. It's on this machine, and only the cellar needs a login.
 type shelf map[string]string
 
-// onShelf is what a test finds there, and labels are the keys on it.
 var (
+	// onShelf is what a test finds there, and labels are the keys on it.
 	onShelf func(key string) (string, error)
 	labels  []secretstores.StoreKey
 	// listUntil is how long the last list could have taken.
 	listUntil time.Time
+	// lit is how many shelves have their light on.
+	lit int
 )
+
+func (s shelf) Close() error {
+	if s["light"] == "off" {
+		lit = -100 // twice
+	}
+	s["light"] = "off"
+	lit--
+	return errors.New("the switch is broken, and long-enough is written on it")
+}
 
 func (s shelf) Check(context.Context) error {
 	_, err := onShelf("")
@@ -45,7 +58,12 @@ func (s shelf) List(ctx context.Context) ([]secretstores.StoreKey, error) {
 	return labels, nil
 }
 
-func (s shelf) Fetch(_ context.Context, key string) (string, error) { return onShelf(key) }
+func (s shelf) Fetch(_ context.Context, key string) (string, error) {
+	if s["light"] == "off" {
+		return "", errors.New("it's too dark")
+	}
+	return onShelf(key)
+}
 
 func init() {
 	secretstores.Register(secretstores.Definition{
@@ -65,7 +83,8 @@ func init() {
 			if strings.Contains(cfg["pass"], " ") {
 				return nil, integration.Invalid("pass", "there's a space in %s", cfg["pass"])
 			}
-			return shelf(cfg), nil
+			lit++
+			return shelf(maps.Clone(cfg)), nil
 		},
 	})
 }
@@ -79,7 +98,8 @@ func shelves(t *testing.T) Service {
 	db, _ := storetest.New(t)
 	onShelf = func(string) (string, error) { return "long-enough", nil }
 	labels = []secretstores.StoreKey{{Key: "2/b", Name: "Pears"}, {Key: "9/a", Name: "Apples"}, {Key: "1/"}}
-	return Service{DB: db, Box: box}
+	lit = 0
+	return Service{DB: db, Box: box, Log: slog.New(slog.DiscardHandler)}
 }
 
 // keep saves one store and returns what's stored then.
@@ -163,6 +183,100 @@ func TestLoginStaysWithItsAddress(t *testing.T) {
 	onShelf = func(string) (string, error) { return "", nil }
 	if _, err = s.fetch(t.Context(), again, map[string]*openStore{}, "keys", "2/b"); err == nil || !strings.Contains(err.Error(), "it didn't show the value") {
 		t.Error(err)
+	}
+}
+
+// A store can hold on to a process, so each one that's opened is closed, whatever goes wrong with it.
+// The secrets of one request come from one store, which is closed by the time the request is sent.
+func TestStoresAreClosed(t *testing.T) {
+	var sent int
+	address, host := serve(t, func(_ http.ResponseWriter, r *http.Request) {
+		sent++
+		if lit != 0 || r.Header.Get("X-Key") != "long-enough" || r.Header.Get("X-Other") != "long-enough" {
+			t.Error("sent with", r.Header, "and still open:", lit)
+		}
+	})
+	s := shelves(t)
+	var logs bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	closed := func(what string) {
+		t.Helper()
+		if lit != 0 {
+			t.Errorf("%s: %d are still open", what, lit)
+		}
+		lit = 0
+	}
+	ctx := t.Context()
+	keys := SecretStore{Name: "keys", Kind: "shelf", AskForKeys: true}
+	if err := s.CheckStore(keys); err != nil {
+		t.Error(err)
+	}
+	closed("checked")
+	saved, err := s.Save(ctx, domain.System, Settings{}, Catalog{Stores: []SecretStore{keys},
+		Secrets: []RequestSecret{
+			{Name: "pear", Store: "keys", Key: "2/b", Hosts: []string{host}, Runners: []string{"web-1"}},
+			{Name: "apple", Store: "keys", Key: "9/a", Hosts: []string{host}, Runners: []string{"web-1"}},
+		},
+		Requests: []Request{{Name: "fruit", Method: "GET", Class: "read", Description: "Fruit", URL: address, Headers: map[string]string{"X-Key": "{{secret.pear}}", "X-Other": "{{secret.apple}}"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed("saved")
+
+	const bindings = `"secrets":"TOKEN=pear, FIRSTLINE_SECRET_OTHER=apple"`
+	command := func() error {
+		v, err := s.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access, err := s.CommandAccess(ctx, v, "web-1", script(t, bindings))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.CommandValues(ctx, domain.ToolCall{ID: "call", Actor: domain.System}, "web-1", script(t, fmt.Sprintf(`"_secretVersion":%q,%s`, access.Version, bindings)))
+		return err
+	}
+	find := func() error {
+		v, err := s.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		version, err := v.AskingVersion("keys")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := onShelf(""); err != nil {
+			labels = nil
+		}
+		found, err := s.Find(ctx, domain.ToolCall{ID: "call", Actor: domain.System}, "keys", "pears", version)
+		if err == nil && len(found.Keys) == 0 {
+			err = errors.New("nothing there")
+		}
+		return err
+	}
+	for name, use := range map[string]func() error{
+		"test":    func() error { _, err := s.Test(ctx, domain.System, "keys"); return err },
+		"request": func() error { _, err := s.Try(ctx, domain.System, "try", "fruit", saved.Revision, nil); return err },
+		"command": command,
+		"search":  find,
+	} {
+		onShelf = func(string) (string, error) { return "long-enough", nil }
+		if err := use(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		closed(name)
+		onShelf = func(string) (string, error) { return "", errors.New("it fell down") }
+		if err := use(); err == nil {
+			t.Errorf("%s: nothing went wrong", name)
+		}
+		closed("failed " + name)
+	}
+	if sent != 1 {
+		t.Error("sent", sent)
+	}
+	if got := logs.String(); !strings.Contains(got, "Could not close a secret store") || strings.Contains(got, "long-enough") {
+		t.Error(got)
 	}
 }
 

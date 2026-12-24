@@ -10,6 +10,7 @@
 	import { runbookReach, withoutTitle } from '#lib/config/runbooks.ts';
 	import { shared } from '#lib/data/index.ts';
 	import { listed } from '#lib/format.ts';
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import {
 		Button,
 		confirm,
@@ -18,6 +19,7 @@
 		Managed,
 		Markdown,
 		Menu,
+		Notice,
 		PageHeader,
 		Problem,
 		Section,
@@ -32,6 +34,18 @@
 
 	let editing = $state(false);
 	const components = $derived(shared.components.data ?? []);
+
+	/** Says that somebody has read a plugin's draft, as it is now, and stands behind it. */
+	async function takeOver({ title, slug, body, components, checks, updatedAt }: Runbook) {
+		const saved = await call(
+			api.PUT('/api/v1/runbooks/{id}', {
+				params: { path: { id } },
+				body: { title, slug, body, components, checks, updatedAt, draft: false }
+			})
+		);
+		runbooks.set((runbooks.data ?? []).map((r) => (r.id === saved.id ? saved : r)));
+		toast.ok(`${saved.title} is yours. The responder uses it from now on.`);
+	}
 
 	async function remove(runbook: Runbook) {
 		const about = runbookReach(runbook, components, []).components.map((c) => c.name);
@@ -81,7 +95,17 @@
 			{#snippet slug()}<span class="font-mono text-sm">{runbook.slug}</span>{/snippet}
 
 			<PageHeader title={runbook.title} back={{ href: resolve('runbooks'), label: 'Runbooks' }} {actions}>
+				<FromPlugin from={runbook} />
 				{#if runbook.managed}<div class="max-w-xl"><Managed look="notice" /></div>{/if}
+				{#if runbook.draft}
+					<Notice tone="idle" title="A draft that nobody has taken over" class="mt-3 max-w-2xl">
+						A plugin brought it. The responder can't see it, because a runbook tells it what to do. Read it to the end, then take
+						it over or delete it. You can change it first.
+						{#snippet actions()}
+							<Button look="primary" needs="responder" onclick={() => takeOver(runbook)}>Take it over</Button>
+						{/snippet}
+					</Notice>
+				{/if}
 			</PageHeader>
 			<div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem]">
 				<div class="min-w-0 border-t-2 border-ink pt-5 text-[1.0625rem]">

@@ -3,7 +3,6 @@ package monitor
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,14 +30,12 @@ func (s *Service) probe(ctx context.Context, m domain.Monitor) domain.ProbeResul
 	return probe.Run(ctx, m.Kind, m.Config, probe.Options{Timeout: time.Duration(m.TimeoutSeconds) * time.Second, Headers: headers, Now: s.Clock.Now})
 }
 
-var secretRef = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_]{1,64})\s*\}\}`)
-
 // fillSecrets replaces {{secret.name}} with stored secrets, so a monitor's settings
 // never hold a credential.
 func (s *Service) fillSecrets(ctx context.Context, headers map[string]string) (map[string]string, error) {
 	out := make(map[string]string, len(headers))
 	for name, value := range headers {
-		for _, ref := range secretRef.FindAllStringSubmatch(value, -1) {
+		for _, ref := range domain.SecretRef.FindAllStringSubmatch(value, -1) {
 			// Monitors from config files don't pass through validate.
 			if slices.Contains(core.GeneratedSecrets, ref[1]) {
 				return nil, fmt.Errorf("%s belongs to Firstline and can't be sent anywhere", ref[1])

@@ -84,16 +84,8 @@ func (r Request) Send(ctx context.Context, values map[string]string, rules outbo
 			res.Failed = true
 		case len(data) == limit && resp.ContentLength != limit:
 			text = "The answer was too large to show."
-		case r.Answer.Text:
-			text = redact.StoredText(exact.Mask(string(data)))
-			if exact.Contains(text) {
-				text = dropped
-			}
-			if len(text) > 4096 {
-				text = strings.ToValidUTF8(text[:4096], "")
-			}
 		default:
-			text, res.Missing = r.Answer.pick(string(data), exact)
+			text, res.Missing = r.Answer.Read(string(data), exact)
 		}
 	}
 	res.Failed = res.Failed || resp.StatusCode >= 400

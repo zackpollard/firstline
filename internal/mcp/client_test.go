@@ -359,6 +359,33 @@ func TestDisabledServer(t *testing.T) {
 	})
 }
 
+// Its plugin being off is as good as the server being off.
+func TestServerOfASwitchedOffPlugin(t *testing.T) {
+	eachClient(t, func(t *testing.T, e *clientEnv) {
+		s := e.connect()
+		plugin := func(on bool) {
+			t.Helper()
+			if err := e.s.PutPlugin(t.Context(), &domain.Plugin{ID: "acme", Enabled: on}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.s.PutPluginItem(t.Context(), domain.PluginItem{PluginID: "acme", Kind: "toolServer", Name: s.Slug, ItemID: s.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		plugin(false)
+		if len(e.tools()) != 0 {
+			t.Error("its tools are still listed")
+		}
+		if _, err := e.Call(t.Context(), "grafana__get_dashboard", nil, "", always); err == nil {
+			t.Error("it can still be called")
+		}
+		plugin(true)
+		if len(e.tools()) == 0 {
+			t.Error("its tools didn't come back")
+		}
+	})
+}
+
 func TestSavingAServer(t *testing.T) {
 	eachClient(t, func(t *testing.T, e *clientEnv) {
 		ctx := context.Background()

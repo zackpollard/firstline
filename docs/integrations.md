@@ -39,7 +39,7 @@ Errors end up in the log, the database and the console, so they mustn't repeat a
 
 ## Alert sources
 
-`Parse` turns a message into signals. It runs while the database waits, so it calls nobody and gets no way to do so. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards.
+`Parse` turns a message into signals. It gets no way to call anybody. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards. It runs before Firstline locks anything, and once more if somebody changed the source's settings meanwhile. So it must not have effects of its own.
 
 - Choose an `ExternalKey` that stays the same for the same thing. Everyone who can sign in sees it. If the tool's ID opens something, return the signal through `sources.ByHash`, which leaves only its hash.
 - Return a `Heartbeat` for a test message, since nothing would ever resolve it.
@@ -128,6 +128,7 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 - Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.
 - The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. A store without a login has no such field.
 - Return `integration.Invalid` from `Build` for what the fields can't say, such as two ways to sign in at once.
+- A store that holds on to something, such as a process or a connection, needs a `Close() error`. Firstline calls it once for each store that `Build` returned, as soon as it has the secrets.
 
 ## Importers
 
@@ -141,9 +142,19 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 - A file can be up to 4 GB. If there's a command that makes a small copy, put it first in the guide as `Code`. Firstline repeats it when a file is too large.
 - Return `integration.Invalid` with the setting or `file`, and say in fixed words what's wrong with it.
 
+## Providers of a plugin
+
+A [plugin](plugins.md) is for what people know about their apps: requests, runbooks, check rules and tool servers. It can't bring code yet, so none adds a provider. The registries are ready for one that does. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program.
+
+- The kind starts with the plugin's ID and a dot, such as `acme.bell`. No kind that's built in has a dot.
+- The plugin needs a name, an author and a version, none of them with characters that nobody can see. A plugin without providers may leave the author out.
+- They come after those that are built in, in every list, and can't have the name of one.
+- Ask the registry each time instead of keeping a list of kinds. `domain` can't import it, so it's given the function to ask.
+- The console has those that are built in in its own files, and gets the others from `GET /api/v1/integrations`. It says who wrote them wherever people choose or trust one, and shows invisible characters, because everything a plugin says about itself is text from outside.
+
 ## When a provider is gone
 
-After a downgrade, or when somebody removes a provider, the database and config files still name it. Firstline starts and works without it:
+After a downgrade, or when somebody removes a provider or its plugin, the database and config files still name it. Firstline starts and works without it:
 
 - Its page in the console says that this version doesn't have it, and admins see the whole list on the overview. It can be deleted there.
 - A source answers its messages with the reason, and its checks stay as they were.
@@ -154,6 +165,8 @@ After a downgrade, or when somebody removes a provider, the database and config 
 - A change that waits for a code host is withdrawn, and one that has started ends as unknown.
 - The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. If a secret store isn't here yet, or still has another kind, that goes for its secrets too, and for the requests that use them. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
 - The watchdog skips the channel and logs that. It refuses to start when it has no other.
+
+Nobody can choose it again meanwhile. The API's description names the kinds that are built in, as examples, because plugins add others. So whoever sends one that isn't there gets a 422 that names it, and those that there are.
 
 ## What stays outside
 

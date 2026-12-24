@@ -1,4 +1,5 @@
 import type * as Api from '../lib/api/schema.d.ts';
+import type { DemoPlugin } from './plugins.ts';
 
 export type * from '../lib/api/schema.d.ts';
 
@@ -42,6 +43,7 @@ export interface Db {
 	runnerTokens: Api.RunnerToken[];
 	githubApp: Api.GitHubApp;
 	catalog: Api.Catalog;
+	plugins: DemoPlugin[];
 	repositories: Api.Repository[];
 	mcpServers: Api.McpServer[];
 	experience: Api.Experience[];

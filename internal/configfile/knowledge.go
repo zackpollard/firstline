@@ -65,7 +65,7 @@ func (a *apply) knowledge(ctx context.Context) error {
 		v := x.v
 		old := existing[v.Slug]
 		r := old
-		r.Title, r.Body, r.Slug, r.Managed = v.Title, v.Body, v.Slug, true
+		r.Title, r.Body, r.Slug, r.Managed, r.Draft = v.Title, v.Body, v.Slug, true, false
 		r.Components, r.Checks = append([]string{}, v.Components...), append([]string{}, v.Checks...)
 		if a.change("runbook "+v.Slug, r.ID, old.Managed, !reflect.DeepEqual(old, r)) {
 			if err := a.Store.PutRunbook(ctx, &r); err != nil {
@@ -137,7 +137,7 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 func usable(section any, stored json.RawMessage) (bool, error) {
 	switch v := section.(type) {
 	case *domain.ResponderSettings:
-		return slices.Contains(domain.EngineKinds(), any(v.Engine)), nil
+		return slices.Contains(available.Engines(), v.Engine), nil
 	case *domain.PublishSettings:
 		var old domain.PublishSettings
 		if stored != nil {
@@ -147,7 +147,7 @@ func usable(section any, stored json.RawMessage) (bool, error) {
 		}
 		targets := []domain.PublishTarget{}
 		for _, t := range v.Targets {
-			if slices.Contains(domain.TargetKinds(), any(t.Kind)) {
+			if slices.Contains(available.Targets(), t.Kind) {
 				targets = append(targets, t)
 			} else if i := slices.IndexFunc(old.Targets, func(o domain.PublishTarget) bool { return o.ID == t.ID }); i >= 0 {
 				targets = append(targets, old.Targets[i])

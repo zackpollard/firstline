@@ -46,7 +46,8 @@ import {
 	timeRange,
 	usualStart
 } from './schedule.ts';
-import { heartbeatSetup, setupFor, shellQuoted, sourceKinds, usualName } from './setup.ts';
+import { choices } from './catalog.ts';
+import { heartbeatSetup, setupFor, shellQuoted, usualName } from './setup.ts';
 import { barDate, dayText, notableDay, percentText, uptimeSummary } from './uptime.ts';
 import { exampleMessage, mappingConfig, mappingOf, readMessage, usualMapping } from './webhook.ts';
 
@@ -86,6 +87,11 @@ describe('rules', () => {
 		const rules = [rule({ matchName: 'mail*', componentId: 'mail' }), rule({ componentId: 'rest', muted: true })];
 		expect(outcomeOf(rules, check('Mail SMTP')).componentId).toBe('mail');
 		expect(outcomeOf(rules, check('Films'))).toEqual({ componentId: 'rest', impact: null, graceSeconds: null, muted: true });
+	});
+
+	it('a rule from a plugin that is off is passed over', () => {
+		const rules = [rule({ matchName: 'mail*', componentId: 'mail', paused: true }), rule({ componentId: 'rest' })];
+		expect(outcomeOf(rules, check('Mail SMTP')).componentId).toBe('rest');
 	});
 
 	it('every part has to match, and a missing label never does', () => {
@@ -532,7 +538,7 @@ describe('setup instructions', () => {
 	const address = 'https://firstline.example/ingest/fli_abc';
 
 	it('have the exact address for every tool', () => {
-		for (const { value } of sourceKinds) {
+		for (const { value } of choices('sources')) {
 			const setup = setupFor(value, address);
 			const everything = JSON.stringify(setup);
 			expect(everything, value).toContain(address);
@@ -718,6 +724,14 @@ describe('runbooks', () => {
 			'Mail',
 			'Files'
 		]);
+	});
+
+	it("don't cover anything while the responder can't see them", () => {
+		const book = { components: ['mail'], checks: [] };
+		const names = (more: object) => uncovered([{ ...book, ...more }], components, checks).map((c) => c.name);
+		expect(names({})).not.toContain('Mail');
+		expect(names({ draft: true })).toContain('Mail');
+		expect(names({ paused: true })).toContain('Mail');
 	});
 });
 

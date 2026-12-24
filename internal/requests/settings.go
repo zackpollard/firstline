@@ -92,6 +92,8 @@ type Settings struct {
 	// Versions has a hash for each request, secret and store of what an approval rests on, and when
 	// that last changed.
 	Versions map[string]string
+	// Plugins has the requests that came from a plugin, by name.
+	Plugins map[string]domain.FromPlugin `json:"-"`
 }
 
 // Version is what an approval of a request rests on. One for a runner is saved under another
@@ -108,8 +110,20 @@ func (s Service) Load(ctx context.Context) (Settings, error) {
 	if raw != nil {
 		err = json.Unmarshal(raw, &v)
 	}
+	if err != nil {
+		return v, err
+	}
+	v.Plugins, err = s.DB.FromPlugins(ctx, "request")
+	for name := range v.Plugins {
+		if v.Managed["request/"+name] {
+			delete(v.Plugins, name) // the config files took it over
+		}
+	}
 	return v, err
 }
+
+// ErrPaused is a request whose plugin is switched off.
+const ErrPaused = Stopped("the plugin it came from is switched off")
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var secretName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -136,10 +150,10 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		}
 		v.renew(old, "store:"+st.Name, id.Hash(string(raw)))
 	}
-	seen := map[string]bool{}
+	secrets := map[string]bool{}
 	for _, sec := range v.Secrets {
 		kind, found := stores[sec.Store]
-		if seen[sec.Name] || !secretName.MatchString(sec.Name) || slices.Contains(core.GeneratedSecrets, sec.Name) || (sec.Store != "" || sec.Key != "") && (!found || sec.Key == "") {
+		if secrets[sec.Name] || !secretName.MatchString(sec.Name) || slices.Contains(core.GeneratedSecrets, sec.Name) || (sec.Store != "" || sec.Key != "") && (!found || sec.Key == "") {
 			return Catalog{}, domain.Invalid("secrets", "give each secret a unique operator name and a valid store and key for references")
 		}
 		if e, ok := secretstores.Providers.Lookup(kind); ok {
@@ -147,7 +161,7 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 				return Catalog{}, domain.Invalid("secrets", "%s: %v", sec.Name, err)
 			}
 		}
-		seen[sec.Name] = true
+		secrets[sec.Name] = true
 		for _, runner := range sec.Runners {
 			if !runnerproto.ValidID(runner) {
 				return Catalog{}, domain.Invalid("runners", "use exact runner names")
@@ -165,7 +179,7 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			}
 		}
 	}
-	seen = map[string]bool{}
+	seen := map[string]bool{}
 	for i := range v.Requests {
 		r := &v.Requests[i]
 		if seen[r.Name] {
@@ -188,6 +202,17 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			key = store.ThroughRunner + r.Name
 		}
 		v.renew(old, key, hash)
+	}
+	if err := s.forget(ctx, "secret", secrets); err != nil {
+		return Catalog{}, err
+	}
+	for from, to := range renamed(old, next) {
+		if err := s.DB.RenamePluginItem(ctx, "request", from, to); err != nil {
+			return Catalog{}, err
+		}
+	}
+	if err := s.forget(ctx, "request", seen); err != nil {
+		return Catalog{}, err
 	}
 	v.Revision = id.New("req")
 	if err := s.DB.PutSetting(ctx, setting, v, false); err != nil {
@@ -256,4 +281,40 @@ func (v Settings) secret(name string) (RequestSecret, error) {
 		}
 	}
 	return RequestSecret{}, fmt.Errorf("set allowed hosts for secret %s", name)
+}
+
+// renamed finds the requests that have another name now. Whoever edits one sends the whole list, with
+// the new one in the place of the old one. A request that came from a plugin is still from there, so
+// it's switched off with the plugin, and what the plugin's author wrote stays marked.
+func renamed(old Settings, next Catalog) map[string]string {
+	found := map[string]string{}
+	if len(old.Requests) != len(next.Requests) {
+		return found
+	}
+	has := func(list []Request, name string) bool {
+		return slices.ContainsFunc(list, func(r Request) bool { return r.Name == name })
+	}
+	for i, was := range old.Requests {
+		if now := next.Requests[i]; !has(next.Requests, was.Name) && !has(old.Requests, now.Name) && !next.Managed["request/"+now.Name] {
+			found[was.Name] = now.Name
+		}
+	}
+	return found
+}
+
+// forget unties the requests or secrets that are gone from the plugins they came from. They go by
+// their name, so one that's added later under the same name is somebody's own.
+func (s Service) forget(ctx context.Context, kind string, here map[string]bool) error {
+	from, err := s.DB.FromPlugins(ctx, kind)
+	if err != nil {
+		return err
+	}
+	for name := range from {
+		if !here[name] {
+			if err := s.DB.ForgetPluginItem(ctx, kind, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

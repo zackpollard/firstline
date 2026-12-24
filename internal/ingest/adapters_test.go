@@ -319,17 +319,17 @@ func TestMessagesAreChecked(t *testing.T) {
 	}
 }
 
-// A parser runs inside a transaction. It mustn't get at that, at headers it didn't ask for or
-// at the body that's kept, and what it says about a message ends up in the log.
+// A parser mustn't get at headers it didn't ask for, at the body that's kept or at anything that
+// came along with the context. What it says about a message ends up in the log.
 func TestParsersSeeOnlyTheMessage(t *testing.T) {
 	type key struct{}
-	ctx := context.WithValue(t.Context(), key{}, "the transaction")
+	ctx := context.WithValue(t.Context(), key{}, "private-value")
 	body := []byte(" ring ")
 	var got sources.Request
 	fail := errors.New("no such bell: private-value")
 	d := sources.Definition{Headers: []string{"X-Bell"}, Parse: func(ctx context.Context, r sources.Request) ([]sources.Signal, error) {
 		if ctx.Value(key{}) != nil {
-			t.Error("the parser got the transaction")
+			t.Error("the parser got what's in the context")
 		}
 		got = r
 		got.Body[0] = 'R'

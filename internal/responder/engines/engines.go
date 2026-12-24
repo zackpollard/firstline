@@ -139,8 +139,8 @@ func Register(d Definition) {
 }
 
 // Open makes all of them.
-func Open(s Setup) integration.Registry[Engine] {
-	var out integration.Registry[Engine]
+func Open(s Setup) *integration.Registry[Engine] {
+	out := &integration.Registry[Engine]{}
 	for _, kind := range Providers.Enum() {
 		e, _ := Providers.Lookup(kind.(string))
 		out.Register(e.Info, e.Provider.New(s))

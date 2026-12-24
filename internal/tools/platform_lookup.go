@@ -587,6 +587,9 @@ func (s *Service) listRunbooks(ctx context.Context, c platformCall, _ none) (ans
 	}
 	views := []view{}
 	for _, b := range books {
+		if !b.Counts() {
+			continue
+		}
 		views = append(views, view{Slug: b.Slug, Title: b.Title, Applies: applies[b.ID]})
 	}
 	return data(views)
@@ -626,7 +629,7 @@ type runbookArgs struct {
 
 func (s *Service) getRunbook(ctx context.Context, _ platformCall, a runbookArgs) (answer, error) {
 	b, err := s.Store.RunbookBySlug(ctx, a.Slug)
-	if errors.Is(err, domain.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) || err == nil && !b.Counts() {
 		return answer{}, domain.Invalid("slug", "there is no runbook with that slug; list_runbooks shows them all")
 	}
 	if err != nil {

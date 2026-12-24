@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,29 +203,60 @@ func TestHiddenCharactersInAScript(t *testing.T) {
 	}
 }
 
+// builtIn is what there is without any plugin.
+var builtIn = Kinds{Engines: func() []string { return names(EngineKinds()) }, Targets: func() []string { return names(TargetKinds()) }}
+
+func names(kinds []any) (out []string) {
+	for _, k := range kinds {
+		out = append(out, fmt.Sprint(k))
+	}
+	return out
+}
+
 func TestSettingsSectionStartsFromDefaults(t *testing.T) {
-	value, _, err := SettingsSection("statusPage", []byte(`{}`))
+	value, _, err := SettingsSection("statusPage", []byte(`{}`), builtIn)
 	if err != nil || !reflect.DeepEqual(*value.(*StatusPageSettings), DefaultSettings().StatusPage) {
 		t.Fatal(value, err)
 	}
-	value, _, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`))
+	value, _, err = SettingsSection("publish", []byte(`{"targets":[{"id":"new","kind":"directory","path":"site"}]}`), builtIn)
 	want := PublishSettings{Targets: []PublishTarget{{ID: "new", Kind: "directory", Path: "site"}}}
 	if err != nil || !reflect.DeepEqual(*value.(*PublishSettings), want) {
 		t.Fatal(value, err)
 	}
 }
 
+// Whoever writes to the API or into a file has no list to pick from, so the message is one.
+func TestUnknownKindSaysWhatThereIs(t *testing.T) {
+	there := []string{"ntfy", "acme.pager"}
+	for _, c := range []struct {
+		kind  string
+		there []string
+		want  string
+	}{
+		{"", there, "is required. Choose one of these: ntfy, acme.pager"},
+		{"", nil, "is required"},
+		{"pager", there, `this version of Firstline has no channel called "pager". Choose one of these: ntfy, acme.pager`},
+		{"other.pager", there, `no plugin here has the channel "other.pager". Choose one of these: ntfy, acme.pager`},
+		{"pager", nil, `this version of Firstline has no channel called "pager"`},
+	} {
+		var invalid *InvalidError
+		if err := UnknownKind("channel", c.kind, c.there); !errors.As(err, &invalid) || invalid.Field != "kind" || invalid.Message != c.want {
+			t.Errorf("%q: %v", c.kind, invalid)
+		}
+	}
+}
+
 // Settings from another version still count. Whoever saves new ones decides about the rest.
 func TestSettingsWithUnknownIntegrations(t *testing.T) {
-	_, unknown, err := SettingsSection("responder", []byte(`{"engine":"gone"}`))
+	_, unknown, err := SettingsSection("responder", []byte(`{"engine":"gone"}`), builtIn)
 	if err != nil || len(unknown) != 1 || unknown[0].Error() != `this version of Firstline has no responder engine called "gone"` {
 		t.Fatal(unknown, err)
 	}
-	_, unknown, err = SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"directory","path":"site"},{"id":"b","kind":"gone"}]}`))
+	_, unknown, err = SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"directory","path":"site"},{"id":"b","kind":"gone"}]}`), builtIn)
 	if err != nil || len(unknown) != 1 || unknown[0].Kind != "gone" || !errors.As(error(unknown[0]), new(*InvalidError)) {
 		t.Fatal(unknown, err)
 	}
-	if _, _, err := SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"gone"},{"id":"a","kind":"gone"}]}`)); err == nil {
+	if _, _, err := SettingsSection("publish", []byte(`{"targets":[{"id":"a","kind":"gone"},{"id":"a","kind":"gone"}]}`), builtIn); err == nil {
 		t.Fatal("two targets with one id")
 	}
 }

@@ -1,10 +1,6 @@
-import type { MonitorConfig, Source } from '#lib/api/index.ts';
-import { can, choices, providerOf, type Display, type Step } from './catalog.ts';
+import type { MonitorConfig } from '#lib/api/index.ts';
+import { can, providerOf, type Display, type Step } from './catalog.ts';
 import { exampleMessage, mappingOf } from './webhook.ts';
-
-export type SourceKind = Exclude<Source['kind'], 'builtin'>;
-
-export const sourceKinds = choices<SourceKind>('sources');
 
 /** Stands in for an address the server no longer knows. */
 export const NO_ADDRESS = 'YOUR-ADDRESS';

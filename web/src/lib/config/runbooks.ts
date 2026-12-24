@@ -24,12 +24,13 @@ export function runbookReach(
 
 /** Components without a runbook, the critical ones first, to say where one would help most. */
 export function uncovered(
-	runbooks: readonly Pick<Runbook, 'components' | 'checks'>[],
+	runbooks: readonly (Pick<Runbook, 'components' | 'checks'> & Partial<Pick<Runbook, 'draft' | 'paused'>>)[],
 	components: readonly Component[],
 	checks: readonly Check[]
 ): Component[] {
 	const covered = new Set(
 		runbooks.flatMap((runbook) => {
+			if (runbook.draft || runbook.paused) return []; // the responder doesn't get it
 			const reach = runbookReach(runbook, components, checks);
 			return [...reach.components.map((c) => c.id), ...reach.checks.map((c) => c.componentId)];
 		})

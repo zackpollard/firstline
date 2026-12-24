@@ -101,6 +101,24 @@ Firstline drops unselected fields and masks the key before shortening an answer,
 
 A request can be [sent from a runner](runners.md#sending-a-named-request) instead. The host's owner decides which addresses it may go to, whatever the server asks for. Whoever breaks into the server can send those apps any method, header and body, so list only apps for which that's acceptable. The runner's owner can read the secrets that such a request uses. A secret's entry has to allow both the address and the runner. The runner masks the answer before it's kept or sent back, and the server masks it again. A listed name is trusted to resolve to the right place, except that it can't lead to a loopback, link-local or cloud metadata address.
 
+## Plugins
+
+A plugin's file comes from a stranger, whoever it says it's by. There's no code in it, so nothing of it runs in Firstline. It can still mislead:
+
+- **A runbook is an instruction to the responder.** It's a draft that the responder can't see until a person takes it over, and that needs the version they've read. A replaced one is a draft again.
+- **A request uses your login.** It asks each time until an admin changes that, also after an update replaced it. Whether it only reads is what its author says. The page shows its method, address, headers and body. A key you enter is only allowed to go to the hosts of the requests you picked, and is stored under a name of its own, so a file can't choose one that Firstline goes by.
+- **A check rule can make a failure count for less.** It isn't ticked at first, in an update neither, the page lists the checks it would decide for, and it comes after all the rules you have. It can't mute a check.
+- **A tool server gets what the responder sends it.** It starts switched off and without a login, and its tools count as dangerous.
+- **An update goes by an ID that anybody can write.** The page says who made the plugin you have and where it came from. It warns, and ticks nothing, if the file says something else about its maker, or isn't a newer version. A copied name still fools it, so go by where you got the file.
+
+What the responder reads of a plugin while it's installed, such as a request's description, is marked as text from outside. Characters that nobody can see are refused, so what's shown is what's there.
+
+Only a signed-in admin can look at a file, install, update or remove, and not an API token. What's installed is exactly the file that was shown. Firstline doesn't look for updates, and has no list of plugins that it vouches for. Compare the SHA-256 with what the author publishes.
+
+Whoever renames what came from a plugin changes nothing about that: it's still off with the plugin, and still marked as text from outside. After the plugin is removed, what's left is yours. It counts again even if the plugin was off, and its text isn't marked any more.
+
+When the server fetches a file from an address, that address can see it. An address in your own network works because an admin entered it. A redirect only leads to public ones. What's after the path in an address, or a login in front of its host, doesn't get into the log, the database or the console.
+
 ## Chat accounts and approvals
 
 A private chat ID identifies the account allowed to act as the channel owner. Check it before saving a manually entered number. Treat a Start link, or a code to send to the bot, like a sign-in link. It works once, for ten minutes, with the bot and Firstline user that requested it, and only from a private chat with the bot. After that there’s an hour to save the channel. The console makes the QR code locally. Only a digest of the code is kept. The bot credential is sealed while setup is pending.

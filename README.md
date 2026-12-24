@@ -42,6 +42,7 @@ Firstline isn't made or endorsed by Anthropic.
 - On call with [Telegram](docs/telegram.md), [Slack](docs/slack.md) or [Discord](docs/discord.md): pages, questions and approvals in a chat
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)
+- [Plugins](docs/plugins.md): requests, runbooks and check rules that somebody has written for an app already
 - [Security](docs/security.md): what's trusted, what isn't, and how to report a problem
 - [Design](docs/design.md) and [architecture](docs/architecture.md), for working on it
 

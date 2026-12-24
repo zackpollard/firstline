@@ -369,10 +369,16 @@ type Runbook struct {
 	Body       string    `json:"body" doc:"Markdown"`
 	Components []string  `json:"components" doc:"Component slugs it applies to"`
 	Checks     []string  `json:"checks" doc:"Globs on check names it applies to"`
+	Draft      bool      `json:"draft,omitempty" doc:"It came from a plugin, and the responder doesn't see it until somebody takes it over"`
 	Managed    bool      `json:"managed"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	FromPlugin
 }
+
+// Counts reports whether the responder may read it. It's an instruction to the responder, so
+// somebody has to stand behind it.
+func (r Runbook) Counts() bool { return !r.Draft && !r.Paused }
 
 // Change is something that happened to the infrastructure, such as a deploy.
 type Change struct {
@@ -401,4 +407,8 @@ type MCPServer struct {
 	LastError  string    `json:"lastError"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	FromPlugin
 }
+
+// Counts reports whether its tools can be used.
+func (m MCPServer) Counts() bool { return m.Enabled && !m.Paused }

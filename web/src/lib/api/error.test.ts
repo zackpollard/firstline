@@ -45,6 +45,12 @@ describe('ApiError', () => {
 		);
 	});
 
+	it('leaves the place in a file as it is written there', async () => {
+		const said = "licence: Firstline doesn't know this key.\ncontent.requests[0].url: a secret can't be part of an address";
+		const error = await problem(422, { errors: [{ location: 'body.file', message: said }] });
+		expect(error.fields['file']).toBe(said);
+	});
+
 	it('turns the detail into a sentence', async () => {
 		expect((await problem(409, { detail: 'this comes from your config files, so change it there' })).message).toBe(
 			'This comes from your config files, so change it there.'

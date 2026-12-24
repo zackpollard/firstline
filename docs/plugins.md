@@ -1,0 +1,248 @@
+# Plugins
+
+A plugin is one JSON file that teaches Firstline about an app. Somebody who knows the app writes it once, and everybody else picks what they need from it:
+
+- **Named requests**: questions that the responder can ask the app, and actions it can ask for.
+- **Runbooks**: what to do when something about the app fails.
+- **Check rules**: what a failing check of the app means.
+- **Tool servers**: where the app's own MCP server is.
+
+There's no code in a plugin. Firstline refuses a file that brings some, so a file can't do more than its contents say. Everything that comes out of one is a copy that you can read and change.
+
+## Where to get one
+
+From whoever made it: a file such as `acme-1.0.0.json`, or its address. Firstline has no list of plugins and doesn't look for any.
+
+Two come from Firstline itself. Download one from the folder [plugins](../plugins), or enter its address:
+
+- [Immich](../plugins/examples/immich): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/immich-1.0.0.json`
+- [Home Assistant](../plugins/examples/home-assistant): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/home-assistant-1.0.0.json`
+
+## Adding one
+
+An admin goes to **Settings > Plugins > Add a plugin** and chooses the file, or enters an address that starts with `https://`. Firstline then shows, before it stores anything:
+
+- what you agree to, in Firstline's own words: where its requests go, what your login is used for, what it can't do
+- everything that's in it, word for word
+- where the file is from and its SHA-256, so you can compare it with what the author published
+
+Tick what you want and enter what those things need, such as the app's address and a key. A field that nothing ticked needs isn't asked for. You can add the rest later on the plugin's page.
+
+Firstline can't check who wrote a file. The name in it is only what the file says. If an author publishes the SHA-256 somewhere you trust, compare the two.
+
+What you pick starts weaker than what you'd write yourself:
+
+|               | How it starts                                                                                          | Until                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Named request | asks for approval every time                                                                           | an admin changes that at the request                                                                                   |
+| Runbook       | a draft that the responder can't see                                                                   | somebody has read it and chooses **Take it over**                                                                      |
+| Check rule    | counts at once, after all the rules you have. The page says for which checks. It isn't ticked at first |                                                                                                                        |
+| Tool server   | switched off, without a login, and each of its tools counts as dangerous                               | an admin switches it on. If you tick **Let its tools do what the plugin suggests**, they start with that class instead |
+
+A key you enter is kept like any other stored secret, sealed and with the hosts it may go to. Its name starts with `plugin_` and the plugin's ID. You can choose another one instead that's under **Secret access** in **Settings > Secrets**, also one from a connected store. If that one isn't allowed to go to the app's address, it's refused, and you decide there. Use a key that can only do what the picked requests need.
+
+## Living with one
+
+**Changing things.** Change what came from a plugin where you'd change anything else, its name too. It still belongs to the plugin, and the plugin's page says which ones you changed. To have the plugin's own version again, delete yours and add it from the plugin's page.
+
+**Updating.** Choose the newer file on the same page. Nothing updates by itself, and Firstline doesn't look for newer ones. You see what's new since your version and what differs for each thing: what it was, what it is now, and what you have if you changed it. For each one you choose to keep yours or to replace it. One you changed stays unless you say otherwise. So does a check rule, because it counts at once, and the page says for which checks. One that's replaced starts weak again: a request asks, a runbook is a draft, and a tool server is off. If the server has moved to another address, its login is gone and each of its tools counts as dangerous.
+
+An update goes by the ID in the file, and anybody can write that one. So the page says who made the one you have and where you got it. If the new file says something else about its name, author or page, is older, or is another file with the same version, you get a warning, nothing is ticked, and your login isn't chosen for it.
+
+**Going back.** The menu on its page goes back to the version before, once. What the update replaced is as it was, and what it added is gone. What somebody changed or added since the update stays. So does a request whose secret is gone, or may not go there any more. Firstline names what stayed.
+
+**Switching off.** Its requests can't run, its runbooks and rules don't count, and its tool servers aren't asked. Nothing is deleted, and switching it on again brings all of it back.
+
+**Removing.** You choose whether what came from it goes too. What you changed always stays. Things that stay are ordinary ones from then on, so they count again even if the plugin was off. A key that you entered for it goes too, unless something else still uses it, such as a monitor.
+
+Installing, updating, switching and removing need an admin who's signed in. An API token can't do it. Each one is in the audit log with the file's SHA-256.
+
+If the file in the database is no longer the one that was installed, the plugin's page says so and nothing can be added from it. Install it again to go on.
+
+## From config files
+
+```yaml
+plugins:
+  - from: plugins/acme-1.0.0.json
+    sha256: 9f2c41d80a6be2f1c7d3954e8b0f6a2d41c97e35b8f0d6a19e2c74b5830fd16a
+```
+
+`from` is a path beside the config files, or an address that starts with `https://`. `firstline plugin show` prints the `sha256`, and the console shows it too. Capitals and spaces in it don't matter. If the file is a different one, all of the files are refused and nothing changes. So an update is a change of these two lines.
+
+This only pins the file. What you want from it is either picked on its page, or written into the config files. To get it written for you:
+
+```sh
+firstline plugin show --content plugins/acme-1.0.0.json
+```
+
+That prints its requests, runbooks and rules in the form of the [config files](config-files.md). Replace `${…}` and `{{secret.…}}` yourself, and read the runbooks first, because there they aren't drafts. Tool servers have no section in the files.
+
+## Writing one
+
+You need the `firstline` binary and an editor. The image works too:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/plugin" -w /plugin \
+  ghcr.io/zackpollard/firstline plugin new my-app
+```
+
+**1. Start.** `firstline plugin new my-app` makes a folder that works already:
+
+```
+my-app/
+  plugin.yaml              what it is, what it asks for, requests, check rules and tool servers
+  runbooks/my-app-down.md  one file for each runbook
+  tests/status.yaml        one recorded answer for each test
+  README.md
+```
+
+**2. Change it.** Write down a question that you'd ask the app when it's in trouble, and find out how its API answers it. Choose the few parts of the answer that matter. Then write what you'd tell somebody who has never seen the app fail.
+
+**3. Test it.** `firstline plugin test my-app` checks everything that Firstline would check, and then tries each request on the answer that you recorded. Nothing is sent. A mistake is named with its place:
+
+```
+firstline: this can't be installed yet
+content.requests[0].url: a secret can't be part of an address. Put it in a header
+```
+
+**4. Look at it.** `firstline plugin show my-app` prints what somebody sees before they install it. With `--against my-app-0.1.0.json` it prints what's new since then.
+
+**5. Share it.** `firstline plugin pack my-app` runs the tests and writes `my-app-0.1.0.json` and its SHA-256. Put the file wherever people can download it, and the SHA-256 beside its description. The same folder always makes the same file. For a change, raise `version` first.
+
+Two whole ones are in [plugins/examples](../plugins/examples): [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
+
+### What makes a good one
+
+- A request's `description` is what the responder goes by. Say what it tells and when to ask it: "Look here first when uploads fail."
+- Return a few fields, not the whole answer. An answer can have names, addresses or paths of the person who runs the app.
+- Say in `help` which permissions the key needs, and let one that can only read do for the reads.
+- A runbook is for somebody else's installation. Don't name your hosts, containers or paths. Say what must never be done.
+- A check rule goes by names, and people name their checks differently. Use a pattern that only fits your app.
+
+## The file
+
+`plugin.yaml` holds this. `pack` writes the same as JSON, with the runbooks from the folder in it. A key that isn't listed here is an error, and so is one that's there twice.
+
+| Key          |                                                                                                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`     | `1`                                                                                                                                                              |
+| `id`         | 2 to 32 lowercase letters, digits and dashes, with a letter first. An update goes by it, so it never changes. It can't be `firstline` or start with `firstline-` |
+| `name`       | up to 80 characters                                                                                                                                              |
+| `version`    | three numbers, such as `1.0.0`, optionally with something such as `-beta.1` after them                                                                           |
+| `by`, `home` | who made it, and an `https://` address where people find out more. Optional                                                                                      |
+| `needs`      | the oldest Firstline that it works with, in quotes, such as `"1.2"`. Optional                                                                                    |
+| `content`    | `fields`, `requests`, `runbooks`, `checkRules` and `toolServers`. At least one thing to pick                                                                     |
+
+Limits: 256 KB, 32 levels deep, 20 fields and 50 of each other thing. An address and a header's value have up to 2,000 characters. Text has to be UTF-8 without characters that nobody can see. YAML anchors aren't read, and a text that looks like a number needs quotes.
+
+### Fields
+
+What only the person who installs it knows.
+
+```yaml
+fields:
+  - {
+      name: url,
+      label: Address,
+      type: url,
+      required: true,
+      help: "The one you open in a browser.",
+    }
+  - { name: token, label: API token, type: secret, required: true }
+  - { name: room, label: Room, type: text, required: true }
+```
+
+| Type     | Used as            | Where                                                                                                            |
+| -------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `url`    | `${url}`           | at the start of an address, in headers, bodies and runbooks                                                      |
+| `text`   | `${room}`          | in the path or query of an address, in headers, bodies and runbooks                                              |
+| `secret` | `{{secret.token}}` | in headers and bodies only. Its value never gets into a request's settings, a runbook or what the responder sees |
+
+An address and a secret need `required: true`, and so does a text that's part of a path. A field called `password`, `token` or `key` has to be a secret, because the others end up in what's added, for people and the responder to read. Each field has to be used. A value is filled in once and as plain text, so nothing in it can change the rest of a request.
+
+### Requests
+
+As in the [config files](config-files.md#named-requests), without `ask` and `runner`: the person who installs it decides those. Names have up to 56 lowercase letters, digits and dashes. Start them with the name of your app.
+
+```yaml
+requests:
+  - name: acme-queue
+    description: Says how many jobs wait in one queue. Look here when mail is late.
+    class: read # or operate, or write, by what it does to the app
+    method: GET
+    url: "${url}/api/queues/{queue}"
+    headers: { Authorization: "Bearer {{secret.token}}" }
+    args: # what the responder fills in
+      queue: { description: Which queue, values: [mail, images] } # or a pattern
+    answer:
+      fields: [{ name: Waiting, path: jobs.waiting }] # or text: true, or no answer for the status only
+```
+
+`url` starts with a `url` field, or with a public address such as `https://api.example.com/`. A field can't be a part of the host. A `body` is written as YAML, not as JSON inside a text.
+
+A request has up to 20 headers and 10 `args`, and an `arg` has up to 100 `values`. Each `arg` has to be used in the address or in the body. A `pattern` has to fit the whole value. A very large one is refused, such as `[a-z]{1,1000}` a few times over. `answer` has up to 50 `fields`, and `limit` is how many items come back of a list: 20 without it, and 100 at most.
+
+### Runbooks
+
+Each file in `runbooks/` is one, in the form that config files have, but without `components`:
+
+```markdown
+---
+slug: acme-mail-late
+title: Mail goes out late
+checks: ["Acme mail*"]
+---
+
+1. Ask for the queue with the request `acme-queue`.
+2. If nothing is being sent, look at the log of the worker, not of the web server.
+```
+
+`checks` are patterns for the names of checks. A command in a runbook that has a variable of the shell in it needs `$NAME` instead of `${NAME}`.
+
+### Check rules
+
+```yaml
+checkRules:
+  - name: search # so that an update finds it again
+    matchName: "Acme search*"
+    impact: degraded # none, degraded or outage
+    graceSeconds: 300
+```
+
+A rule has `matchName`, `matchLabels` or both, and `impact`, `graceSeconds` or both. It can't mute a check, and it can't be for all of them: `matchName` or a value in `matchLabels` needs three letters or digits in a row.
+
+### Tool servers
+
+```yaml
+toolServers:
+  - slug: acme
+    name: Acme
+    url: "${url}/mcp"
+    class: write # what you'd suggest for its tools: read, operate, write or dangerous
+    readTools: ["list_*", get_status] # those that only read
+```
+
+`class` and `readTools` are suggestions, and count only if somebody ticks them. If the server needs a login, say in the README which one. It's entered at the tool server.
+
+### Tests
+
+Each file in `tests/` tries one request.
+
+```yaml
+request: acme-queue
+settings: { url: https://acme.example.invalid }
+args: { queue: mail }
+answers:
+  - request: GET https://acme.example.invalid/api/queues/mail
+    status: 200
+    json: { jobs: { waiting: 412 } } # or text: "…"
+returns: { Waiting: 412 }
+```
+
+It fails if the request would go somewhere else, if a field isn't in the answer, or if the responder would see something other than `returns`. Take the answer from the real app and replace everything private in it. Leave out secrets: a test sends nothing, so it needs none.
+
+## What stays the same
+
+`format: 1` is a promise. A file that installs today installs in every later release. Later releases can add keys and allow more, but don't change what a key means. If something ever has to change, that's `format: 2` beside this one.
+
+A file that needs a newer Firstline, because of its `format` or `needs`, is refused with that reason. So is one that brings code, which no Firstline takes yet.

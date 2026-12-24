@@ -16,8 +16,10 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/publish/targets"
 	"github.com/zackpollard/firstline/internal/repository/settings"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
 type position struct {
@@ -54,6 +56,7 @@ type files struct {
 	escalations []item[escalation]
 	policies    []item[policyRule]
 	books       []item[runbook]
+	plugins     []item[pinnedPlugin]
 	app         *item[appConfig]
 	repos       []item[settings.RepositoryInput]
 	settings    map[string]any
@@ -73,6 +76,9 @@ func (f *files) lacks(pos position, what string, err error) {
 	}
 	f.skipped = append(f.skipped, fmt.Errorf("%s:%d: %s: %w", pos.file, pos.line, what, err))
 }
+
+// available asks the registries each time, because plugins come and go.
+var available = domain.Kinds{Engines: engines.Providers.Kinds, Targets: targets.Providers.Kinds}
 
 func unknown(err error) bool {
 	_, ok := errors.AsType[*domain.UnknownKindError](err)
@@ -223,6 +229,8 @@ func (f *files) load(name, text string) {
 				loadList(f, name, seq, &f.repos)
 			case "policyRules":
 				loadList(f, name, seq, &f.policies)
+			case "plugins":
+				loadList(f, name, seq, &f.plugins)
 			default:
 				f.bad(at(name, kv.Key), "Unknown key %s", key)
 			}
@@ -326,7 +334,7 @@ func (f *files) sections(name string, node ast.Node) {
 			f.bad(pos, "Invalid settings")
 			continue
 		}
-		value, kinds, err := domain.SettingsSection(key, data)
+		value, kinds, err := domain.SettingsSection(key, data, available)
 		if err != nil {
 			f.bad(pos, "%s: %v", key, err)
 			continue

@@ -196,7 +196,7 @@ func (s *Service) upload(ctx context.Context, t domain.PublishTarget) error {
 	}
 	e, ok := targets.Providers.Lookup(t.Kind)
 	if !ok {
-		return &domain.UnknownKindError{Field: "kind", What: "publish target", Kind: t.Kind}
+		return domain.UnknownKind("publish target", t.Kind, nil)
 	}
 	var secret string
 	if e.Has("credential") {

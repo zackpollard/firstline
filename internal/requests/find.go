@@ -86,6 +86,7 @@ func (s Service) Find(ctx context.Context, call domain.ToolCall, store, text, ve
 	if err != nil {
 		return none, fmt.Errorf("could not open store %s: %w", store, err)
 	}
+	defer s.close(st)
 	if err := s.DB.AppendAudit(ctx, call.Actor, "store.search", "store", store, store, map[string]string{"call": call.ID, "text": text}); err != nil {
 		return none, errors.New("could not record the search")
 	}

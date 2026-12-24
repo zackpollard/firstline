@@ -1,0 +1,178 @@
+{
+  "format": 1,
+  "id": "immich",
+  "name": "Immich",
+  "version": "1.0.0",
+  "by": "Firstline",
+  "home": "https://github.com/zackpollard/firstline/tree/main/plugins/examples/immich",
+  "content": {
+    "fields": [
+      {
+        "name": "url",
+        "label": "Address",
+        "type": "url",
+        "required": true,
+        "help": "The one you open in a browser, or the one inside your network, such as http://immich-server:2283."
+      },
+      {
+        "name": "key",
+        "label": "API key",
+        "type": "secret",
+        "required": true,
+        "help": "Make one as an admin of Immich, under Account settings, API keys. It needs server.storage and queue.read, and queue.update if you add the request that lets a queue go on."
+      }
+    ],
+    "requests": [
+      {
+        "name": "immich-queues",
+        "description": "Lists Immich's queues with how many jobs wait, run and failed in each, and which are paused. Look here when thumbnails, search or faces are missing for new photos. Needs Immich 2.4 or newer.",
+        "method": "GET",
+        "url": "${url}/api/queues",
+        "headers": {
+          "x-api-key": "{{secret.key}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Queues",
+              "path": "*"
+            }
+          ],
+          "limit": 30
+        },
+        "class": "read"
+      },
+      {
+        "name": "immich-storage",
+        "description": "Says how full the disk is that Immich keeps photos on. Look here first when uploads fail.",
+        "method": "GET",
+        "url": "${url}/api/server/storage",
+        "headers": {
+          "x-api-key": "{{secret.key}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Size",
+              "path": "diskSize"
+            },
+            {
+              "name": "Free",
+              "path": "diskAvailable"
+            },
+            {
+              "name": "Used percent",
+              "path": "diskUsagePercentage"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "immich-version",
+        "description": "Says which version of Immich is running. Compare it with the day the trouble started.",
+        "method": "GET",
+        "url": "${url}/api/server/version",
+        "answer": {
+          "fields": [
+            {
+              "name": "Major",
+              "path": "major"
+            },
+            {
+              "name": "Minor",
+              "path": "minor"
+            },
+            {
+              "name": "Patch",
+              "path": "patch"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "immich-resume-queue",
+        "description": "Lets a paused queue of Immich go on. It starts no jobs that weren't waiting already. Needs Immich 2.4 or newer.",
+        "method": "PUT",
+        "url": "${url}/api/queues/{queue}",
+        "headers": {
+          "x-api-key": "{{secret.key}}"
+        },
+        "body": {
+          "isPaused": false
+        },
+        "args": {
+          "queue": {
+            "description": "The name of the queue, as immich-queues lists it",
+            "values": [
+              "thumbnailGeneration",
+              "metadataExtraction",
+              "videoConversion",
+              "smartSearch",
+              "faceDetection",
+              "facialRecognition",
+              "duplicateDetection",
+              "ocr",
+              "sidecar",
+              "library",
+              "backgroundTask",
+              "storageTemplateMigration",
+              "backupDatabase"
+            ]
+          }
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Paused",
+              "path": "isPaused"
+            },
+            {
+              "name": "Waiting",
+              "path": "statistics.waiting"
+            }
+          ]
+        },
+        "class": "operate"
+      }
+    ],
+    "runbooks": [
+      {
+        "slug": "immich-disk-full",
+        "title": "The disk with the photos is full",
+        "checks": [
+          "Immich storage*",
+          "Immich disk*"
+        ],
+        "body": "1. Ask how full it is with the request `immich-storage`. It's about the disk that holds the uploads. The database can be on another one, so look at that as well.\n2. Find out what grew: database backups in `backups/`, videos in `encoded-video/`, thumbnails in `thumbs/`, or the photos themselves in `upload/` and `library/`.\n3. **Never delete anything in `upload/` or `library/`.** Those are the originals, and Immich can't make them again.\n4. Thumbnails and encoded videos can be made again, but that takes hours of work for the machine. Leave that decision to a person.\n5. Uploads work again on their own once there's room. The phone apps try again by themselves.\n"
+      },
+      {
+        "slug": "immich-down",
+        "title": "Immich doesn't answer",
+        "checks": [
+          "Immich",
+          "Immich server*"
+        ],
+        "body": "1. Look at the state and the last lines of the log of the server's container, and of its database's. The server waits for the database, so a database that restarts over and over is the cause and not a second problem.\n2. If the log says that a file called `.immich` is missing, the folder with the photos isn't mounted. **Don't create that file, and don't restart into an empty folder.** Immich would write new photos to the wrong disk. Mount the folder again first.\n3. If the log speaks of a migration, an update is changing the database. That can take many minutes on a large library. Restarting in the middle of it makes it worse, so wait and say how far it is.\n4. If the disk is full, say so and stop there. A restart doesn't help. See the runbook for a full disk.\n5. Only restart the server's container when the database is healthy and the folder is mounted.\n"
+      },
+      {
+        "slug": "immich-photos-not-processed",
+        "title": "New photos have no thumbnails, or search doesn't find them",
+        "checks": [
+          "Immich machine learning*",
+          "Immich queues*"
+        ],
+        "body": "Uploads are safe in this state. Only the work afterwards stands still, so there's time to look.\n\n1. Ask for the queues with the request `immich-queues`.\n   - A queue that's **paused** with jobs waiting: somebody paused it, or an update did. Ask in the incident before letting it go on, because it may have been paused to spare the machine.\n   - A queue that's **active with thousands waiting**: it's working through a backlog, for example after a large import. Compare two answers a few minutes apart. If the number falls, there's nothing to fix.\n   - **Many failed jobs** in `smartSearch`, `faceDetection` or `ocr`: the machine learning container is the place to look.\n   - **Many failed jobs** in `thumbnailGeneration` or `videoConversion`: look at the server's log for the file they fail on.\n2. The machine learning container downloads its models the first time it needs them. Without a way out to the internet it fails each time, and says so in its log.\n3. If it was killed for using too much memory, say how much it's allowed and how much it wanted. Restarting alone only helps until the next large batch.\n"
+      }
+    ],
+    "checkRules": [
+      {
+        "name": "machine-learning",
+        "matchName": "Immich machine learning*",
+        "impact": "degraded",
+        "graceSeconds": 300
+      }
+    ]
+  }
+}

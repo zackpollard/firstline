@@ -54,7 +54,7 @@ func TestIntegrationCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogFile(t, "../domain/integrations_gen.go", formatted)
-	data, err := json.MarshalIndent(map[string][]entry{
+	data, err := json.MarshalIndent(map[string][]integration.Provider{
 		"engines": catalog(&engines.Providers), "channels": catalog(&channels.Providers), "sources": catalog(&sources.Providers), "targets": catalog(&targets.Providers), "stores": catalog(&secretstores.Providers), "importers": catalog(&importers.Providers),
 	}, "", "  ")
 	if err != nil {
@@ -63,31 +63,10 @@ func TestIntegrationCatalog(t *testing.T) {
 	catalogFile(t, "../../web/src/lib/config/integrations.json", append(data, '\n'))
 }
 
-type entry struct {
-	Kind         string              `json:"kind"`
-	Name         string              `json:"name"`
-	Description  string              `json:"description"`
-	Capabilities []string            `json:"capabilities"`
-	Fields       []field             `json:"fields"`
-	Display      integration.Display `json:"display"`
-}
-
-type field struct {
-	integration.Field
-	Width string `json:"width,omitempty"`
-}
-
-func catalog[T any](r *integration.Registry[T]) []entry {
-	out := []entry{}
+func catalog[T any](r *integration.Registry[T]) []integration.Provider {
+	out := []integration.Provider{}
 	for _, e := range r.List() {
-		v := entry{Kind: e.Kind, Name: e.Name, Description: e.Description, Capabilities: []string{}, Fields: []field{}, Display: e.Display}
-		for _, c := range e.Capabilities {
-			v.Capabilities = append(v.Capabilities, c.Name)
-		}
-		for _, f := range e.Fields {
-			v.Fields = append(v.Fields, field{f, f.Width})
-		}
-		out = append(out, v)
+		out = append(out, e.Public())
 	}
 	return out
 }
@@ -116,7 +95,7 @@ func catalogFile(t *testing.T, path string, data []byte) {
 // choose from them in this one. A new kind can come anywhere in between.
 func TestPickerOrder(t *testing.T) {
 	for family, tc := range map[string]struct {
-		entries []entry
+		entries []integration.Provider
 		want    string
 	}{
 		"sources":   {catalog(&sources.Providers), "kuma healthchecks netdata alertmanager grafana webhook"},

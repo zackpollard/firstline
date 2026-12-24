@@ -326,9 +326,9 @@ func (s *Store) DeleteCheck(ctx context.Context, checkID string) error {
 
 func (s *Store) CheckRules(ctx context.Context) ([]domain.CheckRule, error) {
 	return all(ctx, s, func(r scanner) (v domain.CheckRule, err error) {
-		err = r.Scan(&v.ID, &v.Position, &v.SourceID, &v.MatchName, jsonCol{&v.MatchLabels}, &v.ComponentID, &v.Impact, &v.GraceSeconds, &v.Muted, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
+		err = r.Scan(&v.ID, &v.Position, &v.SourceID, &v.MatchName, jsonCol{&v.MatchLabels}, &v.ComponentID, &v.Impact, &v.GraceSeconds, &v.Muted, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt}, &v.Plugin, &v.Paused)
 		return v, err
-	}, `SELECT id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at FROM check_rules ORDER BY position, id`)
+	}, `SELECT id, position, source_id, match_name, match_labels, component_id, impact, grace_seconds, muted, managed, created_at, updated_at`+fromPlugin("checkRule", "check_rules")+` FROM check_rules ORDER BY position, id`)
 }
 
 // ReplaceCheckRules swaps the whole ordered list.

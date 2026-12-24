@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"time"
@@ -22,7 +23,7 @@ const storeTime = 10 * time.Second
 func kindOf(name string) (secretstores.Definition, error) {
 	e, ok := secretstores.Providers.Lookup(name)
 	if !ok {
-		return secretstores.Definition{}, &domain.UnknownKindError{Field: "kind", What: "secret store", Kind: name}
+		return secretstores.Definition{}, domain.UnknownKind("secret store", name, secretstores.Providers.Kinds())
 	}
 	return e.Provider, nil
 }
@@ -34,8 +35,17 @@ func (s Service) runtime() integration.Runtime {
 // CheckStore says what's wrong with the settings of a store that has its login with it.
 func (s Service) CheckStore(st SecretStore) error {
 	d, err := kindOf(st.Kind)
+	if err != nil {
+		return err
+	}
+	return s.opens(d, st.Config)
+}
+
+// opens says why a store can't be made from its settings and its login.
+func (s Service) opens(d secretstores.Definition, config map[string]string) error {
+	st, err := d.Open(s.runtime(), config)
 	if err == nil {
-		_, err = d.Open(s.runtime(), st.Config)
+		s.close(&openStore{st, d, d.Secrets(config)})
 	}
 	return err
 }
@@ -74,7 +84,7 @@ func (s Service) split(old Settings, st SecretStore) (SecretStore, string, error
 	}
 	full := maps.Clone(config)
 	maps.Copy(full, login)
-	if _, err := d.Open(s.runtime(), full); err != nil || !given {
+	if err := s.opens(d, full); err != nil || !given {
 		return st, kept, err
 	}
 	raw, err := json.Marshal(login)
@@ -125,7 +135,27 @@ func (s Service) open(v Settings, name string) (*openStore, error) {
 	return &openStore{st, d, d.Secrets(config)}, err
 }
 
+// close lets go of what some stores hold on to. What they gave out is used all the same when that
+// goes wrong.
+func (s Service) close(st *openStore) {
+	c, ok := st.Store.(io.Closer)
+	if !ok {
+		return
+	}
+	if c.Close() != nil {
+		// Its error could repeat a secret that it gave out.
+		s.Log.Warn("Could not close a secret store", "kind", st.kind.Kind)
+	}
+}
+
+func (s Service) closeAll(opened map[string]*openStore) {
+	for _, st := range opened {
+		s.close(st)
+	}
+}
+
 // fetch keeps the stores it opened, so that a request with several secrets signs in once.
+// Whoever calls it closes them.
 func (s Service) fetch(ctx context.Context, v Settings, opened map[string]*openStore, store, key string) (value string, err error) {
 	defer func() {
 		if err != nil {
@@ -163,6 +193,7 @@ func (s Service) Test(ctx context.Context, by domain.Actor, name string) ([]secr
 	if err != nil {
 		return nil, err
 	}
+	defer s.close(st)
 	if err = s.DB.AppendAudit(ctx, by, "store.test", "store", name, name, nil); err != nil {
 		return nil, errors.New("could not record the test")
 	}

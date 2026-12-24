@@ -8,7 +8,7 @@
 	import ChatRooms from './ChatRooms.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
-	import { can, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import { byline, can, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import ProviderFields from '#lib/config/ProviderFields.svelte';
 	import Steps from '#lib/config/Steps.svelte';
 	import { names } from '#lib/data/index.ts';
@@ -34,6 +34,7 @@
 	let proof = $state<{ bot: string; code: string; account: string }>();
 	const kind = $derived(channel ? kinds.find((k) => k.kind === channel.kind) : chosen);
 	const label = (k: string) => nameOf('channels', k);
+	const by = $derived(byline(providerOf('channels', kind?.kind ?? '')));
 	/** It's one browser's address, which only that browser can give. */
 	const enrolled = (k: ChannelKindInfo) => can(providerOf('channels', k.kind), 'subscription');
 	const display = $derived(kind && providerOf('channels', kind.kind)?.display);
@@ -104,6 +105,7 @@
 	{#if !kind}
 		<ul class="-my-2 divide-y divide-line">
 			{#each kinds.filter((k) => !enrolled(k)) as option (option.kind)}
+				{const by = $derived(byline(providerOf('channels', option.kind)))}
 				<li>
 					<button
 						type="button"
@@ -114,6 +116,7 @@
 						<span class="min-w-0 flex-1">
 							<span class={['block font-semibold', !option.available && 'text-ink-3']}>{label(option.kind)}</span>
 							<span class="block text-sm text-ink-2">
+								{#if by}{by}.{/if}
 								{option.description}
 								{#if !option.available}<span class="mt-0.5 block text-warn-text">Not available. {option.unavailable}</span>{/if}
 							</span>
@@ -130,6 +133,7 @@
 			ondone={() => (open = false)}
 			oncancel={() => (open = false)}
 		>
+			{#if by}<p class="-mb-3 text-sm text-ink-2">{by}. It gets what you enter here, and every page that goes through it.</p>{/if}
 			<p class="-mb-1 text-ink-2">
 				{kind.description}
 				{#if !display?.ways}{kind.canAck

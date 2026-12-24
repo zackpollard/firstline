@@ -31,6 +31,7 @@ Start with the demo and open **[/app/kit](http://localhost:5173/app/kit)**. It s
 | `src/lib/room/`      | What an incident does, how it ends, what outsiders read about it: the logic with its tests.                         |
 | `src/lib/config/`    | What the components, signals, maintenance and runbooks pages share, and the logic behind them.                      |
 | `src/lib/shell/`     | Navigation and everything else around a page.                                                                       |
+| `src/lib/plugins/`   | Looking at a plugin's file, picking from it, and what becomes of that.                                              |
 | `src/lib/people/`    | Hours, rotas, policy rules and channels: the logic with its tests, and the pieces that several pages use.           |
 | `src/demo/`          | The API in memory, and the kit page. Never in a build.                                                              |
 
@@ -38,20 +39,21 @@ Start with the demo and open **[/app/kit](http://localhost:5173/app/kit)**. It s
 
 Each page has its own folder. Work in yours, and put components that only it uses beside it.
 
-| Address                                                                                                                   | Folder in `(app)/`                                |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `/`                                                                                                                       | `+page.svelte`                                    |
-| `/incidents`, `/incidents/new`, `/incidents/{number}`                                                                     | `incidents/`, `incidents/new/`, `incidents/[id]/` |
-| `/components`, `/components/dependencies`, `/components/{id}`                                                             | `components/(list)/…`, `components/[id]/`         |
-| `/signals`, then `checks`, `rules`, `monitors`, `changes`                                                                 | `signals/…`                                       |
-| `/signals/monitors/{id}`, `/signals/monitors/import`, `/signals/monitors/comparing`                                       | `signals/monitors/…`                              |
-| `/maintenance`, `/maintenance/{id}`                                                                                       | `maintenance/`, `maintenance/[id]/`               |
-| `/on-call`, then `rotas`, `escalation`, `channels`                                                                        | `on-call/…`                                       |
-| `/responder`, then `policy`, `runners`, `tools`, `activity`                                                               | `responder/…`                                     |
-| `/memory`, `/memory/new`, `/memory/{id}`                                                                                  | `memory/`, `memory/new/`, `memory/[id]/`          |
-| `/runbooks`, `/runbooks/new`, `/runbooks/{id}`                                                                            | `runbooks/`, `runbooks/new/`, `runbooks/[id]/`    |
-| `/settings`, then `detection`, `paging`, `people`, `tokens`, `secrets`, `subscribers`, `publishing`, `retention`, `audit` | `settings/…`                                      |
-| `/me`                                                                                                                     | `me/`                                             |
+| Address                                                                                                                              | Folder in `(app)/`                                |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| `/`                                                                                                                                  | `+page.svelte`                                    |
+| `/incidents`, `/incidents/new`, `/incidents/{number}`                                                                                | `incidents/`, `incidents/new/`, `incidents/[id]/` |
+| `/components`, `/components/dependencies`, `/components/{id}`                                                                        | `components/(list)/…`, `components/[id]/`         |
+| `/signals`, then `checks`, `rules`, `monitors`, `changes`                                                                            | `signals/…`                                       |
+| `/signals/monitors/{id}`, `/signals/monitors/import`, `/signals/monitors/comparing`                                                  | `signals/monitors/…`                              |
+| `/maintenance`, `/maintenance/{id}`                                                                                                  | `maintenance/`, `maintenance/[id]/`               |
+| `/on-call`, then `rotas`, `escalation`, `channels`                                                                                   | `on-call/…`                                       |
+| `/responder`, then `policy`, `runners`, `tools`, `activity`                                                                          | `responder/…`                                     |
+| `/memory`, `/memory/new`, `/memory/{id}`                                                                                             | `memory/`, `memory/new/`, `memory/[id]/`          |
+| `/runbooks`, `/runbooks/new`, `/runbooks/{id}`                                                                                       | `runbooks/`, `runbooks/new/`, `runbooks/[id]/`    |
+| `/settings`, then `detection`, `paging`, `people`, `tokens`, `secrets`, `subscribers`, `publishing`, `plugins`, `retention`, `audit` | `settings/…`                                      |
+| `/settings/plugins/add`, `/settings/plugins/{id}`                                                                                    | `settings/plugins/…`                              |
+| `/me`                                                                                                                                | `me/`                                             |
 
 Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`, and so does a page below a section that has its own heading: its file is called `+page@(app).svelte`, which leaves the section's heading and tabs out.
 

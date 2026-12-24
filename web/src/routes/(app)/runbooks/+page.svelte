@@ -6,6 +6,7 @@
 	import { loadChecks, loadRunbooks } from '#lib/config/load.ts';
 	import { excerpt, runbookReach, uncovered } from '#lib/config/runbooks.ts';
 	import { shared } from '#lib/data/index.ts';
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import { plural } from '#lib/format.ts';
 	import { Button, Empty, Loadable, Managed, PageHeader, SearchInput, Section, Table, Time } from '#lib/ui/index.ts';
 
@@ -28,6 +29,8 @@
 		{runbook.title}
 	</a>
 	{#if runbook.managed}<Managed />{/if}
+	{#if runbook.draft}<span class="rounded-sm bg-sunken px-1.5 py-0.5 text-sm font-normal text-ink-2">Draft</span>{/if}
+	<FromPlugin from={runbook} />
 	<span class="block max-w-prose text-sm font-normal text-ink-2">{excerpt(runbook.body)}</span>
 {/snippet}
 {#snippet about(runbook: Runbook)}

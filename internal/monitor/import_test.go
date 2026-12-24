@@ -270,7 +270,7 @@ func TestImportedJobs(t *testing.T) {
 		if list, err := s.List(ctx); err != nil || len(list) != 3 {
 			t.Error(len(list), err)
 		}
-		if _, err := s.Import(ctx, domain.System, "abacus", in); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := s.Import(ctx, domain.System, "abacus", in); err == nil || !strings.Contains(err.Error(), `no importer called "abacus"`) {
 			t.Error(err)
 		}
 	})

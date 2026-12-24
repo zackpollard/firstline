@@ -61,6 +61,9 @@ func (v Settings) at(o Order) (Request, error) {
 	if i < 0 || o.Version == "" || o.Version != v.Version(o.Name) {
 		return Request{}, ErrChanged
 	}
+	if v.Plugins[o.Name].Paused {
+		return Request{}, ErrPaused
+	}
 	return v.Requests[i], nil
 }
 
@@ -118,6 +121,7 @@ func (s Service) run(ctx context.Context, o Order, call string, ready func(conte
 func (s Service) values(ctx context.Context, by domain.Actor, v Settings, names []string, what map[string]string) (map[string]string, error) {
 	values := map[string]string{}
 	opened := map[string]*openStore{}
+	defer s.closeAll(opened)
 	for _, n := range names {
 		if err := s.DB.AppendAudit(ctx, by, "secret.use", "secret", n, n, what); err != nil {
 			return nil, errors.New("could not record secret use")

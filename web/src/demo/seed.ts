@@ -3,6 +3,8 @@ import { approvalAction, argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
+import { heatingBook, installedFile } from './plugin-files.ts';
+import { seedPlugin } from './plugins.ts';
 import { proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts';
 
 const MIN = 60_000;
@@ -1462,10 +1464,17 @@ export function seed(now: number): Db {
 		components: about,
 		checks: checkGlobs,
 		managed: slug === 'power',
+		draft: false,
 		createdAt: old,
 		updatedAt: at(19 * DAY)
 	});
+	const draft: Db['runbooks'][number] = {
+		...book('heating-cold', 'The heating stays cold', heatingBook, [], ['Heating*']),
+		...{ plugin: 'heating', draft: true, updatedAt: at(2 * HOUR) }
+	};
+	const heating = seedPlugin(installedFile, draft, at(2 * HOUR));
 	const runbooks: Db['runbooks'] = [
+		draft,
 		book(
 			'photos-db',
 			'The Photos database',
@@ -1655,6 +1664,11 @@ export function seed(now: number): Db {
 					runners: ['atlas'],
 					description: 'Read queue and deployment status',
 					hosts: ['app.example', 'deploy.example']
+				},
+				{
+					name: 'plugin_heating_token',
+					description: 'Entered for the plugin heating.',
+					hosts: ['heating.harbourlane.example']
 				}
 			],
 			requests: [
@@ -1692,7 +1706,8 @@ export function seed(now: number): Db {
 					class: 'read',
 					ask: 'policy',
 					runner: 'atlas'
-				}
+				},
+				heating.request
 			]
 		},
 		repositories: [
@@ -1709,6 +1724,7 @@ export function seed(now: number): Db {
 		],
 		mcpServers,
 		runbooks,
+		plugins: [heating.plugin],
 		experience: [2, 1].map((version) => ({
 			version,
 			at: at(2 * DAY - (45 + version) * MIN),
@@ -1785,7 +1801,7 @@ export function seed(now: number): Db {
 			retention: { alertDays: 90, outputDays: 90 },
 			managed: {}
 		},
-		secrets: ['anthropic_api_key', 's3_status', 'storage_token'],
+		secrets: ['anthropic_api_key', 'plugin_heating_token', 's3_status', 'storage_token'],
 		publishStatus: [{ targetId: 'pub_s3', lastSuccess: at(7 * MIN), lastAttempt: at(7 * MIN), lastError: '' }],
 		subscriptions: [
 			{

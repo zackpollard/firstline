@@ -1,4 +1,5 @@
 import { reachOfAll } from '../lib/config/graph.ts';
+import { outcomeOf } from '../lib/config/rules.ts';
 import type { EventType, LiveEvent } from '../lib/data/events.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
 import { argumentLines } from './approval.ts';
@@ -124,6 +125,13 @@ export class World {
 		const { name = '' } = this.find(list, id) as { name?: string };
 		this.#removed.set(id, name);
 		list.splice(list.indexOf(this.find(list, id)), 1);
+	}
+
+	/** Gives every check that nobody edited what the rules say now. */
+	applyRules() {
+		this.db.checks = this.db.checks.map((c) => (c.configured || c.managed ? c : { ...c, ...outcomeOf(this.db.checkRules, c) }));
+		this.publish('check.changed');
+		this.recompute();
 	}
 
 	audit(by: Actor, action: string, objectKind: string, objectId: string, data: unknown = {}) {

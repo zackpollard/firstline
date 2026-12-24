@@ -1,0 +1,12 @@
+request: immich-queues
+settings: { url: https://photos.example.invalid }
+answers:
+  - request: GET https://photos.example.invalid/api/queues
+    status: 200
+    json:
+      - { name: thumbnailGeneration, isPaused: true, statistics: { active: 0, completed: 0, failed: 0, delayed: 0, waiting: 412, paused: 0 } }
+      - { name: smartSearch, isPaused: false, statistics: { active: 2, completed: 0, failed: 7, delayed: 0, waiting: 38, paused: 0 } }
+returns:
+  Queues:
+    - { name: thumbnailGeneration, isPaused: true, statistics: { active: 0, completed: 0, failed: 0, delayed: 0, waiting: 412, paused: 0 } }
+    - { name: smartSearch, isPaused: false, statistics: { active: 2, completed: 0, failed: 7, delayed: 0, waiting: 38, paused: 0 } }
