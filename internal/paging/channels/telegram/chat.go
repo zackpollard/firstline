@@ -107,8 +107,11 @@ type polling struct{ Channel }
 
 func (polling) Received(context.Context, channels.Incoming) error { return nil }
 func (polling) Close()                                            {}
+func (polling) Missed(context.Context, channels.Place, time.Time) ([]channels.Incoming, error) {
+	return nil, nil
+}
 
-func (t Channel) Connect(context.Context, channels.Gap) (channels.Connection, error) {
+func (t Channel) Connect(context.Context) (channels.Connection, error) {
 	return polling{t}, nil
 }
 

@@ -128,14 +128,14 @@ func (x *trial) shown(id string) Post {
 }
 
 // connect opens a line like the service does, one after the other.
-func (x *trial) connect(gap channels.Gap) error {
+func (x *trial) connect() error {
 	if x.conn != nil {
 		x.conn.Close()
 		x.conn = nil
 	}
 	ctx, cancel := context.WithTimeout(x.Context(), 30*time.Second)
 	defer cancel()
-	conn, err := x.chat.Connect(ctx, gap)
+	conn, err := x.chat.Connect(ctx)
 	if x.safe(err) == nil {
 		x.conn = conn
 	}
@@ -147,7 +147,7 @@ func (x *trial) next() channels.Incoming {
 	x.Helper()
 	for tries := 0; tries < 5; tries++ {
 		if x.conn == nil {
-			if err := x.connect(channels.Gap{}); err != nil {
+			if err := x.connect(); err != nil {
 				x.out.Add("it can't connect: %v", err)
 				return channels.Incoming{}
 			}
@@ -179,7 +179,7 @@ func (x *trial) next() channels.Incoming {
 
 // ready connects before something happens, because an app may forget what nobody listened to.
 func (x *trial) ready() bool {
-	if err := x.connect(channels.Gap{}); err != nil {
+	if err := x.connect(); err != nil {
 		x.out.Add("it can't connect: %v", err)
 		return false
 	}
@@ -383,7 +383,7 @@ func (x *trial) lines() {
 			return
 		}
 		if err != nil {
-			if err := x.connect(channels.Gap{Since: time.Now().Add(-time.Minute), Places: []channels.Place{{Room: x.room}}}); err != nil {
+			if err := x.connect(); err != nil {
 				x.out.Add("%s it can't connect again: %v", when, err)
 				return
 			}
@@ -398,19 +398,16 @@ func (x *trial) lines() {
 }
 
 // missed is for what somebody writes while nobody listens. They can't know that, so it's looked up
-// later. A text that also came in by itself must not count twice, and a thread that's gone by then
-// must not keep the bot from listening.
+// later. A text that also came in by itself must not count twice. One that can't be looked up right
+// now isn't lost, and a thread that's gone by then isn't asked for again and again.
 func (x *trial) missed() {
 	if x.chat.Features().Queue || !x.ready() {
 		return
 	}
 	owner, _ := x.app.People()
-	places := []channels.Place{{Room: x.room}}
-	if card, gone := x.thread(); gone != "" {
-		if !x.app.RemoveThread(gone) {
-			x.app.Remove(card)
-		}
-		places = append(places, channels.Place{Room: x.room, Thread: gone})
+	card, gone := x.thread()
+	if gone != "" && !x.app.RemoveThread(gone) {
+		x.app.Remove(card)
 	}
 	began := time.Now()
 	x.app.Say(Said{Account: owner, Room: x.room, Text: "Before", ToBot: true})
@@ -419,22 +416,37 @@ func (x *trial) missed() {
 	x.conn = nil
 	time.Sleep(time.Second)
 	x.app.Say(Said{Account: owner, Room: x.room, Text: "In between", ToBot: true})
-	if err := x.connect(channels.Gap{Since: began.Add(-time.Second), Places: places}); err != nil {
+	time.Sleep(10 * time.Second) // until another replica takes over, which knows nothing of the last line
+	x.chat = x.open(x.settings)
+	if err := x.connect(); err != nil {
 		x.out.Add("it can't connect after a gap: %v", err)
 		return
 	}
+	look := func(thread string) ([]channels.Incoming, error) {
+		list, err := x.conn.Missed(x.Context(), channels.Place{Room: x.room, Thread: thread}, began.Add(-time.Second))
+		return list, x.safe(err)
+	}
+	for _, status := range []int{503, 429} {
+		x.app.Fail(status)
+		if _, err := look(""); err == nil || channels.Refused(err) {
+			x.out.Add("what couldn't be looked up is lost, because a %d has to be an error that isn't a refusal, and not: %v", status, err)
+		}
+		x.app.Fail(0)
+		time.Sleep(time.Minute)
+	}
+	if _, err := look(gone); gone != "" && err != nil && !errors.Is(err, channels.ErrNoThread) && !channels.Refused(err) {
+		x.out.Add("a thread that's gone would be looked for again and again, because of: %v", err)
+	}
+	list, err := look("")
+	if err != nil {
+		x.out.Add("it can't look up what it missed: %v", err)
+	}
 	found := false
-	for range 3 {
-		list, err := x.conn.Read(x.Context(), 0)
-		if x.safe(err) != nil {
-			x.out.Add("it can't read after a gap: %v", err)
+	for _, u := range list {
+		if (u.Event == first.Event) != (strings.TrimSpace(u.Text) == "Before") || u.Account != owner || u.Recipient != x.room {
+			x.out.Add("a text that's looked up has to be the same as when it came in by itself. It has %+v", public(u))
 		}
-		for _, u := range list {
-			if (u.Event == first.Event) != (strings.TrimSpace(u.Text) == "Before") || u.Account != owner || u.Recipient != x.room {
-				x.out.Add("a text that's looked up has to be the same as when it came in by itself. It has %+v", public(u))
-			}
-			found = found || strings.TrimSpace(u.Text) == "In between"
-		}
+		found = found || strings.TrimSpace(u.Text) == "In between"
 	}
 	if !found {
 		x.out.Add("what somebody wrote while nobody listened is lost")
@@ -492,7 +504,7 @@ func (x *trial) refusals() {
 		if x.chat.Features().Queue {
 			continue
 		}
-		if err := x.connect(channels.Gap{}); err == nil {
+		if err := x.connect(); err == nil {
 			x.out.Add("it connects although the app said %d", status)
 		}
 	}

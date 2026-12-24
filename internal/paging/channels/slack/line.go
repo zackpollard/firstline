@@ -22,8 +22,6 @@ const (
 
 	// What was missed is looked up in the newest messages of a chat, in pages.
 	pages, perPage = 5, 200
-	// lookups is how many run at once, so that a press doesn't have to wait for all of them.
-	lookups = 5
 
 	socketModeOff channels.ChatProblem = "Socket Mode is off for the Slack app. Turn it on in the app’s settings."
 )
@@ -33,11 +31,13 @@ type line struct {
 	bot
 	me     identity
 	socket *channels.Socket
-	missed []channels.Incoming
-	// forms are being opened.
-	forms sync.WaitGroup
-	alive context.Context //nolint:containedctx // It ends what the connection has started.
-	stop  context.CancelFunc
+	// beside is what goes on while the line is read, such as a form that's being opened.
+	beside sync.WaitGroup
+	alive  context.Context //nolint:containedctx // It ends what the connection has started.
+	stop   context.CancelFunc
+	// looked are the threads that were looked through, and since when. History comes across some of
+	// them too, and one that can't be read yet has it start over.
+	looked sync.Map
 }
 
 type envelope struct {
@@ -46,10 +46,8 @@ type envelope struct {
 	Payload      json.RawMessage
 }
 
-// Connect asks for an address, which works once. Slack brings what it couldn't deliver a few times
-// more, but not for long. So this also looks up the texts from when nobody listened. It does so once
-// it listens, or one could fall in between.
-func (b bot) Connect(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
+// Connect asks for an address, which works once.
+func (b bot) Connect(ctx context.Context) (channels.Connection, error) {
 	me, err := b.whoami(ctx)
 	if err != nil {
 		return nil, err
@@ -83,16 +81,13 @@ func (b bot) Connect(ctx context.Context, gap channels.Gap) (channels.Connection
 		return nil, err
 	}
 	b.off.Store(false)
-	if !gap.Since.IsZero() {
-		l.missed = l.lookUp(ctx, gap)
-	}
 	return l, nil
 }
 
 func (l *line) Close() {
 	l.stop()
 	l.socket.Close(1000)
-	l.forms.Wait()
+	l.beside.Wait()
 }
 
 // ended is why Slack hangs up. It wants a new connection every few hours.
@@ -105,10 +100,6 @@ func (l *line) ended(reason string) error {
 }
 
 func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
-	if missed := l.missed; len(missed) > 0 {
-		l.missed = nil
-		return missed, nil
-	}
 	wait, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {
@@ -176,7 +167,7 @@ func (l *line) unwrap(e envelope) (u channels.Incoming, ok bool) {
 			h.Channel = i.Channel.ID
 			u, waits, ok = l.pressed(i)
 			if waits {
-				l.forms.Go(func() { l.askFor(e.ID, u, i) })
+				l.beside.Go(func() { l.askFor(e.ID, u, i) })
 				return u, false
 			}
 			if i.Type == "view_submission" {
@@ -361,28 +352,13 @@ func (l *line) askFor(envelope string, u channels.Incoming, i interaction) {
 	_ = l.confirm(ctx, envelope) // the form is there, so this only ends a spinner
 }
 
-// lookUp finds what people wrote while nobody listened, the oldest first in each place.
-func (l *line) lookUp(ctx context.Context, gap channels.Gap) []channels.Incoming {
-	found := make([][]channels.Incoming, len(gap.Places))
-	turn := make(chan struct{}, lookups)
-	var all sync.WaitGroup
-	for n, place := range gap.Places {
-		all.Go(func() {
-			turn <- struct{}{}
-			defer func() { <-turn }()
-			var err error
-			if place.Thread != "" {
-				found[n], err = l.thread(ctx, place, gap.Since)
-			} else {
-				found[n], err = l.history(ctx, place, gap)
-			}
-			if err != nil {
-				l.Log(integration.Unreachable) // what's said from now on matters more
-			}
-		})
+// Missed looks in the history, because Slack brings what it couldn't deliver only a few times more,
+// and not for long.
+func (l *line) Missed(ctx context.Context, where channels.Place, since time.Time) ([]channels.Incoming, error) {
+	if where.Thread != "" {
+		return l.thread(ctx, where, since)
 	}
-	all.Wait()
-	return slices.Concat(found...)
+	return l.history(ctx, where, since)
 }
 
 type page struct {
@@ -392,14 +368,16 @@ type page struct {
 
 // history also looks into threads that nobody asked about, because an answer to any message starts
 // one. Such a message can be older than the gap, so this looks at some of those too.
-func (l *line) history(ctx context.Context, place channels.Place, gap channels.Gap) ([]channels.Incoming, error) {
+func (l *line) history(ctx context.Context, place channels.Place, from time.Time) (out []channels.Incoming, err error) {
 	b := l.bot
 	b.address = place.Room
 	channel, err := b.channel(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out []channels.Incoming
+	defer func() {
+		slices.SortStableFunc(out, func(a, b channels.Incoming) int { return strings.Compare(a.MessageID, b.MessageID) })
+	}()
 	q := url.Values{"channel": {channel}, "limit": {strconv.Itoa(perPage)}}
 	looked := 0
 	for range pages {
@@ -409,14 +387,14 @@ func (l *line) history(ctx context.Context, place channels.Place, gap channels.G
 		}
 		before := false
 		for _, m := range p.Messages {
-			if since(m.Latest, gap.Since) && !slices.Contains(gap.Places, channels.Place{Room: place.Room, Thread: m.TS}) {
-				more, err := l.thread(ctx, channels.Place{Room: place.Room, Thread: m.TS}, gap.Since)
-				if err != nil {
-					l.Log(integration.Unreachable)
-				}
+			if since(m.Latest, from) {
+				more, err := l.thread(ctx, channels.Place{Room: place.Room, Thread: m.TS}, from)
 				out = append(out, more...)
+				if err != nil && !errors.Is(err, channels.ErrNoThread) {
+					return out, err
+				}
 			}
-			if !since(m.TS, gap.Since) {
+			if !since(m.TS, from) {
 				before = true
 			} else if u, ok := l.said(m, place.Room); ok {
 				out = append(out, u)
@@ -428,7 +406,6 @@ func (l *line) history(ctx context.Context, place channels.Place, gap channels.G
 		}
 		q.Set("cursor", p.Next.Cursor)
 	}
-	slices.SortStableFunc(out, func(a, b channels.Incoming) int { return strings.Compare(a.MessageID, b.MessageID) })
 	return out, nil
 }
 
@@ -438,6 +415,13 @@ func (l *line) thread(ctx context.Context, place channels.Place, from time.Time)
 	channel, err := b.channel(ctx)
 	if err != nil {
 		return nil, err
+	}
+	type look struct {
+		channels.Place
+		from time.Time
+	}
+	if _, before := l.looked.Load(look{place, from}); before {
+		return nil, nil
 	}
 	var out []channels.Incoming
 	q := url.Values{"channel": {channel}, "ts": {place.Thread}, "oldest": {strconv.FormatInt(from.Unix(), 10)}, "limit": {strconv.Itoa(perPage)}}
@@ -456,6 +440,7 @@ func (l *line) thread(ctx context.Context, place channels.Place, from time.Time)
 		}
 		q.Set("cursor", p.Next.Cursor)
 	}
+	l.looked.Store(look{place, from}, true)
 	return out, nil
 }
 

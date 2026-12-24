@@ -45,9 +45,9 @@ func open(t *testing.T, s *service, settings string) bot {
 	return ch.(bot)
 }
 
-func connect(t *testing.T, b bot, gap channels.Gap) channels.Connection {
+func connect(t *testing.T, b bot) channels.Connection {
 	t.Helper()
-	conn, err := b.Connect(t.Context(), gap)
+	conn, err := b.Connect(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,8 @@ func write(t *testing.T, b bot, p channels.ChatPost) string {
 // then brings what came in between, a press too.
 func TestGoesOnWithItsSession(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
+		began := time.Now()
 		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
 		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Text: "Before", ToBot: true})
 		if got := texts(hears(t, conn)); got != "Before" {
@@ -119,16 +120,19 @@ func TestGoesOnWithItsSession(t *testing.T) {
 			conn.Close()
 			s.Say(channelstest.Said{Account: "@" + sam, Room: room, Text: "In between", ToBot: true})
 			s.Press("@"+sam, card, "Take over", "")
-			conn = connect(t, b, channels.Gap{Since: time.Now().Add(-time.Hour), Places: []channels.Place{{Room: room}}})
+			conn = connect(t, b)
 			if got := hears(t, conn); texts(got) != "In between|" || got[1].Token != "b_1" {
 				t.Fatalf("it heard %+v", got)
+			}
+			if list, err := conn.Missed(t.Context(), channels.Place{Room: room}, began); err != nil || len(list) > 0 {
+				t.Errorf("it looks up what came by itself: %+v %v", list, err)
 			}
 		}
 		// Something that came in and that nobody had read yet comes again.
 		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Text: "Unread", ToBot: true})
 		synctest.Wait()
 		conn.Close()
-		conn = connect(t, b, channels.Gap{})
+		conn = connect(t, b)
 		if got := texts(hears(t, conn)); got != "Unread" {
 			t.Errorf("it lost what it hadn't read, and heard %q", got)
 		}
@@ -138,27 +142,53 @@ func TestGoesOnWithItsSession(t *testing.T) {
 	})
 }
 
+// Neither a network that's gone nor trouble at Discord ends the session, so the line that comes after it
+// costs no login and brings what came in.
+func TestAnOutageKeepsTheSession(t *testing.T) {
+	inBubble(t, group, func(t *testing.T, s *service, b bot) {
+		conn := connect(t, b)
+		s.Drop()
+		s.Fail(503)
+		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Text: "In between", ToBot: true})
+		conn.Close()
+		for range 3 {
+			if conn, err := b.Connect(t.Context()); err == nil {
+				conn.Close()
+				t.Fatal("it connected")
+			}
+			time.Sleep(10 * time.Second)
+		}
+		s.Fail(0)
+		conn = connect(t, b)
+		if got := texts(hears(t, conn)); got != "In between" || s.logins != 999 || s.resumed != 1 {
+			t.Errorf("it took %d logins and heard %q", 1000-s.logins, got)
+		}
+	})
+}
+
 // A session that Discord doesn't know any more is over, and so is one that it ends. Then there's a
 // new one in the same go.
 func TestStartsANewSession(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		began := time.Now()
 		s.Drop()
 		s.with(func() { s.sessions = nil })
 		time.Sleep(time.Minute)
 		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Text: "In between", ToBot: true})
 		conn.Close()
-		conn = connect(t, b, channels.Gap{Since: began, Places: []channels.Place{{Room: room}}})
-		if got := texts(hears(t, conn)); got != "In between" || s.logins != 998 {
-			t.Errorf("it heard %q after %d logins", got, 1000-s.logins)
+		conn = connect(t, b)
+		list, err := conn.Missed(t.Context(), channels.Place{Room: room}, began)
+		if got := texts(list); got != "In between" || s.logins != 998 {
+			t.Errorf("it found %q after %d logins: %v", got, 1000-s.logins, err)
 		}
+		time.Sleep(time.Minute)
 		s.with(func() { s.sessions[0].line.out <- dict{"op": 9, "d": false} })
 		if _, err := conn.Read(t.Context(), 0); !errors.Is(err, channels.ErrClosed) {
 			t.Fatal(err)
 		}
 		conn.Close()
-		connect(t, b, channels.Gap{})
+		connect(t, b)
 		if s.logins != 997 || s.resumed > 0 {
 			t.Errorf("it went on with a session that was over")
 		}
@@ -170,7 +200,7 @@ func TestStartsANewSession(t *testing.T) {
 func TestSparesItsLogins(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
 		s.flags = 0
-		_, err := b.Connect(t.Context(), channels.Gap{})
+		_, err := b.Connect(t.Context())
 		if problem, ok := errors.AsType[channels.ChatProblem](err); !ok || !strings.Contains(problem.Error(), "Message Content Intent") {
 			t.Errorf("without the intent: %v", err)
 		}
@@ -179,12 +209,12 @@ func TestSparesItsLogins(t *testing.T) {
 		}
 		s.flags = reading
 		s.logins = 9
-		if _, err := b.Connect(t.Context(), channels.Gap{}); channels.RetryAfter(err, time.Now()) != 4*time.Hour {
+		if _, err := b.Connect(t.Context()); channels.RetryAfter(err, time.Now()) != 4*time.Hour {
 			t.Errorf("with hardly a login left: %v", err)
 		}
 		s.logins = 1000
 		s.Fail(401)
-		if _, err := b.Connect(t.Context(), channels.Gap{}); !errors.Is(err, channels.StatusError(401)) {
+		if _, err := b.Connect(t.Context()); !errors.Is(err, channels.StatusError(401)) {
 			t.Errorf("with a token that's no good: %v", err)
 		}
 		if s.logins != 1000 || s.lines > 0 {
@@ -193,7 +223,7 @@ func TestSparesItsLogins(t *testing.T) {
 		s.Fail(0)
 		// The one that can be turned on is for small bots. Discord gives the other one to big ones.
 		s.flags = 1 << 18
-		if _, err := b.Connect(t.Context(), channels.Gap{}); err == nil || s.logins != 999 {
+		if _, err := b.Connect(t.Context()); err == nil || s.logins != 999 {
 			t.Errorf("Discord has the last word: %v", err)
 		}
 	})
@@ -203,7 +233,7 @@ func TestSaysWhyDiscordHangsUp(t *testing.T) {
 	for code, says := range map[int]string{4004: "refused the bot token", 4014: "Message Content Intent", 4011: "too many servers", 4000: "ended", 4008: "ended"} {
 		inBubble(t, group, func(t *testing.T, s *service, b bot) {
 			s.hangUp = code
-			conn, err := b.Connect(t.Context(), channels.Gap{})
+			conn, err := b.Connect(t.Context())
 			if err == nil {
 				conn.Close()
 			}
@@ -221,7 +251,7 @@ func TestSaysWhyDiscordHangsUp(t *testing.T) {
 // one, the line is dead, although nobody says so.
 func TestHeartbeats(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		time.Sleep(time.Hour)
 		if s.Lines() != 1 {
 			t.Fatal("the line didn't last while nobody read")
@@ -244,7 +274,7 @@ func TestHeartbeats(t *testing.T) {
 		}
 		conn.Close()
 		s.with(func() { s.deaf = false })
-		connect(t, b, channels.Gap{})
+		connect(t, b)
 		if s.resumed != 1 {
 			t.Error("it couldn't go on after a dead line")
 		}
@@ -254,7 +284,7 @@ func TestHeartbeats(t *testing.T) {
 // Another replica has no session, so it looks up what people wrote.
 func TestLooksUpTheGap(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down"})
 		thread := write(t, b, channels.ChatPost{Kind: "topic", Message: card, Title: "Photos is down"})
 		say := func(where, text string, toBot bool) {
@@ -275,10 +305,20 @@ func TestLooksUpTheGap(t *testing.T) {
 		say("", "For the bot", true)
 		s.Say(channelstest.Said{Account: "@" + sam, Room: "@" + sam, Text: "In private"})
 
-		gap := channels.Gap{Since: began, Places: []channels.Place{{Room: room}, {Room: "@" + kim}, {Room: "@" + sam}, {Room: room, Thread: "123"}, {Room: room, Thread: thread}}}
-		second := open(t, s, group)
-		conn = connect(t, second, gap)
-		got := hears(t, conn)
+		conn = connect(t, open(t, s, group))
+		var got []channels.Incoming
+		for p, want := range map[channels.Place]error{{Room: "@" + kim}: nil, {Room: room, Thread: "123"}: channels.ErrNoThread, {Room: "10"}: channels.StatusError(404)} {
+			if list, err := conn.Missed(t.Context(), p, began); len(list) > 0 || !errors.Is(err, want) {
+				t.Errorf("in %v it found %+v: %v", p, list, err)
+			}
+		}
+		for _, p := range []channels.Place{{Room: room}, {Room: "@" + sam}, {Room: room, Thread: thread}} {
+			list, err := conn.Missed(t.Context(), p, began)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, list...)
+		}
 		if len(got) != 233 || texts(got[:4]) != "For the bot|In private|Live|0" || got[232].Text != "229" {
 			t.Fatalf("it found %d: %s", len(got), texts(got))
 		}
@@ -294,7 +334,7 @@ func TestLooksUpTheGap(t *testing.T) {
 // In a server the bot takes what's for it, and nothing else that people write to each other.
 func TestOnlyHearsWhatsForIt(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down"})
 		thread := write(t, b, channels.ChatPost{Kind: "topic", Message: card, Title: "Photos is down"})
 		second := write(t, b, channels.ChatPost{Kind: "card", Title: "Films is down"})
@@ -313,7 +353,8 @@ func TestOnlyHearsWhatsForIt(t *testing.T) {
 			v.Account, v.Room = "@"+sam, room
 			s.Say(v)
 		}
-		got := hears(t, conn)
+		got := hears(t, conn) // in the order in which it's known where they were written
+		slices.SortFunc(got, func(a, b channels.Incoming) int { return strings.Compare(a.MessageID, b.MessageID) })
 		if texts(got) != "a|b|c|d" {
 			t.Fatalf("it heard %q", texts(got))
 		}
@@ -355,43 +396,76 @@ func TestOnlyHearsWhatsForIt(t *testing.T) {
 	})
 }
 
-// A press can't wait, and a text can. So when Discord doesn't say where a text was written, the
-// presses go first and the text comes after them.
+// People write in threads that are nobody's business here. While Discord doesn't say where one is,
+// only its own texts wait: neither a press nor what's written elsewhere does.
 func TestATextWaitsForItsPlace(t *testing.T) {
-	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
-		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
-		thread := write(t, b, channels.ChatPost{Kind: "topic", Message: card, Title: "Photos is down"})
-		s.Fail(503)
-		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Thread: thread, Text: "Look at the disk."})
-		s.Press("@"+sam, card, "Take over", "")
-		synctest.Wait()
-		if _, err := conn.Read(t.Context(), 0); err == nil || errors.Is(err, channels.ErrClosed) {
-			t.Fatalf("it doesn't say that it can't look: %v", err)
-		}
-		if list, err := conn.Read(t.Context(), 0); err != nil || len(list) != 1 || list[0].Token != "b_1" {
-			t.Fatalf("a press has to come first: %+v %v", list, err)
-		}
-		s.Fail(0)
-		if got := texts(hears(t, conn)); got != "Look at the disk." {
-			t.Errorf("then it heard %q", got)
-		}
+	for _, status := range []int{429, 503} {
+		inBubble(t, group, func(t *testing.T, s *service, b bot) {
+			conn := connect(t, b)
+			card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
+			thread := write(t, b, channels.ChatPost{Kind: "topic", Message: card, Title: "Photos is down"})
+			second := write(t, b, channels.ChatPost{Kind: "topic", Message: write(t, b, channels.ChatPost{Kind: "card", Title: "Films is down"}), Title: "Films is down"})
+			say := func(where, text string) {
+				s.Say(channelstest.Said{Account: "@" + sam, Room: room, Thread: where, Text: text})
+			}
+			s.refuseWith("GET /channels/"+thread, status)
+			say(thread, "Look at the disk.")
+			say(thread, "The second one.")
+			say(second, "Elsewhere")
+			s.Press("@"+sam, card, "Take over", "")
+			began := time.Now()
+			got := []channels.Incoming{hears1(t, conn), hears1(t, conn)}
+			slices.SortFunc(got, func(a, b channels.Incoming) int { return strings.Compare(a.Text, b.Text) })
+			if got[0].Token != "b_1" || got[1].Text != "Elsewhere" || time.Since(began) > time.Second {
+				t.Fatalf("after a %d and %v it heard %+v", status, time.Since(began), got)
+			}
+			if err := conn.Received(t.Context(), got[0]); err != nil {
+				t.Error(err)
+			}
+			if got := hears(t, conn); len(got) > 0 {
+				t.Errorf("it can't know where that was: %+v", got)
+			}
+			// The next line brings what still waits. The rest can come again too, and only counts once.
+			conn.Close()
+			conn = connect(t, b)
+			s.refuseWith("", 0)
+			var texts []string
+			for _, u := range hears(t, conn) {
+				if u.Thread == thread {
+					texts = append(texts, u.Text)
+				} else if u.Event != got[0].Event && u.Event != got[1].Event {
+					t.Errorf("it also heard %+v", u)
+				}
+			}
+			if !slices.Equal(texts, []string{"Look at the disk.", "The second one."}) {
+				t.Errorf("after a %d, once it's known where that was, it heard %q", status, texts)
+			}
 
-		// It isn't asked for ever.
-		thread = write(t, b, channels.ChatPost{Kind: "topic", Message: write(t, b, channels.ChatPost{Kind: "card", Title: "Films is down"}), Title: "Films is down"})
-		s.Fail(503)
-		s.Say(channelstest.Said{Account: "@" + sam, Room: room, Thread: thread, Text: "Too late"})
-		time.Sleep(2 * time.Minute)
-		if list, err := conn.Read(t.Context(), 0); err != nil || len(list) > 0 {
-			t.Errorf("two minutes later it heard %+v: %v", list, err)
-		}
-	})
+			// It isn't asked for ever, and what waits doesn't hold up the session for ever.
+			third := write(t, b, channels.ChatPost{Kind: "topic", Message: write(t, b, channels.ChatPost{Kind: "card", Title: "Music is down"}), Title: "Music is down"})
+			s.refuseWith("GET /channels/"+third, status)
+			say(third, "Too late")
+			for range 20 { // a Read ends after a minute
+				if got := hears(t, conn); len(got) > 0 {
+					t.Errorf("it can't know where that was: %+v", got)
+				}
+			}
+			s.refuseWith("", 0)
+			if got := hears(t, conn); len(got) > 0 {
+				t.Errorf("20 minutes later it heard %+v", got)
+			}
+			say(third, "In time")
+			if u := hears1(t, conn); u.Text != "In time" {
+				t.Errorf("then it heard %+v", u)
+			}
+		})
+	}
 }
 
 // Names say more than numbers, and the bot's own says nothing.
 func TestReadsMentions(t *testing.T) {
 	inBubble(t, private, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		s.Say(channelstest.Said{Account: "@" + sam, Room: "@" + sam, Text: "Ask <@" + kim + "> about it.", ToBot: true})
 		if got := hears(t, conn); len(got) != 1 || strings.TrimSpace(got[0].Text) != "Ask @Kim about it." || !got[0].ToBot {
 			t.Errorf("it heard %+v", got)
@@ -402,7 +476,7 @@ func TestReadsMentions(t *testing.T) {
 // A press says where its message is, and only counts for the bot's own messages, in its own chats.
 func TestPressesFromElsewhere(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
 		write(t, b, channels.ChatPost{Kind: "topic", Message: card, Title: "Photos is down"})
 		press := func(change func(dict)) []channels.Incoming {
@@ -448,7 +522,7 @@ func TestCommands(t *testing.T) {
 		if !slices.Equal(s.commands, []string{"status", "incidents", "oncall", "responder", "help"}) {
 			t.Errorf("it has the commands %v", s.commands)
 		}
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		s.ask("@"+kim, room, "status")
 		s.ask("@"+kim, "@"+kim, "help")
 		got := hears(t, conn)
@@ -498,7 +572,7 @@ func TestGivesUpInTime(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
 		began := time.Now()
-		if _, err := b.Connect(ctx, channels.Gap{}); err == nil || time.Since(began) > 32*time.Second {
+		if _, err := b.Connect(ctx); err == nil || time.Since(began) > 32*time.Second {
 			t.Errorf("after %v: %v", time.Since(began), err)
 		}
 		if time.Sleep(5 * time.Second); s.Lines() > 0 {

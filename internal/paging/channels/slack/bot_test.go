@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/chat/chattest"
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/paging/channels/channelstest"
 	"github.com/zackpollard/firstline/internal/paging/channels/slack"
@@ -105,11 +106,11 @@ func everything(t *testing.T, s *workspace, token string) error {
 		b := talk(t, s, map[string]string{"channel": room, "botToken": token})
 		began := time.Now()
 		s.Say(channelstest.Said{Account: sam, Room: room, Text: "Before", ToBot: true})
-		conn, err := b.Connect(t.Context(), channels.Gap{Since: began, Places: []channels.Place{{Room: room}}})
+		conn, err := b.Connect(t.Context())
 		if err != nil {
 			return err
 		}
-		list, err := conn.Read(t.Context(), 0)
+		list, err := conn.Missed(t.Context(), channels.Place{Room: room}, began)
 		check("what was missed", err)
 		if len(list) == 0 {
 			check("what was missed", errors.New("nothing"))
@@ -249,7 +250,7 @@ func TestRefusals(t *testing.T) {
 		s.refuse = func(method string, _ object) string {
 			return map[string]string{"apps.connections.open": "invalid_auth"}[method]
 		}
-		_, connecting := b.Connect(t.Context(), channels.Gap{})
+		_, connecting := b.Connect(t.Context())
 		_, linking := b.Link(t.Context(), "link")
 		for _, err := range []error{connecting, linking} {
 			if problem, _ := errors.AsType[channels.ChatProblem](err); !strings.Contains(string(problem), "app-level token") {
@@ -461,7 +462,7 @@ func TestPace(t *testing.T) {
 func TestSocketModeIsOff(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		s.mu.Lock()
 		s.app.Settings.Socket = false
 		s.mu.Unlock()
@@ -471,14 +472,14 @@ func TestSocketModeIsOff(t *testing.T) {
 			t.Errorf("the connection isn't closed: %v", err)
 		}
 		conn.Close()
-		_, again := b.Connect(t.Context(), channels.Gap{})
+		_, again := b.Connect(t.Context())
 		for _, err := range []error{err, again} {
 			if problem, _ := errors.AsType[channels.ChatProblem](err); !strings.Contains(string(problem), "Socket Mode") {
 				t.Errorf("it doesn't say what to do: %v", err)
 			}
 		}
 		s.app.Settings.Socket = true
-		conn = must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn = must[channels.Connection](t)(b.Connect(t.Context()))
 		conn.Close()
 	})
 }
@@ -486,7 +487,7 @@ func TestSocketModeIsOff(t *testing.T) {
 // Slack says ten seconds before that it hangs up. By then the next connection should be there.
 func TestAWarningIsEnough(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
-		conn := must[channels.Connection](t)(talk(t, s, nil).Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(talk(t, s, nil).Connect(t.Context()))
 		defer conn.Close()
 		s.hangUp("warning")
 		began := time.Now()
@@ -513,7 +514,7 @@ func TestWhatIsNotForUs(t *testing.T) {
 	}
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
 		for what, change := range map[string]object{
 			"a bot’s message": {"bot_id": "B0OTHER0001"},
@@ -557,7 +558,7 @@ func TestWhatIsNotForUs(t *testing.T) {
 func TestTexts(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
 		for raw, want := range map[string]string{
 			"<@" + self + "> what is <@" + kim + "> doing?":            "what is @" + kim + " doing?",
@@ -597,7 +598,7 @@ func TestTexts(t *testing.T) {
 func TestAnswersToTheBot(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
 		id := must[string](t)(b.Write(t.Context(), channels.ChatPost{Kind: "notice", Text: "Hello"}))
 		s.Say(channelstest.Said{Account: sam, Room: incidents, Reply: id, Text: "Hello yourself"})
@@ -625,7 +626,7 @@ func TestAnswersToTheBot(t *testing.T) {
 func TestAFormThatDoesNotOpen(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		id := must[string](t)(b.Write(t.Context(), channels.ChatPost{Kind: "question", Text: "Which disk?", Buttons: []channels.Button{{Label: strings.Repeat("Answer ", 20), Value: value, Asks: true}}}))
 		s.refuse = func(method string, _ object) string {
 			return map[string]string{"views.open": "expired_trigger_id"}[method]
@@ -655,7 +656,7 @@ func TestAFormThatDoesNotOpen(t *testing.T) {
 func TestCommands(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
 		for words, want := range map[string]string{"status": "status", " /incidents now": "incidents", "": "help"} {
 			for room, address := range map[string]string{incidents: incidents, elsewhere: elsewhere, "D0SAMANDKIM": sam} {
@@ -703,11 +704,29 @@ func TestTheGap(t *testing.T) {
 		}
 		say("In a thread we know", own, sam)
 		must[string](t)(b.Write(t.Context(), channels.ChatPost{Kind: "notice", Text: "Ours"}))
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{Since: began, Places: []channels.Place{{Room: incidents}, {Room: old, Thread: "1.000001"}, {Room: incidents, Thread: own}, {Room: elsewhere}, {Room: "U0NOBODY01"}}}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
-		list, err := conn.Read(t.Context(), 0)
-		if err != nil {
-			t.Fatal(err)
+		// It comes across a thread that wasn't asked about, and goes on there if Slack has had enough.
+		limited := true
+		s.refuse = func(method string, in object) string {
+			if limited && method == "conversations.replies" {
+				return "ratelimited"
+			}
+			return ""
+		}
+		if _, err := conn.Missed(t.Context(), channels.Place{Room: incidents}, began); !errors.Is(err, channels.StatusError(429)) {
+			t.Errorf("a limit on one thread: %v", err)
+		}
+		limited = false
+		time.Sleep(time.Minute)
+		var list []channels.Incoming
+		for _, p := range []channels.Place{{Room: incidents}, {Room: incidents, Thread: own}} {
+			list = append(list, must[[]channels.Incoming](t)(conn.Missed(t.Context(), p, began))...)
+		}
+		for _, p := range []channels.Place{{Room: old, Thread: "1.000001"}, {Room: elsewhere}, {Room: "U0NOBODY01"}} {
+			if list, err := conn.Missed(t.Context(), p, began); len(list) > 0 || !channels.Refused(err) && !errors.Is(err, channels.ErrNoThread) {
+				t.Errorf("in %v it found %v: %v", p, list, err)
+			}
 		}
 		var got []string
 		events := map[string]bool{}
@@ -733,11 +752,11 @@ func TestATextThatWasNotStored(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		s.stubborn = true
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		s.Say(channelstest.Said{Account: sam, Room: incidents, Text: "Look at the disk", ToBot: true})
 		first := next(t, conn)
 		conn.Close()
-		conn = must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn = must[channels.Connection](t)(b.Connect(t.Context()))
 		defer conn.Close()
 		again := next(t, conn)
 		if again.Text != first.Text || again.Event != first.Event {
@@ -813,6 +832,70 @@ func TestLinking(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Somebody replaces an app-level token in one channel, and forgets another channel of the same bot. It
+// goes on listening with the new one, and says where the old one is.
+func TestAnOldAppLevelToken(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			s := newWorkspace()
+			w := chattest.New(t, slack.Definition(), s)
+			good := map[string]string{"appToken": appToken, "botToken": botToken, "channel": incidents}
+			old := map[string]string{"appToken": "xapp-revoked", "botToken": botToken, "channel": sam}
+			code := w.Link(map[string]string{"appToken": appToken, "botToken": botToken})
+			var fine, wrong domain.Channel
+			if first {
+				wrong, fine = w.Channel(old, ""), w.Channel(good, code)
+			} else {
+				fine, wrong = w.Channel(good, code), w.Channel(old, "")
+			}
+			time.Sleep(5 * time.Minute)
+			w.Settle()
+			if s.Lines() != 1 {
+				t.Errorf("it has %d connections", s.Lines())
+			}
+			if says := w.Stored(fine.ID).LastError; says != "" {
+				t.Errorf("the channel with the new token says %q", says)
+			}
+			if says := w.Stored(wrong.ID).LastError; first && !strings.Contains(says, "app-level token") {
+				t.Errorf("the channel with the old token says %q", says)
+			}
+		})
+	}
+}
+
+// Slack limits each look at a thread, and has trouble at times. What people wrote meanwhile isn't lost.
+func TestATextWhenALookFails(t *testing.T) {
+	for _, why := range []string{"ratelimited", "internal_error"} {
+		synctest.Test(t, func(t *testing.T) {
+			s := newWorkspace()
+			w := chattest.New(t, slack.Definition(), s)
+			w.Channel(map[string]string{"appToken": appToken, "botToken": botToken, "channel": incidents}, w.Link(map[string]string{"appToken": appToken, "botToken": botToken}))
+			i := w.Open("Photos is down")
+			w.Call(i, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
+			w.Pass()
+			card := w.Post("Photos is down", "Take over")
+			w.Deaf()
+			s.Say(channelstest.Said{Account: sam, Room: incidents, Thread: card.ID, Text: "Leave the disk alone."})
+			time.Sleep(10 * time.Minute)
+			refused := 0
+			s.mu.Lock()
+			s.refuse = func(method string, _ object) string {
+				if method != "conversations.replies" || refused > 0 {
+					return ""
+				}
+				refused++
+				return why
+			}
+			s.mu.Unlock()
+			w.Listen()
+			time.Sleep(2 * time.Minute)
+			if got := w.Said(i); refused == 0 || !slices.Equal(got, []string{"Leave the disk alone."}) {
+				t.Errorf("after %q the responder got %q", why, got)
+			}
+		})
+	}
 }
 
 // What docs/security.md says about approving has to hold in Slack too, with the real services.
@@ -967,7 +1050,7 @@ func (s *workspace) valueOf(id, label string) string {
 func TestClosingWhileAFormOpens(t *testing.T) {
 	in(t, func(t *testing.T, s *workspace) {
 		b := talk(t, s, nil)
-		conn := must[channels.Connection](t)(b.Connect(t.Context(), channels.Gap{}))
+		conn := must[channels.Connection](t)(b.Connect(t.Context()))
 		id := must[string](t)(b.Write(t.Context(), channels.ChatPost{Kind: "question", Text: "Which disk?", Buttons: []channels.Button{{Label: "Answer", Value: value, Asks: true}}}))
 		s.Press(sam, id, "Answer", "The second")
 		ctx, cancel := context.WithTimeout(t.Context(), 0)

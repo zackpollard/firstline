@@ -134,7 +134,7 @@ func TestLinksInAHomeNetwork(t *testing.T) {
 // A form asks for the same as the button that opens it, whatever that is.
 func TestAFormSaysWhatItsButtonSays(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		conn := connect(t, b, channels.Gap{})
+		conn := connect(t, b)
 		defer conn.Close()
 		for label, want := range map[string]string{"Give a reason": "Firstline: Give a reason", strings.Repeat("long ", 14): "Firstline: " + strings.Repeat("long ", 8) + "long…"} {
 			id := write(t, b, channels.ChatPost{Kind: "question", Text: "Which disk?", Buttons: []channels.Button{{Label: "The first", Value: "b_1"}, {Label: label, Value: "b_2", Asks: true}}})

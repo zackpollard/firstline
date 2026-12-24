@@ -850,15 +850,13 @@ func (s *service) interact(by string, m *message, kind int, enters string, data 
 		}
 	}
 	s.last = func() { s.tell("INTERACTION_CREATE", event) }
-	if s.last(); s.lines == 0 {
-		return p
-	}
-	time.AfterFunc(3*time.Second, func() {
+	s.last()
+	heard := s.lines > 0
+	time.AfterFunc(3*time.Second, func() { // also if nobody listens
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if p.answered == 0 {
+		if p.over = p.answered == 0; p.over && heard {
 			s.late++
-			p.over = true
 		}
 	})
 	return p

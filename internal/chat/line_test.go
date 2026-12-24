@@ -26,13 +26,18 @@ type tap struct {
 	most int // at the same time
 	// tries are when each connection was asked for, and what for.
 	tries []try
-	// refuse is what the app says to the next ones.
+	// refuse is what the app says to the next ones, or only to those with the settings of that room, and
+	// blind to a look at what was missed there.
 	refuse error
+	only   string
+	blind  func(channels.Place) error
 }
 
+// try is a connection, and what was looked up on it.
 type try struct {
-	at  time.Time
-	gap channels.Gap
+	at     time.Time
+	since  time.Time
+	places []channels.Place
 }
 
 type bothWays interface {
@@ -47,15 +52,18 @@ type tapped struct {
 	tap *tap
 }
 
-func (c tapped) Connect(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
+func (c tapped) Connect(ctx context.Context) (channels.Connection, error) {
 	c.tap.mu.Lock()
-	c.tap.tries = append(c.tap.tries, try{time.Now(), gap})
+	c.tap.tries = append(c.tap.tries, try{at: time.Now()})
 	err := c.tap.refuse
+	if room, _ := c.Address(); c.tap.only != "" && c.tap.only != room {
+		err = nil
+	}
 	c.tap.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	conn, err := c.bothWays.Connect(ctx, gap)
+	conn, err := c.bothWays.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +89,20 @@ type watched struct {
 	tap *tap
 }
 
+func (w watched) Missed(ctx context.Context, where channels.Place, since time.Time) ([]channels.Incoming, error) {
+	w.tap.mu.Lock()
+	last := &w.tap.tries[len(w.tap.tries)-1]
+	last.since, last.places = since, append(last.places, where)
+	err := w.tap.blind
+	w.tap.mu.Unlock()
+	if err != nil {
+		if err := err(where); err != nil {
+			return nil, err
+		}
+	}
+	return w.Connection.Missed(ctx, where, since)
+}
+
 func (w watched) Close() {
 	w.Connection.Close()
 	w.tap.mu.Lock()
@@ -94,10 +116,17 @@ func (t *tap) seen() []try {
 	return slices.Clone(t.tries)
 }
 
-func (t *tap) say(err error) {
+func (t *tap) say(err error) { t.sayTo("", err) }
+func (t *tap) sayTo(room string, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.refuse = err
+	t.refuse, t.only = err, room
+}
+
+func (t *tap) blinded(by func(channels.Place) error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.blind = by
 }
 
 var bot = map[string]string{"key": house.Key, "room": "hall", "approve": "true"}
@@ -238,11 +267,66 @@ func TestAProblemThatSomebodySolvedInTheApp(t *testing.T) {
 		shows(off)
 		watch.say(nil)
 		shows("")
+		// It can also be solved while Firstline restarts, or before another replica takes over.
+		watch.say(channels.ChatProblem(off))
+		w.App.Drop()
+		shows(off)
+		w.Deaf()
+		watch.say(nil)
+		w.Listen()
+		shows("")
+		for _, again := range []func(){w.App.Drop, func() { w.Deaf(); w.Listen() }} {
+			if err := w.DB.NoteProblem(t.Context(), w.Stored(ch.ID), "Something else."); err != nil {
+				t.Fatal(err)
+			}
+			again()
+			shows("Something else.")
+		}
+		watch.say(channels.ChatProblem(off))
+		w.App.Drop()
+		shows(off)
 		if err := w.DB.NoteProblem(t.Context(), w.Stored(ch.ID), "Something else."); err != nil {
 			t.Fatal(err)
 		}
-		w.App.Drop()
+		watch.say(nil)
 		shows("Something else.")
+	})
+}
+
+// The channels of a bot can have different settings for the connection, and somebody can replace a
+// token in one and forget the other. That's a problem of the one that's out of date, and of nobody else.
+func TestOldSettingsOfOneChannel(t *testing.T) {
+	listening(t, func(t *testing.T, w *chattest.World, watch *tap) {
+		const old = "The token is no longer valid."
+		rooms := map[string]string{"hall": w.Channel(bot, w.Link(bot)).ID, "attic": w.Channel(with("room", "attic"), "").ID}
+		// The attic's settings aren't used as long as the hall's work, so nothing is wrong yet.
+		for room, says := range map[string]string{"hall": old, "attic": ""} {
+			watch.sayTo(room, channels.ChatProblem(old))
+			w.App.Drop()
+			time.Sleep(2 * time.Minute)
+			w.Settle()
+			if w.App.Lines() != 1 || watch.most != 1 {
+				t.Errorf("with old settings for the %s, %d connections are open, and it was %d at once", room, w.App.Lines(), watch.most)
+			}
+			for name, id := range rooms {
+				want := ""
+				if name == room {
+					want = says
+				}
+				if got := w.Stored(id).LastError; got != want {
+					t.Errorf("with old settings for the %s, the page of the %s says %q", room, name, got)
+				}
+			}
+			watch.say(nil)
+			w.App.Drop()
+			time.Sleep(time.Minute)
+			w.Settle()
+			for name, id := range rooms {
+				if got := w.Stored(id).LastError; got != "" {
+					t.Errorf("then the page of the %s still says %q", name, got)
+				}
+			}
+		}
 	})
 }
 
@@ -250,8 +334,8 @@ func TestAProblemThatSomebodySolvedInTheApp(t *testing.T) {
 func TestTheGap(t *testing.T) {
 	listening(t, func(t *testing.T, w *chattest.World, watch *tap) {
 		w.Channel(bot, w.Link(bot))
-		if gap := watch.seen()[0].gap; !gap.Since.IsZero() {
-			t.Error("there's a gap before anybody listened:", gap)
+		if first := watch.seen()[0]; len(first.places) > 0 {
+			t.Error("there's a gap before anybody listened:", first)
 		}
 		over, open := w.Open("Films is down"), w.Open("Photos is down")
 		for _, i := range []chattest.Incident{open, over} {
@@ -262,27 +346,143 @@ func TestTheGap(t *testing.T) {
 		w.Press(w.Account, "Yes, resolve it")
 		time.Sleep(20 * time.Minute)
 		w.Pass()
-		gap := func(away time.Duration) channels.Gap {
+		gap := func(away time.Duration) try {
 			t.Helper()
 			w.Deaf()
 			time.Sleep(away)
 			w.Listen()
 			tries := watch.seen()
-			return tries[len(tries)-1].gap
+			return tries[len(tries)-1]
 		}
 		got := gap(time.Hour)
-		if away := time.Since(got.Since); away < time.Hour+time.Minute || away > time.Hour+5*time.Minute {
+		// A line can be dead for 80 seconds before anybody notices, and it counts as heard until then.
+		if away := time.Since(got.since); away < time.Hour+2*time.Minute || away > time.Hour+5*time.Minute {
 			t.Error("it looks back", away)
 		}
 		thread := w.Post("Photos is down", "Take over").ID
-		if want := []channels.Place{{Room: "hall"}, {Room: "hall", Thread: thread}}; !slices.Equal(got.Places[:2], want) || len(got.Places) != 3 {
-			t.Errorf("it looks in %v and not in %v first", got.Places, want)
+		if !slices.Contains(got.places, channels.Place{Room: "hall"}) || !slices.Contains(got.places, channels.Place{Room: "hall", Thread: thread}) || len(got.places) != 3 {
+			t.Errorf("it looks in %v", got.places)
 		}
-		if away := time.Since(gap(80 * time.Hour).Since); away < 24*time.Hour || away > 25*time.Hour {
+		if away := time.Since(gap(80 * time.Hour).since); away < 24*time.Hour || away > 25*time.Hour {
 			t.Error("it looks back", away)
 		}
 	})
 }
+
+// What people wrote while nobody listened is looked up until that works, also after another restart.
+// Nothing else waits for it, and the channel's page says so if it takes long.
+func TestALookThatFails(t *testing.T) {
+	for name, refused := range map[string]error{"a limit": channels.RateLimit(5 * time.Second), "an error": channels.StatusError(503), "no network": errors.New("no")} {
+		listening(t, func(t *testing.T, w *chattest.World, watch *tap) {
+			ch := w.Channel(bot, w.Link(bot))
+			i := w.Open("Photos is down")
+			w.Call(i, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
+			w.Pass()
+			card := w.Post("Photos is down", "Take over")
+			say := func(text string) {
+				w.App.Say(channelstest.Said{Account: w.Account, Room: card.Room, Reply: card.ID, Text: text})
+				time.Sleep(time.Second)
+			}
+			away := func() {
+				w.Deaf()
+				time.Sleep(10 * time.Minute)
+			}
+			away()
+			say("First")
+			tried := map[channels.Place]int{}
+			watch.blinded(func(p channels.Place) error {
+				watch.mu.Lock()
+				defer watch.mu.Unlock()
+				if tried[p]++; tried[p] == 1 {
+					return refused
+				}
+				return nil
+			})
+			w.Listen()
+			w.Settle()
+			if got := w.Said(i); !slices.Equal(got, []string{"First"}) {
+				t.Errorf("after %s in one look the responder got %q", name, got)
+			}
+
+			away()
+			say("Second")
+			watch.blinded(func(channels.Place) error { return refused })
+			w.Listen()
+			say("Third")
+			w.Settle()
+			if got := w.Said(i); !slices.Equal(got, []string{"First", "Third"}) {
+				t.Errorf("during %s the responder got %q", name, got)
+			}
+			time.Sleep(3 * time.Minute)
+			w.Settle()
+			if w.Stored(ch.ID).LastError == "" {
+				t.Errorf("after minutes of %s the channel's page says nothing", name)
+			}
+			w.App.Drop()
+			time.Sleep(3 * time.Minute)
+			away()
+			watch.blinded(nil)
+			w.Listen()
+			w.Settle()
+			if got := w.Said(i); !slices.Equal(got, []string{"First", "Third", "Second"}) {
+				t.Errorf("after %s the responder got %q", name, got)
+			}
+			if got := w.Stored(ch.ID).LastError; got != "" {
+				t.Errorf("after %s the channel's page still says %q", name, got)
+			}
+		})
+	}
+}
+
+// Somebody can go on writing as soon as the bot is back. What they wrote before comes first.
+func TestWhatWasMissedComesFirst(t *testing.T) {
+	listening(t, func(t *testing.T, w *chattest.World, watch *tap) {
+		w.Channel(bot, w.Link(bot))
+		i := w.Open("Photos is down")
+		w.Call(i, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
+		w.Pass()
+		card := w.Post("Photos is down", "Take over")
+		say := func(text string) {
+			w.App.Say(channelstest.Said{Account: w.Account, Room: card.Room, Reply: card.ID, Text: text})
+		}
+		for _, slow := range []time.Duration{20 * time.Second, 2 * time.Minute} {
+			w.Deaf()
+			before, told := len(w.Said(i)), len(w.App.Told(w.Account))
+			time.Sleep(time.Minute)
+			say("Restart it.")
+			var looked sync.Map
+			watch.blinded(func(p channels.Place) error {
+				if _, again := looked.LoadOrStore(p, true); !again {
+					time.Sleep(slow)
+				}
+				return nil
+			})
+			go w.Listen()
+			time.Sleep(3 * time.Second)
+			say("No, wait.")
+			w.App.Press(w.Account, card.ID, "Timeline", "")
+			time.Sleep(5 * time.Second)
+			if len(w.App.Told(w.Account)) != told+1 || w.App.Unconfirmed() > 0 {
+				t.Errorf("with %v for a look, a press waits for it", slow)
+			}
+			time.Sleep(time.Minute)
+			got, want := w.Said(i)[before:], []string{"Restart it.", "No, wait."}
+			if slow > opening {
+				want = want[1:] // it can't wait for ever
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("with %v for a look, the responder got %q", slow, got)
+			}
+			time.Sleep(3 * time.Minute)
+			if got := w.Said(i)[before:]; len(got) != 2 {
+				t.Errorf("in the end the responder got %q", got)
+			}
+		}
+	})
+}
+
+// opening is how long what's new waits at most for what was missed.
+const opening = 30 * time.Second
 
 // Something in between can cut every line that's quiet for less than a minute. What people write while
 // the next one isn't there yet is looked up all the same.
@@ -299,13 +499,13 @@ func TestLinesThatNeverLast(t *testing.T) {
 		w.Channel(bot, "")
 		<-cut
 		time.Sleep(20 * time.Second)
-		first := watch.seen()[0]
-		if !first.gap.Since.IsZero() {
-			t.Fatal("somebody listened before:", first.gap)
+		tries := watch.seen()
+		if len(tries) < 5 || len(tries[0].places) > 0 {
+			t.Fatal("the lines are", tries)
 		}
-		for n, next := range watch.seen()[1:] {
-			if next.at.Sub(first.at) > time.Minute && (next.gap.Since.IsZero() || next.gap.Since.After(first.at)) || len(watch.seen()) < 5 {
-				t.Errorf("line %d looks back to %v, and the first one began at %v", n+2, next.gap.Since, first.at)
+		for n, next := range tries[1:] {
+			if before := tries[n]; next.since.IsZero() || next.since.After(before.at.Add(40*time.Second)) {
+				t.Errorf("line %d looks back to %v, and the one before began at %v", n+2, next.since, before.at)
 			}
 		}
 	})
@@ -327,7 +527,7 @@ func TestAPressIsConfirmedInTime(t *testing.T) {
 		if n := w.App.Unconfirmed(); n != 0 {
 			t.Errorf("the app didn't hear about %d in time", n)
 		}
-		w.Post("Timeline")
+		w.Heard(w.Account, "Here are the latest steps.")
 		if n := len(w.Said(i)); n != 1 {
 			t.Errorf("the text arrived %d times", n)
 		}

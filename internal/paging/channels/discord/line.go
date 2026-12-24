@@ -41,16 +41,17 @@ const (
 	resuming = 10 * time.Second
 	// parted ends a connection, but not its session. 1000 would end both.
 	parted = 4000
-	// looking is how long it may take to find out where a text was written, because presses wait
-	// behind it. It's asked again after that, for as long as patience.
-	looking  = 5 * time.Second
-	patience = time.Minute
+	// patience is how long it's tried to find out where a text was written, and lookups is how many
+	// threads are asked about at once.
+	patience = 10 * time.Minute
+	lookups  = 5
 )
 
 // session is what the next line needs to go on where the last one ended.
 type session struct {
 	mu          sync.Mutex
 	id, address string
+	began       time.Time
 	last        int64  // the number of the last event that was handed over
 	me          string // the bot's own account, without the @
 	threads     map[string]place
@@ -63,12 +64,20 @@ type place struct {
 	ours         bool
 }
 
-func (s *session) forget() { s.begin("", "", "", 0) }
+func (s *session) forget() { s.begin("", "", "", 0, time.Time{}) }
 
-func (s *session) begin(id, address, me string, last int64) {
+func (s *session) begin(id, address, me string, last int64, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.id, s.address, s.last, s.me = id, address, last, cmp.Or(me, s.me)
+	s.id, s.address, s.last, s.me, s.began = id, address, last, cmp.Or(me, s.me), at
+}
+
+// covers reports whether Discord has brought all that happened since then, on this line or on those
+// of the same session before it.
+func (s *session) covers(since time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.began.IsZero() && !since.Before(s.began)
 }
 
 func (s *session) saw(event int64) {
@@ -86,6 +95,10 @@ type event struct {
 	Seq  int64           `json:"s"`
 	Type string          `json:"t"`
 	at   time.Time
+	// placed is the thread that is at where, or nowhere if nobody could find out. That doesn't come from
+	// Discord.
+	placed string
+	where  place
 }
 
 // These say what an event or a message to Discord is.
@@ -108,12 +121,21 @@ type line struct {
 	done   chan struct{} // closed when the line has ended
 	why    error         // once it's done
 	events chan event
-	missed []channels.Incoming
+	// beside is what Discord has to be asked before something can be handed over, for as long as the
+	// line is alive. Whatever comes in after it doesn't wait.
+	beside sync.WaitGroup
+	alive  context.Context //nolint:containedctx // It ends what the line has started.
+	turns  chan struct{}
+	// Only Read uses these: the texts by the thread they're in, while it isn't known where that is, and
+	// the number of the last event it got.
+	waiting map[string][]event
+	last    int64
 }
 
 // Connect goes on with the last session if there is one, because Discord then sends what came in
-// between, and only counts new ones. Otherwise it looks that up.
-func (b bot) Connect(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
+// between, and only counts new ones. That session is given up once Discord says so, or when it can be
+// reached and this still doesn't work.
+func (b bot) Connect(ctx context.Context) (channels.Connection, error) {
 	s := b.session
 	s.mu.Lock()
 	id, address, last := s.id, s.address, s.last
@@ -125,21 +147,18 @@ func (b bot) Connect(ctx context.Context, gap channels.Gap) (channels.Connection
 		if err == nil {
 			return l, nil
 		}
-		s.forget()
 	}
 	address, err := b.mayLogIn(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.forget()
 	l, err := b.dial(ctx, address, object{"op": identify, "d": object{
 		"token": b.token, "intents": intents,
 		"properties": object{"os": runtime.GOOS, "browser": "firstline", "device": "firstline"},
 	}})
 	if err != nil {
 		return nil, err
-	}
-	if !gap.Since.IsZero() {
-		l.lookUp(ctx, gap)
 	}
 	return l, nil
 }
@@ -191,7 +210,7 @@ func (b bot) dial(ctx context.Context, address string, login object) (*line, err
 		return nil, err
 	}
 	alive, stop := context.WithCancel(context.WithoutCancel(ctx))
-	l := &line{bot: b, socket: socket, stop: stop, in: make(chan struct{}), done: make(chan struct{}), events: make(chan event, 1024)}
+	l := &line{bot: b, socket: socket, stop: stop, alive: alive, in: make(chan struct{}), done: make(chan struct{}), events: make(chan event, 1024), turns: make(chan struct{}, lookups), waiting: map[string][]event{}}
 	raw, err := socket.Next(ctx)
 	var first event
 	var every struct {
@@ -284,7 +303,7 @@ func (l *line) listen(ctx context.Context, every time.Duration) {
 					l.why = channels.ErrInvalidReply
 					return
 				}
-				l.session.begin(ready.ID, ready.Address, ready.User.ID, e.Seq)
+				l.session.begin(ready.ID, ready.Address, ready.User.ID, e.Seq, l.Now())
 				in()
 			case "RESUMED":
 				in()
@@ -315,6 +334,7 @@ func (l *line) Close() {
 	l.stop()
 	l.socket.Close(parted)
 	<-l.done
+	l.beside.Wait()
 }
 
 func (l *line) next(ctx context.Context) (event, error) {
@@ -334,10 +354,6 @@ func (l *line) next(ctx context.Context) (event, error) {
 }
 
 func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
-	if missed := l.missed; len(missed) > 0 {
-		l.missed = nil
-		return missed, nil
-	}
 	wait, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {
@@ -348,37 +364,77 @@ func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
 			}
 			return nil, err
 		}
-		look, cancel := context.WithTimeout(ctx, looking)
-		u, err := l.incoming(look, e)
-		cancel()
-		if err != nil && l.Now().Sub(e.at) < patience {
-			select {
-			case l.events <- e: // after the presses, which can't wait
-			default:
-			}
-			return nil, err
-		}
-		l.session.saw(e.Seq)
-		if u.Event != "" {
-			return []channels.Incoming{u}, nil
+		list := l.incoming(e)
+		l.saw(e.Seq)
+		if len(list) > 0 {
+			return list, nil
 		}
 	}
 }
 
-func (l *line) incoming(ctx context.Context, e event) (channels.Incoming, error) {
-	switch e.Type {
-	case "MESSAGE_CREATE":
-		var m said
-		if json.Unmarshal(e.Data, &m) == nil {
-			return l.text(ctx, m)
-		}
-	case "INTERACTION_CREATE":
-		var i interaction
-		if json.Unmarshal(e.Data, &i) == nil {
-			return l.press(ctx, i, e.at), nil
+// saw moves the place from which the next line goes on. A text that still waits holds that back, so
+// it would come again there.
+func (l *line) saw(event int64) {
+	l.last = max(l.last, event)
+	last := l.last
+	for _, list := range l.waiting {
+		for _, e := range list {
+			last = min(last, e.Seq-1)
 		}
 	}
-	return channels.Incoming{}, nil
+	l.session.saw(last)
+}
+
+// hand brings something back to Read once Discord was asked about it.
+func (l *line) hand(e event) {
+	select {
+	case l.events <- e:
+	case <-l.alive.Done():
+	}
+}
+
+func (l *line) incoming(e event) (list []channels.Incoming) {
+	one := func(u channels.Incoming) []channels.Incoming {
+		if u.Event == "" {
+			return nil
+		}
+		return []channels.Incoming{u}
+	}
+	text := func(raw json.RawMessage, at place) []channels.Incoming {
+		var m said
+		if json.Unmarshal(raw, &m) != nil || !m.byAPerson() {
+			return nil
+		}
+		return one(l.read(m, at.room(m), at))
+	}
+	switch {
+	case e.placed != "":
+		for _, waited := range l.waiting[e.placed] {
+			list = append(list, text(waited.Data, e.where)...)
+		}
+		delete(l.waiting, e.placed)
+	case e.Type == "MESSAGE_CREATE":
+		var m said
+		if json.Unmarshal(e.Data, &m) != nil || !m.byAPerson() {
+			return nil
+		}
+		before, waits := l.waiting[m.Channel]
+		at, known := l.whereabouts(m)
+		if known && !waits {
+			return text(e.Data, at)
+		}
+		l.waiting[m.Channel] = append(before, e)
+		if !waits {
+			l.beside.Go(func() { l.find(m.Channel) })
+		}
+	case e.Type == "INTERACTION_CREATE":
+		var i interaction
+		if json.Unmarshal(e.Data, &i) != nil {
+			return nil
+		}
+		return one(l.press(i, e.at))
+	}
+	return list
 }
 
 type user struct {
@@ -426,27 +482,56 @@ func (m said) byAPerson() bool {
 
 func isThread(channel int) bool { return channel >= 10 && channel <= 12 }
 
-// text is a message from a person. In a server that's only one for the bot: in a thread under
-// something it said, in answer to it, or with a mention. The others are nobody's business here.
-func (l *line) text(ctx context.Context, m said) (channels.Incoming, error) {
-	if !m.byAPerson() {
-		return channels.Incoming{}, nil
+// whereabouts is where a message was written, if that's known without asking.
+func (l *line) whereabouts(m said) (place, bool) {
+	switch {
+	case m.Guild == "":
+		return place{ours: true}, true
+	case m.ChannelIs != nil && !isThread(*m.ChannelIs):
+		return place{parent: m.Channel}, true
 	}
-	if m.Guild == "" {
-		return l.read(m, "@"+m.Author.ID, place{ours: true}), nil
-	}
-	if m.ChannelIs != nil && !isThread(*m.ChannelIs) {
-		return l.read(m, m.Channel, place{}), nil
-	}
-	at, err := l.placeOf(ctx, m.Channel)
-	if err != nil || at.parent == "" {
-		return channels.Incoming{}, err
-	}
-	return l.read(m, at.parent, at), nil
+	l.session.mu.Lock()
+	defer l.session.mu.Unlock()
+	at, known := l.session.threads[m.Channel]
+	return at, known
 }
 
-// read is what a person wrote as something for Firstline, or nothing if it isn't. That has to be
-// the same when it's looked up later.
+// room is the address of the chat that a message from there belongs to.
+func (p place) room(m said) string {
+	if m.Guild == "" {
+		return "@" + m.Author.ID
+	}
+	return p.parent
+}
+
+// find asks where a thread is, until it knows or it's no use any more. Its texts wait for that, and
+// nothing else does.
+func (l *line) find(thread string) {
+	began := time.Now()
+	for next := time.Second; ; next = min(2*next, time.Minute) {
+		l.turns <- struct{}{}
+		at, err := l.locate(l.alive, thread)
+		<-l.turns
+		next = max(next, channels.RetryAfter(err, l.Now()))
+		if err != nil && time.Since(began)+next > patience {
+			l.Log(integration.Unreachable) // so nobody can tell whether those texts were for the bot
+			err = nil
+		}
+		if err == nil {
+			l.hand(event{placed: thread, where: at})
+			return
+		}
+		select {
+		case <-l.alive.Done():
+			return
+		case <-time.After(next):
+		}
+	}
+}
+
+// read is what a person wrote as something for Firstline, or nothing if it isn't. In a server that's
+// only what's in a thread under something the bot said, in answer to it, or with a mention. The others
+// are nobody's business here. It has to be the same when it's looked up later.
 func (l *line) read(m said, room string, at place) channels.Incoming {
 	me := l.session.self()
 	u := channels.Incoming{
@@ -468,31 +553,26 @@ func (l *line) read(m said, room string, at place) channels.Incoming {
 		}
 		u.Text = strings.NewReplacer("<@"+who.ID+">", name, "<@!"+who.ID+">", name).Replace(u.Text)
 	}
-	if !at.ours && !u.ToBot {
+	if !at.ours && !u.ToBot || room == "" {
 		return channels.Incoming{}
 	}
 	return u
 }
 
-// placeOf finds out where a thread is. It's empty for one that the bot can't see.
-func (l *line) placeOf(ctx context.Context, thread string) (place, error) {
-	s := l.session
-	s.mu.Lock()
-	at, known := s.threads[thread]
-	s.mu.Unlock()
-	if known {
-		return at, nil
-	}
+// locate finds out where a thread is. It has no place if the bot can't see it.
+func (l *line) locate(ctx context.Context, thread string) (at place, err error) {
 	var c struct {
 		Type   int
 		Parent string `json:"parent_id"`
 		Owner  string `json:"owner_id"`
 	}
-	err := l.ask(ctx, "", "GET", "/channels/"+thread, nil, &c)
+	s := l.session
+	about := "thread " + thread // a limit on one of them says nothing about the rest
+	err = l.ask(ctx, about, "GET", "/channels/"+thread, nil, &c)
 	switch {
 	case channels.Refused(err): // it's gone, or hidden from the bot
 	case err != nil:
-		return at, err
+		return place{}, err
 	case !isThread(c.Type):
 		at.parent = thread
 	default:
@@ -500,10 +580,10 @@ func (l *line) placeOf(ctx context.Context, thread string) (place, error) {
 	}
 	if at.parent != "" && at.parent != thread && !at.ours {
 		var start said // people can open a thread under a card too
-		if err := l.ask(ctx, "", "GET", "/channels/"+at.parent+"/messages/"+thread, nil, &start); err == nil && start.Author.ID == s.self() {
+		if err := l.ask(ctx, about, "GET", "/channels/"+at.parent+"/messages/"+thread, nil, &start); err == nil && start.Author.ID == s.self() {
 			at.ours, at.card = true, thread
 		} else if err != nil && !channels.Refused(err) {
-			return at, err
+			return place{}, err
 		}
 	}
 	s.mu.Lock()
@@ -543,7 +623,7 @@ const (
 	withTheBot = 1 // where one can come from
 )
 
-func (l *line) press(ctx context.Context, i interaction, at time.Time) channels.Incoming {
+func (l *line) press(i interaction, at time.Time) channels.Incoming {
 	h := handle{ID: i.ID, App: i.App, Token: i.Token, Command: i.Type == aCommand}
 	who := cmp.Or(i.Member.User.ID, i.User.ID)
 	u := channels.Incoming{Event: i.ID, Account: "@" + who, AnswerBy: at.Add(deadline - margin), Handle: h.pack()}
@@ -575,9 +655,11 @@ func (l *line) press(ctx context.Context, i interaction, at time.Time) channels.
 		return u
 	}
 	if value, ok := strings.CutPrefix(i.Data.ID, asks); ok {
-		ctx, cancel := context.WithTimeout(ctx, deadline)
-		defer cancel()
-		_ = l.reply(ctx, h, answerForm, form(value, labelOf(i.Message.Components, i.Data.ID))) // if that fails, Discord tells them
+		l.beside.Go(func() {
+			ctx, cancel := context.WithTimeout(l.alive, deadline)
+			defer cancel()
+			_ = l.reply(ctx, h, answerForm, form(value, labelOf(i.Message.Components, i.Data.ID))) // if that fails, Discord tells them
+		})
 		return channels.Incoming{}
 	}
 	value, ok := strings.CutPrefix(i.Data.ID, entered)
@@ -624,42 +706,44 @@ func (l *line) Received(ctx context.Context, u channels.Incoming) error {
 	return l.reply(ctx, unpack(u), answerSilent, nil)
 }
 
+const discordsFirstDay = 1420070400000
+
 // after is the ID that a message from that time would have.
 func after(at time.Time) string {
-	const discordsFirstDay = 1420070400000
 	return strconv.FormatInt(max(0, at.UnixMilli()-discordsFirstDay)<<22, 10)
 }
 
-// lookUp looks up what people wrote while nobody listened. Presses are lost, and whoever pressed
-// was told so.
-func (l *line) lookUp(ctx context.Context, gap channels.Gap) {
+// Missed looks up what people wrote while nobody listened. Presses are lost, and whoever pressed was
+// told so.
+func (l *line) Missed(ctx context.Context, where channels.Place, since time.Time) (found []channels.Incoming, err error) {
+	if l.session.covers(since) {
+		return nil, nil
+	}
 	const most, pages = 100, 5
-	for _, p := range gap.Places {
-		_, private := strings.CutPrefix(p.Room, "@")
-		at := place{ours: private}
-		if p.Thread != "" {
-			at = place{parent: p.Room, ours: true}
+	_, private := strings.CutPrefix(where.Room, "@")
+	at := place{ours: private}
+	if where.Thread != "" {
+		at = place{parent: where.Room, ours: true}
+	}
+	from := after(since)
+	for range pages {
+		var list []said
+		err := l.at(ctx, where.Room, where.Thread, func(channel string) error {
+			return l.ask(ctx, "messages of "+channel, "GET", "/channels/"+channel+"/messages?limit="+strconv.Itoa(most)+"&after="+from, nil, &list)
+		})
+		if err != nil {
+			return found, explain(err, where.Thread)
 		}
-		since := after(gap.Since)
-		for range pages {
-			var list []said
-			err := l.at(ctx, p.Room, p.Thread, func(channel string) error {
-				return l.ask(ctx, p.Room, "GET", "/channels/"+channel+"/messages?limit="+strconv.Itoa(most)+"&after="+since, nil, &list)
-			})
-			if err != nil {
-				l.Log(integration.Unreachable) // what's said from now on matters more
-				break
+		for n := range list { // the newest comes first
+			m := list[len(list)-1-n]
+			if u := l.read(m, where.Room, at); m.byAPerson() && u.Event != "" {
+				found = append(found, u)
 			}
-			for n := range list { // the newest comes first
-				m := list[len(list)-1-n]
-				if u := l.read(m, p.Room, at); m.byAPerson() && u.Event != "" {
-					l.missed = append(l.missed, u)
-				}
-				since = m.ID
-			}
-			if len(list) < most {
-				break
-			}
+			from = m.ID
+		}
+		if len(list) < most {
+			break
 		}
 	}
+	return found, nil
 }

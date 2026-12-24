@@ -139,8 +139,14 @@ func (w *World) Settle() {
 	w.Helper()
 	time.Sleep(12 * time.Second)
 	synctest.Wait()
+	w.Keep()
+}
+
+// Keep has the host stay connected, which a test needs to do that waits longer by itself.
+func (w *World) Keep() {
+	w.Helper()
 	w.must(w.DB.TouchReplica(w.Context(), "rep_1", "test"))
-	_, err := w.DB.ConnectRunner(w.Context(), "rep_1", w.runner) // its host stays connected
+	_, err := w.DB.ConnectRunner(w.Context(), "rep_1", w.runner)
 	w.must(err)
 }
 

@@ -4,6 +4,7 @@ package letter
 
 import (
 	"context"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
@@ -34,9 +35,12 @@ func (app) Features() channels.Features       { return channels.Features{Queue: 
 func (app) Preferences() channels.Preferences { return channels.Preferences{} }
 
 // There's nothing to open, because the service keeps what nobody has read yet.
-func (a app) Connect(context.Context, channels.Gap) (channels.Connection, error) { return a, nil }
-func (app) Received(context.Context, channels.Incoming) error                    { return nil }
-func (app) Close()                                                               {}
+func (a app) Connect(context.Context) (channels.Connection, error) { return a, nil }
+func (app) Received(context.Context, channels.Incoming) error      { return nil }
+func (app) Close()                                                 {}
+func (app) Missed(context.Context, channels.Place, time.Time) ([]channels.Incoming, error) {
+	return nil, nil
+}
 func (a app) Read(ctx context.Context, after int64) ([]channels.Incoming, error) {
 	var list []channels.Incoming
 	err := channels.Post(ctx, a.client, "https://letter.invalid/read", map[string]any{"key": a.key, "offset": after}, &list)

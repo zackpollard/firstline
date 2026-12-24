@@ -23,8 +23,8 @@ type Chat interface {
 
 	// Connect opens the one line that the bot listens on, and returns once the app has let it in. The
 	// context is only for that. When the line ends, this is called again on the same value, so an app
-	// can go on where it was.
-	Connect(context.Context, Gap) (Connection, error)
+	// can go on where it was. An error that only somebody can do something about is a ChatProblem.
+	Connect(context.Context) (Connection, error)
 	// Write sends a post, or changes the one with the ID in Message, and returns the ID.
 	Write(context.Context, ChatPost) (string, error)
 	// Tell answers a press, so that only whoever pressed sees it.
@@ -36,8 +36,14 @@ type Chat interface {
 type Connection interface {
 	// Read waits for what comes next, and returns nothing after a minute without anything. After is
 	// the place in the app's queue, for one that has a queue. An error that is ErrClosed ends the
-	// connection. After any other it's read again.
+	// connection. After any other it's read again. Presses can't wait, so nothing else may hold it up.
 	Read(ctx context.Context, after int64) ([]Incoming, error)
+	// Missed looks up what people wrote in a place since a time when nobody listened, the oldest
+	// first. That's for an app without a queue, which forgets what it couldn't deliver, and it returns
+	// nothing if this line brings that by itself. It runs beside Read, for several places at once, and
+	// again after an error, unless the place is gone or the bot was refused. What it found until then
+	// counts too.
+	Missed(ctx context.Context, where Place, since time.Time) ([]Incoming, error)
 	// Received confirms something with an AnswerBy to the app, by then at the latest. That's once, and
 	// before Tell. It's left out if it couldn't be carried out, and for an app with a queue.
 	Received(context.Context, Incoming) error
@@ -48,14 +54,7 @@ type Connection interface {
 // ErrClosed means that a connection has ended, for whatever reason.
 var ErrClosed = errors.New("the connection to the chat app ended")
 
-// Gap is the time in which nobody listened, for an app that doesn't keep what it couldn't deliver.
-// Its connection starts with what people wrote then, if the app can look that up.
-type Gap struct {
-	// Since is zero if nobody ever listened before.
-	Since time.Time
-	// Places are where people could have written something that's for Firstline.
-	Places []Place
-}
+// Place is where people can write something that's for Firstline.
 type Place struct{ Room, Thread string }
 
 // Answer is what came of a press. Shown means that the chat shows it too, so an app whose answers

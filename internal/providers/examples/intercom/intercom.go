@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
@@ -272,13 +271,10 @@ func (e event) incoming() channels.Incoming {
 type line struct {
 	app
 	socket *channels.Socket
-	mu     sync.Mutex
-	missed []channels.Incoming
 }
 
-// Connect gets a ticket first. The app forgets what it couldn't deliver, so this looks up the texts
-// of the time in which nobody listened. It does so once it listens, or one could fall in between.
-func (a app) Connect(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
+// Connect gets a ticket first.
+func (a app) Connect(ctx context.Context) (channels.Connection, error) {
 	var ticket struct{ Address string }
 	if err := a.ask(ctx, "line", "", nil, &ticket); err != nil {
 		return nil, err
@@ -295,29 +291,21 @@ func (a app) Connect(ctx context.Context, gap channels.Gap) (channels.Connection
 		l.Close()
 		return nil, channels.ErrInvalidReply
 	}
-	if !gap.Since.IsZero() {
-		for _, place := range gap.Places {
-			var said []event
-			if err := a.ask(ctx, "said", "", map[string]any{"room": place.Room, "thread": place.Thread, "since": gap.Since}, &said); err != nil {
-				a.Log(integration.Unreachable)
-				continue // what's said from now on matters more
-			}
-			for _, e := range said {
-				l.missed = append(l.missed, e.incoming())
-			}
-		}
-	}
 	return l, nil
 }
 
-func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
-	l.mu.Lock()
-	missed := l.missed
-	l.missed = nil
-	l.mu.Unlock()
-	if len(missed) > 0 {
-		return missed, nil
+// Missed asks for the texts of the time in which nobody listened, because the app forgets what it
+// couldn't deliver.
+func (l *line) Missed(ctx context.Context, where channels.Place, since time.Time) (list []channels.Incoming, err error) {
+	var said []event
+	err = l.ask(ctx, "said", "said in "+where.Room+where.Thread, map[string]any{"room": where.Room, "thread": where.Thread, "since": since}, &said)
+	for _, e := range said {
+		list = append(list, e.incoming())
 	}
+	return list, err
+}
+
+func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
 	wait, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {

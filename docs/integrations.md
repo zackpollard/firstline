@@ -69,7 +69,7 @@ Add the `chat` capability to a channel and implement [channels.Chat](../internal
 `Connect` opens a connection and returns once the app has let the bot in. Firstline has one per bot at a time, reads it and closes it.
 
 - **With a queue** (`Features().Queue`), `Read` starts after the number it's given, and each update has a higher one. That's all.
-- **Without one**, give each thing that comes in the app's own ID as `Event`. The same thing has to have the same ID when it comes again, also if you looked it up. When the app wants to hear that something arrived, set `AnswerBy` a little before its limit and confirm it in `Received`. Return `channels.ErrClosed` when the connection has ended or the app wants another one. `Connect` then gets a `Gap`: since when nobody listened, and where people could have written. Look that up and return it from `Read`. If a place can't be looked up, connect anyway.
+- **Without one**, give each thing that comes in the app's own ID as `Event`. The same thing has to have the same ID when it comes again, also if you looked it up. When the app wants to hear that something arrived, set `AnswerBy` a little before its limit and confirm it in `Received`. Return `channels.ErrClosed` when the connection has ended or the app wants another one. Nothing in `Read` may wait for the app, because a press can't: ask for what's missing beside it. `Missed` looks up what people wrote in one place since a time, after nobody listened for a while. If that fails, return the error, and Firstline asks again.
 
 `channels.Dial` opens a WebSocket that follows the operator's rules about addresses, notices a dead line and keeps the address out of errors.
 

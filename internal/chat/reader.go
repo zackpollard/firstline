@@ -98,18 +98,18 @@ func (s *Service) arrange(ctx context.Context, active map[string]reader) error {
 	return nil
 }
 
-// roomVersion changes with anything that a reader relies on. The owner's role is part of that, because
-// only an admin's channel may connect to a private address.
+// roomVersion changes with anything that a reader relies on. The owners' roles are part of that,
+// because only an admin's channel may connect to a private address.
 func (s *Service) roomVersion(ctx context.Context, rooms []room) (string, error) {
 	var v []string
 	for _, r := range rooms {
-		v = append(v, r.ID, r.ConfigEnc, r.member, r.UserID)
+		user, err := s.DB.User(ctx, r.UserID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return "", err
+		}
+		v = append(v, r.ID, r.ConfigEnc, r.member, r.UserID, string(user.Role))
 	}
-	user, err := s.DB.User(ctx, rooms[0].UserID)
-	if errors.Is(err, domain.ErrNotFound) {
-		err = nil
-	}
-	return hash(append(v, string(user.Role))), err
+	return hash(v), nil
 }
 
 // response is what an update is answered with, once its effects are stored.

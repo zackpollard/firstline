@@ -28,7 +28,8 @@ type broken struct {
 	read     func(context.Context, channels.Connection) ([]channels.Incoming, error)
 	received func(context.Context, channels.Connection, channels.Incoming) error
 	close    func(channels.Connection)
-	connect  func(context.Context, channels.Gap) (channels.Connection, error)
+	missed   func(context.Context, channels.Connection, channels.Place, time.Time) ([]channels.Incoming, error)
+	connect  func(context.Context) (channels.Connection, error)
 	address  func(room, account string) (string, string)
 }
 
@@ -59,12 +60,12 @@ func (b *broken) Tell(ctx context.Context, u channels.Incoming, a channels.Answe
 	}
 	return b.Chat.Tell(ctx, u, a)
 }
-func (b *broken) Connect(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
+func (b *broken) Connect(ctx context.Context) (channels.Connection, error) {
 	open := b.Chat.Connect
 	if b.connect != nil {
 		open = b.connect
 	}
-	conn, err := open(ctx, gap)
+	conn, err := open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +82,18 @@ func (l brokenLine) Read(ctx context.Context, after int64) ([]channels.Incoming,
 		return l.b.read(ctx, l.Connection)
 	}
 	list, err := l.Connection.Read(ctx, after)
+	for n := range list {
+		if l.b.comes != nil {
+			l.b.comes(&list[n])
+		}
+	}
+	return list, err
+}
+func (l brokenLine) Missed(ctx context.Context, where channels.Place, since time.Time) ([]channels.Incoming, error) {
+	if l.b.missed != nil {
+		return l.b.missed(ctx, l.Connection, where, since)
+	}
+	list, err := l.Connection.Missed(ctx, where, since)
 	for n := range list {
 		if l.b.comes != nil {
 			l.b.comes(&list[n])
@@ -152,26 +165,31 @@ func TestChatProblems(t *testing.T) {
 		},
 		"still open after it was closed": func(b *broken) { b.close = func(channels.Connection) {} },
 		"2 connections are open": func(b *broken) {
-			b.connect = func(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
-				if other, err := b.Chat.Connect(ctx, gap); err == nil {
+			b.connect = func(ctx context.Context) (channels.Connection, error) {
+				if other, err := b.Chat.Connect(ctx); err == nil {
 					time.AfterFunc(30*time.Second, other.Close)
 				}
-				return b.Chat.Connect(ctx, gap)
+				return b.Chat.Connect(ctx)
 			}
 		},
 		"while nobody listened is lost": func(b *broken) {
-			b.connect = func(ctx context.Context, _ channels.Gap) (channels.Connection, error) {
-				return b.Chat.Connect(ctx, channels.Gap{})
+			b.missed = func(context.Context, channels.Connection, channels.Place, time.Time) ([]channels.Incoming, error) {
+				return nil, nil
 			}
 		},
-		"it can't connect after a gap": func(b *broken) {
-			b.connect = func(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
-				for _, p := range gap.Places {
-					if p.Thread != "" {
-						return nil, channels.ErrNoThread
-					}
+		"what couldn't be looked up is lost": func(b *broken) {
+			b.missed = func(ctx context.Context, c channels.Connection, where channels.Place, since time.Time) ([]channels.Incoming, error) {
+				list, _ := c.Missed(ctx, where, since)
+				return list, nil
+			}
+		},
+		"would be looked for again and again": func(b *broken) {
+			b.missed = func(ctx context.Context, c channels.Connection, where channels.Place, since time.Time) ([]channels.Incoming, error) {
+				list, err := c.Missed(ctx, where, since)
+				if errors.Is(err, channels.ErrNoThread) {
+					err = errors.New("something is wrong")
 				}
-				return b.Chat.Connect(ctx, gap)
+				return list, err
 			}
 		},
 		"has to say that the connection is closed": func(b *broken) {
@@ -202,8 +220,8 @@ func TestChatProblems(t *testing.T) {
 		}),
 		"after a 401, a post counts as refused: false": fails(channels.StatusError(503)),
 		"it connects although the app said 401": func(b *broken) {
-			b.connect = func(ctx context.Context, gap channels.Gap) (channels.Connection, error) {
-				conn, err := b.Chat.Connect(ctx, gap)
+			b.connect = func(ctx context.Context) (channels.Connection, error) {
+				conn, err := b.Chat.Connect(ctx)
 				if err != nil {
 					return silent{}, nil //nolint:nilerr // that's what is broken here
 				}
@@ -324,6 +342,9 @@ type silent struct{}
 func (silent) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+func (silent) Missed(context.Context, channels.Place, time.Time) ([]channels.Incoming, error) {
+	return nil, nil
 }
 func (silent) Received(context.Context, channels.Incoming) error { return nil }
 func (silent) Close()                                            {}
