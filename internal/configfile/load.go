@@ -56,6 +56,7 @@ type files struct {
 	escalations []item[escalation]
 	policies    []item[policyRule]
 	books       []item[runbook]
+	plugins     []item[pinnedPlugin]
 	app         *item[appConfig]
 	repos       []item[settings.RepositoryInput]
 	settings    map[string]any
@@ -228,6 +229,8 @@ func (f *files) load(name, text string) {
 				loadList(f, name, seq, &f.repos)
 			case "policyRules":
 				loadList(f, name, seq, &f.policies)
+			case "plugins":
+				loadList(f, name, seq, &f.plugins)
 			default:
 				f.bad(at(name, kv.Key), "Unknown key %s", key)
 			}

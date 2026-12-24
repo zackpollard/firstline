@@ -176,6 +176,7 @@ type apply struct {
 	users      map[string]string
 	rotas      map[string]string
 	hashes     map[string]string
+	pinned     []pluginFile
 }
 
 const adoptionKey = "configfile.adopted"
@@ -185,8 +186,11 @@ var errDryRollback = errors.New("dry run completed")
 // apply also returns what it skipped. With strict, that's an error instead.
 func (s *Service) apply(ctx context.Context, dir string, data map[string]string, dry, strict bool) (plan Plan, skipped string, err error) {
 	var a *apply
+	// This can take a while, and nobody else can write during a transaction.
+	pinned, problems := s.pluginFiles(ctx, dir, parse(data, strict).plugins)
 	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		f := parse(data, strict)
+		f.errors = append(f.errors, problems...)
 		if !f.defined && len(f.errors) == 0 {
 			return fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
 		}
@@ -200,6 +204,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 			sources:    map[string]string{},
 			users:      map[string]string{},
 			rotas:      map[string]string{},
+			pinned:     pinned,
 		}
 		if err := s.Store.LockConfigApply(ctx); err != nil {
 			return err
@@ -240,7 +245,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err != nil {
 			return err
 		}
-		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.sectionsAndSettings} {
+		for _, fn := range []func(context.Context) error{a.setPlugins, a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.sectionsAndSettings} {
 			if err := fn(ctx); err != nil {
 				return err
 			}
