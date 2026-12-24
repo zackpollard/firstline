@@ -33,6 +33,7 @@ internal/
   tools/                  tool registry, invocation, approvals. platform tools live here
   codehost/               starts and follows approved changes. One package per code host
   repository/             Git reads, exact edits and each replica’s bare cache
+  plugin/                 other people's code. api/ is what it's given and returns, script/ runs JavaScript, cage/ locks its process, run/ starts that and answers it
   mcp/                    MCP server over the registry, and the client for operator-connected servers
   responder/              orchestrator, brief, limits. engines/ holds one package per engine
   runnerproto/            wire messages and signing shared by both ends
@@ -631,3 +632,27 @@ A script can also ask for a secret that isn't allowed on its runner. `requests.C
 - Each store and each entry under Secret access has its own version in the catalog, `store:<name>` and `secret:<name>`, renewed when its settings, its login, its switch or its reference change. A secret that Firstline holds itself also binds the sealed value. Dispatch compares all of it, and `CommandValues` looks up once more that an admin decided.
 - A rejected key is refused to runs and tokens for the rest of the incident, until a person writes to the responder or answers a question after that. Why somebody rejected something never counts, in the console or in chat. A key is the same one in another spelling that the store takes for it (`Definition.Plain`). An ID instead of a name isn't recognised, nor a section that could be left out, because only the store knows what they stand for.
 - The binding of such a call to its runner has one more element than that of other commands. A version from before 0.14 computes another one, so it withdraws the call instead of letting any responder approve it. It also drops `askForKeys` when it saves the catalog, which leaves the switch off.
+
+## Plugins
+
+The engine is here, and nothing calls it yet. It runs JavaScript that Firstline didn't write, so the server treats a plugin's process like a stranger on the network.
+
+**The process.** Each plugin has one per replica. It's this same binary, started as `plugin-child <role>` before anything else is read. It ends after a minute without a call. It gets no environment and no open files besides the two pipes. First it locks itself (`plugin/cage`), then it says whether that worked, and only then it gets the code. The server sends none to an unlocked one unless `AllowUnlocked` was called, and nothing calls that. After one that couldn't lock itself none starts for a minute. macOS, Windows, other processors and builds with cgo or `-race` have no lock and say so.
+
+**The lock** is for good and needs no rights: no files, sockets, programs or shared memory, 192 MB for data and not more than 64 MB in one go (the kernel's own limit lets a single large piece through), no `mprotect` (which gets around that limit), no memory that runs as code, and a seccomp filter with the calls that Go's runtime makes. Nothing limits the threads of a process whose code got out of the language. Each takes some 24 KB from the kernel, and if a container runs out of memory by that, the kernel ends this process, and on Kubernetes the whole container. A Go release can need another call. Then the job "plugins" in CI fails. It runs the attacks on real computers with either processor, in 512 MB, of which they need about 170.
+
+**The server's secrets.** The server isn't dumpable, so another process of its user can't read its memory or environment. In the image tini has that environment too. Its file can be run and not read, which closes it in the same way, and `env` starts it because Docker's own rights would undo that. The workflow "Image" checks it.
+
+**The pipe** (`plugin/run/frame.go`) changes with any release, because both ends are the same binary. After a call or an answer one frame of that call is due, and one more after the word to stop, which can cross a question on its way. Any other one ends the process, and sizes are checked before anything is read. The server reads what's due whether or not somebody waits for it. No write, start or call waits without a limit.
+
+**Two seconds of calculating** are seconds of a processor on Linux, so a busy computer isn't held against the code. Elsewhere they're by the clock. Either way the call's own time ends it.
+
+**The scope.** What a call may ask for is in a `run.Scope` that's made for that call alone: addresses, the logins that Firstline adds there, and the limits. Its transport has to come from `internal/outbound`, which limits an answer's headers while they arrive. Its `Report` says what the server saw itself, whatever the code claims. For a page that's one of four: nothing left, nobody knows, the service said no, or it said yes. Whoever sends pages goes by that, and sends the plain form only after "nothing left", with `Scope.Send`, which doesn't count what the code used up. If the code runs a second time in one attempt, both runs get the same `Call.Until`, or the second would take the time for the plain form. A call whose process ended runs once more by itself, unless it had sent a page or something other than a GET.
+
+**How many.** One process is awake at once below 1 GB of memory, two from 1 GB and four from 2 GB, and one more that only channels get. The one that has been idle longest makes room. Otherwise calls wait in order, channels first, on their own time. After five crashes in ten minutes a plugin starts at most every 5 seconds, except for channels. `Host.Close` ends all of it and comes back when nothing is left.
+
+**Words.** `api.Problem` and `api.Crash` hold what the code said. Their `Error()` doesn't, so nothing of it gets into a log by accident.
+
+**What can't change.** `plugin/api` is what authors write against. `testdata/1/api.json` holds all of it, and a test fails when something in there changes. Limits can go up and never down. `since` in `api.go` names the release that first takes code, so look at it before that one.
+
+The JavaScript engine is pinned to a commit, because it has no releases. The workflow "Advisories" asks every day whether there's a security advisory that this commit might not have the fix for. `.github/scripts/plugins.sh` runs the attacks against the released binary in a small container.
