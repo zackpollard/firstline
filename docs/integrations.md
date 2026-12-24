@@ -58,6 +58,7 @@ The settings are stored encrypted as a whole. Leaving them out of an edit keeps 
 - `receipt` asks about one page until somebody acknowledges it, `updates` reads an inbox that several pages share, and `callback` takes a signed form from the provider.
 - `repeat` is for a provider that repeats a page by itself. Set how long, and `Cancel`. Firstline keeps what's needed to cancel until it worked, even when the channel is deleted. That doesn't take a `receipt`.
 - `title` is for a channel that only passes on the title, like a phone call. What can wait for the next message then waits for one that shows it. If an approval waits, `Message.Asks` says which, for such a channel to pass on too.
+- `subscription` is for Web Push. Such a message carries `ArrivedURL`, where the device says that it showed it, and `Reports` says whether this one has done so before.
 - `Watch` lets the watchdog use the channel too.
 
 ### Incident chats
@@ -161,7 +162,7 @@ These know a provider by name, each for a reason:
 
 | Where | Why |
 | --- | --- |
-| "This device" in the console, `/channels/webpush-key`, the server's push keys | Only the browser that gets the pages can ask for permission and give out its address, and it needs the server's key first. |
+| "This device" and "Pair a phone" in the console, `/channels/webpush-key`, `/channels/pairing`, `/device/`, the server's push keys | Only the browser or phone that gets the pages can ask for permission and give out its address, and it needs the server's key first. [The apps](apps.md) have a contract of their own. |
 | The GitHub connection: its pages, its API, the `githubApp` settings and "The GitHub App" in the repository form | It's one app for reading repositories and starting workflows, with its own key and sign-in at GitHub. The settings are stored and in the API. `internal/githubapp` and `internal/repository` also use how the `github` package reads GitHub's answers. |
 | `ANTHROPIC_API_KEY`, `FIRSTLINE_CLAUDE_BIN`, `FIRSTLINE_CLAUDE_VERSION`, `firstline claude` | People's deployments use these names, and signing in needs a terminal on the server. |
 | `sonnet` as the usual model | It's the default of a setting that all engines share. |

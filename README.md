@@ -43,6 +43,7 @@ Firstline isn't made or endorsed by Anthropic.
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)
 - [Security](docs/security.md): what's trusted, what isn't, and how to report a problem
+- [The apps](docs/apps.md): what the server and an app say to each other, and [the relay](docs/relay.md) for iPhones
 - [Design](docs/design.md) and [architecture](docs/architecture.md), for working on it
 
 ## Working on it
