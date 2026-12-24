@@ -37,6 +37,9 @@ envFrom: []
 
 # Config as code: a ConfigMap of YAML files, applied whenever it changes.
 configMap: ""
+# Certificates of authorities of your own: a ConfigMap of PEM files. Firstline trusts them
+# besides the public ones, for example for your secret store or monitors.
+certificates: ""
 
 service:
   type: ClusterIP

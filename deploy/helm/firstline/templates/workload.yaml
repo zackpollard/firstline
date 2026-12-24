@@ -46,6 +46,9 @@ spec:
             {{- if .Values.configMap }}
             - {name: FIRSTLINE_CONFIG_DIR, value: /etc/firstline}
             {{- end }}
+            {{- if .Values.certificates }}
+            - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/firstline-certificates"}
+            {{- end }}
             {{- if not $sqlite }}
             - name: FIRSTLINE_DATABASE_URL
               valueFrom: {secretKeyRef: {name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.key }}}}
@@ -77,10 +80,16 @@ spec:
             {{- if .Values.configMap }}
             - {name: config, mountPath: /etc/firstline, readOnly: true}
             {{- end }}
+            {{- if .Values.certificates }}
+            - {name: certificates, mountPath: /etc/firstline-certificates, readOnly: true}
+            {{- end }}
       volumes:
         - {name: tmp, emptyDir: {}}
         {{- if .Values.configMap }}
         - {name: config, configMap: {name: {{ .Values.configMap }}}}
+        {{- end }}
+        {{- if .Values.certificates }}
+        - {name: certificates, configMap: {name: {{ .Values.certificates }}}}
         {{- end }}
         {{- if .Values.persistence.existingClaim }}
         - {name: data, persistentVolumeClaim: {claimName: {{ .Values.persistence.existingClaim }}}}

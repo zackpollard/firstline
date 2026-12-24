@@ -32,6 +32,21 @@ With a proxy on the Docker host, publish `127.0.0.1:8080:8080` and forward reque
 
 Without that trust, visitors behind a proxy share one address and can lock each other out. Trusting an entire private network lets any client on it that can reach the port forge a visitor's address. A client can then evade sign-in and subscription limits or exhaust someone else's allowance.
 
+### Certificates from your own authority
+
+Firstline checks the certificate of everything it connects to, and knows the public authorities. If a server of yours has a certificate from an authority of your own, mount that authority's certificate into `/etc/ssl/certs`, as a file in PEM format with a name of its own:
+
+```yaml
+services:
+  firstline:
+    volumes:
+      - ./home-ca.pem:/etc/ssl/certs/home-ca.pem:ro
+```
+
+Then recreate the container. The public authorities still count. The file has to be readable for the user with the ID 10001. With the Helm chart, put the certificates into a ConfigMap and set `certificates` to its name. This holds for secret stores, monitors, channels, single sign-on and everything else that Firstline itself connects to.
+
+For a directory of its own, set `SSL_CERT_DIR` to `/etc/ssl/certs:/that/directory`. Firstline passes that variable and `SSL_CERT_FILE` on to Claude Code, so keep the public authorities in whatever you set.
+
 ## Responder
 
 | Variable | Default | What it does |

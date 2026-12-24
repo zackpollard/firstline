@@ -30,6 +30,10 @@ for want in ClusterRoleBinding nodes patch delete kube_rollout_restart kube_dele
 done
 if grep -q 'secrets' "$scratch/runner.yaml"; then exit 1; fi
 chart --set replicas=3,database.existingSecret=db,secretKey.existingSecret=key,ingress.enabled=true,statusHost=status.example,serviceMonitor.enabled=true,configMap=cfg | grep -q PodDisruptionBudget
+chart --set certificates=home-ca --show-only templates/workload.yaml > "$scratch/certificates.yaml"
+for want in 'SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/firstline-certificates"' 'mountPath: /etc/firstline-certificates' 'configMap: {name: home-ca}'; do
+  grep -qF "$want" "$scratch/certificates.yaml"
+done
 for bad in "runner.enabled=true,runner.namespaces[0]=../bad" "replicas=2" "database.existingSecret=db" "publicUrl="; do
   if chart --set "$bad" > /dev/null 2>&1; then echo "the chart accepted $bad" >&2; exit 1; fi
 done
