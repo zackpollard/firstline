@@ -18,6 +18,7 @@
 	import ChannelDialog from './ChannelDialog.svelte';
 	import { channelBody, reach } from './channels.ts';
 	import LinkGroup from './LinkGroup.svelte';
+	import PairApp from './PairApp.svelte';
 	import { channelOf } from './this-device.ts';
 	import ThisDevice from './ThisDevice.svelte';
 
@@ -107,7 +108,7 @@
 <Loadable from={channels} rows={2}>
 	{#snippet children(list)}
 		{const state = $derived(reach(list))}
-		{#if self}<ThisDevice {userId} channels={list} bind:here {test} onadded={changed} />{/if}
+		{#if self}<ThisDevice {userId} channels={list} bind:here {test} onadded={changed} /><PairApp channels={list} />{/if}
 		{const mine = $derived(channelOf(list, here)?.id)}
 		{#if state === 'failing' || state === 'urgent-only'}
 			<Notice tone="warn" class="mt-4">
@@ -128,6 +129,10 @@
 							<p>
 								<span class="font-semibold">{channel.name}</span>
 								{#if channel.name !== kind && !can(provider, 'subscription')}<span class="text-ink-2">{kind}</span>{/if}
+								{#if channel.device?.platform}<span class="text-ink-2">
+										{channel.device.platform === 'ios' ? 'iPhone app' : 'Android app'}
+										{visible(channel.device.version)}
+									</span>{/if}
 								{#if channel.id === mine}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">This device</span>{/if}
 								{#if channel.urgentOnly}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">
 										Urgent pages only
@@ -152,6 +157,8 @@
 									<span class="inline-flex items-baseline gap-1.5">
 										<Glyph shape="unknown" class="translate-y-[0.1em] text-idle" />Never tested
 									</span>
+								{/if}{#if channel.device?.arrivedAt}
+									&nbsp;· Last arrived <Time at={channel.device.arrivedAt} />
 								{/if}{#if channel.summary && channel.summary.toLowerCase() !== channel.kind && channel.summary !== kind}
 									&nbsp;· {visible(channel.summary)}
 								{/if}

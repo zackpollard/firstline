@@ -139,6 +139,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 					error: channel.lastError,
 					createdAt: world.now(),
 					sentAt: channel.lastError ? null : world.now(),
+					arrivedAt: null,
 					ackedAt: null
 				}))
 		);

@@ -2,7 +2,7 @@ import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
 import { resolve } from '$app/paths';
 import { self } from '$app/service-worker';
-import { notificationFor, type Alert } from './notification.ts';
+import { notificationFor, payloadOf, reportArrival, type Alert } from './notification.ts';
 
 /**
  * Two jobs: show pages that arrive by Web Push, and open the console when the server can't be
@@ -54,8 +54,10 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
 	// Browsers drop the subscription of a site that takes a push without showing anything, so an
 	// unreadable one still shows up.
-	const { title, options } = notificationFor(event.data?.text() ?? '', shell);
-	event.waitUntil(self.registration.showNotification(title, options));
+	const { title, options } = notificationFor(payloadOf(event), shell);
+	event.waitUntil(
+		self.registration.showNotification(title, options).then(() => reportArrival((options.data as Alert).arrivedUrl))
+	);
 });
 
 self.addEventListener('notificationclick', (event) => {

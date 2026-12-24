@@ -1,0 +1,74 @@
+<!-- Shows a code that makes the app on someone's phone a way to page them. -->
+<script lang="ts">
+	import Smartphone from '@lucide/svelte/icons/smartphone';
+	import { api, call, type Channel } from '#lib/api/index.ts';
+	import { Button, Glyph } from '#lib/ui/index.ts';
+
+	interface Props {
+		/** The person's channels. The list is loaded again when a phone was paired. */
+		channels: readonly Channel[];
+	}
+	let { channels }: Props = $props();
+
+	let shown = $state.raw<{ link: string; qr: string; until: number; before: ReadonlySet<string> }>();
+	let left = $state(0);
+	let expired = $state(false);
+
+	/** The phone that came with this code. One that was paired before has a new key, and says so itself. */
+	const paired = $derived(shown && channels.find((c) => c.device?.platform && !shown!.before.has(c.id)));
+
+	async function show() {
+		expired = false;
+		const before = new Set(channels.map((c) => c.id));
+		const { link, expiresAt } = await call(api.POST('/api/v1/channels/pairing'));
+		const qr = await (await import('qrcode')).toDataURL(link, { width: 208, margin: 4 });
+		shown = { link, qr, until: Date.parse(expiresAt), before };
+	}
+
+	$effect(() => {
+		if (!shown || paired) return;
+		const { until } = shown;
+		const count = () => {
+			left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+			if (!left) {
+				shown = undefined;
+				expired = true;
+			}
+		};
+		count();
+		const timer = setInterval(count, 1000);
+		return () => clearInterval(timer);
+	});
+</script>
+
+<div class="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line py-4">
+	<Smartphone class="size-5 shrink-0 text-ink-2 max-sm:hidden" />
+	{#if paired}
+		<div class="min-w-0 flex-1 basis-64" role="status">
+			<p class="flex items-center gap-2 font-semibold"><Glyph shape="ok" class="text-ok" />{paired.name} is paired</p>
+			<p class="text-ink-2">It asks for a test by itself. Check that it's loud enough to wake you.</p>
+		</div>
+		<Button onclick={() => (shown = undefined)}>Done</Button>
+	{:else if shown}
+		<img width="208" height="208" src={shown.qr} alt="A code for the app on your phone" />
+		<div class="min-w-0 flex-1 basis-64 space-y-2">
+			<p class="font-semibold">Scan this with the Firstline app</p>
+			<p class="max-w-prose text-ink-2">
+				Whoever scans it gets your pages, so don't share it. If the app is on this phone,
+				<a class="underline" href={shown.link}>open it from here</a>.
+			</p>
+			<p class="text-ink-2" role="timer">
+				It works once, for another {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}.
+			</p>
+		</div>
+		<Button onclick={() => (shown = undefined)}>Cancel</Button>
+	{:else}
+		<div class="min-w-0 flex-1 basis-64">
+			<p class="font-semibold">Get pages in the app</p>
+			<p class="text-ink-2" role="status">
+				{#if expired}That code expired. Show a new one.{:else}Show a code here, and scan it with the Firstline app on your phone.{/if}
+			</p>
+		</div>
+		<Button onclick={show}>Pair a phone</Button>
+	{/if}
+</div>

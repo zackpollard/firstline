@@ -66,6 +66,7 @@ type Operations =
 	| 'deleteEscalation'
 	| 'linkChat'
 	| 'findChatRooms'
+	| 'startPairing'
 	| 'listChannelKinds'
 	| 'getWebPushKey'
 	| 'listChannels'
@@ -304,6 +305,10 @@ export function people(world: World): Pick<Handlers, Operations> {
 			const { rooms, add } = chatApp(body.kind);
 			return { rooms: [...rooms], add };
 		},
+		startPairing: () => ({
+			link: 'firstline://pair?code=demo&server=https%3A%2F%2Ffirstline.example.com&v=1',
+			expiresAt: new Date(Date.now() + 600_000).toISOString()
+		}),
 		listChannelKinds: () => channelKinds,
 		getWebPushKey: () => ({ key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' }),
 		listChannels: ({ path, user }) => {
