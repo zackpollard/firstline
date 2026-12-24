@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"strconv"
@@ -232,6 +233,53 @@ func TestSetupIsTriedAgain(t *testing.T) {
 		}
 		if ch, err := db.Channel(t.Context(), r.ID); err != nil || bot.tries != 1 || ch.LastError != "Allow the bot to pin messages in this group." {
 			t.Fatal(bot.tries, ch.LastError, err)
+		}
+	})
+}
+
+// An app can limit how often an old message changes. What's asked meanwhile is posted anyway, and so
+// are incidents that need nobody. The old ones are tried again, and the channel's page says so if it
+// goes on.
+func TestAnEditThatHasToWaitHoldsUpNothing(t *testing.T) {
+	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
+		s, r, i, app := fixture(t, db, clk, true)
+		app.every = true
+		exec(`UPDATE page_deliveries SET provider_ref='70'`)
+		check(t, s.syncRoom(t.Context(), r))
+		tried := map[string]int{}
+		app.hook = func(p post) error {
+			if p.Message != "" && (p.Kind == "card" || p.Kind == "ack") {
+				tried[p.Kind]++
+				return channels.RateLimit(time.Minute)
+			}
+			return nil
+		}
+		i.Summary = "The disk is full."
+		check(t, db.UpdateIncident(t.Context(), &i))
+		exec(`UPDATE pages SET status='cancelled'`)
+		call := domain.ToolCall{Tool: "docker_restart", IncidentID: &i.ID, Args: []byte(`{"container":"photos"}`), Status: domain.CallPendingApproval, Decision: domain.EffectAsk}
+		check(t, db.InsertToolCall(t.Context(), &call))
+		clk.Advance(time.Second)
+		quiet := unpaged(t, db, "Uploads are slow")
+		if err := s.syncRoom(t.Context(), r); !errors.Is(err, channels.StatusError(429)) {
+			t.Errorf("what has to wait is %v", err)
+		}
+		posted := func(kind string, last string) bool {
+			return slices.ContainsFunc(app.sent(), func(p post) bool { return p.Kind == kind && strings.Contains(p.Plain(), last) })
+		}
+		if tried["card"] == 0 || tried["ack"] == 0 {
+			t.Fatal("neither an old card nor an old page had to change", tried)
+		}
+		if !posted("approval", "Restart photos") {
+			t.Error("an approval waits for an old card")
+		}
+		if sent, _, _ := cards(app, titleOf(quiet)); sent != 1 {
+			t.Error("a new incident waits for an old page")
+		}
+		app.hook = nil
+		check(t, s.syncRoom(t.Context(), r))
+		if !posted("card", "The disk is full.") || !posted("ack", "This no longer waits for you.") {
+			t.Error("later they still aren't up to date", app.sent())
 		}
 	})
 }

@@ -45,6 +45,7 @@ type pass struct {
 	incident domain.Incident
 	calls    []domain.ToolCall
 	posted   map[string]store.ChatPost
+	late     error // why something that's there already couldn't be changed yet
 }
 
 // followed is an incident that a chat shows, and the first of its rooms that does.
@@ -102,6 +103,11 @@ func (s *Service) syncOne(ctx context.Context, rooms []room, share bool) error {
 		}
 	}
 	s.draft(ctx, rooms[0], working)
+	for _, f := range list {
+		if err := looks[f.ID].late; err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -210,9 +216,22 @@ func (p *pass) send(ctx context.Context, item string, v post) error {
 		return nil
 	}
 	if err := p.publish(ctx, p.room, p.incident.ID, item, v, p.posted[item], keepTime); err != nil {
+		if p.room.app.Features().Edit && p.posted[item].Message != "" && p.waits(err) {
+			return nil
+		}
 		return p.failed(ctx, err)
 	}
 	return errMore
+}
+
+// waits reports whether a message that's there already can't be changed yet, and remembers that. An
+// app can limit edits by themselves, and what's asked now can't wait for an old message.
+func (p *pass) waits(err error) bool {
+	if !errors.Is(err, channels.StatusError(429)) {
+		return false
+	}
+	p.late = err
+	return true
 }
 
 // failed decides what a failure means for the rest of the room. One post that's refused, or one
@@ -270,7 +289,9 @@ func (p *pass) pages(ctx context.Context, r room) error {
 		if !ok || posted[item].Fingerprint == fingerprint(v) {
 			continue
 		}
-		if _, err = p.write(ctx, r, v); err != nil && !errors.Is(err, channels.StatusError(400)) {
+		if _, err = p.write(ctx, r, v); p.waits(err) {
+			continue
+		} else if err != nil && !errors.Is(err, channels.StatusError(400)) {
 			return err
 		}
 		saved := store.ChatPost{Channel: r.ID, Revision: r.rev, Incident: p.incident.ID, Item: item, Message: v.Message, Fingerprint: fingerprint(v)}
