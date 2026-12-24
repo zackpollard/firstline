@@ -28,6 +28,8 @@ import (
 	"github.com/zackpollard/firstline/internal/providers/examples/bell"
 	"github.com/zackpollard/firstline/internal/providers/examples/bookmarks"
 	"github.com/zackpollard/firstline/internal/providers/examples/doorbell"
+	"github.com/zackpollard/firstline/internal/providers/examples/intercom"
+	"github.com/zackpollard/firstline/internal/providers/examples/intercom/house"
 	"github.com/zackpollard/firstline/internal/providers/examples/localrunner"
 	"github.com/zackpollard/firstline/internal/providers/examples/locker"
 	"github.com/zackpollard/firstline/internal/providers/examples/preview"
@@ -47,6 +49,7 @@ import (
 func init() {
 	sources.Register(doorbell.Definition())
 	channels.Register(bell.Definition())
+	channels.Register(intercom.Definition())
 	targets.Register(preview.Definition())
 	engines.Register(quiet.Definition())
 	codehost.Register(localrunner.Definition())
@@ -76,6 +79,12 @@ func TestBell(t *testing.T) {
 	if summary, err := paging.ValidateChannel("bell", json.RawMessage(bell.Definition().Example)); err != nil || summary != "Bell" {
 		t.Error(summary, err)
 	}
+}
+
+func TestIntercom(t *testing.T) {
+	d := intercom.Definition()
+	none(t, channelstest.Problems(d))
+	none(t, channelstest.ChatProblems(t, d, d.Example, func() channelstest.App { return house.New() }))
 }
 
 func TestPreview(t *testing.T) {

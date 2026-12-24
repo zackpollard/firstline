@@ -1,6 +1,9 @@
 package providers
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/zackpollard/firstline/internal/codehost"
@@ -48,5 +51,26 @@ func TestContracts(t *testing.T) {
 	}
 	for _, e := range secretstores.Providers.List() {
 		check("secret store "+e.Kind, func(*testing.T) []string { return secretstorestest.Problems(e.Provider) })
+	}
+}
+
+// The rest of a chat's contract needs a copy of its service, so its own package runs that.
+func TestEveryChatRunsItsContract(t *testing.T) {
+	for _, kind := range channels.Providers.With("chat") {
+		files, err := filepath.Glob(filepath.Join("..", "paging", "channels", kind, "*_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs := false
+		for _, file := range files {
+			code, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs = runs || bytes.Contains(code, []byte("channelstest.ChatProblems(t, "))
+		}
+		if !runs {
+			t.Errorf("no test in paging/channels/%s runs channelstest.ChatProblems", kind)
+		}
 	}
 }

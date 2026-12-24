@@ -17,15 +17,30 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
-// Problems says how a channel breaks the contract. It's empty for a good one.
+// Problems says how a channel breaks the contract, in each way to connect it. It's empty for a good
+// one. A chat has more to keep, which is in ChatProblems.
 func Problems(d channels.Definition) []string {
 	var out integrationtest.Findings
+	chat := false
+	for _, example := range d.Examples() {
+		one := d
+		one.Example = example
+		chat = problems(one, &out) || chat
+	}
+	if chat != d.Has("chat") {
+		out.Add("it declares chat but doesn't implement it, or the other way round")
+	}
+	return out
+}
+
+// problems looks at one way to connect a channel, and reports whether it's a chat then.
+func problems(d channels.Definition, out *integrationtest.Findings) (chat bool) {
 	raw := []byte(d.Example)
 	if err := d.Validate(raw); err != nil {
 		out.Add("it refuses its own example: %v", err)
-		return out
+		return false
 	}
-	settings(d, &out)
+	settings(d, out)
 	secrets := d.Secrets(raw)
 	for _, f := range d.Fields {
 		if f.Type == "secret" && !f.Secret {
@@ -39,7 +54,7 @@ func Problems(d channels.Definition) []string {
 	keys, public, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
 		out.Add("%v", err)
-		return out
+		return false
 	}
 	open := func(s *integrationtest.Server, mail *mailer, log *slog.Logger) channels.Setup {
 		return channels.Setup{Runtime: s.Runtime(log), Mailer: mail, Hook: "https://firstline.invalid/hook/" + integrationtest.Secret, Private: keys, Public: public, Subscriber: "https://firstline.invalid"}
@@ -47,8 +62,9 @@ func Problems(d channels.Definition) []string {
 	ch, err := d.Open(open(&integrationtest.Server{}, &mailer{}, nil), raw)
 	if err != nil {
 		out.Add("it doesn't open with its own example: %v", err)
-		return out
+		return false
 	}
+	_, chat = ch.(channels.Chat)
 	_, receipt := ch.(channels.Receipt)
 	_, inbox := ch.(channels.Inbox)
 	_, callback := ch.(channels.Callback)
@@ -130,7 +146,7 @@ func Problems(d channels.Definition) []string {
 			}
 		}
 	}
-	return out
+	return chat
 }
 
 var page = channels.Message{Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.invalid/app/incidents/9", AckURL: "https://firstline.invalid/ack/abc", Urgent: true}
@@ -189,10 +205,10 @@ func settings(d channels.Definition, out *integrationtest.Findings) {
 		return // it said so when it was validated
 	}
 	for _, f := range d.Fields {
-		if !f.Required {
+		saved := values[f.Name]
+		if !f.Required || saved == nil && len(d.Display.Ways) > 0 { // it's for another way to connect it
 			continue
 		}
-		saved := values[f.Name]
 		delete(values, f.Name)
 		raw, _ := json.Marshal(values)
 		values[f.Name] = saved
