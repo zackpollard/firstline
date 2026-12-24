@@ -17,8 +17,8 @@ import (
 
 const maxBody = 1 << 20
 
-// bare is a context with the deadline of another and none of its values, one of which is the
-// open transaction.
+// bare is a context with the deadline of another and none of its values, which are no business of
+// a parser.
 type bare struct{ context.Context }
 
 func (bare) Value(any) any { return nil }

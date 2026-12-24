@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,8 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/ingest/sources"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
@@ -384,6 +388,103 @@ func TestRotationWhileReading(t *testing.T) {
 		must(t, err)
 		if w.Code != 404 || len(checks) != 0 {
 			t.Fatal(w.Code, checks)
+		}
+	})
+}
+
+// A parser may take seconds, so nothing waits for it: whoever changes its source meanwhile would
+// hang here. The alert goes by what's true once it's read, and is stored once or not at all.
+func TestTheSourceChangesWhileAParserReads(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		s := service(db, clk)
+		// Both databases are tested at once, in one program.
+		plugin := "acme-" + path.Base(t.Name())
+		info := integration.Info{Kind: plugin + ".bell", Name: "Acme bell", Description: "A test.", Plugin: &integration.PluginRef{ID: plugin, Name: "Acme", By: "Acme", Version: "1.0.0"}}
+		var reads int
+		var meanwhile func(read int)
+		// The settings are the key of its check. A source without any can't read a thing.
+		read := func(_ context.Context, r sources.Request) ([]sources.Signal, error) {
+			reads++
+			meanwhile(reads)
+			var config struct{ Key string }
+			if err := json.Unmarshal(r.Config, &config); err != nil || config.Key == "" {
+				return nil, integration.Invalid("key", "is missing")
+			}
+			return []sources.Signal{{ExternalKey: config.Key, Name: config.Key, State: sources.Firing}}, nil
+		}
+		t.Cleanup(func() { must(t, sources.Providers.Replace(plugin, nil)) })
+		must(t, sources.Providers.Replace(plugin, []integration.Entry[sources.Definition]{{Info: info, Provider: sources.Definition{Info: info, Parse: read}}}))
+
+		update := func(id string, name *string, config string, enabled *bool) {
+			t.Helper()
+			_, err := s.Update(ctx, domain.System, id, name, json.RawMessage(config), enabled)
+			must(t, err)
+		}
+		const refused = "key: is missing\n"
+		for name, c := range map[string]struct {
+			config    string
+			meanwhile func(id string, read int)
+			code      int
+			said      string
+			reads     int
+			stored    []string
+		}{
+			"nothing":  {`{"key":"old"}`, func(string, int) {}, 202, "", 1, []string{"old"}},
+			"its name": {`{"key":"old"}`, func(id string, _ int) { update(id, new("Other"), "", nil) }, 202, "", 1, []string{"old"}},
+			"its settings": {`{"key":"old"}`, func(id string, read int) {
+				if read == 1 {
+					update(id, nil, `{"key":"new"}`, nil)
+				}
+			}, 202, "", 2, []string{"new"}},
+			"its settings, twice": {`{"key":"old"}`, func(id string, read int) {
+				if read < 3 {
+					update(id, nil, fmt.Sprintf(`{"key":"new %d"}`, read), nil)
+				}
+			}, 202, "", 3, []string{"new 2"}},
+			"settings that couldn't read it": {`{}`, func(id string, read int) {
+				if read == 1 {
+					update(id, nil, `{"key":"new"}`, nil)
+				}
+			}, 202, "", 2, []string{"new"}},
+			"settings that can't read it": {`{"key":"old"}`, func(id string, read int) {
+				if read == 1 {
+					update(id, nil, `{}`, nil)
+				}
+			}, 400, refused, 2, nil},
+			"nothing, and it can't read it":      {`{}`, func(string, int) {}, 400, refused, 1, nil},
+			"it's switched off":                  {`{"key":"old"}`, func(id string, _ int) { update(id, nil, "", new(false)) }, 404, "404 page not found\n", 1, nil},
+			"it's deleted":                       {`{"key":"old"}`, func(id string, _ int) { must(t, s.Delete(ctx, domain.System, id)) }, 404, "404 page not found\n", 1, nil},
+			"it's deleted, and couldn't read it": {`{}`, func(id string, _ int) { must(t, s.Delete(ctx, domain.System, id)) }, 404, "404 page not found\n", 1, nil},
+			"its address": {`{"key":"old"}`, func(id string, _ int) {
+				_, err := s.Rotate(ctx, domain.System, id)
+				must(t, err)
+			}, 404, "404 page not found\n", 1, nil},
+			"its plugin leaves": {`{"key":"old"}`, func(string, int) { must(t, sources.Providers.Replace(plugin, nil)) }, 202, "", 1, []string{"old"}},
+		} {
+			must(t, sources.Providers.Replace(plugin, []integration.Entry[sources.Definition]{{Info: info, Provider: sources.Definition{Info: info, Parse: read}}}))
+			src, link, err := s.Create(ctx, domain.System, domain.SourceKind(info.Kind), name, json.RawMessage(c.config))
+			must(t, err)
+			reads, meanwhile = 0, func(read int) { c.meanwhile(src.ID, read) }
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, link, strings.NewReader("ring")))
+			if w.Code != c.code || w.Body.String() != c.said || reads != c.reads {
+				t.Errorf("%s: %d %q after %d reads", name, w.Code, w.Body, reads)
+			}
+			checks, err := db.Checks(ctx, store.CheckFilter{SourceID: src.ID})
+			must(t, err)
+			var stored []string
+			for _, check := range checks {
+				alerts, err := db.Alerts(ctx, 10, check.ID)
+				must(t, err)
+				for range alerts {
+					stored = append(stored, check.ExternalKey)
+				}
+			}
+			if !slices.Equal(stored, c.stored) {
+				t.Errorf("%s: stored %q", name, stored)
+			}
 		}
 	})
 }

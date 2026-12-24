@@ -39,7 +39,7 @@ Errors end up in the log, the database and the console, so they mustn't repeat a
 
 ## Alert sources
 
-`Parse` turns a message into signals. It runs while the database waits, so it calls nobody and gets no way to do so. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards.
+`Parse` turns a message into signals. It gets no way to call anybody. The receiver has checked the token, the size and the encoding by then, and removes duplicates afterwards. It runs before Firstline locks anything, and once more if somebody changed the source's settings meanwhile. So it must not have effects of its own.
 
 - Choose an `ExternalKey` that stays the same for the same thing. Everyone who can sign in sees it. If the tool's ID opens something, return the signal through `sources.ByHash`, which leaves only its hash.
 - Return a `Heartbeat` for a test message, since nothing would ever resolve it.
