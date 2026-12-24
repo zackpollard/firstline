@@ -263,6 +263,18 @@ Files can't set passwords. An admin who comes from a file signs in through singl
 
 For a GitHub publish target, set `repository` to `owner/repo`, optionally set `branch` (default `gh-pages`), and use `secretName` to name a stored access token. For S3 set `bucket`, `endpoint`, `region` and `secretName`. The stored credential is a JSON object with `accessKey`, `secretKey` and optionally `sessionToken`. Both targets accept a `prefix`. Give each target a location of its own. If a directory target already has a file that a page needs to go in, and Firstline didn't publish it, publishing is refused. Leave `.firstline-manifest.json` alone: it lists which files are Firstline's.
 
+## Plugins
+
+```yaml
+plugins:
+  - from: plugins/acme-1.0.0.json
+    sha256: 9f2c41d80a6be2f1c7d3954e8b0f6a2d41c97e35b8f0d6a19e2c74b5830fd16a
+```
+
+`from` is a path inside this directory, or an address that starts with `https://`. `sha256` is the digest that `firstline plugin show` prints, and that the plugin's page in the console shows. A file with another digest is refused, and then nothing of the files is applied. An address isn't read again once its file is installed, so it can go away later. Files that aren't `.yaml` or `.yml` aren't read as config files, so a plugin's file can stand beside them.
+
+This installs the plugin and adds nothing from it. Pick what you want on its page in the console, or let `firstline plugin show --content` print its requests, runbooks and check rules for these files. In the console a plugin from the files can't be updated, switched off or removed. Taking it out of the files removes it, and what somebody picked from it stays. [Plugins](plugins.md) has the rest.
+
 ## Named requests
 
 An admin can define a store, give a secret a local name and let the responder ask one question. Only a store's login fields, here `clientId` and `clientSecret`, expand environment variables. Leave `address` out of its `config` for the American Infisical cloud. Set it to `https://eu.infisical.com` for the European one, and otherwise to the address of [your own server](responder.md#secrets-in-infisical). A reference needs both a store and a key. In Infisical, the key is the secret's name in the folder. To use a secret already stored in Firstline, give its name and hosts and leave out both fields.

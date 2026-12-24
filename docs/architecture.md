@@ -5,7 +5,7 @@ This file is the contract between packages. Code follows it; a change in behavio
 ## 1. Layout
 
 ```
-cmd/firstline/            one binary: serve (default), runner, watchdog, apply, healthcheck, reset-password, claude, version
+cmd/firstline/            one binary: serve (default), runner, watchdog, apply, plugin, healthcheck, reset-password, claude, version
 internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
@@ -38,6 +38,7 @@ internal/
   runnerproto/            wire messages and signing shared by both ends
   runnerhub/              server end: enrolment, connections, cross-replica dispatch
   runner/                 host end: connection, local allowlist, tool implementations
+  plugin/                 files that people share. file/ reads one, content/ makes items of it, service/ installs, author/ is the command
   statuspage/             public HTML, feeds, status.json, and static rendering for snapshots
   publish/                keeps copies of the status page. targets/ holds one package per kind of place
   subscribe/              subscriber confirmation and delivery; outbound webhooks
@@ -47,6 +48,7 @@ internal/
   api/                    console REST API (huma), SSE, and the HTTP mux for everything
   app/                    wires packages together; owns loops and shutdown
   webui/                  embeds the built console
+plugins/                  plugins for people to install. examples/ has the folders that they're packed from, which CI tests
 web/                      SvelteKit console (static adapter), served at /app
 deploy/                   compose, swarm, helm, cloudflare
 ```
@@ -119,6 +121,14 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 Viewers read `/api/v1/memories`. Responders create with POST, edit with PUT, and POST to `/{id}/confirm` or `/{id}/retire`. Existing objects require the version in the body or, for DELETE, the query. Only signed-in people confirm. List filters are `status`, `component`, `kind` and `words`. Use the last ID as `before` with the same filters and `limit`. That memory may have been confirmed or retired since. If it was deleted, or no longer matches the words, the answer is 409 and the caller starts again. By default retired entries are hidden. Detail includes incoming and outgoing links. The list and `recall` search fetch contradictions in one query per page. Each entry in `contradictions` gives the other active memory's ID and title, even outside the filters. When `incoming` is true, that memory contradicts this one. Confirmed ones come first. An empty list may be omitted.
 
 When a `recall` answer would exceed the tool's size limit, it sets `more` and leaves out what runs wrote before anything a person confirmed: first the unconfirmed memories with their links, then the ends of long lists of contradictions, down to five for each memory, then the rest of the unconfirmed contradictions. Only then does a confirmed memory go, and the ones that stay show contradictions in the room that leaves, confirmed ones first. So an answer that fits doesn't lose anything confirmed when notes that disagree are added. Every link in the answer has its target's record, or its title in `targets`. An unconfirmed neighbour is there as a whole, with its label, or not at all.
+
+**Plugins.** `plugins` has the file as it came, its digest and a sealed grant: the digest again, the lines that were agreed to, by whom and when, and which stored secret and value each field has. The digest of the file is compared with the grant's whenever the file is used, so somebody who can write to the database without the key can't swap both. `before_file` and `before_grant_enc` are for going back once.
+
+`plugin_items` links each copy to what it was made from. A copy is an ordinary request, runbook, check rule or tool server, and its own table doesn't know the plugin. The API adds `plugin`, and `paused` while the plugin is off. Two digests tell what happened since: `sha256` of the copy as it was made, so a change here is seen, and `source_sha256` of the item in the file, so a change by an update is seen. `previous` is about going back. After an update every row has one, with both digests as they were, what was replaced, or that the update brought it. One that's added later has none, so going back leaves it. What the installer decides, such as `ask`, a runner, a component or a class, isn't a change. A row goes when its copy is deleted, and when config files take the copy over. Requests go by their name, and a saved list of them has no other ID. So one that stands at the same place under a new name, in a list of the same length, counts as renamed, and its row follows.
+
+What's paused doesn't count anywhere: rules are passed over (`CheckRule.Matches`), runbooks and tool servers say so with `Counts`, and a request isn't offered and isn't sent, even if its call was approved before the plugin was switched off. A runbook with `draft` doesn't count either, and no line from the experience can go into it until somebody takes it over.
+
+`plugin/file` holds the types that authors write, apart from Firstline's own, because the file is a public format. `testdata/1` has files that every later release has to take. Add one for each new part of the format, and never change one.
 
 **Previewing configuration.** `firstline apply --dry-run` writes nothing. It refuses a database whose schema is behind or ahead of this binary, and creates neither a database nor a key. All changes in the preview roll back. It doesn't try the login of a secret store, and says so when it would add or change one.
 
@@ -525,6 +535,8 @@ With `FIRSTLINE_STATUS_HOST` set, that host serves only the public paths, and ev
 
 `GET /policy/rules` and `GET /check-rules` return an `ETag`. Sent back as `If-Match`, it makes the PUT return 409 if the list has changed since, checked under the lock for edits. Proxies that compress a response alter its tag, so only the hash in it counts. Without `If-Match` the PUT always replaces the list. `GET`, `POST` and `PUT` of a single repository return an `ETag` too, and there the PUT needs `If-Match`, so a stale edit can't bring back files that somebody has hidden since. `*` replaces whatever is there. A new credential changes the version as well. That PUT keeps the stored credential only while the URL stays the same. Otherwise it needs a new one or `public`, which deletes it.
 
+`POST /plugins/look` takes a plugin's file or an address and answers what's in it. It stores nothing and fetches nothing but the file: HTTPS only, 2 MB and 20 seconds at most, and a redirect can't lead into a private network. The answer has two digests, of the file and of the lines that somebody agrees to. `POST /plugins` and `PUT /plugins/{id}` want the file with both and answer 409 if either differs, so nobody installs something they weren't shown. The PUT also names the digest of the file that it replaces, and `POST /plugins/{id}/back` names both files. Looking and every change need an admin's session. An API token gets 403. Schemas from `internal/plugin` start with `Plugin` in the OpenAPI document.
+
 Monitor validation names nested fields by their path, such as `config.url`, for API requests and config files alike. The API prefixes the location with `body.`.
 
 State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
@@ -540,6 +552,8 @@ Replicas learn about each other's writes by polling `events` every second, from 
 `replicas.version` tells builds apart while they're replaced one by one (`SameVersion`). A release image has its number there, such as `0.12.1`. An image from `main` has `edge-` and the commit's first seven characters, although its own tag is just `edge`. A build by hand is `dev` unless it's given a `VERSION`.
 
 The hosts' clocks have to agree to within a few seconds, so keep them synchronised. A replica compares leases and last-seen times from others with its own clock. If one is more than ten seconds ahead, it can take the lease from a leader that's still there. From half a minute on, runners seem to be away that aren't.
+
+Plugins are in the database, and each use reads them there, so nothing has to be loaded on another replica. Installing, updating, switching and removing take the same lock as applying config files, inside the transaction, and publish `settings.changed` for the consoles.
 
 **Stopping.** The background work stops first, while HTTP can still answer an engine's last calls. Then HTTP gets 5 seconds. Last, the server waits for pages and notifications that are being sent. One that has been claimed is carried through even when the replica stops leading, because a message cut off halfway may have arrived and would be sent again. An unfinished tool call is settled at its deadline, as after a crash (section 8).
 

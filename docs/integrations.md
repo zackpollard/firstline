@@ -144,9 +144,10 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 
 ## Providers of a plugin
 
-Nothing installs plugins yet, but the registries are ready for them. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program.
+A [plugin](plugins.md) is for what people know about their apps: requests, runbooks, check rules and tool servers. It can't bring code yet, so none adds a provider. The registries are ready for one that does. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program.
 
 - The kind starts with the plugin's ID and a dot, such as `acme.bell`. No kind that's built in has a dot.
+- The plugin needs a name, an author and a version, none of them with characters that nobody can see. A plugin without providers may leave the author out.
 - They come after those that are built in, in every list, and can't have the name of one.
 - Ask the registry each time instead of keeping a list of kinds. `domain` can't import it, so it's given the function to ask.
 - The console has those that are built in in its own files, and gets the others from `GET /api/v1/integrations`. It says who wrote them wherever people choose or trust one, and shows invisible characters, because everything a plugin says about itself is text from outside.
