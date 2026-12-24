@@ -265,7 +265,7 @@ For a GitHub publish target, set `repository` to `owner/repo`, optionally set `b
 
 ## Named requests
 
-An admin can define a store, give a secret a local name and let the responder ask one question. Only a store's login fields, here `clientId` and `clientSecret`, expand environment variables. Leave `address` out of its `config` for Infisical Cloud. If your account is on the European site, set it to `https://eu.infisical.com`. A reference needs both a store and a key. In Infisical, the key is the secret's name in the folder. To use a secret already stored in Firstline, give its name and hosts and leave out both fields.
+An admin can define a store, give a secret a local name and let the responder ask one question. Only a store's login fields, here `clientId` and `clientSecret`, expand environment variables. Leave `address` out of its `config` for the American Infisical cloud. Set it to `https://eu.infisical.com` for the European one, and otherwise to the address of [your own server](responder.md#secrets-in-infisical). A reference needs both a store and a key. In Infisical, the key is the secret's name in the folder. To use a secret already stored in Firstline, give its name and hosts and leave out both fields.
 
 ```yaml
 secretStores:

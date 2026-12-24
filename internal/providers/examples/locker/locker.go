@@ -4,9 +4,7 @@ package locker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -19,26 +17,18 @@ type room struct {
 	address, token string
 }
 
-// ask reads one answer. What went wrong is said in fixed words, because an error could hold the
-// address and an answer could hold a secret.
+// ask reads one answer. secretstores.Ask says in fixed words what went wrong, because an error
+// could hold the address and an answer could hold a secret. Only what a refusal means is up to
+// the store.
 func (r room) ask(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.address, "/")+path, nil)
 	if err != nil {
-		return errors.New("its address isn't valid")
+		return secretstores.ErrOther
 	}
 	req.Header.Set("Authorization", "Bearer "+r.token)
-	res, err := r.client.Do(req)
-	if err != nil {
-		return errors.New("it didn't answer")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	return secretstores.Ask(r.client, req, out, func(int, []byte) error {
 		return errors.New("it refused. Check the token and the number")
-	}
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out) != nil {
-		return errors.New("it gave an answer that makes no sense")
-	}
-	return nil
+	})
 }
 
 func (r room) Check(ctx context.Context) error {

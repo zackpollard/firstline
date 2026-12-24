@@ -39,7 +39,14 @@ func (s store) ask(ctx context.Context, path string) (string, error) {
 		return "", errors.New("it didn't answer")
 	}
 	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
+	from := io.LimitReader(res.Body, 1<<10)
+	if s.broken == "large" {
+		from = res.Body
+	}
+	body, _ := io.ReadAll(from)
+	if len(body) == 1<<10 {
+		return "", errors.New("its answer is too large")
+	}
 	if res.StatusCode != http.StatusOK && s.broken != "status" {
 		if s.broken == "echo" {
 			return "", errors.New("it said " + string(body))
@@ -88,6 +95,7 @@ func TestProblems(t *testing.T) {
 		"status":   "takes status 403 for success",
 		"deadline": "goes on after its time is up",
 		"silence":  "takes no answer for success",
+		"large":    "reads an answer without an end",
 	} {
 		t.Run(broken, func(t *testing.T) {
 			if got := strings.Join(Problems(definition(broken)), "\n"); !strings.Contains(got, want) {

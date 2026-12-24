@@ -92,6 +92,7 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 
 `Build` makes a store from checked settings and calls nobody. `Check` signs in, `List` says what there is to choose from without any value, and `Fetch` returns one value. Firstline opens a store for one test or for all the secrets of one request, and drops it afterwards. Sign in once and keep the token in it. Each secret and each test gets 10 seconds, however many calls that takes. Firstline seals the login, keeps no value it read, and does the audit log and the masking.
 
+- `secretstores.Ask` sends a request and reads the JSON it gets back. It stops at 8 MB or 260,000 values, because many tiny ones take far more memory than the answer itself, and says in fixed words what went wrong, by what the server answered: a certificate from an unknown authority, a page to sign in, plain HTTP at a port for HTTPS. Your part is what a refusal means, for which it hands you the answer. Return `secretstores.ErrOther` for one that your store wouldn't give.
 - `Display.Key` is the field for a key. What a key looks like is up to the store: a name, an ID, or a path with a field and a version. Its `Pattern` refuses what can't be one, before anything is asked.
 - `List` may return folders or items instead of single secrets. `StoreKey.Key` is then how a key begins. Set `StoreKey.Name` when the key alone says nothing to people.
 - Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.

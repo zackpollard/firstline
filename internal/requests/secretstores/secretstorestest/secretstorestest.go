@@ -103,6 +103,15 @@ func Problems(d secretstores.Definition) []string {
 		} else if remote && err == nil {
 			out.Add("%s takes no answer for success", name)
 		}
+		large := &integrationtest.Server{Status: 200, Large: true}
+		if store, openErr := d.Open(large.Runtime(nil), d.Example); openErr == nil {
+			if _, err := call(context.Background(), store); err == nil && remote {
+				out.Add("%s takes an answer without an end for success", name)
+			}
+		}
+		if large.ReadTooMuch() {
+			out.Add("%s reads an answer without an end, so it could use up the server's memory", name)
+		}
 	}
 	return out
 }

@@ -264,7 +264,7 @@ FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m .
 
 ## Ask an app a question
 
-Use **Settings → Secrets** to store a read-only key or connect a store you have already, such as Infisical. The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
+Use **Settings → Secrets** to store a read-only key or connect a store you have already, such as [Infisical](#secrets-in-infisical). The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
 
 Use **Test login** to check which keys the login sees. Firstline shows the list once. Check in the store itself what else the login may do. Under **Secret access**, choose the source, name the key and enter each allowed host, with its port if present. Keep descriptions free of credentials. The responder reads them.
 
@@ -273,6 +273,22 @@ Under **Responder → Connected tools → Requests**, give the request a name, a
 **Sent from** is this server unless you pick a runner, for an app that only its own network can reach. The runner's owner has to [list the address](runners.md#sending-a-named-request) first. The form warns when the runner is offline, too old or doesn't list it, and until that's fixed the request isn't sent and says why. If the connection to the runner drops after the request was handed over, the outcome is unknown. Check the app before repeating it.
 
 An approval shows the runner it’s sent from, if any, then the method, address, headers, secret names, destination, body, answer selection and each argument. The caller's reason is separate. Changing a request, or the hosts, key or store of a secret it uses, ends its outstanding approvals and standing grants. Other edits don't, and neither does a new login for the store. See [the file example](config-files.md#named-requests) and [security limits](security.md#named-requests).
+
+### Secrets in Infisical
+
+The address says whose Infisical it is:
+
+| Where | Address |
+| --- | --- |
+| American cloud | `https://app.infisical.com`, the default |
+| European cloud | `https://eu.infisical.com` |
+| Your own server | What you open in the browser, such as `https://infisical.example.com` or `http://192.0.2.10:8080` |
+
+The three have separate accounts, and each refuses a login of the others like a wrong password. An address that ends in `/api` works too. If a proxy serves Infisical below a path, it has to remove the path before it passes a request on. In a container, `localhost` is Firstline's own container, so use the server's address on your network. If your server's certificate comes from an authority of your own, [add that to Firstline](configuration.md#certificates-from-your-own-authority). Plain HTTP works on your own network, but anyone who can listen there can read the login and the keys.
+
+Put the keys in a project of their own and give Firstline's machine identity the role **Viewer** there. That works with every plan. A role for a single folder is a custom role, which needs a paid plan or a license for your own server.
+
+Firstline was tried with Infisical 0.146, 0.154 and 0.167. For servers before 0.150 it uses Infisical's older API by itself. After three wrong logins, newer versions lock the identity, by default for five minutes. Then it refuses the right client secret too. **Test login** says so.
 
 ## Work an incident in chat
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -31,7 +32,10 @@ type Server struct {
 	Status int
 	// Hang leaves every request without an answer until its context ends.
 	Hang bool
+	// Large makes every answer longer than anybody has a use for.
+	Large bool
 
+	read atomic.Int64
 	mu   sync.Mutex
 	sent []Sent
 	stop chan struct{}
@@ -70,12 +74,35 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 	if s.Status == 0 {
 		return nil, errors.New("can't reach " + r.URL.String() + ", which said " + Secret)
 	}
+	var answer io.Reader = strings.NewReader(Secret)
+	if s.Large {
+		answer = io.LimitReader(&flood{s}, 2*tooMuch)
+	}
 	return &http.Response{
 		Request: r, StatusCode: s.Status, Status: fmt.Sprint(s.Status), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 		Header: http.Header{"Retry-After": {"45"}, "Content-Type": {"text/plain"}},
-		Body:   io.NopCloser(strings.NewReader(Secret)),
+		Body:   io.NopCloser(answer),
 	}, nil
 }
+
+// tooMuch is what no provider reads of one answer.
+const tooMuch = 32 << 20
+
+// flood is a string in JSON that doesn't end, so that a decoder has to keep all of it.
+type flood struct{ s *Server }
+
+func (f *flood) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	if n := int64(len(p)); n > 0 && f.s.read.Add(n) == n {
+		p[0] = '"'
+	}
+	return len(p), nil
+}
+
+// ReadTooMuch reports whether somebody went on reading a Large answer.
+func (s *Server) ReadTooMuch() bool { return s.read.Load() > tooMuch }
 
 // Do makes a Server an integration.HTTP.
 func (s *Server) Do(r *http.Request) (*http.Response, error) { return s.RoundTrip(r) }
