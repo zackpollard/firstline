@@ -1,4 +1,5 @@
 import integrations from '../lib/config/integrations.json' with { type: 'json' };
+import type { Display } from '../lib/config/catalog.ts';
 import type { ChannelField, ChannelKindInfo } from './db.ts';
 
 const unavailable: Record<string, string> = { twilio_sms: 'Twilio needs an address it can reach from the internet.' };
@@ -10,3 +11,12 @@ export const channelKinds: ChannelKindInfo[] = integrations.channels.map(({ kind
 	available: !unavailable[kind],
 	...(unavailable[kind] && { unavailable: unavailable[kind] })
 }));
+
+/** The fields of the way to connect a kind that the settings are for, or undefined if they mix two. */
+export function fieldsAsked(kind: string, given: Record<string, string>): readonly ChannelField[] | undefined {
+	const fields = channelKinds.find((k) => k.kind === kind)?.fields ?? [];
+	const display: Display | undefined = integrations.channels.find((k) => k.kind === kind)?.display;
+	if (!display?.ways) return fields;
+	const way = display.ways.find((w) => Object.keys(given).every((name) => !given[name] || w.fields.includes(name)));
+	return way && fields.filter((field) => way.fields.includes(field.name));
+}

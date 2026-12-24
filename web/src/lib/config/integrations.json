@@ -114,7 +114,6 @@
       ],
       "display": {
         "chat": {
-          "token": "botToken",
           "address": "chatId",
           "approval": "approve",
           "help": "Press Start in a private chat. For a group, link privately first and enter the group ID."

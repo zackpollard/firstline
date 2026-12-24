@@ -24,8 +24,18 @@ export interface Step {
 	code?: { label: string; text: string };
 }
 
+/** One way to connect a provider that has several, with the fields that belong to it. */
+export interface Way {
+	/** Ends the sentence "Connect it with …". */
+	label: string;
+	help?: string;
+	fields: string[];
+	steps?: Step[];
+}
+
 export interface Display {
-	chat?: { token: string; address: string; approval: string; help: string };
+	chat?: { address: string; approval: string; help: string; rooms?: boolean };
+	ways?: Way[];
 	label?: string;
 	spoken?: string;
 	icon?: string;

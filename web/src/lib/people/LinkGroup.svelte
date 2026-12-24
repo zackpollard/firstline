@@ -32,7 +32,7 @@
 		<ChatLink
 			kind={group.kind}
 			channelId={group.id}
-			help="Open the private chat and press Start. Then what you press and write in {group.name} counts as yours."
+			help="Show which account is yours, in a private chat with the bot. Then what you press and write in {group.name} counts as yours."
 			onlink={(_, code) => void link(group, code)}
 		/>
 	{/if}

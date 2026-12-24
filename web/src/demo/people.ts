@@ -3,7 +3,7 @@ import { hoursAt, minutesOf } from '../lib/people/hours.ts';
 import { turnAt } from '../lib/people/schedule.ts';
 import { withApproval } from './approval.ts';
 import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
-import { channelKinds } from './people-channels.ts';
+import { channelKinds, fieldsAsked } from './people-channels.ts';
 import { free, pause, refuse, secret, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
 import { proposalTool, platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
@@ -65,6 +65,7 @@ type Operations =
 	| 'updateEscalation'
 	| 'deleteEscalation'
 	| 'linkChat'
+	| 'findChatRooms'
 	| 'listChannelKinds'
 	| 'getWebPushKey'
 	| 'listChannels'
@@ -153,10 +154,15 @@ export function people(world: World): Pick<Handlers, Operations> {
 	const mine = (user: User, ownerId: string) => {
 		if (user.role !== 'admin' && user.id !== ownerId) throw new Refusal(403, 'not allowed');
 	};
+	const asked = (kind: string, given: Record<string, string>) => {
+		const fields = fieldsAsked(kind, given);
+		if (!fields) throw refuse('config', 'use the settings of only one way to connect it');
+		return fields;
+	};
 	const checkConfig = (kind: string, config: unknown) => {
 		if (kind === 'webpush') return;
 		const given = (config ?? {}) as Record<string, string>;
-		for (const field of channelKinds.find((k) => k.kind === kind)?.fields ?? []) {
+		for (const field of asked(kind, given)) {
 			const value = given[field.name]?.trim() ?? '';
 			if (field.required && !value) throw refuse(field.name, 'is required');
 			if (value && field.type === 'phone' && !/^\+[1-9]\d{6,14}$/.test(value))
@@ -170,9 +176,10 @@ export function people(world: World): Pick<Handlers, Operations> {
 		if (kind === 'ntfy' && given['token'] && given['username']) throw refuse('config', 'use a token or a username and password');
 	};
 	function chatSettings(kind: string, config: unknown) {
-		const fields = channelKinds.find((k) => k.kind === kind)?.fields ?? [];
 		const given = (config ?? {}) as Record<string, string>;
-		const options = fields.filter((f) => f.type === 'boolean').map((f) => [f.name, given[f.name] ?? f.default ?? 'false']);
+		const options = asked(kind, given)
+			.filter((f) => f.type === 'boolean')
+			.map((f) => [f.name, given[f.name] ?? f.default ?? 'false']);
 		return options.length ? { chatOptions: Object.fromEntries(options) as Record<string, string> } : {};
 	}
 	const summaryOf = (kind: string) => channelKinds.find((k) => k.kind === kind)?.name ?? kind;
@@ -285,7 +292,8 @@ export function people(world: World): Pick<Handlers, Operations> {
 			changed(user, 'escalation.delete', 'escalation', path.id);
 		},
 
-		linkChat: ({ body }) => ({ link: 'https://example.invalid/start', code: 'demo', account: body.code ? '143' : '' }),
+		linkChat: ({ body }) => ({ link: 'https://example.invalid/start', text: '', code: 'demo', account: body.code ? '143' : '' }),
+		findChatRooms: () => ({ rooms: [{ id: '-100143', name: 'On call' }], add: '' }),
 		listChannelKinds: () => channelKinds,
 		getWebPushKey: () => ({ key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' }),
 		listChannels: ({ path, user }) => {

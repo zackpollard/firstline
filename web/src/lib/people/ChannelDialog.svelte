@@ -5,13 +5,15 @@
 -->
 <script lang="ts">
 	import ChatLink from './ChatLink.svelte';
+	import ChatRooms from './ChatRooms.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
 	import { can, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import ProviderFields from '#lib/config/ProviderFields.svelte';
+	import Steps from '#lib/config/Steps.svelte';
 	import { names } from '#lib/data/index.ts';
-	import { Button, Checkbox, Dialog, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
-	import { channelConfig, startValues } from './channels.ts';
+	import { Button, Checkbox, Choice, Dialog, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
+	import { botConfig, channelConfig, fieldsOf, startValues } from './channels.ts';
 
 	interface Props {
 		open: boolean;
@@ -28,13 +30,19 @@
 
 	let chosen = $state<ChannelKindInfo>();
 	let replacing = $state(false);
-	let proof = $state<{ token: string; code: string }>();
+	let connected = $state(0);
+	let proof = $state<{ bot: string; code: string }>();
 	const kind = $derived(channel ? kinds.find((k) => k.kind === channel.kind) : chosen);
 	const label = (k: string) => nameOf('channels', k);
 	/** It's one browser's address, which only that browser can give. */
 	const enrolled = (k: ChannelKindInfo) => can(providerOf('channels', k.kind), 'subscription');
 	const chat = $derived(kind && providerOf('channels', kind.kind)?.display.chat);
 	const settings = $derived(!channel || replacing);
+	/** Some kinds can be connected in several ways. A stored channel keeps the one it has. */
+	const ways = $derived((settings && kind && providerOf('channels', kind.kind)?.display.ways) || []);
+	const way = $derived(ways[connected]);
+	const fields = $derived(kind ? (settings ? fieldsOf(kind, way) : kind.fields.filter((f) => f.type === 'boolean')) : []);
+	const start = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 	/** The switches that were changed here. The others may have been changed elsewhere since, so they aren't sent. */
 	function switched(config: Record<string, string>) {
@@ -44,10 +52,10 @@
 
 	const draft = form({ name: '', urgentOnly: false, config: {} as Record<string, string> }, async (values) => {
 		const body = {
-			...(settings && chat && proof && proof.token === values.config[chat.token] && { linkCode: proof.code }),
+			...(settings && proof && proof.bot === JSON.stringify(bot) && { linkCode: proof.code }),
 			...{ name: values.name, urgentOnly: values.urgentOnly, position: channel?.position ?? position },
 			...{ kind: kind!.kind as Channel['kind'], enabled: channel?.enabled ?? true },
-			...(settings ? { config: channelConfig(kind!, values.config) } : switched(values.config))
+			...(settings ? { config: channelConfig({ fields }, values.config) } : switched(values.config))
 		};
 		const saved = channel
 			? await call(api.PUT('/api/v1/channels/{id}', { params: { path: { id: channel.id } }, body }))
@@ -56,14 +64,19 @@
 		if (channel) toast.ok(`${saved.name} saved.`);
 	});
 
+	/** What was entered of the bot, once that's enough to talk to it. A link counts for that bot alone. */
+	const bot = $derived(chat && botConfig(fields, chat.address, draft.values.config));
+
 	function choose(next: ChannelKindInfo | undefined) {
 		chosen = next;
+		connected = 0;
 		if (next) draft.reset({ name: label(next.kind), urgentOnly: false, config: startValues(next) });
 	}
 
 	/** Asks for the address and keys again. They may be another chat's, which nobody has let approve yet. */
 	function replace() {
 		replacing = true;
+		connected = 0;
 		if (chat) draft.values.config[chat.approval] = 'false';
 	}
 
@@ -117,20 +130,32 @@
 		>
 			<p class="-mb-1 text-ink-2">
 				{kind.description}
-				{kind.canAck ? 'Acknowledge a page from the message itself.' : 'The message links to a page where you can acknowledge.'}
+				{#if !ways.length}{kind.canAck
+						? 'Acknowledge a page from the message itself.'
+						: 'The message links to a page where you can acknowledge.'}{/if}
 			</p>
 			<Field name="name" label="Name" help="Tells your channels apart, such as Work phone.">
 				<Input bind:value={draft.values.name} />
 			</Field>
+			{#if ways.length}
+				<Field label="Connect it with" group>
+					<Choice
+						bind:value={connected}
+						options={ways.map((w, value) => ({ value, label: start(w.label), ...(w.help && { help: w.help }) }))}
+					/>
+				</Field>
+			{/if}
+			{#if way?.steps}<Steps steps={way.steps} />{/if}
 			{#if settings || (chat && self && channel?.chatOptions)}
-				{#each kind.fields.filter((f) => settings || f.type === 'boolean') as field (field.name)}
-					{#if chat && self && field.name === chat.address}
+				{#each fields as field (field.name)}
+					{const address = $derived(chat && self && field.name === chat.address)}
+					{#if chat && address}
 						<ChatLink
 							kind={kind.kind}
-							token={draft.values.config[chat.token] ?? ''}
+							config={bot}
 							help={chat.help}
 							onlink={(account, code) => {
-								if (chat) proof = { token: draft.values.config[chat.token] ?? '', code };
+								proof = { bot: JSON.stringify(bot), code };
 								if (chat) draft.values.config[chat.address] = account;
 							}}
 						/>
@@ -139,6 +164,13 @@
 						<p class="text-sm text-ink-2">Only the owner can enable approvals.</p>
 					{:else}
 						<ProviderFields fields={[field]} bind:values={draft.values.config} />
+					{/if}
+					{#if chat?.rooms && address}
+						<ChatRooms
+							kind={kind.kind}
+							config={bot}
+							bind:value={() => draft.values.config[field.name] ?? '', (id) => (draft.values.config[field.name] = id)}
+						/>
 					{/if}
 				{/each}
 			{/if}

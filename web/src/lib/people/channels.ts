@@ -1,5 +1,5 @@
 import type { Channel, ChannelField } from '#lib/api/index.ts';
-import { missing, type ProviderField } from '#lib/config/catalog.ts';
+import { missing, type ProviderField, type Way } from '#lib/config/catalog.ts';
 
 /** A kind of channel or of secret store. */
 type Asks = { fields: readonly ProviderField[] };
@@ -17,6 +17,17 @@ export function channelConfig(kind: Asks, typed: Record<string, string>): Record
 			return value || field.required ? [[field.name, value]] : [];
 		})
 	);
+}
+
+/** The fields that one way to connect a kind has. Most kinds only have one way, with all of them. */
+export const fieldsOf = (kind: Asks, way: Way | undefined): readonly ProviderField[] =>
+	way ? kind.fields.filter((field) => way.fields.includes(field.name)) : kind.fields;
+
+/** What a bot needs before it knows which chat it's for, or undefined while some of that is missing. */
+export function botConfig(fields: readonly ProviderField[], address: string, typed: Record<string, string>) {
+	const needed = fields.filter((field) => field.required && field.name !== address);
+	const config = channelConfig({ fields: needed }, typed);
+	return Object.values(config).every(Boolean) ? config : undefined;
 }
 
 const inputs: Record<ChannelField['type'], { type: string; mono: boolean; autocomplete: string }> = {

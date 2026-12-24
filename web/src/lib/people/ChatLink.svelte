@@ -1,29 +1,34 @@
+<!-- Proves whose account in a chat app somebody is: they open the bot from here, or send it a code. -->
 <script lang="ts">
-	import { api, call } from '#lib/api/index.ts';
-	import { Button } from '#lib/ui/index.ts';
+	import { api, call, explain } from '#lib/api/index.ts';
+	import { Button, CodeBlock } from '#lib/ui/index.ts';
 
 	interface Props {
 		kind: string;
 		help: string;
-		/** The token that was typed for a channel that isn't saved yet. */
-		token?: string;
-		/** The person's own channel that is there already, to use the token it has. */
+		/** The settings of a bot that isn't saved yet, once there are enough. */
+		config?: Record<string, string> | undefined;
+		/** The person's own channel that is there already, to use the bot it has. */
 		channelId?: string;
 		onlink: (id: string, code: string) => void;
 	}
-	let { kind, help, token = '', channelId = '', onlink }: Props = $props();
+	let { kind, help, config, channelId = '', onlink }: Props = $props();
+	/** What the app needs to be sent, when its link can't do that by itself. */
+	let text = $state('');
 	let link = $state(''),
 		qr = $state(''),
 		status = $state(''),
 		busy = $state(false);
 	let current = 0;
 	let remaining = $state(0);
+	const bot = $derived(channelId || (config && JSON.stringify(config)));
 	$effect(() => {
-		void [token, channelId];
+		void bot;
 		return () => {
 			current++;
 			link = '';
 			qr = '';
+			text = '';
 			status = '';
 			busy = false;
 		};
@@ -35,13 +40,14 @@
 		status = 'Getting a link…';
 		try {
 			const result = await call(
-				api.POST('/api/v1/channels/link', { body: { kind, ...(channelId ? { channelId } : { token }) } })
+				api.POST('/api/v1/channels/link', { body: { kind, ...(channelId ? { channelId } : { config: config ?? {} }) } })
 			);
 			const image = await (await import('qrcode')).toDataURL(result.link, { width: 160, margin: 4 });
 			if (request !== current) return;
 			link = result.link;
 			qr = image;
-			status = 'Waiting for Start.';
+			text = result.text;
+			status = text ? 'Waiting for your message.' : 'Waiting for Start.';
 			remaining = Math.ceil((expires - Date.now()) / 1000);
 			while (Date.now() < expires) {
 				await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -57,17 +63,15 @@
 				}
 			}
 			status = 'This link expired. Get a new one.';
-		} catch {
+		} catch (error) {
 			if (request === current)
-				status =
-					Date.now() >= expires
-						? 'This link expired. Get a new one.'
-						: `Could not link this account. ${channelId ? 'Try' : 'Check the token and try'} again.`;
+				status = Date.now() >= expires ? 'This link expired. Get a new one.' : `Could not link this account. ${explain(error)}`;
 		} finally {
 			if (request === current) {
 				busy = false;
 				link = '';
 				qr = '';
+				text = '';
 			}
 		}
 	}
@@ -81,8 +85,9 @@
 			<span role="timer">{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} left</span>
 			<a class="underline" href={link} target="_blank" rel="noreferrer">Open chat</a>
 		</div>
+		{#if text}<CodeBlock code={text} label="Message to the bot" title wrap />{/if}
 	{:else}
-		<Button size="small" disabled={busy || !(channelId || token.trim())} onclick={connect}>
+		<Button size="small" disabled={busy || !bot} onclick={connect}>
 			{status.startsWith('This link expired') ? 'Get a new link' : 'Link my account'}
 		</Button>
 	{/if}

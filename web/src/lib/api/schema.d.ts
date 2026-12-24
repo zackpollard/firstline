@@ -153,6 +153,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List the chats that a bot can post in
+         * @description Needs the viewer role.
+         */
+        post: operations["findChatRooms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/webpush-key": {
         parameters: {
             query?: never;
@@ -2902,16 +2922,41 @@ export interface components {
             unavailable?: string;
         };
         ChatLinkRequest: {
-            /** @description Your own channel, to use its stored token */
+            /** @description Your own channel, to use its stored settings */
             channelId?: string;
+            /** @description From the first answer, to ask whether it was used */
             code?: string;
+            /** @description What was entered so far. The address isn't needed yet. */
+            config?: {
+                [key: string]: string;
+            };
             kind: string;
-            token?: string;
         };
         ChatLinkResult: {
+            /** @description Who used the code, once somebody has */
             account: string;
             code: string;
+            /** @description Opens the private chat with the bot */
             link: string;
+            /** @description What to send there, for an app whose link can't do that by itself */
+            text: string;
+        };
+        ChatRequest: {
+            /** @description Your own channel, to use its stored settings */
+            channelId?: string;
+            /** @description What was entered so far. The address isn't needed yet. */
+            config?: {
+                [key: string]: string;
+            };
+            kind: string;
+        };
+        ChatRoom: {
+            id: string;
+            name: string;
+        };
+        ChatRooms: {
+            add: string;
+            rooms: components["schemas"]["ChatRoom"][];
         };
         Check: {
             /**
@@ -4961,6 +5006,9 @@ export type ChannelField = components['schemas']['ChannelField'];
 export type ChannelKindInfo = components['schemas']['ChannelKindInfo'];
 export type ChatLinkRequest = components['schemas']['ChatLinkRequest'];
 export type ChatLinkResult = components['schemas']['ChatLinkResult'];
+export type ChatRequest = components['schemas']['ChatRequest'];
+export type ChatRoom = components['schemas']['ChatRoom'];
+export type ChatRooms = components['schemas']['ChatRooms'];
 export type Check = components['schemas']['Check'];
 export type CheckEdit = components['schemas']['CheckEdit'];
 export type CheckRule = components['schemas']['CheckRule'];
@@ -5397,6 +5445,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatLinkResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    findChatRooms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatRooms"];
                 };
             };
             /** @description Error */

@@ -756,18 +756,22 @@
         "additionalProperties": false,
         "properties": {
           "channelId": {
-            "description": "Your own channel, to use its stored token",
+            "description": "Your own channel, to use its stored settings",
             "type": "string"
           },
           "code": {
+            "description": "From the first answer, to ask whether it was used",
             "maxLength": 64,
             "type": "string"
           },
-          "kind": {
-            "type": "string"
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What was entered so far. The address isn't needed yet.",
+            "type": "object"
           },
-          "token": {
-            "maxLength": 256,
+          "kind": {
             "type": "string"
           }
         },
@@ -780,19 +784,84 @@
         "additionalProperties": false,
         "properties": {
           "account": {
+            "description": "Who used the code, once somebody has",
             "type": "string"
           },
           "code": {
             "type": "string"
           },
           "link": {
+            "description": "Opens the private chat with the bot",
+            "type": "string"
+          },
+          "text": {
+            "description": "What to send there, for an app whose link can't do that by itself",
             "type": "string"
           }
         },
         "required": [
           "link",
+          "text",
           "code",
           "account"
+        ],
+        "type": "object"
+      },
+      "ChatRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "channelId": {
+            "description": "Your own channel, to use its stored settings",
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What was entered so far. The address isn't needed yet.",
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ChatRoom": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ChatRooms": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "type": "string"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/ChatRoom"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rooms",
+          "add"
         ],
         "type": "object"
       },
@@ -8142,6 +8211,56 @@
           }
         ],
         "summary": "Link your private chat",
+        "tags": [
+          "Paging"
+        ]
+      }
+    },
+    "/api/v1/channels/rooms": {
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "findChatRooms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRooms"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "List the chats that a bot can post in",
         "tags": [
           "Paging"
         ]
