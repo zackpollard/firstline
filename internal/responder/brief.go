@@ -340,9 +340,20 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	ids := make([]string, len(past))
+	for n, inc := range past {
+		ids[n] = inc.ID
+	}
+	practice, err := s.d.Store.PracticeRuns(ctx, ids...)
+	if err != nil {
+		return "", err
+	}
 	var lines []string
 	for _, inc := range past {
 		line := fmt.Sprintf("- #%d, %s: %s", inc.Number, stamp(inc.OpenedAt), short(inc.Title, 300))
+		if practice.Whole(inc.ID) {
+			line += " (a practice run, so its cause was staged)"
+		}
 		if inc.ResolvedAt != nil {
 			line += fmt.Sprintf(" (lasted %s)", ago(inc.ResolvedAt.Sub(inc.OpenedAt)-paused[inc.ID]))
 		}

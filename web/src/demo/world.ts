@@ -402,7 +402,8 @@ export class World {
 			...extra
 		};
 		this.db.toolCalls.push(made);
-		if (incidentId) {
+		// What a platform tool did is on the timeline already.
+		if (incidentId && made.class !== 'platform') {
 			const on = runnerId ? ` on ${this.find(this.db.runners, runnerId).name}` : '';
 			this.note(incidentId, 'tool', actor, `${name}${on} finished`, argumentLines(args), { toolCallId: made.id });
 		}

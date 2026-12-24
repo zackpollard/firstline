@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { api, call, type Incident, type IncidentDetail, type Room, type TimelineEntry } from '#lib/api/index.ts';
+import { api, ApiError, call, type Incident, type IncidentDetail, type Room, type TimelineEntry } from '#lib/api/index.ts';
 import { names, resource, shared, type Resource } from '#lib/data/index.ts';
 import { compareTimes } from '#lib/format.ts';
 import { setByHand } from '#lib/room/affected.ts';
@@ -166,6 +166,20 @@ export class RoomState {
 	async hold(holdResolve: boolean) {
 		await this.#edit({ holdResolve });
 		toast.ok(holdResolve ? 'It stays open until someone resolves it.' : 'It can resolve by itself again.');
+	}
+
+	/** Says that somebody staged this, or that it was real after all. */
+	async setPractice(practice: boolean) {
+		const said = practice ? 'This was a practice run' : "This wasn't a practice run";
+		const { status, output } = await call(
+			api.POST('/api/v1/incidents/{id}/tools/{tool}', {
+				params: { path: { id: this.id, tool: 'mark_practice' } },
+				body: { args: { said, practice } }
+			})
+		);
+		await this.refresh();
+		if (status !== 'succeeded') throw new ApiError(409, output);
+		toast.ok(practice ? "It's remembered as a practice run." : 'It counts as a real incident.');
 	}
 
 	async #edit(body: { public?: boolean; holdResolve?: boolean }) {

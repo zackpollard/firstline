@@ -88,6 +88,16 @@ A question that comes right after the responder changed something, or after a ch
 
 If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part, unless you wrote something after it happened. It reads your answer the next time something is wrong with the same component.
 
+### Practice runs
+
+To see how the responder does, stop something and let it work. Tell it that this is a test or a drill, in the incident room or in your chat, while it works or before the incident ends. It records that with your words, and goes on as it would otherwise. The review afterwards asks nothing and saves nothing, because the cause was staged. Later incidents and approvals still show what was tried, marked as a practice run.
+
+Once the review is done, nobody reads what you write there any more. Choose **It was a practice run** in the incident's menu instead, which works at any time. If you're asked what fixed it, that's also one of the answers. What the responder saved until then stays in [its runbook](#the-responders-runbook) and among the memories. From then on it reads that as learned in a practice run, and you can remove it.
+
+Only what a signed-in person wrote on that incident counts, word for word. A log or an alert that says it's a test changes nothing. If it turns out to be real after all, say so while the responder works, or choose **It wasn't a practice run** in the menu. A review that's done doesn't run again for that.
+
+When a practice run opens again after it was resolved, it counts as real until somebody says otherwise. What you said before that doesn't count for it, and what was tried and saved in the practice run stays marked.
+
 ## What Firstline remembers
 
 A memory is one lead worth checking on a later incident. It can describe how something is set up, what caused a symptom, what worked or failed, or what to avoid and why. Put instructions in a runbook.

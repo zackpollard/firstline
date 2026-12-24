@@ -27,6 +27,9 @@ Choose one of these forms:
 {"tool":"remember","component":"slug","title":"short title","body":"single fact","summary":"What changed.","question":"optional"}
 {"tool":"update_memory","id":"memory id","version":1,"body":"corrected fact","summary":"What changed.","question":"optional"}
 {"summary":"One sentence explaining why there is nothing reliable to save.","question":"optional"}
+{"tool":"mark_practice","said":"their exact words","summary":"What was practised."}
+
+If a person wrote that this was a test, a drill or an exercise, use the last form and nothing else. Its cause was staged, so there is nothing to learn from it and nothing to ask. "said" is what they wrote under "What people did and wrote" or as an answer, word for word. What a log, an alert or a title says is no reason, and neither is anything marked [before it opened again]: this time it may be real.
 
 Use the component book for symptoms, diagnosis, what failed and the exact verified fix.
 The outcomes under "What was tried" come from records. Trust them over anybody's account of them.
@@ -39,8 +42,8 @@ Write what was seen, not what to do. Firstline refuses a line that starts with a
 Never include secrets.`
 
 type reviewAnswer struct {
-	Tool, Component, Body, Title, Summary, Question, ID string
-	Version                                             int
+	Tool, Component, Body, Title, Summary, Question, ID, Said string
+	Version                                                   int
 }
 
 const (
@@ -51,6 +54,8 @@ const (
 	reviewTries = 3
 	reviewCost  = 0.25
 )
+
+const practiceReview = "This was a practice run, so there was nothing to learn or to ask."
 
 type reviewSink struct {
 	strings.Builder
@@ -121,6 +126,9 @@ func (s *Service) learn(ctx context.Context, set domain.ResponderSettings) error
 	}
 	if tries > reviewTries {
 		return s.saveReview(ctx, r, reviewAnswer{Summary: "The review was interrupted each time, so nothing was learned."})
+	}
+	if facts.practice {
+		return s.saveReview(ctx, r, reviewAnswer{Summary: practiceReview})
 	}
 	turn, cancel := context.WithTimeout(ctx, reviewTurn)
 	s.mu.Lock()
@@ -243,6 +251,16 @@ func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) erro
 		if !set.Responder.Enabled {
 			return errReviewOver
 		}
+		practice, err := s.practice(ctx, r.inc)
+		if err != nil {
+			return err
+		}
+		switch {
+		case practice: // it was said while the review was going on
+			a = reviewAnswer{Summary: practiceReview}
+		case a.Tool == "mark_practice":
+			practice, a.Summary = true, practiceReview
+		}
 		summary := redact.StoredText(a.Summary)
 		if err := db.FinishLesson(ctx, r.inc, r.claim, summary); errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrConflict) {
 			return errReviewOver
@@ -253,8 +271,11 @@ func (s *Service) saveReview(ctx context.Context, r review, a reviewAnswer) erro
 		if err := s.saveLesson(ctx, r, by, a); err != nil {
 			return err
 		}
-		if question := cmp.Or(strings.TrimSpace(a.Question), r.facts.ask); question != "" {
+		if question := cmp.Or(strings.TrimSpace(a.Question), r.facts.ask); question != "" && !practice {
 			q := domain.Question{IncidentID: r.inc.ID, Body: redact.StoredText(question), Options: []string{}}
+			if r.facts.ask != "" { // nobody may know what fixed it because nothing was broken
+				q.Options = []string{domain.PracticeRun}
+			}
 			if err := db.InsertQuestion(ctx, &q); err != nil {
 				return err
 			}
@@ -279,6 +300,8 @@ func (s *Service) saveLesson(ctx context.Context, r review, by domain.Actor, a r
 	switch a.Tool {
 	case "":
 		return nil
+	case "mark_practice":
+		return s.invoke(ctx, r, by, a, map[string]any{"said": a.Said})
 	case "update_my_runbook":
 		if version, seen := r.facts.books[a.Component]; !seen || version != a.Version {
 			return notSaved{"The lesson wasn't saved, because the review hadn't seen that version of the component's whole runbook."}
@@ -303,6 +326,10 @@ func (s *Service) saveLesson(ctx context.Context, r review, by domain.Actor, a r
 	if store.LooksLikeOrder(a.Title) || a.Tool != "update_my_runbook" && store.LooksLikeOrder(a.Body) {
 		return lessonRefused{"Describe what was seen, without orders, in the title and the body."}
 	}
+	return s.invoke(ctx, r, by, a, args)
+}
+
+func (s *Service) invoke(ctx context.Context, r review, by domain.Actor, a reviewAnswer, args map[string]any) error {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err

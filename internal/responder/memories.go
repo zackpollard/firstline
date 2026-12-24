@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 const (
@@ -71,11 +72,22 @@ func (s *Service) memoriesFor(ctx context.Context, inc domain.Incident) (string,
 	if err != nil || len(list) == 0 {
 		return "", nil, err
 	}
-	text, ids := memorySection(list, int(total))
+	from := make([]string, 0, len(list))
+	for _, m := range list {
+		if m.IncidentID != nil {
+			from = append(from, *m.IncidentID)
+		}
+	}
+	practice, err := s.d.Store.PracticeRuns(ctx, from...)
+	if err != nil {
+		return "", nil, err
+	}
+	text, ids := memorySection(list, int(total), practice)
 	return text, ids, nil
 }
 
-func memorySection(list []domain.Memory, total int) (string, []string) {
+// memorySection labels what came from one of the practice runs, because its cause was staged.
+func memorySection(list []domain.Memory, total int, practice store.Practice) (string, []string) {
 	var ids, titles, bodies []string
 	render := func() string {
 		return redact.Untrusted("memories", strings.Join(titles, "\n")+"\n"+strings.Join(bodies, "\n"))
@@ -94,7 +106,11 @@ func memorySection(list []domain.Memory, total int) (string, []string) {
 			// Joining the lines of a title can complete the start of a private key, and masking
 			// that later would hide everything below it.
 			title := redact.Secrets(oneLine(m.Title))
-			titles = append(titles, fmt.Sprintf("- %s (%s, %s, by %s %s, %s): %s", m.ID, m.Kind, m.Status, m.Author.Kind, short(m.AuthorName, nameLimit), m.WrittenAt.UTC().Format("2 Jan 2006"), title))
+			status := m.Status
+			if m.IncidentID != nil && practice.At(*m.IncidentID, m.WrittenAt) {
+				status += ", from a practice run"
+			}
+			titles = append(titles, fmt.Sprintf("- %s (%s, %s, by %s %s, %s): %s", m.ID, m.Kind, status, m.Author.Kind, short(m.AuthorName, nameLimit), m.WrittenAt.UTC().Format("2 Jan 2006"), title))
 			if len(render()) > room {
 				titles = titles[:len(titles)-1]
 				break

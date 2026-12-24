@@ -223,7 +223,8 @@ const (
 )
 
 // TimelineEntry is one line of an incident's internal history. Data holds
-// references (toolCallId, pageId, questionId, checkId, updateId) and before/after values.
+// references (toolCallId, pageId, questionId, checkId, updateId) and before/after values. That of an
+// answer also has when the question was asked, as about.
 type TimelineEntry struct {
 	Seq        int64           `json:"seq"`
 	ID         string          `json:"id"`
@@ -234,4 +235,14 @@ type TimelineEntry struct {
 	Body       string          `json:"body"`
 	Data       json.RawMessage `json:"data"`
 	CreatedAt  time.Time       `json:"createdAt"`
+}
+
+// About is the time that an entry is about. Somebody can answer a question from before the incident
+// opened again.
+func (e TimelineEntry) About() time.Time {
+	var data struct{ About time.Time }
+	if e.Kind != TimelineAnswer || json.Unmarshal(e.Data, &data) != nil || data.About.IsZero() {
+		return e.CreatedAt
+	}
+	return data.About
 }

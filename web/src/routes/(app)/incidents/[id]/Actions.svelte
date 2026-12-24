@@ -1,6 +1,7 @@
 <!-- What people do most. The rest is in the details, next to what it changes. -->
 <script lang="ts">
 	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Link from '@lucide/svelte/icons/link';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import { Button, Menu, toast } from '#lib/ui/index.ts';
@@ -43,6 +44,12 @@
 		items={[
 			{ label: 'Change the title or summary', icon: Pencil, needs: 'responder', run: () => void (doing = 'edit') },
 			...(room.publicUrl ? [{ label: 'See it on the status page', icon: ExternalLink, href: room.publicUrl }] : []),
+			{
+				label: room.room.practice ? "It wasn't a practice run" : 'It was a practice run',
+				icon: FlaskConical,
+				needs: 'responder',
+				run: () => room.setPractice(!room.room.practice)
+			},
 			{ label: 'Copy the link to this room', icon: Link, run: copyLink }
 		]}
 	/>

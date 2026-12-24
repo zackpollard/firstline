@@ -4371,6 +4371,8 @@ export interface components {
             /** @description The first 1,000. The rest come from listMessages, after the last one's sequence number. */
             messages: components["schemas"]["Message"][];
             pages: components["schemas"]["Page"][];
+            /** @description Somebody staged it, as it last opened. A person says so with the mark_practice tool, and can take it back. */
+            practice?: boolean;
             questions: components["schemas"]["Question"][];
             runs: components["schemas"]["Run"][];
             toolCalls: components["schemas"]["RoomToolCall"][];

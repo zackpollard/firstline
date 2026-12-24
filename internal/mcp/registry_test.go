@@ -52,7 +52,7 @@ func TestARunUsesTheRealRegistry(t *testing.T) {
 		defer session.Close()
 		list, err := session.ListTools(ctx, nil)
 		check(err)
-		if len(list.Tools) != 27 {
+		if len(list.Tools) != 28 {
 			t.Errorf("%d tools survived the client's own checks", len(list.Tools))
 		}
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_incident"})

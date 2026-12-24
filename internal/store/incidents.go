@@ -370,14 +370,18 @@ func (s *Store) AppendTimeline(ctx context.Context, e *domain.TimelineEntry) err
 	return translate(err)
 }
 
+const timelineCols = `seq, id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at`
+
+func scanTimelineEntry(r scanner) (e domain.TimelineEntry, err error) {
+	var data string
+	err = r.Scan(&e.Seq, &e.ID, &e.IncidentID, &e.Kind, &e.Actor.Kind, &e.Actor.ID, &e.Title, &e.Body, &data, timeCol{&e.CreatedAt})
+	e.Data = json.RawMessage(data)
+	return e, err
+}
+
 // Timeline returns entries after a sequence number, oldest first.
 func (s *Store) Timeline(ctx context.Context, incidentID string, afterSeq int64, limit int) ([]domain.TimelineEntry, error) {
-	return all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
-		var data string
-		err = r.Scan(&e.Seq, &e.ID, &e.IncidentID, &e.Kind, &e.Actor.Kind, &e.Actor.ID, &e.Title, &e.Body, &data, timeCol{&e.CreatedAt})
-		e.Data = json.RawMessage(data)
-		return e, err
-	}, `SELECT seq, id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at FROM timeline
+	return all(ctx, s, scanTimelineEntry, `SELECT `+timelineCols+` FROM timeline
 		WHERE incident_id = ? AND seq > ? ORDER BY seq LIMIT ?`, incidentID, afterSeq, limit)
 }
 

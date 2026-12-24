@@ -12,6 +12,12 @@ export const proposalTool = { name: 'propose_change', class: 'write', targetArg:
 
 export const platformTools: ToolSpec[] = [
 	{
+		name: 'mark_practice',
+		class: 'platform',
+		description: 'Record that this incident is a test or a drill, once a person on the team has said so here.',
+		schema: schema({ said: text('What they wrote, word for word') })
+	},
+	{
 		name: 'post_update',
 		class: 'platform',
 		description: 'Post a public update on the incident.',

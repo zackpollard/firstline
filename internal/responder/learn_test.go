@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/store"
@@ -668,6 +670,251 @@ func TestAReviewRewritesOnlyWholeRunbooks(t *testing.T) {
 			t.Errorf("%d runbooks are whole and %d may be rewritten", shown, len(facts.books))
 		}
 		wantContains(t, facts.text, "There was no room for your runbooks for app-")
+	})
+}
+
+// Somebody who tests Firstline knows what was wrong. Asking them what fixed it is a nuisance, and a
+// cause that they staged isn't one to look for next time.
+func TestAPracticeRunIsNoMystery(t *testing.T) {
+	const (
+		words  = "Don't worry, this is only a drill. I disconnected it."
+		marked = `{"tool":"mark_practice","said":"this is only a drill","summary":"A lost network was practised."}`
+		staged = `{"tool":"remember","component":"photos","title":"Lost network","body":"The network goes missing.","summary":"Saved.","question":"What disconnected it?"}`
+	)
+	mark := func(h *harness, i domain.Incident) {
+		_, err := h.service.d.Tools.Invoke(h.ctx, core.ToolCaller{Actor: domain.UserActor(h.user.ID), IncidentID: i.ID}, "mark_practice", []byte(`{"said":"This is only a drill"}`))
+		must(h.t, err)
+	}
+	for name, c := range map[string]struct {
+		before func(h *harness, i domain.Incident) // the incident is resolved
+		during func(h *harness, i domain.Incident) // the review reads
+		answer string
+		turns  int
+		asks   string
+		learns bool
+	}{
+		"marked while it was worked on":   {before: mark, answer: staged},
+		"marked while the review went on": {during: mark, answer: staged, turns: 1},
+		"seen by the review":              {before: func(h *harness, i domain.Incident) { h.say(i.ID, words) }, answer: marked, turns: 1},
+		"only a log said so":              {answer: marked, turns: 2, asks: "What did?"},
+		"it opened again since": {before: func(h *harness, i domain.Incident) {
+			mark(h, i)
+			h.clock.Advance(time.Minute)
+			h.reopen(i.ID)
+			h.acts(h.run(i.ID))
+			h.clock.Advance(time.Minute)
+			h.resolve(i.ID)
+		}, answer: staged, turns: 1, asks: "What disconnected it?", learns: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				i := h.incident()
+				h.settled()
+				h.clock.Advance(time.Minute)
+				h.acts(h.run(i.ID))
+				must(t, h.store.InsertToolCall(h.ctx, &domain.ToolCall{IncidentID: &i.ID, Tool: "docker_logs", Class: domain.ClassRead, Args: []byte(`{}`), Status: domain.CallSucceeded, Output: words}))
+				h.clock.Advance(time.Minute)
+				h.resolve(i.ID)
+				if c.before != nil {
+					c.before(h, i)
+				}
+				turns := 0
+				h.engine.set(func(ctx context.Context, s engines.Session, in <-chan domain.Message, sink engines.Sink) (engines.TurnResult, error) {
+					if s.MCPURL != "" {
+						return h.engine.take(s, in), nil
+					}
+					turns++
+					h.engine.take(s, in)
+					if c.during != nil {
+						c.during(h, i)
+					}
+					return engines.TurnResult{}, sink.Text(ctx, c.answer)
+				})
+				h.settled()
+				h.settled()
+				if turns != c.turns {
+					t.Errorf("%d turns, want %d", turns, c.turns)
+				}
+				questions, err := h.store.IncidentQuestions(h.ctx, i.ID)
+				must(t, err)
+				if len(questions) > 1 || (len(questions) == 1) != (c.asks != "") || len(questions) == 1 && !strings.Contains(questions[0].Body, c.asks) {
+					t.Errorf("it asks %+v, want %q", questions, c.asks)
+				}
+				memories, err := h.store.Memories(h.ctx, store.MemoryFilter{Limit: 5})
+				must(t, err)
+				if (len(memories) > 0) != c.learns {
+					t.Errorf("it learned %+v", memories)
+				}
+				runs, err := h.store.PracticeRuns(h.ctx, i.ID)
+				must(t, err)
+				if practice := runs.Last(i.ID); practice != (c.asks == "") {
+					t.Errorf("practice is %v", practice)
+				}
+				if c.asks == "" && h.lesson(i.ID) != practiceReview {
+					t.Errorf("the incident says %q", h.lesson(i.ID))
+				}
+			})
+		})
+	}
+}
+
+// A drill ends, and the same thing fails for real before anybody has cleaned up. What was said about the
+// drill is still there to read, and a question about it may still be open.
+func TestADrillThatComesBackIsReal(t *testing.T) {
+	const words = "Don't worry, this is only a drill. I disconnected it."
+	for name, c := range map[string]struct {
+		again    func(h *harness, i domain.Incident, asked domain.Question) // it's open again
+		practice bool
+	}{
+		"nobody calls it one": {func(*harness, domain.Incident, domain.Question) {}, false},
+		"they say so again":   {func(h *harness, i domain.Incident, _ domain.Question) { h.say(i.ID, words) }, true},
+		"they press the answer to the old question": {func(h *harness, _ domain.Incident, q domain.Question) {
+			must(h.t, h.service.Answer(h.ctx, h.user.ID, q.ID, domain.PracticeRun))
+		}, false},
+		"they write an answer to the old question": {func(h *harness, _ domain.Incident, q domain.Question) {
+			must(h.t, h.service.Answer(h.ctx, h.user.ID, q.ID, words))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(t *testing.T, h *harness) {
+				i := h.incident()
+				h.settled()
+				h.clock.Advance(time.Minute)
+				h.acts(h.run(i.ID))
+				h.say(i.ID, words)
+				h.clock.Advance(time.Minute)
+				old := domain.Question{IncidentID: i.ID, Body: "What did?", Options: []string{domain.PracticeRun}}
+				must(t, h.store.InsertQuestion(h.ctx, &old))
+				must(t, h.store.QuietQuestion(h.ctx, old.ID))
+				h.resolve(i.ID)
+				n := h.reviews(`{"tool":"mark_practice","said":"this is only a drill","summary":"A drill."}`)
+				h.settled()
+				h.settled()
+				if h.lesson(i.ID) != practiceReview {
+					t.Fatal(h.lesson(i.ID))
+				}
+				h.clock.Advance(10 * time.Minute)
+				h.reopen(i.ID)
+				h.settled()
+				h.clock.Advance(time.Minute)
+				h.acts(h.runs(i.ID)[0])
+				c.again(h, i, old)
+				h.clock.Advance(time.Minute)
+				h.resolve(i.ID)
+				h.engine.said()
+				h.settled()
+				h.settled()
+
+				if practice, err := h.service.practice(h.ctx, i); practice != c.practice || err != nil {
+					t.Errorf("practice is %v, %v", practice, err)
+				}
+				questions, err := h.store.IncidentQuestions(h.ctx, i.ID)
+				must(t, err)
+				if c.practice {
+					if h.lesson(i.ID) != practiceReview || len(questions) != 1 {
+						t.Errorf("%q, and it asks %+v", h.lesson(i.ID), questions)
+					}
+					return
+				}
+				if n.Load() != 3 { // the first one, and two about the time that was real
+					t.Errorf("%d reviews", n.Load())
+				}
+				if lesson := h.lesson(i.ID); lesson == practiceReview || !strings.Contains(lesson, "since it last opened") {
+					t.Errorf("the incident says %q", lesson)
+				}
+				now, err := h.store.Incident(h.ctx, i.ID)
+				must(t, err)
+				facts, err := h.service.reviewFacts(h.ctx, now)
+				must(t, err)
+				marked := false
+				for line := range strings.Lines(facts.text) {
+					if strings.Contains(line, "20 Dec 12:") {
+						marked = strings.HasPrefix(line, "[before it opened again] ")
+					}
+					if !marked && (strings.Contains(line, "only a drill") || strings.Contains(line, "practice run")) {
+						t.Errorf("this may be taken for a word on what happened now: %s", line)
+					}
+				}
+				wantContains(t, facts.text, "[before it opened again] 20 Dec 12:01:00 UTC Message to the responder\n"+words)
+				// Nobody has said what fixed it this time, so it asks, unless the first question is still open.
+				if first, err := h.store.Question(h.ctx, old.ID); err != nil || (len(questions) == 1) != (first.Status == domain.QuestionOpen) {
+					t.Errorf("%v, and it asks %+v", err, questions)
+				}
+				attempts, err := h.store.Attempts(h.ctx, i)
+				must(t, err)
+				if len(attempts) != 2 || !attempts[0].Practice || attempts[1].Practice {
+					t.Errorf("%+v", attempts)
+				}
+			})
+		})
+	}
+}
+
+// Often it only comes up when somebody is asked.
+func TestAPersonAnswersThatItWasPractice(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		i := h.incident()
+		h.settled()
+		h.clock.Advance(time.Minute)
+		h.acts(h.run(i.ID))
+		h.clock.Advance(time.Minute)
+		h.resolve(i.ID)
+		h.reviews(`{"tool":"update_my_runbook","component":"photos","version":0,"body":"The network backend was missing.","summary":"Saved."}`)
+		h.settled()
+		remember := func(title string, incident *string) {
+			_, err := h.store.WriteMemory(h.ctx, h.events, domain.AgentActor("run_old"), store.MemoryWrite{Action: "create", IncidentID: incident,
+				Edit: domain.MemoryEdit{Title: &title, Body: new("Seen."), Kind: new("cause"), Components: &[]string{"photos"}}})
+			must(t, err)
+		}
+		remember("Lost network", &i.ID)
+		remember("Full disk", nil)
+		questions, err := h.store.IncidentQuestions(h.ctx, i.ID)
+		must(t, err)
+		if len(questions) != 1 || !slices.Equal(questions[0].Options, []string{domain.PracticeRun}) {
+			t.Fatalf("%+v", questions)
+		}
+		must(t, h.service.Answer(h.ctx, h.user.ID, questions[0].ID, domain.PracticeRun))
+		runs, err := h.store.PracticeRuns(h.ctx, i.ID)
+		must(t, err)
+		if !runs.Whole(i.ID) {
+			t.Error("nobody will know that it was practice")
+		}
+
+		// The same words as an answer to something else aren't about the incident.
+		next := h.incident()
+		q := domain.Question{IncidentID: next.ID, Body: "What was the last backup?", Options: []string{}}
+		must(t, h.store.InsertQuestion(h.ctx, &q))
+		must(t, h.service.Answer(h.ctx, h.user.ID, q.ID, domain.PracticeRun))
+		runs, err = h.store.PracticeRuns(h.ctx, next.ID)
+		must(t, err)
+		if runs.Last(next.ID) {
+			t.Error("this incident is real")
+		}
+		h.settled()
+		// What had been saved by then is still there, and says where it's from.
+		wantContains(t, strings.Join(h.engine.said(), "\n"), "Photos is down (a practice run, so its cause was staged)", "#1 (a practice run, pinned=false): The network backend was missing.",
+			"(cause, unconfirmed, from a practice run, by agent run_old, 20 Dec 2026): Lost network", "(cause, unconfirmed, by agent run_old, 20 Dec 2026): Full disk")
+
+		// It opens again, and nobody staged that. The time after, somebody did.
+		h.clock.Advance(time.Minute)
+		h.reopen(i.ID)
+		remember("Lost disk", &i.ID)
+		h.clock.Advance(time.Minute)
+		h.resolve(i.ID)
+		h.clock.Advance(time.Minute)
+		h.reopen(i.ID)
+		must(t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: i.ID, Kind: domain.TimelineNote, Actor: domain.UserActor(h.user.ID), Title: "-", Data: []byte(`{"practice":true}`)}))
+		h.clock.Advance(time.Minute)
+		h.resolve(i.ID)
+		h.settled()
+		h.engine.said()
+		h.incident()
+		h.settled()
+		brief := strings.Join(h.engine.said(), "\n")
+		wantContains(t, brief, "Photos is down (lasted ", "from a practice run, by agent run_old, 20 Dec 2026): Lost network", "(cause, unconfirmed, by agent run_old, 20 Dec 2026): Lost disk")
+		if strings.Contains(brief, "so its cause was staged") {
+			t.Error("it was real once")
+		}
 	})
 }
 

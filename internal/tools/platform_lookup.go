@@ -321,7 +321,9 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 		v.History = append(v.History, intervalView{Status: string(h.Status), From: h.StartedAt, To: h.EndedAt})
 	}
 	if len(books) > 0 {
-		v.Experience = store.ExperienceText(c.Slug, books[0])
+		if v.Experience, err = s.Store.ExperienceText(ctx, c.Slug, books[0]); err != nil {
+			return answer{}, err
+		}
 	}
 	return data(v)
 }

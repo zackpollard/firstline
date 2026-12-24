@@ -361,6 +361,35 @@ describe('the incident room', () => {
 		expect(await answered(403)).not.toContain('may have run');
 	});
 
+	it.each(['142', '139'])('records that #%s was a practice run, and takes it back', async (number) => {
+		await enter(undefined, number);
+		const choose = async (name: string) => {
+			(await button(`More for #${number}`)).focus();
+			await fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+			await fireEvent.keyDown(await screen.findByRole('menuitem', { name }), { key: 'Enter' });
+		};
+		await choose('It was a practice run');
+		expect(await screen.findByText("It's remembered as a practice run.")).toBeTruthy();
+		await choose("It wasn't a practice run");
+		expect(await screen.findByText('It counts as a real incident.')).toBeTruthy();
+		const said = demo.world.db.timeline.slice(-2).map((e) => e.title);
+		expect(said).toEqual(['This was a practice run', "This wasn't a practice run"]);
+	});
+
+	it('says why a rule kept it from being recorded as a practice run', async () => {
+		await enter();
+		const answer = globalThis.fetch;
+		vi.stubGlobal('fetch', (request: Request) =>
+			request.url.includes('/tools/mark_practice')
+				? Promise.resolve(Response.json({ status: 'denied', output: 'A rule denies this.' }))
+				: answer(request)
+		);
+		(await button('More for #142')).focus();
+		await fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+		await fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'It was a practice run' }), { key: 'Enter' });
+		expect(await screen.findByText('A rule denies this.')).toBeTruthy();
+	});
+
 	it('previews the title as it is once the incident is resolved', async () => {
 		demo = await signInToDemo();
 		const incident = demo.world.incident('142');

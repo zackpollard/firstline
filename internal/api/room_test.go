@@ -147,6 +147,27 @@ func TestRoomOutput(t *testing.T) {
 	})
 }
 
+// The console offers to take back what's so now, not what was so before it opened again.
+func TestTheRoomSaysIfItWasPractice(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		c := newConsole(db, clk)
+		i := domain.Incident{Title: "Down", Status: domain.IncidentInvestigating}
+		must(t, db.CreateIncident(t.Context(), &i))
+		for _, v := range []struct {
+			kind domain.TimelineKind
+			data string
+			want bool
+		}{{domain.TimelineNote, `{}`, false}, {domain.TimelineNote, `{"practice":true}`, true}, {domain.TimelineReopened, `{}`, false}} {
+			must(t, db.AppendTimeline(t.Context(), &domain.TimelineEntry{IncidentID: i.ID, Kind: v.kind, Actor: domain.System, Title: "-", Data: []byte(v.data)}))
+			var room struct{ Practice bool }
+			c.request(t, domain.RoleViewer, "GET", "/incidents/"+i.ID+"/room", "", 200, &room)
+			if room.Practice != v.want {
+				t.Errorf("after %s %s practice is %v", v.kind, v.data, room.Practice)
+			}
+		}
+	})
+}
+
 func TestWaitingDeliveries(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

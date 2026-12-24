@@ -368,6 +368,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	update_memory: ['Correct an earlier note', 'Correcting an earlier note'],
 	update_my_runbook: ['Update its own runbook', 'Updating its own runbook'],
 	add_note: ['Add a note', 'Adding a note'],
+	mark_practice: ['Record that this is a practice run', 'Recording that this is a practice run'],
 	set_status: ['Change the incident’s status', 'Changing the incident’s status'],
 	set_severity: ['Change the severity', 'Changing the severity'],
 	set_component_status: ['Change a component’s status', 'Changing a component’s status'],

@@ -5709,6 +5709,10 @@
             },
             "type": "array"
           },
+          "practice": {
+            "description": "Somebody staged it, as it last opened. A person says so with the mark_practice tool, and can take it back.",
+            "type": "boolean"
+          },
           "questions": {
             "items": {
               "$ref": "#/components/schemas/Question"

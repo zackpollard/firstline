@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -61,12 +60,7 @@ func (s *Store) RunnersWithStatus(ctx context.Context) ([]domain.Runner, error) 
 
 // TimelineTail returns the newest entries of an incident's timeline, oldest first.
 func (s *Store) TimelineTail(ctx context.Context, incidentID string, limit int) ([]domain.TimelineEntry, error) {
-	entries, err := all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
-		var data string
-		err = r.Scan(&e.Seq, &e.ID, &e.IncidentID, &e.Kind, &e.Actor.Kind, &e.Actor.ID, &e.Title, &e.Body, &data, timeCol{&e.CreatedAt})
-		e.Data = json.RawMessage(data)
-		return e, err
-	}, `SELECT seq, id, incident_id, kind, actor_kind, actor_id, title, body, data, created_at FROM timeline
+	entries, err := all(ctx, s, scanTimelineEntry, `SELECT `+timelineCols+` FROM timeline
 		WHERE incident_id = ? ORDER BY seq DESC LIMIT ?`, incidentID, limit)
 	slices.Reverse(entries)
 	return entries, err

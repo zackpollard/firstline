@@ -188,6 +188,7 @@ func (h *harness) reopen(incidentID string) {
 	h.change(incidentID, func(i *domain.Incident) {
 		i.Status, i.ResolvedAt, i.ActiveSince = domain.IncidentInvestigating, nil, now
 	})
+	must(h.t, h.store.AppendTimeline(h.ctx, &domain.TimelineEntry{IncidentID: incidentID, Kind: domain.TimelineReopened, Actor: domain.System, Title: "Incident reopened"}))
 }
 
 func (h *harness) own(incidentID string, kind domain.OwnerKind, owner string) {
@@ -303,7 +304,11 @@ type fakeIncidents struct {
 }
 
 func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, incidentID string, n core.TimelineNote) (*domain.TimelineEntry, error) {
-	e := &domain.TimelineEntry{IncidentID: incidentID, Kind: n.Kind, Actor: by, Title: n.Title, Body: n.Body}
+	data, err := json.Marshal(n.Data)
+	if err != nil {
+		return nil, err
+	}
+	e := &domain.TimelineEntry{IncidentID: incidentID, Kind: n.Kind, Actor: by, Title: n.Title, Body: n.Body, Data: data}
 	return e, f.store.Tx(ctx, func(ctx context.Context) error {
 		if _, err := f.store.IncidentForChange(ctx, incidentID); err != nil {
 			return err

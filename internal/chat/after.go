@@ -46,6 +46,9 @@ func (p *pass) learned(ctx context.Context, v *post) (at string, err error) {
 		return "", nil
 	}
 	c := p.calls[n]
+	if c.Tool == "mark_practice" { // that's nothing to learn
+		return "", nil
+	}
 	var saved struct {
 		ID, Component, Title, Body string
 		Version                    int

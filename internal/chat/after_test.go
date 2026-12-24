@@ -314,6 +314,7 @@ func TestWhatItLearned(t *testing.T) {
 		"update_my_runbook": {`{"component":"photos","version":1,"body":"The queue is slow to start.\nOne restart isn't enough."}`, "Saved version 2.", "One restart isn't enough.", "/app/components/photos#learned"},
 		"remember":          {`{"title":"The queue is slow","body":"It took 40 seconds.","kind":"fact","components":["photos"]}`, "Saved mem_1 (unconfirmed), version 1.", "The queue is slow\nIt took 40 seconds.", "/app/memory/mem_1"},
 		"update_memory":     {`{"id":"mem_2","version":3,"body":"It took a minute."}`, "Saved mem_2 (unconfirmed), version 4.", "It took a minute.", "/app/memory/mem_2"},
+		"mark_practice":     {`{"said":"It's just a drill"}`, "It's recorded as a practice run.", "", ""},
 	} {
 		t.Run(tool, func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
@@ -337,6 +338,12 @@ func TestWhatItLearned(t *testing.T) {
 				call.Status, call.Output = domain.CallSucceeded, c.output
 				check(t, db.InsertToolCall(t.Context(), &call))
 				card := sees(t, s, r, app)
+				if c.learned == "" {
+					if len(card.Body) != 0 || labels(card) != "Open" {
+						t.Fatal("there's nothing to learn from what was staged", card)
+					}
+					return
+				}
 				if len(card.Body) != 1 || card.Body[0].Kind != "fold" || !strings.HasSuffix(card.Plain(), "\nWhat it learned\n"+c.learned) {
 					t.Fatal(card.Plain())
 				}

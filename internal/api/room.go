@@ -64,6 +64,7 @@ func roomCall(call domain.ToolCall) RoomToolCall {
 type Room struct {
 	Attempts  []store.Attempt           `json:"attempts,omitempty"`
 	Lesson    string                    `json:"lesson,omitempty"`
+	Practice  bool                      `json:"practice,omitempty" doc:"Somebody staged it, as it last opened. A person says so with the mark_practice tool, and can take it back."`
 	Changes   []domain.RepositoryChange `json:"changes,omitempty"`
 	Messages  []domain.Message          `json:"messages" doc:"The first 1,000. The rest come from listMessages, after the last one's sequence number."`
 	ToolCalls []RoomToolCall            `json:"toolCalls"`
@@ -114,6 +115,11 @@ func (a *API) registerRoom() {
 		if r.Lesson, err = a.Store.Lesson(ctx, inc); err != nil {
 			return r, err
 		}
+		practice, err := a.Store.PracticeRuns(ctx, inc.ID)
+		if err != nil {
+			return r, err
+		}
+		r.Practice = practice.Last(inc.ID)
 		if r.Changes, err = a.roomChanges(ctx, in); err != nil {
 			return r, err
 		}

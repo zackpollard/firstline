@@ -29,6 +29,8 @@ type Attempt struct {
 	Reason     string    `json:"reason"`
 	// Undecided means its checks can still recover in time, so the outcome isn't one yet.
 	Undecided bool `json:"-"`
+	// Practice means that somebody had staged the incident.
+	Practice bool `json:"-"`
 
 	call         attemptCall
 	componentIDs []string
@@ -172,9 +174,11 @@ type attemptFacts struct {
 	people  map[string][]between
 	changes []domain.Change
 	slugs   map[string]string // of a component
-	ids     map[string]string // of a slug
-	runners map[string]string // that a component is on
-	needs   map[string][]string
+	// practice has the incidents that somebody staged.
+	practice Practice
+	ids      map[string]string // of a slug
+	runners  map[string]string // that a component is on
+	needs    map[string][]string
 }
 
 func (s *Store) Attempts(ctx context.Context, inc domain.Incident) ([]Attempt, error) {
@@ -198,7 +202,7 @@ func (s *Store) attempts(ctx context.Context, incidents []domain.Incident) ([]At
 			if !c.class.Acts() || c.started == nil || c.ran == domain.RanNo || c.status == domain.CallRunning {
 				continue
 			}
-			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, call: c, componentIDs: c.affects}
+			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, Practice: f.practice.At(inc.ID, *c.started), call: c, componentIDs: c.affects}
 			a.Action, a.Script = c.words()
 			for _, id := range c.affects {
 				a.Components = append(a.Components, f.slugs[id])
@@ -456,6 +460,10 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 		f.checks[v.incidentID] = list
 	}
 
+	if f.practice, err = s.PracticeRuns(ctx, ids...); err != nil {
+		return f, err
+	}
+
 	f.people = map[string][]between{}
 	type entry struct {
 		incidentID string
@@ -568,7 +576,7 @@ func (s *Store) PreviousAttempts(ctx context.Context, inc domain.Incident) (stri
 	}
 	var lines, uncertain []string
 	for _, a := range list {
-		line := fmt.Sprintf("%.*s: %s on %s (#%d)", longestAttempt, a.Text(), a.Outcome, a.At.Format("2 Jan 2006"), a.Number)
+		line := fmt.Sprintf("%.*s: %s on %s (#%d)", longestAttempt, a.Text(), a.cameOf(), a.At.Format("2 Jan 2006"), a.Number)
 		if a.Outcome == unclear {
 			uncertain = append(uncertain, line)
 		} else {
@@ -641,4 +649,11 @@ func TriedLabel(n int) string {
 }
 
 // Result goes after the time that an action ran.
-func (a Attempt) Result() string { return fmt.Sprintf(", %s (#%d)", a.Outcome, a.Number) }
+func (a Attempt) Result() string { return fmt.Sprintf(", %s (#%d)", a.cameOf(), a.Number) }
+
+func (a Attempt) cameOf() string {
+	if a.Practice {
+		return a.Outcome + " in a practice run"
+	}
+	return a.Outcome
+}

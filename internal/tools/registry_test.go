@@ -53,7 +53,7 @@ func TestListForARun(t *testing.T) {
 		byName := e.list(e.agent())
 		for _, name := range []string{
 			"get_incident", "list_components", "get_component", "get_checks", "list_runners", "recent_changes", "search_incidents", "list_runbooks", "get_runbook",
-			"set_status", "post_update", "set_public_title", "set_severity", "set_component_status", "set_summary", "add_note", "hold_resolve", "ask_human", "page_human",
+			"set_status", "post_update", "set_public_title", "set_severity", "set_component_status", "set_summary", "add_note", "mark_practice", "hold_resolve", "ask_human", "page_human",
 			"resolve_incident", "write_postmortem", "schedule_followup", "propose_fix", "docker_logs", "docker_restart", "script_tidy",
 		} {
 			spec, ok := byName[name]

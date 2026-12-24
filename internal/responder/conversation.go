@@ -3,6 +3,7 @@ package responder
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -73,7 +74,10 @@ func (s *Service) Answer(ctx context.Context, userID, questionID, answer string)
 		if err := s.Send(ctx, domain.Message{IncidentID: q.IncidentID, Kind: domain.MessageAnswer, AuthorID: userID, Body: answer, RefID: q.ID}); err != nil {
 			return err
 		}
-		entry := core.TimelineNote{Kind: domain.TimelineAnswer, Title: "Answered the responder's question", Body: answer, Data: map[string]any{"questionId": q.ID}}
+		entry := core.TimelineNote{Kind: domain.TimelineAnswer, Title: "Answered the responder's question", Body: answer, Data: map[string]any{"questionId": q.ID, "about": q.CreatedAt}}
+		if answer == domain.PracticeRun && slices.Contains(q.Options, answer) {
+			entry.Data["practice"] = true
+		}
 		if _, err := s.d.Incidents.Note(ctx, domain.UserActor(userID), q.IncidentID, entry); err != nil {
 			return err
 		}

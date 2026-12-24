@@ -272,6 +272,9 @@ type Question struct {
 // Noted is the one answer that a note offers.
 const Noted = "Noted"
 
+// PracticeRun is an answer to what fixed an incident. Whoever picks it says that nothing was broken.
+const PracticeRun = "It was a practice run"
+
 // IsNote reports whether it asks nothing. A note after recovery is shown like a question so that
 // somebody can acknowledge it or add to it.
 func (q Question) IsNote() bool { return len(q.Options) == 1 && q.Options[0] == Noted }

@@ -20,6 +20,7 @@ type reviewFacts struct {
 	books      map[string]int // the version of each component's runbook that it has seen whole, by slug
 	memories   map[string]int // and of each memory, by ID
 	ask        string         // the question to ask if the review asks none
+	practice   bool           // a person said that somebody staged this, so there's nothing to look for
 }
 
 // factText builds the text in parts. Each has its own share of the room, so however much there is
@@ -69,6 +70,10 @@ func firstLines(text string, n int) string {
 func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFacts, error) {
 	db := s.d.Store
 	r := reviewFacts{books: map[string]int{}, memories: map[string]int{}}
+	if practice, err := s.practice(ctx, i); err != nil || practice {
+		r.practice = practice
+		return r, err
+	}
 	attempts, err := db.Attempts(ctx, i)
 	if err != nil {
 		return r, err
@@ -106,6 +111,12 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 
 	var f factText
 	fmt.Fprintf(&f.b, "%s\nOpened %s. Recovered %s. Owner: %s.\n", short(i.Title, nameLimit), clockTime(i.ActiveSince), clockTime(recovered), i.OwnerKind)
+	when := func(at, about time.Time) string {
+		if about.Before(i.ActiveSince) {
+			return "[before it opened again] " + clockTime(at)
+		}
+		return clockTime(at)
+	}
 	for _, c := range i.Components {
 		comp, err := db.Component(ctx, c.ComponentID)
 		if err != nil {
@@ -124,7 +135,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		if v.At.After(last) {
 			last = v.At
 		}
-		tried = append(tried, fmt.Sprintf("%s %s: %s. %s.", clockTime(v.At), short(v.Text(), 500), v.Outcome, v.Reason))
+		tried = append(tried, fmt.Sprintf("%s %s: %s. %s.", when(v.At, v.At), short(v.Text(), 500), v.Outcome, v.Reason))
 	}
 	f.part("What was tried", 4000, tried...)
 
@@ -132,10 +143,11 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	told := false
 	var wrote time.Time // when a person last said something
 	for _, v := range entries {
-		text := fmt.Sprintf("%s %s\n%s", clockTime(v.CreatedAt), v.Title, v.Body)
+		text := fmt.Sprintf("%s %s\n%s", when(v.CreatedAt, v.About()), v.Title, v.Body)
+		old := v.About().Before(i.ActiveSince)
 		switch {
 		case v.Actor.Kind == domain.ActorUser:
-			if v.Kind == domain.TimelineMessage || v.Kind == domain.TimelineAnswer || v.Kind == domain.TimelineNote {
+			if !old && (v.Kind == domain.TimelineMessage || v.Kind == domain.TimelineAnswer || v.Kind == domain.TimelineNote) {
 				told = told || !v.CreatedAt.Before(last)
 				if v.CreatedAt.After(wrote) {
 					wrote = v.CreatedAt
@@ -152,7 +164,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	f.part("Notes and proposed fixes", 5000, found...)
 	var said []string
 	for _, m := range texts {
-		said = append(said, clockTime(m.CreatedAt)+" "+m.Body)
+		said = append(said, when(m.CreatedAt, m.CreatedAt)+" "+m.Body)
 	}
 	f.part("What the responder said last", 3000, said...)
 	f.part("Summary", 2000, i.Summary)
@@ -172,7 +184,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		note := q.IsNote() // among the notes already
 		switch {
 		case q.Status == domain.QuestionAnswered && (!note || q.Answer != domain.Noted):
-			asked = append(asked, "Question: "+q.Body+"\nAnswer: "+q.Answer)
+			asked = append(asked, when(q.CreatedAt, q.CreatedAt)+" Question: "+q.Body+"\nAnswer: "+q.Answer)
 		case q.Status == domain.QuestionOpen && !note:
 			open = true
 			asked = append(asked, "Not answered yet: "+q.Body)
@@ -212,6 +224,12 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	return r, nil
 }
 
+// practice reports whether a person has said that somebody staged an incident, as it last opened.
+func (s *Service) practice(ctx context.Context, i domain.Incident) (bool, error) {
+	runs, err := s.d.Store.PracticeRuns(ctx, i.ID)
+	return runs.Last(i.ID), err
+}
+
 // reviewNotes adds the runbooks and memories the review may correct. A runbook is shown whole or
 // not at all, because a review rewrites all of it.
 func (s *Service) reviewNotes(ctx context.Context, i domain.Incident, f *factText, r *reviewFacts) error {
@@ -225,7 +243,10 @@ func (s *Service) reviewNotes(ctx context.Context, i domain.Incident, f *factTex
 		}
 		text, version := "version 0, still empty", 0
 		if len(list) > 0 {
-			text, version = store.ExperienceText(slug, list[0]), list[0].Version
+			if text, err = s.d.Store.ExperienceText(ctx, slug, list[0]); err != nil {
+				return err
+			}
+			version = list[0].Version
 		}
 		if room -= len(text); room < 0 {
 			missing = append(missing, slug)

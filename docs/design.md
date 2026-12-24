@@ -124,7 +124,7 @@ The core manages the incident and routes every tool call through one policy and 
 - **Platform tools, built in:**
   - `post_update`, `set_component_status`, `set_severity`.
   - `ask_human`, `propose_fix`, `page_human`.
-  - `resolve_incident`, `write_postmortem`, `schedule_followup`.
+  - `resolve_incident`, `write_postmortem`, `schedule_followup`, `mark_practice`.
 - **Infrastructure tools,** run on runners:
   - `docker_list`, `docker_logs`, `docker_inspect`, `docker_restart`, `compose_up`, `http_check`.
   - `read_file` in allowed paths, `journal`, `zfs_status`.

@@ -221,7 +221,11 @@ func (s *Store) ExperienceBrief(ctx context.Context, inc domain.Incident) (strin
 			fmt.Fprintf(&b, "%s has one too. get_component shows it.\n", comp.Slug)
 			continue
 		}
-		b.WriteString(ExperienceText(comp.Slug, list[0]))
+		text, err := s.ExperienceText(ctx, comp.Slug, list[0])
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(text)
 	}
 	answers, err := s.QuietAnswers(ctx, inc)
 	if err != nil {
@@ -233,14 +237,27 @@ func (s *Store) ExperienceBrief(ctx context.Context, inc domain.Incident) (strin
 	return b.String(), nil
 }
 
-// ExperienceText is a whole version of a component's book, with a label on each line.
-func ExperienceText(slug string, v Experience) string {
+// ExperienceText is a whole version of a component's book, with a label on each line. Somebody may only
+// have said that an incident was staged once something had been learned from it.
+func (s *Store) ExperienceText(ctx context.Context, slug string, v Experience) (string, error) {
+	ids := make([]string, len(v.Lines))
+	for i, l := range v.Lines {
+		ids[i] = l.IncidentID
+	}
+	practice, err := s.PracticeRuns(ctx, ids...)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s version %d. Last human feedback: %s\n", slug, v.Version, v.Reason)
 	for _, l := range v.Lines {
-		fmt.Fprintf(&b, "#%d (pinned=%t): %s\n", l.Number, l.Pinned, l.Text)
+		staged := ""
+		if practice.At(l.IncidentID, l.Added) {
+			staged = "a practice run, "
+		}
+		fmt.Fprintf(&b, "#%d (%spinned=%t): %s\n", l.Number, staged, l.Pinned, l.Text)
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 func (s *Store) WeeklyExperience(ctx context.Context) ([]ExperienceLine, error) {

@@ -78,6 +78,7 @@ func (e *env) reopen() {
 	e.change(func(i *domain.Incident) {
 		i.Status, i.ResolvedAt, i.ActiveSince = domain.IncidentInvestigating, nil, e.clk.Now()
 	})
+	must(e.t, e.s.AppendTimeline(bg, &domain.TimelineEntry{IncidentID: e.incident.ID, Kind: domain.TimelineReopened, Actor: domain.System, Title: "Incident reopened"}))
 }
 
 func TestReopeningDoesNotBringApprovalsBack(t *testing.T) {

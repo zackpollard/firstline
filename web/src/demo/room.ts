@@ -54,6 +54,12 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			.filter((p) => world.db.toolCalls.some((c) => c.id === p.id && c.incidentId === id))
 			.map(({ diff, ...change }) => (user.role === 'admin' && diff ? { ...change, diff } : change));
 	}
+	/** The last word on it since it last opened. */
+	const practiced = (id: string) => {
+		const { activeSince } = world.incident(id);
+		const marks = world.db.timeline.filter((e) => e.incidentId === id && e.createdAt >= activeSince);
+		return marks.map((e) => (e.data as { practice?: boolean }).practice).findLast((v) => v !== undefined) === true;
+	};
 	const waiting = () => ({
 		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => withApproval(c, world.db.runners)),
 		questions: world.db.questions.filter((q) => q.status === 'open'),
@@ -372,6 +378,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 								'The gateway was missing its network. A person restored it with docker network connect edge gateway. Restarting alone left it disconnected.'
 						}
 					: {}),
+				practice: practiced(id),
 				changes: proposals(id, user),
 				messages: of(world.db.messages),
 				toolCalls: of(world.db.toolCalls).map((c) => roomCall(withApproval(c, world.db.runners))),
@@ -521,6 +528,12 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				...{ reason: String(reason ?? ''), decisionWhy: 'You ran it yourself, so nobody else had to approve it.' },
 				ruleId: verdict.ruleId
 			});
+			if (spec.name === 'mark_practice') {
+				const practice = args.practice !== false;
+				const title = practice ? 'This was a practice run' : "This wasn't a practice run";
+				world.note(incident.id, 'note', me(user), title, '', { toolCallId: call.id, practice });
+				return world.setCall(call.id, { status: 'succeeded', finishedAt: world.now() });
+			}
 			await pause(900);
 			// What it said the last time, so the output looks like this tool's.
 			const before = world.db.toolCalls.findLast((c) => c.tool === spec.name && c.output && c.id !== call.id);

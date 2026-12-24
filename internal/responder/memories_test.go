@@ -122,14 +122,14 @@ func TestANoteDoesntChangeTheConfirmedPart(t *testing.T) {
 	fit, left := 0, 0
 	for size := memoryBudget - 1000; size < memoryBudget-500; size += 29 {
 		list := []domain.Memory{memory("mem_a", "confirmed", 200), memory("mem_b", "confirmed", size)}
-		before, _ := memorySection(list, 2)
+		before, _ := memorySection(list, 2, nil)
 		if strings.Contains(before, "\nmem_b:\n") {
 			fit++
 		} else {
 			left++
 		}
 		for _, waiting := range []int{1, 2000} {
-			after, _ := memorySection(append(slices.Clone(list), note), 2+waiting)
+			after, _ := memorySection(append(slices.Clone(list), note), 2+waiting, nil)
 			if confirmedPart(after) != confirmedPart(before) || len(after) > memoryBudget {
 				t.Fatalf("%d bytes, with %d more waiting:\n%s\n%s", size, waiting, before, after)
 			}

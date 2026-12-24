@@ -292,8 +292,8 @@ func TestTheRecapOfALongIncidentEndsWithTheNewest(t *testing.T) {
 
 func TestTheSystemPrompt(t *testing.T) {
 	prompt := systemPrompt(domain.ResponderSettings{}, false)
-	if n := len(strings.Fields(prompt)); n > 1202 {
-		t.Errorf("it's %d words long, want 1202 at most", n)
+	if n := len(strings.Fields(prompt)); n > 1243 {
+		t.Errorf("it's %d words long, want 1243 at most", n)
 	}
 	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update")
 
