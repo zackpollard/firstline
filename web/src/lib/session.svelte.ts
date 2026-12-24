@@ -40,6 +40,9 @@ class Session {
 		await this.#leave(resolve('login'));
 	}
 
+	/** For a sign-in that's about to end. It stays until there's a new one, so going back works. */
+	signInAgain = () => this.#leave(loginPath(location));
+
 	/** Called when the server says the session is over. Comes back to the same page after signing in. */
 	expired() {
 		if (!this.#me) return; // Never signed in: the layout's load redirects instead.

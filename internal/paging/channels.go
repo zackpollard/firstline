@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
@@ -29,6 +30,9 @@ func (c *Channels) clean(ctx context.Context, ch domain.Channel) domain.Channel 
 		var sub webpush.Subscription
 		if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &sub) == nil && sub.Endpoint != "" {
 			ch.EndpointHash = id.Hash(sub.Endpoint)
+		}
+		if d, err := c.s.d.Store.Device(ctx, ch.ID); err == nil {
+			ch.Device = &d
 		}
 	}
 	c.chatOptions(&ch)
@@ -99,6 +103,11 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 					return err
 				}
 			}
+			if saved.ConfigEnc != previous { // whoever had this channel so far doesn't any more
+				if err := c.s.d.Store.ForgetDevice(ctx, saved.ID); err != nil {
+					return err
+				}
+			}
 			saved.Summary, saved.LastError, saved.TestedAt = summary, "", nil
 		}
 		if err := c.s.d.Store.PutChannel(ctx, &saved); err != nil {
@@ -131,23 +140,31 @@ func (c *Channels) Delete(ctx context.Context, by domain.Actor, channelID string
 	})
 }
 
+// test is as loud as an urgent page. A quieter one would arrive and prove nothing about the night.
+var test = channels.Message{Title: "Firstline test", Body: "An urgent page comes like this, just as loud. If your phone stayed quiet, the list of your channels in Firstline says what to change.", Urgent: true, Final: true}
+
 func (c *Channels) Test(ctx context.Context, channelID string) error {
 	ch, err := c.s.d.Store.Channel(ctx, channelID)
 	if err != nil {
 		return err
 	}
-	provider, err := c.s.provider(ctx, ch, "")
-	if err == nil {
-		_, err = provider.Send(ctx, channels.Message{Title: "Firstline test", Body: "This channel can receive pages.", Final: true})
-	}
 	now := c.s.d.Clock.Now()
-	if e := c.s.d.Store.PagingChannelResult(ctx, ch, problem(err), &now, errors.Is(err, channels.ErrExpired)); e != nil {
-		return e
+	refused, err := c.send(ctx, ch, test, &now)
+	if refused != nil && err == nil {
+		return domain.Invalid("channel", "%s", refused)
 	}
-	if err != nil {
-		return domain.Invalid("channel", "%s", err)
+	return err
+}
+
+// send is for a message that's about no incident. What went wrong with it is in the first error, and
+// beside the channel. The second one means that this couldn't be written down.
+func (c *Channels) send(ctx context.Context, ch domain.Channel, m channels.Message, tested *time.Time) (failed, err error) {
+	provider, failed := c.s.provider(ctx, ch, "")
+	if failed == nil {
+		c.s.addressed(ctx, ch, c.s.testToken(ch.ID), &m)
+		_, failed = provider.Send(ctx, m)
 	}
-	return nil
+	return failed, c.s.d.Store.PagingChannelResult(ctx, ch, problem(failed), tested, errors.Is(failed, channels.ErrExpired))
 }
 
 func problem(err error) string {

@@ -5,11 +5,11 @@ This file is the contract between packages. Code follows it; a change in behavio
 ## 1. Layout
 
 ```
-cmd/firstline/            one binary: serve (default), runner, watchdog, apply, healthcheck, reset-password, claude, version
+cmd/firstline/            one binary: serve (default), runner, watchdog, relay, apply, healthcheck, reset-password, claude, version
 internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
-  id/ clock/ secretbox/ redact/   small pure helpers
+  id/ clock/ secretbox/ redact/ limit/   small pure helpers
   version/                build version shared by the server, runner and watchdog
   outbound/               HTTP clients and dialers for configured addresses
   mail/                   SMTP sending, shared by paging and subscribe
@@ -44,10 +44,12 @@ internal/
   auth/                   passwords, sessions, OIDC, API tokens, roles
   configfile/             config as code: load, validate, plan, apply
   watchdog/               watches a core from another machine
+  relay/                  brings pages to iPhones through Apple. appletest/ stands in for Apple
   api/                    console REST API (huma), SSE, and the HTTP mux for everything
   app/                    wires packages together; owns loops and shutdown
   webui/                  embeds the built console
 web/                      SvelteKit console (static adapter), served at /app
+apps/                     the apps. contract/ holds the examples that they and the server test against
 deploy/                   compose, swarm, helm, cloudflare
 ```
 
@@ -108,6 +110,7 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 - `audit.object_name` is what people called the object when it happened, so an entry still makes sense after a rename or deletion. It's empty for what has no name.
 - `tool_calls` is the audit log of every action anyone took through a tool, including approvals.
 - `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
+- `devices` says about a channel of the kind `webpush` what's at its end: when something last arrived there, and for an app its key as a hash, its platform and its version. The row goes when the channel gets another address by hand, because that's another device. `pairings` holds the hashes of codes that are shown now.
 - Secrets (channel credentials, API keys, repository credentials, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
 - Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
 - `managed = true` marks rows that came from config files. The API refuses edits except for the account fields described in section 13. Files that define nothing or take away the last admin who can sign in are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
@@ -243,11 +246,18 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - `GET /oncall` gives two counts for each person: `channels` for what an ordinary page can use, and `urgentChannels` for all that are enabled.
 - With no component policy and no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
 
+**Levels.** Every page goes out at a provider's loudest level, except one that isn't urgent and reaches somebody within their hours. Those have to leave some time of the week free: without hours, or with some that cover everything, it can be that person's night. Then it's as loud as an urgent page. The provider sees `CanWait` only when a lower level is right, so an adapter that ignores it is loud.
+
+**Notices** (`paging.Notices`) are messages about a person's own phone. They have a loop beside the paging tick, so they can't hold up a page, and no page, delivery or timeline.
+
+- `POST /channels/{id}/night-test` sets `channels.night_test_at` two hours ahead. The leader sends the test when it's due, tries again for five minutes unless the provider refuses, and clears the time once it's over. It goes out at least once: a change of leader in the middle can send it twice.
+- A sign-in on a phone or tablet that ends within 7 days, and again within 2, is announced to its owner through every enabled channel that isn't for urgent pages only, a phone call or a group. That's in their hours, or between 9:00 and 21:00 without any. `sessions.warned_at` is set before anything is sent, so it goes out at most once. Nobody hears of a sign-in when the same kind of browser has a newer one.
+
 **Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement says who saw the page and how they responded. It doesn't change the owner. Exhaustion says nobody answered.
 
 `GET /waiting` and the overview include held and active pages and the newest exhausted page until another page takes over. Each page carries its status and the deliveries of its current round. Only pages from the current opening of an open incident appear.
 
-**Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider.
+**Acknowledgement** stops escalation, marks deliveries acknowledged and tells the responder who is there. It comes from the console, a signed link (the GET shows a button, the POST acknowledges, so link previews can't), or the provider. ntfy and the console's service worker send that POST themselves. Any website may read the answer, so that ntfy's web app can say whether it worked: the link is the credential, and no cookie counts there.
 
 Firstline polls Pushover receipts while the newest page is waiting. The paging tick asks at least every ten seconds, with at least five seconds between requests for a receipt. Only Twilio uses callbacks. Its messages also carry the signed link.
 
@@ -279,6 +289,10 @@ A question loses nothing by waiting. It pages at once if the incident has a live
 When the incident's newest page with `created_at >= active_since` was acknowledged, the next page has a *lead*: the person who acknowledged it. It goes to them alone first, as step -1 with the first step's wait, then through the policy from step 0. Hours apply to the lead as to anyone. On a page with a lead, "the first step" is -1.
 
 **Delivery.** A provider refusal fails the delivery immediately, just as if all retries had failed. This includes HTTP 4xx except 408, 425 and 429, an invalid token, an expired push subscription and a permanent SMTP refusal. Network failures, HTTP 5xx and the three temporary 4xx codes retry after 5, 10 and 20 seconds. On 429 a longer `Retry-After` (seconds or an HTTP date) extends that delay, but never past the step's wait, counted from when the step began, so the next person isn't kept waiting for longer. If every delivery of a step failed, the next step starts at once. A step with nobody to send to (no enabled channel, an empty rota) counts as failed. If nothing in a whole round was sent, nobody was told: `rounds_left` stays as it is, the timeline says so once per page, and the next round starts after 2 minutes.
+
+**It arrived.** A browser or an app says that it has shown a message, with `POST /ack/{token}/arrived`. That sets `arrived_at` on the delivery and on the channel's device. A page to a phone that has reported before gets `arrive_by`, a minute after it was sent. A computer doesn't get one: it's off at night, so its silence is no news. `devices.phone` says which it is, from pairing or from the browser's name in a report. When that has passed for every delivery of the current step that has one, none of the step's deliveries has a report and none is still being sent or tried again, the next step starts then instead of at the end of the wait. The timeline says who the page may not have reached. That only happens when a later step of the round has somebody to page. A repeat never comes early, because the rounds would be used up sooner. So reports can't make anything later than without them, and a property test compares the two. Only the first report of a delivery counts. It clears `next_at`, and the tick works it out again.
+
+**Apps.** [apps.md](apps.md) is the contract with the apps, the service worker and the relay. An app is a channel of the kind `webpush` whose device has a key. The key only works for that channel. An app may give its channel a new address at any time, also while a page waits, unlike people in the console: the app can only be at one address, so the page would otherwise go nowhere.
 
 A message is cut to what its provider accepts, because a longer one is refused and nobody is told. Only the body is cut, so the links survive.
 
@@ -511,7 +525,9 @@ The Helm chart leaves `runner.enabled` off by default. Enabling it adds one Depl
 | `/api/v1/stream` | console | server-sent events, resumable with `Last-Event-ID`. The first thing it sends has an ID too, so nothing is missed by a client that heard no event before it reconnects. Ends after 10 minutes, so a session or token that's gone stops seeing events |
 | `/ingest/{token}` | alert sources | token names the source |
 | `/hb/{token}`, `/ping/{uuid}`, `/ping/{ping key}/{slug}` | jobs | optionally `/start`, `/fail`, `/log` or an exit code from `/0` to `/255`, and `?rid=<UUID>`. With the ping key, `?create=1` makes a heartbeat that isn't there yet, up to 500 monitors. The answers are those of Healthchecks, except 404 for an unknown UUID. `/hb/` takes any method. 60 a minute for each heartbeat, and 600 for each client network that find nothing |
-| `/ack/{token}` | paged people | signed link |
+| `/ack/{token}` | paged people, apps | signed link. JSON for `Accept: application/json` |
+| `/ack/{token}/arrived` | browsers, apps | says that the message with that link was shown |
+| `/device/` | apps | [apps.md](apps.md). A code once, then the device's own key. 30 wrong ones a minute for each client network |
 | `/hooks/{kind}/{token}` | Twilio | callbacks |
 | `/runner/enroll`, `/runner/ws` | runners | |
 | `/mcp` | agents | bearer token: a run's, or an API token with the `agent` or `admin` scope. Stateless streamable HTTP: no session is kept between requests, so any replica can answer, and GET returns 405 |
@@ -529,7 +545,7 @@ Monitor validation names nested fields by their path, such as `config.url`, for 
 
 State-changing console requests need a same-origin `Origin` header. Linking single sign-on starts by following a link, which sends none, so it needs `Sec-Fetch-Site: same-origin`, or a same-origin `Referer` where the browser leaves that out.
 
-Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies. They count only under `/api/`: public pages are cached, and signed links work whoever is signed in. When the database can't say who is asking, the answer is 503 and not 401.
+Sessions are `HttpOnly`, `Secure` (when the public URL is HTTPS), `SameSite=Lax` cookies. One lasts 30 days from its last use and 90 days in all, and `signInEnds` in `GET /me` is the end of those 90. They count only under `/api/`: public pages are cached, and signed links work whoever is signed in. When the database can't say who is asking, the answer is 503 and not 401.
 
 ## 12. Several replicas
 

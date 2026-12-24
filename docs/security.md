@@ -113,6 +113,21 @@ The token alone cannot sign in to Firstline, turn on approvals, pass for a perso
 
 A group can see incident details, questions, output and proposed actions. Use a private chat for sensitive incidents. A group's approval switch only applies to its privately linked owner. While nobody is linked to a group, anyone in it can acknowledge its pages, and that is recorded as the person who was paged. They can do nothing else. The channel's page says so until its owner links their account. Firstline sends repository diffs only to an opted-in admin in private. If the action does not fit or masking would change it, review it in the console. The name of a stored secret isn't masked, and the message says where its value goes. Masking recognises common credentials and cannot identify every arbitrary secret.
 
+## The apps and the relay
+
+An app on a phone is a way to be paged and nothing more. It never sees a password, a session or an API token. What it has:
+
+- **A key for its own channel.** With it, the phone can see whose channel it is and whether it works, give it a new push address, ask for a test and remove it. The server stores a hash.
+- **The pages it got.** Each has a link that acknowledges this page. Anyone who holds an unlocked phone, or presses the button on its lock screen, can do that.
+
+So whoever finds a phone can read its pages and acknowledge the ones that still wait. They can't open the console, approve anything or see other pages. Delete the channel in the console, and the phone gets nothing more.
+
+**The code** that the console shows makes the phone that scans it a channel of whoever is signed in there. It works once, for ten minutes, and the server only stores a hash. Somebody who photographs it can get those pages, and you'd see their phone among your channels, so don't share it. The app shows the server's name and asks before it pairs, because a link can come from anywhere.
+
+**Push services** carry the pages. Firstline seals each one for the phone it's for, and makes all of them the same size. Google, Apple and the relay see which server sends to which phone and when, and whether it can wait until the phone is next used. They can't read it or change it. An address that a phone gives is held to the same rules as any other: people who aren't admins can't point it at a private network.
+
+**The relay** is only for the iPhone app, and whoever publishes the app runs it. Firstline doesn't need it for anything else. It keeps no list of phones and writes no address, token or message to its log. An address only works for the server it was made for, whose signature has to be fresh. Whoever runs the relay, or steals Apple's key from it, could send notifications with any text to the phones they know. They still couldn't read a page or acknowledge one. If the relay is down, pages go out through the other channels as always, so have one.
+
 ## Responder-written commands
 
 Anyone who controls the server and its signing key can send their own commands to a runner with `commands.host` enabled, without waiting for a person. They get everything the runner user can access, including files, credentials and mounted sockets. **Mounting the Docker socket is as good as giving root access to the host.** A shell can use that socket even when the runner’s Docker tools are disabled. A clean environment and a time limit do not isolate a process. Use a dedicated account without sensitive mounts. Leave host commands off when the typed Docker action is enough.

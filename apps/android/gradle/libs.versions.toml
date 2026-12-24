@@ -1,0 +1,29 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+camerax = "1.7.0"
+
+[plugins]
+android = { id = "com.android.application", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+
+[libraries]
+# Pages come through these two. Neither has any of Google's code in it, so F-Droid can take the app.
+unifiedpush = "org.unifiedpush.android:connector:3.3.6"
+unifiedpush-google = "org.unifiedpush.android:embedded-fcm-distributor:3.1.0"
+
+serialization = "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0"
+coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+core = "androidx.core:core-ktx:1.20.0"
+activity = "androidx.activity:activity-compose:1.13.1"
+compose-bom = "androidx.compose:compose-bom:2026.12.00"
+material = { module = "androidx.compose.material3:material3" }
+lifecycle = "androidx.lifecycle:lifecycle-runtime-compose:2.11.1"
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camera-compose = { module = "androidx.camera:camera-compose", version.ref = "camerax" }
+zxing = "com.google.zxing:core:3.6.0"
+
+junit = "junit:junit:4.13.2"
+coroutines-test = "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"

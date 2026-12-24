@@ -39,6 +39,9 @@ func TestAckLink(t *testing.T) {
 			if w.Code != status {
 				t.Fatalf("got %d want %d: %s", w.Code, status, w.Body)
 			}
+			if status != 405 && w.Header().Get("Access-Control-Allow-Origin") != "*" {
+				t.Fatal("a button in a page at another address can't tell whether it worked")
+			}
 			if status == 200 && (w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer") {
 				t.Fatal(w.Header())
 			}

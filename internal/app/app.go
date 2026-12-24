@@ -183,7 +183,7 @@ func (a *App) build(c *Core) {
 	a.paging = paging.New(paging.Deps{
 		ChatReader: true,
 		Store:      s, Publisher: c.Bus, Incidents: incidents, Conversation: conversation, Settings: c.Vault, Secrets: c.Vault, Box: c.Box, Mailer: mailer,
-		Clock: clk, Log: log, PublicURL: cfg.PublicURL, OutboundAllow: cfg.OutboundAllow,
+		Clock: clk, Log: log, PublicURL: cfg.PublicURL, OutboundAllow: cfg.OutboundAllow, Client: client,
 		ResponderReady: func(ctx context.Context) bool { return agent.Ready(ctx) },
 	})
 
@@ -225,7 +225,7 @@ func (a *App) build(c *Core) {
 
 	chatRooms := &chat.Service{DB: s, Bus: c.Bus, Paging: a.paging, Tools: toolbox, Incidents: incidents, Conversation: agent, URL: cfg.PublicURL, Box: c.Box, Clock: clk, Log: log, Ready: agent.Ready}
 	a.chat = chatRooms
-	a.tickers = []core.Ticker{chatRooms, projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
+	a.tickers = []core.Ticker{chatRooms, projector, maintenance, monitors, correlator, a.paging, a.paging.Notices(), toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
@@ -239,7 +239,7 @@ func (a *App) build(c *Core) {
 	surface := api.Surface{
 		Config: cfg, Clock: clk, Log: log, Store: s, Subscriber: c.Bus, Middleware: a.auth.Middleware,
 		Console: webui.Handler("/app"), Status: page.Handler(), Subscribe: subscribers.Handler(), OIDC: a.auth.OIDCHandler(),
-		Ingest: a.sources.Handler(), Heartbeat: monitors.Handler(), Ack: a.paging.AckHandler(), Hooks: a.paging.HookHandler(),
+		Ingest: a.sources.Handler(), Heartbeat: monitors.Handler(), Ack: a.paging.AckHandler(), Hooks: a.paging.HookHandler(), Device: a.paging.DeviceHandler(),
 		Runner: a.hub.Handler(), MCP: mcp.NewServer(mcp.ServerDeps{Store: s, Tools: toolbox, Log: log, Version: version.Version}),
 		Watch: a.watch, Alive: a.alive, Metrics: http.HandlerFunc(a.metrics),
 	}

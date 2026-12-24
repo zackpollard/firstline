@@ -25,6 +25,7 @@ type Me struct {
 	Version     string            `json:"version"`
 	StatusTitle string            `json:"statusTitle"`
 	StatusURL   string            `json:"statusUrl"`
+	SignInEnds  *time.Time        `json:"signInEnds,omitempty" doc:"When this sign-in ends, however often it's used"`
 }
 
 type signedIn struct {
@@ -138,7 +139,7 @@ func (a *API) registerAuth() {
 			return Me{}, err
 		}
 		p := auth.From(ctx)
-		me := Me{User: p.User, Version: version.Version, StatusTitle: s.StatusPage.Title, StatusURL: a.StatusURL()}
+		me := Me{User: p.User, Version: version.Version, StatusTitle: s.StatusPage.Title, StatusURL: a.StatusURL(), SignInEnds: p.SignInEnds}
 		if p.Token != nil {
 			me.TokenScope = p.Token.Scope
 		}

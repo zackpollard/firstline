@@ -20,8 +20,12 @@ type Channel struct {
 
 const api = "https://api.pushover.net/1/"
 
-// repeats is how long Pushover repeats an unacknowledged page by itself.
-const repeats = time.Hour
+// repeats is how long Pushover repeats an unacknowledged page by itself. A test shows that it does,
+// and nothing would ever cancel that one.
+const (
+	repeats     = time.Hour
+	testRepeats = 2 * time.Minute
+)
 
 type receipt struct {
 	Status       *int
@@ -38,10 +42,19 @@ func (p Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 		data.Set("url", m.AckURL)
 		data.Set("url_title", "Acknowledge")
 	}
-	if m.Urgent || !m.Final {
+	// An app can play the highest priority in silent mode. The next one sounds once, even in the
+	// quiet hours that somebody set in Pushover.
+	emergency := !m.CanWait && (m.Urgent || !m.Final)
+	if emergency {
+		lasts := repeats
+		if m.Final {
+			lasts = testRepeats
+		}
 		data.Set("priority", "2")
 		data.Set("retry", "60")
-		data.Set("expire", strconv.Itoa(int(repeats.Seconds())))
+		data.Set("expire", strconv.Itoa(int(lasts.Seconds())))
+	} else if !m.Final {
+		data.Set("priority", "1")
 	}
 	var out receipt
 	if err := channels.Request(ctx, p.Client, http.MethodPost, api+"messages.json", channels.Form, []byte(data.Encode()), nil, &out); err != nil {
@@ -50,7 +63,7 @@ func (p Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	if err := out.check(); err != nil {
 		return channels.Result{}, err
 	}
-	if (m.Urgent || !m.Final) && out.Receipt == "" {
+	if emergency && out.Receipt == "" {
 		return channels.Result{}, channels.ErrInvalidReply
 	}
 	return channels.Result{Ref: out.Receipt, CancelToken: p.Token}, nil
@@ -94,7 +107,16 @@ func Definition() channels.Definition {
 				integration.Optional("device", "Device", "text"),
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "receipt"}, {Name: "repeat"}},
-			Display:      integration.Display{Icon: "bell"},
+			Display: integration.Display{Icon: "bell", Guide: &integration.Guide{
+				Steps: []integration.Step{
+					{Say: "**On an iPhone**, turn on critical alerts for **emergency priority** in Pushover's settings, and choose how loud they are. Pages then sound in silent mode and through a Focus. They're off until you do that."},
+					{Say: "**On Android**, hold **Do Not Disturb** in the quick settings until its own page opens. Press **Apps**, then **Add apps**, choose Pushover and allow all its notifications. For silent mode, let Pushover play its sounds as alarms, which is in its own settings."},
+				},
+				Test: integration.Step{Say: "Switch the phone to silent, lock it and send a test. It has to sound, and again a minute later."},
+				Notes: []integration.Step{
+					{Say: "A page repeats every minute for an hour, until somebody acknowledges it. Only one that isn't urgent and reaches you within the hours you chose sounds just once."},
+				},
+			}},
 		},
 		Example: `{"token":"private-value","user":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {

@@ -3,6 +3,7 @@
 	import Bell from '@lucide/svelte/icons/bell';
 	import Mail from '@lucide/svelte/icons/mail';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import Moon from '@lucide/svelte/icons/moon';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Phone from '@lucide/svelte/icons/phone';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -18,6 +19,8 @@
 	import ChannelDialog from './ChannelDialog.svelte';
 	import { channelBody, reach } from './channels.ts';
 	import LinkGroup from './LinkGroup.svelte';
+	import NightDialog from './NightDialog.svelte';
+	import PairApp from './PairApp.svelte';
 	import { channelOf } from './this-device.ts';
 	import ThisDevice from './ThisDevice.svelte';
 
@@ -45,11 +48,19 @@
 	let dialog = $state(false);
 	let editing = $state.raw<Channel>();
 	let linking = $state.raw<Channel>();
+	let night = $state(false);
+	/** The ID of the one it's about, because the channel itself changes meanwhile. */
+	let forNight = $state<string>();
 	/** The address of the browser someone is holding, as the server has it. */
 	let here = $state<string>();
 	function edit(channel: Channel | undefined) {
 		editing = channel;
 		dialog = true;
+	}
+
+	function ready(channel: Channel) {
+		forNight = channel.id;
+		night = true;
 	}
 
 	async function changed() {
@@ -60,7 +71,7 @@
 	async function test(channel: Channel) {
 		try {
 			await call(api.POST('/api/v1/channels/{id}/test', { params: { path: { id: channel.id } } }));
-			toast.ok(`Test sent through ${channel.name}. Check that it arrived.`);
+			toast.ok(`Test sent through ${channel.name}, as loud as an urgent page. Check that it arrived.`);
 		} catch (error) {
 			if (!(error instanceof ApiError) || error.status !== 422) throw error;
 			throw new ApiError(422, `The test through ${channel.name} failed. ${error.message}`);
@@ -107,7 +118,10 @@
 <Loadable from={channels} rows={2}>
 	{#snippet children(list)}
 		{const state = $derived(reach(list))}
-		{#if self}<ThisDevice {userId} channels={list} bind:here {test} onadded={changed} />{/if}
+		{#if self}
+			<ThisDevice {userId} channels={list} bind:here {test} onadded={changed} onnight={ready} />
+			<PairApp channels={list} onnight={ready} />
+		{/if}
 		{const mine = $derived(channelOf(list, here)?.id)}
 		{#if state === 'failing' || state === 'urgent-only'}
 			<Notice tone="warn" class="mt-4">
@@ -128,6 +142,10 @@
 							<p>
 								<span class="font-semibold">{channel.name}</span>
 								{#if channel.name !== kind && !can(provider, 'subscription')}<span class="text-ink-2">{kind}</span>{/if}
+								{#if channel.device?.platform}<span class="text-ink-2">
+										{channel.device.platform === 'ios' ? 'iPhone app' : 'Android app'}
+										{visible(channel.device.version)}
+									</span>{/if}
 								{#if channel.id === mine}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">This device</span>{/if}
 								{#if channel.urgentOnly}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">
 										Urgent pages only
@@ -152,10 +170,15 @@
 									<span class="inline-flex items-baseline gap-1.5">
 										<Glyph shape="unknown" class="translate-y-[0.1em] text-idle" />Never tested
 									</span>
+								{/if}{#if channel.device?.arrivedAt}
+									&nbsp;· Last arrived <Time at={channel.device.arrivedAt} />
 								{/if}{#if channel.summary && channel.summary.toLowerCase() !== channel.kind && channel.summary !== kind}
 									&nbsp;· {visible(channel.summary)}
 								{/if}
 							</p>
+							{#if channel.nightTestAt}
+								<p class="text-sm text-ink-2">Night test at <Time at={channel.nightTestAt} as="clock" /></p>
+							{/if}
 							{#if channel.unlinked && !gone}
 								<p class="mt-1 text-sm text-warn-text">Nobody is linked to this chat yet, so only Acknowledge works there.</p>
 								{#if self}
@@ -167,6 +190,11 @@
 							<Button size="small" onclick={() => test(channel)} blocked={gone ?? (!channel.enabled && 'It is off')}>
 								Send a test
 							</Button>
+							{#if self && channel.id !== mine && channel.enabled && !gone}
+								<Button size="small" icon={Moon} onclick={() => ready(channel)} aria-label="Night: will {channel.name} wake you?">
+									Night
+								</Button>
+							{/if}
 							{#if !channel.managed}
 								{#if !gone}
 									<Switch bare label="Use {channel.name}" checked={channel.enabled} onchange={(on) => use(channel, on)} />
@@ -198,6 +226,8 @@
 		{/if}
 		{#if list.length || !self}<div class="mt-4">{@render add()}</div>{/if}
 		{#if self}<LinkGroup bind:channel={linking} onlinked={changed} />{/if}
+		{const asleep = $derived(list.find((channel) => channel.id === forNight))}
+		{#if asleep}<NightDialog bind:open={night} channel={asleep} here={asleep.id === mine} {test} onchanged={changed} />{/if}
 		<ChannelDialog
 			bind:open={dialog}
 			kinds={kinds.data ?? []}

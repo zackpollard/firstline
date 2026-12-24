@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shapes of web/static/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <group
+        android:pivotX="24"
+        android:pivotY="24"
+        android:scaleX="0.58"
+        android:scaleY="0.58">
+        <group
+            android:translateX="7.5"
+            android:translateY="8">
+            <path
+                android:fillColor="#ffffff"
+                android:pathData="M3 3h27l-7.5 7.5H3Z" />
+            <path
+                android:fillColor="#ffffff"
+                android:pathData="M3 13h18l-7.5 7.5H11V29H3Z" />
+        </group>
+    </group>
+</vector>

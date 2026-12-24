@@ -94,6 +94,13 @@ func (a *API) registerPaging() {
 		key, err := a.Channels.WebPushKey(ctx)
 		return WebPushKey{Key: key}, err
 	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/pairing", "startPairing", "Pair the app on your phone", func(ctx context.Context, _ *None) (*core.Pairing, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Channels.StartPairing(ctx, u.ID)
+	})
 	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/users/{id}/channels", "listChannels", "How to reach someone", func(ctx context.Context, in *ByID) ([]domain.Channel, error) {
 		if err := a.mine(ctx, in.ID); err != nil {
 			return nil, err
@@ -159,6 +166,18 @@ func (a *API) registerPaging() {
 			return None{}, err
 		}
 		return None{}, a.Channels.Test(ctx, in.ID)
+	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/{id}/night-test", "planNightTest", "Send the test in two hours, when the phone sleeps", func(ctx context.Context, in *ByID) (*domain.Channel, error) {
+		if _, err := channel(ctx, in.ID); err != nil {
+			return nil, err
+		}
+		return a.Channels.PlanNightTest(ctx, in.ID)
+	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodDelete, "/channels/{id}/night-test", "cancelNightTest", "Call that test off", func(ctx context.Context, in *ByID) (None, error) {
+		if _, err := channel(ctx, in.ID); err != nil {
+			return None{}, err
+		}
+		return None{}, a.Channels.CancelNightTest(ctx, in.ID)
 	})
 
 	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/oncall", "getOnCall", "Rotas, escalation, and who would be paged now", func(ctx context.Context, _ *None) (o OnCall, err error) {

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "what Firstline shows",
+    "link": "firstline://pair?code=pair_Zm9yLXRoZS1kb2NzLW9ubHktbm90LWEtcmVhbC1vbmU&server=https%3A%2F%2Ffirstline.example.com&v=1",
+    "server": "https://firstline.example.com",
+    "code": "pair_Zm9yLXRoZS1kb2NzLW9ubHktbm90LWEtcmVhbC1vbmU"
+  },
+  {
+    "name": "a port, another order and capital letters",
+    "link": "FIRSTLINE://Pair?v=1&server=https%3A%2F%2FFirstline.Example.com%3A8443&code=pair_abc",
+    "server": "https://firstline.example.com:8443",
+    "code": "pair_abc"
+  },
+  {
+    "name": "a newer server that says more",
+    "link": "firstline://pair?code=pair_abc&server=https%3A%2F%2Ffirstline.example.com&v=9&team=on%20call",
+    "server": "https://firstline.example.com",
+    "code": "pair_abc"
+  },
+  {
+    "name": "a slash at the end of the address",
+    "link": "firstline://pair?code=pair_abc&server=https%3A%2F%2Ffirstline.example.com%2F&v=1",
+    "server": "https://firstline.example.com",
+    "code": "pair_abc"
+  },
+  {
+    "name": "an address in numbers",
+    "link": "firstline://pair?code=pair_abc&server=https%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A8443&v=1",
+    "server": "https://[2001:db8::1]:8443",
+    "code": "pair_abc"
+  },
+  {
+    "name": "no encryption",
+    "link": "firstline://pair?code=pair_abc&server=http%3A%2F%2Ffirstline.example.com&v=1",
+    "error": "not_https"
+  },
+  {
+    "name": "a user name in the address, which makes it look like another one",
+    "link": "firstline://pair?code=pair_abc&server=https%3A%2F%2Ffirstline.example.com%40evil.example.net&v=1",
+    "error": "not_https"
+  },
+  {
+    "name": "an address with a path",
+    "link": "firstline://pair?code=pair_abc&server=https%3A%2F%2Fexample.com%2Ffirstline&v=1",
+    "error": "not_https"
+  },
+  { "name": "no code", "link": "firstline://pair?server=https%3A%2F%2Ffirstline.example.com&v=1", "error": "incomplete" },
+  { "name": "no server", "link": "firstline://pair?code=pair_abc&v=1", "error": "incomplete" },
+  { "name": "a QR code of something else", "link": "https://firstline.example.com/app/", "error": "not_firstline" },
+  { "name": "something else of Firstline", "link": "firstline://later?code=pair_abc", "error": "not_firstline" },
+  { "name": "nothing", "link": "", "error": "not_firstline" }
+]

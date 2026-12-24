@@ -15,6 +15,8 @@ const actions: Record<string, string> = {
 	'escalation.put': 'saved the escalation policy',
 	'escalation.delete': 'deleted the escalation policy',
 	'channel.put': 'saved the paging channel',
+	'channel.pair': 'paired the app as the paging channel',
+	'channel.move': 'gave a new push address to the paging channel',
 	'channel.delete': 'deleted the paging channel',
 	'policy.replace': 'changed what the responder may do',
 	'grant.delete': 'took back a standing approval',

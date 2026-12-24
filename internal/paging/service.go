@@ -13,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/limit"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/secretbox"
@@ -34,6 +35,8 @@ type Deps struct {
 	PublicURL      *url.URL
 	OutboundAllow  []string
 	ResponderReady func(context.Context) bool
+	// Client names who sent a request, for limits on guessing.
+	Client func(*http.Request) string
 }
 
 type Service struct {
@@ -46,6 +49,8 @@ type Service struct {
 	working               sync.WaitGroup // providers being called, beside or after the tick
 	// patience is how long a tick waits for providers before leaving them to finish.
 	patience time.Duration
+	// asked counts what apps try, by the minute.
+	asked limit.Counter
 }
 
 var (
@@ -57,7 +62,7 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, pollAdmin: outbound.Client(outbound.Options{Timeout: 60 * time.Second}), pollPublic: outbound.Client(outbound.Options{Timeout: 60 * time.Second, PublicOnly: true, Allow: d.OutboundAllow}), patience: 2 * time.Second, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
+	return &Service{d: d, pollAdmin: outbound.Client(outbound.Options{Timeout: 60 * time.Second}), pollPublic: outbound.Client(outbound.Options{Timeout: 60 * time.Second, PublicOnly: true, Allow: d.OutboundAllow}), patience: 2 * time.Second, asked: limit.Counter{Every: time.Minute}, admin: outbound.Client(outbound.Options{Timeout: 10 * time.Second}),
 		public: outbound.Client(outbound.Options{Timeout: 10 * time.Second, PublicOnly: true, Allow: d.OutboundAllow})}
 }
 

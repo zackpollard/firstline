@@ -30,9 +30,17 @@ type Message struct {
 	// a chat, where the app says who pressed.
 	AckURL string `json:"ackUrl,omitempty"`
 	Button string `json:"-"`
-	Urgent bool   `json:"urgent"`
+	// ArrivedURL is where a device says that it showed the message, and SentAt is when it left.
+	ArrivedURL string    `json:"-"`
+	SentAt     time.Time `json:"-"`
+	// Reports is set for a device that has said before that something arrived.
+	Reports bool `json:"-"`
+	Urgent  bool `json:"urgent"`
 	// Final means nobody has to respond, as with a test message.
 	Final bool `json:"final"`
+	// CanWait allows a lower level than the loudest. It's only set for a page that isn't urgent and
+	// reaches somebody within the hours they chose, so forgetting it is loud.
+	CanWait bool `json:"-"`
 	// Asks is the action that waits for approval, for a channel without room for the body.
 	Asks string `json:"-"`
 	// Account is who it's for in a group chat, once they have linked their account.
@@ -139,6 +147,10 @@ var (
 	// ErrExpired means the channel's address no longer leads anywhere, so it's switched off.
 	ErrExpired = errors.New("the channel's address expired")
 )
+
+// PushExpired is the last error of a channel that was switched off because its device has a new
+// push address or none, until the device says where it is now.
+const PushExpired = "the push address of this browser or phone expired"
 
 // Expired is an ErrExpired in the provider's own words.
 func Expired(text string) error { return expired(text) }

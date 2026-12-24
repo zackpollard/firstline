@@ -40,7 +40,7 @@ func TestNtfy(t *testing.T) {
 				if r.Method != "POST" || r.URL.Path != "/push/topic" || string(b) != "A person is needed.\n"+message.URL {
 					t.Error(r.Method, r.URL, string(b))
 				}
-				for k, v := range map[string]string{"Content-Type": "text/plain; charset=utf-8", "Title": message.Title, "Priority": "5", "Actions": "view, Acknowledge, " + message.AckURL, "Click": message.URL, "Authorization": auth} {
+				for k, v := range map[string]string{"Content-Type": "text/plain; charset=utf-8", "Title": message.Title, "Priority": "5", "Actions": "http, Acknowledge, " + message.AckURL + ", method=POST, clear=true", "Click": message.URL, "Authorization": auth} {
 					if r.Header.Get(k) != v {
 						t.Error(k, r.Header.Get(k))
 					}

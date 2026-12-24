@@ -1,0 +1,25 @@
+# Brings pages to iPhones. Only whoever publishes an iPhone app needs it: see docs/relay.md.
+name: firstline-relay
+services:
+  relay:
+    image: ghcr.io/zackpollard/firstline:0.14.0
+    command: [relay]
+    restart: unless-stopped
+    ports:
+      # Only this host can connect. A reverse proxy on it adds HTTPS.
+      - 127.0.0.1:8081:8080
+    environment:
+      FIRSTLINE_RELAY_URL: ${FIRSTLINE_RELAY_URL:?its address, such as https://push.example.com}
+      FIRSTLINE_RELAY_APP: ${FIRSTLINE_RELAY_APP:?the bundle ID of the app}
+      FIRSTLINE_RELAY_APPLE_TEAM: ${FIRSTLINE_RELAY_APPLE_TEAM:?the ID of your team at Apple}
+      FIRSTLINE_RELAY_APPLE_KEY_ID: ${FIRSTLINE_RELAY_APPLE_KEY_ID:?the ID of the key in secrets/apple_key.p8}
+      FIRSTLINE_RELAY_APPLE_KEY_FILE: /run/secrets/apple_key
+      FIRSTLINE_RELAY_SECRET_FILE: /run/secrets/relay_secret
+      # The address your proxy connects from, so that limits count for each visitor and not for all together.
+      FIRSTLINE_TRUSTED_PROXIES: ${FIRSTLINE_TRUSTED_PROXIES:-}
+    secrets: [relay_secret, apple_key]
+secrets:
+  relay_secret:
+    file: ./secrets/relay_secret
+  apple_key:
+    file: ./secrets/apple_key.p8

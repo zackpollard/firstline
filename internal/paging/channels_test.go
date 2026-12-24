@@ -19,6 +19,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging/channels/webpush"
 )
 
 func TestChannelPrivacy(t *testing.T) {
@@ -148,7 +149,7 @@ func TestWebPush(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					sent.Add(1)
 					b, _ := io.ReadAll(r.Body)
-					if r.Method != "POST" || r.URL.Path != "/sub" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("TTL") != "3600" || r.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasSuffix(r.Header.Get("Authorization"), "k="+key) || len(b) != 4096 || strings.Contains(string(b), "Firstline test") {
+					if r.Method != "POST" || r.URL.Path != "/sub" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("TTL") != "3600" || r.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasSuffix(r.Header.Get("Authorization"), "k="+key) || len(b) != webpush.Sealed || strings.Contains(string(b), "Firstline test") {
 						t.Error("invalid Web Push request")
 					}
 					http.Error(w, "supersecret", code)
@@ -172,7 +173,7 @@ func TestWebPush(t *testing.T) {
 				}
 				db, err := f.db.Channel(f.ctx, ch.ID)
 				must(t, err)
-				if db.Enabled != (code != 404 && code != 410) || strings.Contains(db.LastError, "supersecret") || !db.Enabled && !strings.Contains(db.LastError, "expired") {
+				if db.Enabled != (code != 410) || strings.Contains(db.LastError, "supersecret") || !db.Enabled && !strings.Contains(db.LastError, "expired") {
 					t.Fatal(code, db.LastError)
 				}
 			})

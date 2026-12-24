@@ -1,11 +1,12 @@
 <!-- Sets up the browser someone is holding to receive pages, and says what's in the way when it can't. -->
 <script lang="ts">
 	import BellRing from '@lucide/svelte/icons/bell-ring';
+	import Moon from '@lucide/svelte/icons/moon';
 	import { onMount } from 'svelte';
 	import { api, ApiError, call, type Channel } from '#lib/api/index.ts';
 	import { pushSupport, subscribeToPush } from '#lib/push.ts';
 	import { Button, Glyph } from '#lib/ui/index.ts';
-	import { deviceName } from './devices.ts';
+	import { deviceName, handheld } from './devices.ts';
 	import { channelOf, endpointHash, thisDevice } from './this-device.ts';
 
 	interface Props {
@@ -16,8 +17,10 @@
 		/** Sends a test through a channel, and says how it went. */
 		test: (channel: Channel) => Promise<void>;
 		onadded: () => Promise<unknown>;
+		/** Opens what makes this device loud enough for the night. */
+		onnight: (channel: Channel) => void;
 	}
-	let { userId, channels, here = $bindable(), test, onadded }: Props = $props();
+	let { userId, channels, here = $bindable(), test, onadded, onnight }: Props = $props();
 
 	const support = pushSupport();
 	const name = deviceName(navigator.userAgent);
@@ -61,6 +64,8 @@
 		here = subscription.endpoint && (await endpointHash(subscription.endpoint));
 		await onadded();
 		await test(made);
+		// The test is there now, and it's what the settings can be reached from.
+		if (handheld(navigator.userAgent)) onnight(made);
 	}
 </script>
 
@@ -87,4 +92,5 @@
 		{/if}
 	</div>
 	{#if support === 'ready' && !known}<Button look="primary" onclick={enrol}>Set up this device</Button>{/if}
+	{#if known?.enabled}<Button icon={Moon} onclick={() => onnight(known)}>Will it wake you?</Button>{/if}
 </div>
