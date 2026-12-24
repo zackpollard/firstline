@@ -1,0 +1,36 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: &paths [apps/android/**, apps/contract/**, .github/workflows/android.yml]
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run: { working-directory: apps/android }
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: ./gradlew testDebugUnitTest lintDebug
+      # The release build has its unused parts taken out, so it can break where the other one doesn't. Nothing signs it.
+      - run: ./gradlew assembleDebug assembleRelease
+      # The debug build can be put on a phone to try a change. Each run signs it with a key of its own.
+      - uses: actions/upload-artifact@v7
+        with: { name: firstline-debug, path: apps/android/app/build/outputs/apk/debug/app-debug.apk }
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: reports, path: apps/android/app/build/reports }
