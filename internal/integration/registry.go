@@ -4,6 +4,7 @@ package integration
 
 import (
 	"cmp"
+	"fmt"
 	"log/slog"
 	"maps"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -22,11 +24,13 @@ import (
 type Info struct {
 	Kind, Name, Description, Docs string
 	// Order is the place in the lists people choose from. A lower one comes first, and
-	// equal ones keep the order they were registered in.
+	// equal ones keep the order they were registered in. Those of plugins come after all others.
 	Order        int
 	Fields       []Field
 	Capabilities []Capability
 	Display      Display
+	// Plugin is where it comes from, and nil for one that's built in.
+	Plugin *PluginRef
 }
 
 type Capability struct{ Name, Condition string }
@@ -68,14 +72,19 @@ type Entry[T any] struct {
 	Provider T
 }
 
+// Registry holds the providers of one family. Those that are built in are registered when the
+// program starts, and those of plugins come and go while it runs.
 type Registry[T any] struct {
 	entries map[string]Entry[T]
 	order   []string
+	// plugins is a list that nobody changes any more. Each change puts a new one here.
+	plugins atomic.Pointer[[]Entry[T]]
 }
 
 var fieldName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]*$`)
 var kind = regexp.MustCompile("^[a-z][a-z0-9_-]*$")
 
+// Register adds a provider that's built in. A mistake in it stops the program.
 func (r *Registry[T]) Register(i Info, provider T) {
 	if r.entries == nil {
 		r.entries = make(map[string]Entry[T])
@@ -83,57 +92,80 @@ func (r *Registry[T]) Register(i Info, provider T) {
 	if _, ok := r.entries[i.Kind]; ok {
 		panic("duplicate integration: " + i.Kind)
 	}
-	if !kind.MatchString(i.Kind) || strings.TrimSpace(i.Name) == "" || strings.TrimSpace(i.Description) == "" || strings.TrimSpace(i.Docs) == "" {
-		panic("invalid integration: " + i.Kind)
+	if i.Plugin != nil {
+		panic("invalid integration: " + i.Kind + ": what a plugin has goes through Replace")
 	}
-	seen := map[string]bool{}
-	for _, f := range i.Fields {
-		if !fieldName.MatchString(f.Name) || seen[f.Name] || strings.TrimSpace(f.Label) == "" {
-			panic("invalid field: " + f.Name)
-		}
-		switch f.Type {
-		case "text", "url", "secret", "strings", "number", "boolean", "select", "email", "phone":
-		default:
-			panic("invalid field type: " + f.Type)
-		}
-		if f.Width != "" && f.Width != "short" && f.Width != "medium" {
-			panic("invalid width: " + f.Name)
-		}
-		if (f.Type == "select") != (len(f.Options) > 0) || len(f.Options) > 0 && f.Pattern != "" {
-			panic("invalid choices: " + f.Name)
-		}
-		choices := map[string]bool{}
-		for _, choice := range f.Options {
-			if choice == "" || choices[choice] {
-				panic("invalid choice: " + f.Name)
-			}
-			choices[choice] = true
-		}
-		if f.Pattern != "" {
-			regexp.MustCompile(f.Pattern)
-		}
-		if f.Default != "" {
-			if _, why := (Info{Fields: []Field{f}}).Check(map[string]string{f.Name: f.Default}); why != "" || f.Secret || f.Type == "secret" {
-				panic("invalid default: " + f.Name)
-			}
-		}
-		seen[f.Name] = true
-	}
-	seen = map[string]bool{}
-	for _, c := range i.Capabilities {
-		if !kind.MatchString(c.Name) || seen[c.Name] {
-			panic("invalid capability: " + c.Name)
-		}
-		seen[c.Name] = true
-	}
-	if why := i.Display.problem(i.Fields); why != "" {
-		panic("invalid display data: " + i.Kind + ": " + why)
+	if err := Check(i); err != nil {
+		panic(err.Error())
 	}
 	r.entries[i.Kind] = Entry[T]{i, provider}
 	r.order = append(r.order, i.Kind)
 }
 
-func (r *Registry[T]) Lookup(kind string) (Entry[T], bool) { e, ok := r.entries[kind]; return e, ok }
+// Replace makes these the providers of a plugin, in place of the ones it had. None at all takes
+// the plugin out. Whoever looks meanwhile sees all of the old ones or all of the new ones, and
+// after an error it's still the old ones.
+func (r *Registry[T]) Replace(plugin string, entries []Entry[T]) error {
+	kinds := map[string]bool{}
+	for _, e := range entries {
+		if e.Plugin == nil || e.Plugin.ID != plugin {
+			return fmt.Errorf("%s isn't from the plugin %s", e.Kind, plugin)
+		}
+		if err := Check(e.Info); err != nil {
+			return err
+		}
+		if kinds[e.Kind] {
+			return fmt.Errorf("%s is in the plugin twice", e.Kind)
+		}
+		kinds[e.Kind] = true
+		for _, k := range r.order {
+			if own := r.entries[k].Info; own.looksLike(e.Info) {
+				return fmt.Errorf("%s has the name of %s, which Firstline has already. Give it another one", e.Kind, own.Name)
+			}
+		}
+	}
+	for {
+		old := r.plugins.Load()
+		next := slices.Clone(entries)
+		if old != nil {
+			for _, e := range *old {
+				if e.Plugin.ID != plugin {
+					next = append(next, e)
+				}
+			}
+		}
+		// Every replica and every start shows them in the same order.
+		slices.SortStableFunc(next, func(a, b Entry[T]) int { return cmp.Compare(a.Plugin.ID, b.Plugin.ID) })
+		if r.plugins.CompareAndSwap(old, &next) {
+			return nil
+		}
+	}
+}
+
+func (r *Registry[T]) added() []Entry[T] {
+	if list := r.plugins.Load(); list != nil {
+		return *list
+	}
+	return nil
+}
+
+func (r *Registry[T]) Lookup(kind string) (Entry[T], bool) {
+	if e, ok := r.entries[kind]; ok {
+		return e, true
+	}
+	for _, e := range r.added() {
+		if e.Kind == kind {
+			return e, true
+		}
+	}
+	return Entry[T]{}, false
+}
+
+// Known reports whether there's a provider of this kind right now.
+func (r *Registry[T]) Known(kind string) bool {
+	_, ok := r.Lookup(kind)
+	return ok
+}
 
 // List has the order people see.
 func (r *Registry[T]) List() []Entry[T] {
@@ -142,7 +174,7 @@ func (r *Registry[T]) List() []Entry[T] {
 		out = append(out, r.entries[k])
 	}
 	slices.SortStableFunc(out, func(a, b Entry[T]) int { return cmp.Compare(a.Order, b.Order) })
-	return out
+	return append(out, r.added()...)
 }
 
 // With returns the kinds that have a capability.
@@ -153,10 +185,15 @@ func (r *Registry[T]) With(capability string) []string {
 			out = append(out, k)
 		}
 	}
+	for _, e := range r.added() {
+		if e.Has(capability) {
+			out = append(out, e.Kind)
+		}
+	}
 	return out
 }
 
-// Enum preserves the order published in the API.
+// Enum is the kinds that are built in, in the order published in the API.
 func (r *Registry[T]) Enum() []any {
 	out := make([]any, len(r.order))
 	for n, k := range r.order {

@@ -12,10 +12,7 @@ import (
 
 func TestRegisterRefusesWhatCannotWork(t *testing.T) {
 	register := func(change func(*sources.Definition)) (why string) {
-		before := sources.Providers
-		sources.Providers = integration.Registry[sources.Definition]{}
 		defer func() {
-			sources.Providers = before
 			if r := recover(); r != nil {
 				why = fmt.Sprint(r)
 			}
