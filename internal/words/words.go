@@ -70,6 +70,11 @@ func Of(c domain.ToolCall, runner string) Call {
 		w.Ask += on
 		w.Doing += on
 	}
+	if len(c.OneTimeKeys()) > 0 {
+		const with = " with a secret for this one run"
+		w.Ask += with
+		w.Doing += with
+	}
 	return Call{domain.Visible(w.Ask), domain.Visible(w.Doing)}
 }
 
@@ -78,6 +83,9 @@ func target(c domain.ToolCall) string {
 	args := texts(c)
 	if name := runnerproto.Builtins[c.Tool].TargetArg; name != "" {
 		return shorten(args[name])
+	}
+	if c.Tool == "find_key" {
+		return shorten(args["store"])
 	}
 	if on := args["repository"]; on != "" || !strings.HasPrefix(c.Tool, "repo_") {
 		return shorten(on)

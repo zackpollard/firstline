@@ -151,6 +151,9 @@ func approvalText(c domain.ToolCall, runner string) string {
 		return redact.Secrets(c.ApprovalText(runner))
 	}
 	text := redact.Secrets(words.Of(c, runner).Ask)
+	if c.NeedsAdmin() {
+		text += "\n" + domain.AdminOnly
+	}
 	if claim := c.ApprovalClaim(); claim != "" {
 		text += "\n" + redact.Secrets(claim)
 	}

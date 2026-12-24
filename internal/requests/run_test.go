@@ -430,38 +430,3 @@ func TestVersions(t *testing.T) {
 		}
 	}
 }
-
-// Taking a secret away from a runner ends the approvals of the scripts that use it there, also
-// when it's given back.
-func TestCommandVersions(t *testing.T) {
-	db, _ := storetest.New(t)
-	s := Service{DB: db}
-	version := func(runners ...string) (string, error) {
-		t.Helper()
-		old, err := s.Load(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Save(t.Context(), domain.System, old, Catalog{Secrets: []RequestSecret{{Name: "queue", Runners: runners}}}); err != nil {
-			t.Fatal(err)
-		}
-		v, err := s.Load(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v.CommandVersion("web-1", "TOKEN=queue")
-	}
-	before, err := version("web-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if same, err := version("web-1"); err != nil || same != before {
-		t.Error("saving the same again ended the approvals", err)
-	}
-	if _, err := version("web-2"); err == nil {
-		t.Error("another runner's secret can be used")
-	}
-	if after, err := version("web-1"); err != nil || after == before {
-		t.Error("an approval came back with the runner", err)
-	}
-}

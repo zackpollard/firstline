@@ -9,6 +9,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -28,6 +29,9 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 		}
 		if s.isPlatform(call.Tool) {
 			return nil
+		}
+		if call.Tool == findKey {
+			return s.sameStore(ctx, call)
 		}
 		return refused("the runner was deleted")
 	}
@@ -147,24 +151,15 @@ func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec dom
 	if call.Tool != "run_command" {
 		return nil
 	}
-	args, err := parseArgs(call.Args)
+	a, err := runnerproto.Builtins[call.Tool].Arguments(call.Args)
 	if err != nil {
 		return err
 	}
-	text, _ := args["secrets"].(string)
-	if text == "" {
+	if !a.HasSecrets() {
 		return nil
 	}
 	if s.Requests == nil || !spec.CommandSecrets {
-		return refused("secret access changed")
+		return refused("the runner doesn't take secrets any more")
 	}
-	settings, err := s.Requests.Load(ctx)
-	if err != nil {
-		return err
-	}
-	version, err := settings.CommandVersion(runner, text)
-	if err != nil || version != args["_secretVersion"] {
-		return refused("secret access changed")
-	}
-	return nil
+	return asRefused(s.Requests.CommandUnchanged(ctx, runner, a))
 }

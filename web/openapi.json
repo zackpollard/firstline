@@ -5817,6 +5817,10 @@
           "actor": {
             "$ref": "#/components/schemas/Actor"
           },
+          "adminOnly": {
+            "description": "Only an admin can approve this call.",
+            "type": "boolean"
+          },
           "approvalAction": {
             "description": "The action to approve, rendered by Firstline",
             "type": "string"
@@ -6621,6 +6625,10 @@
       "SecretStore": {
         "additionalProperties": false,
         "properties": {
+          "askForKeys": {
+            "description": "The responder can search the names of all keys that the login sees, and ask an admin for one of them for a single script.",
+            "type": "boolean"
+          },
           "config": {
             "additionalProperties": {
               "type": "string"
@@ -7191,6 +7199,10 @@
         "properties": {
           "actor": {
             "$ref": "#/components/schemas/Actor"
+          },
+          "adminOnly": {
+            "description": "Only an admin can approve this call.",
+            "type": "boolean"
           },
           "approvalAction": {
             "description": "The action to approve, rendered by Firstline",

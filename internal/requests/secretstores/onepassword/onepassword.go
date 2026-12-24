@@ -196,14 +196,20 @@ func parts(among []thing) func(thing) string {
 	}
 }
 
-func (s *server) Fetch(ctx context.Context, key string) (string, error) {
-	if err := s.Check(ctx); err != nil {
-		return "", err
-	}
+// plain leaves out what 1Password copies around a reference, and the spaces around each part.
+func plain(key string) string {
 	part := strings.Split(strings.TrimPrefix(strings.Trim(key, `"`), "op://"), "/")
 	for i := range part {
 		part[i] = strings.TrimSpace(part[i])
 	}
+	return strings.Join(part, "/")
+}
+
+func (s *server) Fetch(ctx context.Context, key string) (string, error) {
+	if err := s.Check(ctx); err != nil {
+		return "", err
+	}
+	part := strings.Split(plain(key), "/")
 	vault, err := vaults.pick(s.vaults, part[0])
 	if err != nil {
 		return "", err
@@ -329,6 +335,7 @@ func Definition() secretstores.Definition {
 			}
 			return &server{client: rt.HTTP(), address: cfg["address"], token: cfg["token"]}, nil
 		},
+		Plain:      plain,
 		Example:    map[string]string{"address": "https://connect.example.invalid", "token": "private-value"},
 		ExampleKey: "op://Firstline/Queue/password",
 		NotKeys:    []string{"Queue/password", "op://Queue/password", "Firstline/Queue//password", "Firstline/Queue/ ", "Firstline/Queue/ /password", " /Queue/password", "Firstline/Queue/a/b/password", "op://Firstline/Queue/code?attribute=otp"},

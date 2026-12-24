@@ -13,6 +13,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
@@ -33,7 +34,10 @@ type tool struct {
 	external   bool
 	repository bool
 	request    *namedRequest
-	offers     string // what each host allows a command, in words that aren't all Firstline's
+	keys       bool                   // the search for keys in the stores
+	stores     []requests.SecretStore // whose keys a script can ask for
+	offers     string                 // what each host allows a command, in words that aren't all Firstline's
+	onRequest  string                 // the secrets that take an admin's yes for each script
 }
 
 // all merges the platform's tools, those of connected runners and those of connected
@@ -53,6 +57,7 @@ func (s *Service) all(ctx context.Context) ([]tool, error) {
 	}
 	var rest []tool
 	rest = append(rest, onRunners...)
+	rest = append(rest, keyTools(onRunners)...)
 	repos, err := s.repositoryTools(ctx)
 	if err != nil {
 		return nil, err
@@ -108,6 +113,7 @@ func (s *Service) find(ctx context.Context, name string) (tool, error) {
 		if candidates, err = s.runnerTools(ctx); err != nil {
 			return tool{}, err
 		}
+		candidates = append(candidates, keyTools(candidates)...)
 	}
 	for _, t := range candidates {
 		if t.spec.Name == name {
@@ -132,7 +138,7 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	at := map[string]int{}
 	for _, r := range runners {
 		for _, spec := range r.Tools {
-			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) {
+			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) || spec.Name == findKey {
 				continue
 			}
 			i, known := at[spec.Name]
@@ -164,7 +170,14 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 // allows. The container and network names come from the host's owner, and the secrets from an admin.
 func (s *Service) describeCommand(ctx context.Context, t *tool) error {
 	var all runnerproto.Capabilities
-	var said []string
+	var said, takesSecrets, onRequest []string
+	var settings requests.Settings
+	if t.spec.Name == "run_command" && s.Requests != nil {
+		var err error
+		if settings, err = s.Requests.Load(ctx); err != nil {
+			return err
+		}
+	}
 	for _, r := range t.runners {
 		spec, _, _ := t.on(r.Name)
 		all.CommandRevision = cmp.Or(all.CommandRevision, spec.ScriptRevision)
@@ -184,23 +197,28 @@ func (s *Service) describeCommand(ctx context.Context, t *tool) error {
 			places = append(places, "inside "+containers)
 		}
 		said = append(said, r.Name+": scripts "+strings.Join(places, ", or "))
-		if !spec.CommandSecrets || s.Requests == nil {
-			continue
-		}
-		settings, err := s.Requests.Load(ctx)
-		if err != nil {
-			return err
+		if spec.CommandSecrets {
+			takesSecrets = append(takesSecrets, r.Name)
 		}
 		for _, sec := range settings.Secrets {
-			if slices.Contains(sec.Runners, r.Name) {
+			if spec.CommandSecrets && slices.Contains(sec.Runners, r.Name) {
 				said = append(said, "Secret on "+r.Name+": "+sec.Name+" "+visible(sec.Description))
 			}
 		}
 	}
-	if t.spec.Name == "run_command" {
-		t.spec = runnerproto.CommandSpec(&all)
+	for _, sec := range settings.Secrets {
+		on := slices.DeleteFunc(slices.Clone(takesSecrets), func(runner string) bool { return slices.Contains(sec.Runners, runner) })
+		if len(on) > 0 {
+			onRequest = append(onRequest, "Secret not allowed on "+strings.Join(on, ", ")+", so only an admin can approve a script with it there: "+sec.Name+" "+visible(sec.Description))
+		}
 	}
-	t.offers = strings.Join(said, "\n")
+	if t.spec.Name == "run_command" {
+		if all.CommandSecrets {
+			t.stores = settings.Asking()
+		}
+		t.spec = runnerproto.CommandSpec(&all, storeNames(t.stores)...)
+	}
+	t.offers, t.onRequest = strings.Join(said, "\n"), strings.Join(onRequest, "\n")
 	return nil
 }
 
@@ -303,6 +321,9 @@ func (t tool) ownArgs() (map[string]any, error) {
 	return own, nil
 }
 
+// needsIncident reports whether a call that doesn't act has to say which incident it's for.
+func (t tool) needsIncident() bool { return t.keys || t.platform != nil && t.platform.needsIncident }
+
 func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
 	var extras []extraArg
 	if len(t.runners) > 0 {
@@ -321,7 +342,7 @@ func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
 		}})
 	}
 	if caller.RunID == "" {
-		required := t.spec.Class.Acts() || t.platform != nil && t.platform.needsIncident
+		required := t.spec.Class.Acts() || t.needsIncident()
 		extras = append(extras, extraArg{name: extraName(own, argIncident), required: required, schema: map[string]any{
 			"type": "integer", "minimum": 1, "description": "The number of the incident this is for.",
 		}})
@@ -348,7 +369,7 @@ func (t tool) shown(caller core.ToolCaller) (domain.ToolSpec, error) {
 	case t.offers != "" && person:
 		spec.Description += "\n" + t.offers
 	case t.offers != "":
-		spec.Description += "\nWhat each host allows:\n" + redact.Untrusted(source, t.offers)
+		spec.Description += "\nWhat each host allows:\n" + redact.Untrusted(source, strings.TrimSpace(t.offers+"\n"+t.onRequest))
 	case spec.ScriptRevision != "" && !person:
 		object, _ = markForeign(object, source).(map[string]any)
 		spec.Description = redact.Untrusted(source, visibleLines(spec.Description))

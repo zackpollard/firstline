@@ -109,6 +109,7 @@ func TestProblems(t *testing.T) {
 	for want, change := range map[string]func(*secretstores.Definition){
 		"it refuses its own example":              func(d *secretstores.Definition) { d.Example = nil },
 		"it refuses its own key":                  func(d *secretstores.Definition) { d.ExampleKey = "one" },
+		"the plain spelling of its key isn't one": func(d *secretstores.Definition) { d.Plain = func(string) string { return "" } },
 		`it takes "2" as a key`:                   func(d *secretstores.Definition) { d.NotKeys = []string{"2"} },
 		"token isn't marked as a secret":          func(d *secretstores.Definition) { d.Fields[1].Secret = false },
 		"address is marked as a secret":           func(d *secretstores.Definition) { d.Fields[0].Secret = true },

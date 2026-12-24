@@ -111,8 +111,10 @@ func TestLinkingAGroupThatIsThereAlready(t *testing.T) {
 func TestPageSaysThatItAsksForApproval(t *testing.T) {
 	call := domain.ToolCall{Tool: "docker_restart", Class: domain.ClassOperate, Args: []byte(`{"container":"photos"}`)}
 	change := domain.ToolCall{Tool: "propose_change", Args: []byte(`{"title":"More workers","repository":"photos","files":["a"]}`)}
-	got := pageText([]domain.PageReason{{Kind: domain.ReasonRequested, Text: "Uploads fail."}, {Kind: domain.ReasonApproval, Text: approvalText(call, "web-1")}, {Kind: domain.ReasonApproval, Text: approvalText(change, "")}})
-	want := "A person is needed to help with this incident.\n• Uploads fail.\n• Waiting for approval: Restart photos on web-1\n• Waiting for an admin to approve More workers in photos. Files: a"
+	once := domain.ToolCall{Tool: "run_command", Class: domain.ClassDangerous, Reason: "It's full", Args: []byte(`{"command":"true","_oneTimeKeys":[{"variable":"TOKEN","secret":"mail-key"}]}`)}
+	got := pageText([]domain.PageReason{{Kind: domain.ReasonRequested, Text: "Uploads fail."}, {Kind: domain.ReasonApproval, Text: approvalText(call, "web-1")}, {Kind: domain.ReasonApproval, Text: approvalText(change, "")}, {Kind: domain.ReasonApproval, Text: approvalText(once, "web-1")}})
+	want := "A person is needed to help with this incident.\n• Uploads fail.\n• Waiting for approval: Restart photos on web-1\n• Waiting for an admin to approve More workers in photos. Files: a" +
+		"\n• Waiting for approval: Run a script on web-1 with a secret for this one run\nOnly an admin can approve this.\nThe API client's claim, not checked: It's full"
 	if got != want {
 		t.Fatal(got)
 	}

@@ -83,9 +83,12 @@ func (a *apply) namedRequests(ctx context.Context) error {
 			skipped = append(skipped, x.v)
 		}
 	}
-	// The same key in a store that changed could be another secret.
+	// The same key in a store that changed could be another secret. Whether the responder may ask
+	// for the store's other keys has nothing to do with it.
 	next.Secrets = mergeNamed(a, next.Managed, "secret", old.Secrets, a.secrets, func(x requests.RequestSecret) string { return x.Name }, func(x requests.RequestSecret) bool {
-		return requests.Same(was[x.Store], stores[x.Store])
+		before, now := was[x.Store], stores[x.Store]
+		before.AskForKeys = now.AskForKeys
+		return requests.Same(before, now)
 	})
 	works := func(r requests.Request, secrets []requests.RequestSecret) bool {
 		_, err := requests.Settings{Catalog: requests.Catalog{Secrets: secrets}}.Spec(r)

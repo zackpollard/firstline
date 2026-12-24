@@ -181,3 +181,11 @@ Firstline keeps what came of each command, as it does for a restart. [What happe
 In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Hosts are for [named requests](#sending-a-named-request), and one sent from a runner needs both. A runner allowed for a request can also be given the secret for a script that a person approves. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
 
 Use `secrets: "TOKEN=metrics-key, FIRSTLINE_SECRET_OTHER=other-key"`. Give up to five different variables. Use `TOKEN`, `PASSWORD`, `API_KEY`, `SECRET` or `FIRSTLINE_SECRET_` followed by uppercase letters, digits or underscores, up to 64 characters in total. Each value needs at least eight non-padding characters and must be valid UTF-8 text without NUL, up to 8192 bytes. Standard input stays closed. Prefer programs that read their own environment. Expanding a variable into another program’s arguments may expose it in a process listing.
+
+A secret that isn't allowed on the runner can still go to a single script there, if [an admin approves exactly that](responder.md#a-script-that-needs-another-key). `secrets` names one that's under Secret access, as above. A key that's only in a connected store goes in `keys`, exactly as `find_key` shows it:
+
+```json
+{"keys": [{"variable": "TOKEN", "store": "operations", "key": "QUEUE_ADMIN"}]}
+```
+
+`secrets` and `keys` together can fill five variables. A key can have up to 300 characters, all of them visible and on one line. The runner gets the variables and their values, and never the name of a key or a store, so this works with any runner that takes secrets.

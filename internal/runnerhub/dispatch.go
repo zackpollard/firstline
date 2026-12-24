@@ -254,7 +254,7 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 			if err != nil {
 				return h.d.Store.RefuseRunnerCall(ctx, row.ID, h.d.ReplicaID, c.at, "It didn't run. Invalid command arguments.")
 			}
-			if a.String("secrets") != "" {
+			if a.HasSecrets() {
 				if _, busy := c.fetching.LoadOrStore(row.ID, true); !busy {
 					go func() {
 						defer c.fetching.Delete(row.ID)
@@ -334,22 +334,18 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 	if err != nil || !ok {
 		return
 	}
-	text, version := a.String("secrets"), a.String("_secretVersion")
-	values, err := h.d.Requests.CommandValues(ctx, audit.Actor, call.ID, c.runner.Name, text, version)
+	values, err := h.d.Requests.CommandValues(ctx, audit, c.runner.Name, a)
 	if err != nil {
 		refuse("Secret access failed because " + err.Error() + ".")
 		return
 	}
 	call.Values = values
+	if call.Args, err = runnerproto.ForRunner(call.Args); err != nil {
+		refuse("Its arguments could not be prepared.")
+		return
+	}
 	if h.sendCommand(ctx, parent, c, key, audit, call, func(ctx context.Context) error {
-		settings, err := h.d.Requests.Load(ctx)
-		if err != nil {
-			return err
-		}
-		if current, err := settings.CommandVersion(c.runner.Name, text); err != nil || current != version {
-			return requests.Stopped("secret access changed")
-		}
-		return nil
+		return h.d.Requests.CommandUnchanged(ctx, c.runner.Name, a)
 	}) != nil {
 		refuse("The approval could not be confirmed.")
 	}

@@ -36,6 +36,9 @@ func Problems(d secretstores.Definition) []string {
 	if err := d.CheckKey(d.ExampleKey); err != nil {
 		out.Add("it refuses its own key: %v", err)
 	}
+	if d.Plain != nil && d.CheckKey(d.Plain(d.ExampleKey)) != nil {
+		out.Add("the plain spelling of its key isn't one")
+	}
 	for _, bad := range append([]string{"", "two\nlines"}, d.NotKeys...) {
 		if d.CheckKey(bad) == nil {
 			out.Add("it takes %q as a key", bad)

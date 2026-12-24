@@ -202,6 +202,12 @@ func (r ToolRan) FailureNotice() string {
 // nobody knows when.
 func (c ToolCall) Merges() bool { return c.Tool == "propose_change" }
 
+// AdminOnly tells everybody who sees such a call who can decide on it.
+const AdminOnly = "Only an admin can approve this."
+
+// NeedsAdmin reports whether only an admin can approve the call, whatever policy says.
+func (c ToolCall) NeedsAdmin() bool { return c.Merges() || len(c.OneTimeKeys()) > 0 }
+
 // Settles is when an action can be judged at the earliest. ok is false for one that's still running
 // or never ran, and for one that returned an error, which says enough.
 func (c ToolCall) Settles() (at time.Time, ok bool) {
@@ -214,6 +220,7 @@ func (c ToolCall) Settles() (at time.Time, ok bool) {
 // ToolCall is the audit record of one tool call, whoever made it.
 type ToolCall struct {
 	Once        bool            `json:"once,omitempty" doc:"This call cannot grant standing approval."`
+	AdminOnly   bool            `json:"adminOnly,omitempty" doc:"Only an admin can approve this call."`
 	DecidedVia  string          `json:"decidedVia,omitempty"`
 	Action      string          `json:"approvalAction,omitempty" doc:"The action to approve, rendered by Firstline"`
 	Words       string          `json:"approvalWords,omitempty" doc:"The same action in plain words"`

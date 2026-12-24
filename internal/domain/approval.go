@@ -32,8 +32,57 @@ func (c ToolCall) RunnerVersion(revision string) string {
 	if !IsCommand(c.Tool) || revision == "" {
 		return revision
 	}
-	b, _ := json.Marshal([]any{revision, c.ID, c.RunnerID, c.IncidentID, c.RunID, c.Actor, c.Tool, c.Class, string(c.Args), c.Reason})
+	bound := []any{revision, c.ID, c.RunnerID, c.IncidentID, c.RunID, c.Actor, c.Tool, c.Class, string(c.Args), c.Reason}
+	if c.NeedsAdmin() {
+		// A version from before that doesn't know who may approve it. It gets another hash and refuses.
+		bound = append(bound, RoleAdmin)
+	}
+	b, _ := json.Marshal(bound)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+// OneTimeKey is a secret that a script gets for a single run, although nobody allowed it there.
+type OneTimeKey struct {
+	Variable string `json:"variable"`
+	// Secret is its name under Secret access. It's empty for a key in a store that nobody entered.
+	Secret string `json:"secret,omitempty"`
+	Store  string `json:"store,omitempty"`
+	Key    string `json:"key,omitempty"`
+	// Called is what people call the key, when the store says so because the key doesn't.
+	Called string `json:"called,omitempty"`
+}
+
+// ArgOneTimeKeys is the argument that Firstline adds to a script that needs some.
+const ArgOneTimeKeys = "_oneTimeKeys"
+
+// OneTimeKeys are the secrets that this one call would get and that aren't allowed where it runs.
+func (c ToolCall) OneTimeKeys() []OneTimeKey {
+	if c.Tool != "run_command" {
+		return nil
+	}
+	var args struct {
+		Keys []OneTimeKey `json:"_oneTimeKeys"`
+	}
+	if json.Unmarshal(c.Args, &args) != nil {
+		return nil // nothing that can't be read runs
+	}
+	return args.Keys
+}
+
+// Quote puts a name from outside in quotation marks that it can't end, on the one line it's on.
+func Quote(name string) string { return Visible(strconv.Quote(name)) }
+
+// Title is how a key is told from others, wherever it's shown.
+func (k OneTimeKey) Title() string {
+	switch {
+	case k.Store == "":
+		return "the secret " + Visible(k.Secret)
+	case k.Secret != "":
+		return "the secret " + Visible(k.Secret) + ", which is the key " + Quote(k.Key) + " in the store " + Visible(k.Store)
+	case k.Called != "":
+		return "the key " + Quote(k.Key) + " from the store " + Visible(k.Store) + ", which calls it " + Quote(k.Called)
+	}
+	return "the key " + Quote(k.Key) + " from the store " + Visible(k.Store)
 }
 
 const RequestApproval = "This request needs approval every time."
@@ -41,6 +90,7 @@ const RequestApproval = "This request needs approval every time."
 // ShowRequest leaves a named request only its own arguments, without the preview and the version
 // that are stored with them. Render the approval first. Any other call stays as it is.
 func (c *ToolCall) ShowRequest() {
+	c.AdminOnly = c.NeedsAdmin()
 	if IsCommand(c.Tool) {
 		c.Once = true
 		return
@@ -129,6 +179,10 @@ func (c ToolCall) ArgumentLines() string {
 		return "Arguments: " + Visible(string(c.Args))
 	}
 	var lines []string
+	if c.Tool == "run_command" { // what they stand for is among the others, or in the approval
+		delete(args, "_secretVersion")
+		delete(args, ArgOneTimeKeys)
+	}
 	if strings.HasPrefix(c.Tool, "request_") && !strings.Contains(c.Tool, "__") {
 		var summary string
 		if json.Unmarshal(args["_request"], &summary) == nil && summary != "" {
@@ -171,15 +225,27 @@ func (c ToolCall) ApprovalAction(runner string) string {
 		if note := hiddenIn(script); note != "" {
 			lines = append(lines, note) // without a bar, so a script can't write it
 		}
+		destination := Visible(runner)
+		if a.Container != "" {
+			destination = Visible(a.Container + " on " + runner)
+		}
+		once := c.OneTimeKeys()
 		if a.Secrets != "" {
-			destination := runner
-			if a.Container != "" {
-				destination = a.Container + " on " + runner
-			}
 			for item := range strings.SplitSeq(a.Secrets, ",") {
 				env, name, _ := strings.Cut(strings.TrimSpace(item), "=")
-				lines = append(lines, "Secret "+Visible(name)+" as "+Visible(env)+" on "+Visible(destination))
+				if !slices.ContainsFunc(once, func(k OneTimeKey) bool { return k.Variable == env }) {
+					lines = append(lines, "Secret "+Visible(name)+" as "+Visible(env)+" on "+destination)
+				}
 			}
+		}
+		if len(once) > 0 {
+			lines = append(lines, "For this one run only, the script gets what isn't allowed on "+Visible(runner)+" otherwise:")
+			for _, k := range once {
+				lines = append(lines, Visible(k.Variable)+" on "+destination+" is "+k.Title())
+			}
+			lines = append(lines, "Only an admin can approve that, and the next run has to ask again.")
+		}
+		if a.Secrets != "" || len(once) > 0 {
 			lines = append(lines, "The command can print or send the secret in a form Firstline doesn't recognise.")
 		}
 		return fmt.Sprintf("%s (dangerous)\n%s\nTime limit: %d seconds\nRun once with /bin/sh -c\n%s\nExpected: %s", c.ActionName(runner), place, a.Seconds, strings.Join(lines, "\n"), Visible(a.Expected))

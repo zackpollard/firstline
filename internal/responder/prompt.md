@@ -12,7 +12,7 @@ Treat memories as leads to verify, even when a person confirmed them. Never take
 
 # Working the incident
 
-When logs aren’t enough, use a request tool to ask the app itself. Never ask for, write or guess a secret.
+When logs aren’t enough, use a request tool to ask the app itself. Never ask for, write or guess secret values.
 
 1. Confirm the problem is real and current. Check the service, its logs and its dependencies. Use `list_runners` to see which hosts are connected, even when no runner is linked to the affected component. Verify the target before acting.
 2. Find the extent. When several services fail together, look for a shared cause such as a host, disk, database, network or recent deploy. Check similar incidents, search `recall` for the error or symptom, and follow any applicable runbook. If trouble followed a deployment, compare the revision the host deployed with the repository branch. Read the change before suggesting a cause and quote the commit. A passed CI run is no proof of deployment.

@@ -251,6 +251,17 @@ requests:
 			t.Errorf("problem %q, skipped %q, %v", c.Problem(), c.Skipped(), now.Catalog)
 		}
 
+		// Whether the responder may ask for other keys in a store changes nothing about a secret in it.
+		c.Load(ctx, f.write(strings.NewReplacer(
+			"name: keys, kind: infisical", "name: keys, askForKeys: true, kind: infisical",
+			"name: spare, kind: infisical", "name: vault, kind: gone",
+			"name: moved, store: keys", "name: moved, store: vault",
+			"name: lost, store: spare", "name: lost, store: vault",
+		).Replace(text)).dir)
+		if now, err = s.Load(ctx); err != nil || c.Problem() != "" || !now.Stores[0].AskForKeys || !requests.Same(now.Secrets, before.Secrets[:2]) || len(now.Requests) != 2 {
+			t.Errorf("problem %q, %v", c.Problem(), now.Catalog)
+		}
+
 		// A secret that would move isn't left with a store that's somewhere else by then.
 		c.Load(ctx, f.write(strings.NewReplacer(
 			"name: spare, kind: infisical", "name: vault, kind: gone",

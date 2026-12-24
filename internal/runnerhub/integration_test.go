@@ -24,8 +24,11 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
 	"github.com/zackpollard/firstline/internal/runner"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
@@ -108,6 +111,21 @@ func (v *changingContainer) Secret(ctx context.Context, name string) (string, er
 	return value, err
 }
 
+// hall is a store that has every key.
+type hall struct{ secretstores.Store }
+
+const hung = "hung-in-the-hall-5531"
+
+func (hall) Fetch(context.Context, string) (string, error) { return hung, nil }
+
+func init() {
+	secretstores.Register(secretstores.Definition{
+		Info: integration.Info{Kind: "hall", Name: "Hall", Description: "A test.", Docs: "docs/integrations.md",
+			Display: integration.Display{Key: &integration.Field{Name: "key", Label: "Key", Type: "text", Required: true}}},
+		Build: func(integration.Runtime, map[string]string) (secretstores.Store, error) { return hall{}, nil },
+	})
+}
+
 func TestCrossReplicaRunner(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		// The subprocess uses the system clock. Give signed deadlines room for
@@ -118,9 +136,12 @@ func TestCrossReplicaRunner(t *testing.T) {
 		caller := testHub(t, s, clk, "caller")
 		owner := testHub(t, s, clk, "owner")
 		const planted = "private-marker-9285"
-		target := &changingContainer{Secrets: vault.New(s, nil, map[string]string{"metrics-key": planted})}
+		target := &changingContainer{Secrets: vault.New(s, nil, map[string]string{"metrics-key": planted, "other-key": "other-marker-1177"})}
 		owner.d.Requests = &requests.Service{DB: s, Secrets: target}
-		_, saveErr := owner.d.Requests.Save(ctx, domain.System, requests.Settings{}, requests.Catalog{Secrets: []requests.RequestSecret{{Name: "metrics-key", Runners: []string{"db"}}}})
+		_, saveErr := owner.d.Requests.Save(ctx, domain.System, requests.Settings{}, requests.Catalog{
+			Stores:  []requests.SecretStore{{Name: "vault", Kind: "hall", AskForKeys: true}},
+			Secrets: []requests.RequestSecret{{Name: "metrics-key", Runners: []string{"db"}}, {Name: "other-key", Runners: []string{"web"}}},
+		})
 		if saveErr != nil {
 			t.Fatal(saveErr)
 		}
@@ -128,7 +149,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		ver, versionErr := settings.CommandVersion("db", "TOKEN=metrics-key")
+		access, versionErr := owner.d.Requests.CommandAccess(ctx, settings, "db", runnerproto.Arguments{"secrets": "TOKEN=metrics-key"})
 		if versionErr != nil {
 			t.Fatal(versionErr)
 		}
@@ -236,7 +257,7 @@ func TestCrossReplicaRunner(t *testing.T) {
 		}
 		command := domain.ToolCall{IncidentID: &incident.ID, Tool: "run_command", RunnerID: &r.ID, Actor: domain.UserActor("user"), Class: domain.ClassDangerous,
 			Decision: domain.EffectAsk, DecidedBy: "user", DecidedAt: &now, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &limit,
-			Reason: "check execution", Args: fmt.Appendf(nil, `{"command":"echo ready; echo $TOKEN >&2","expected":"ready","seconds":2,"uid":"%d","secrets":"TOKEN=metrics-key","_secretVersion":"%s"}`, os.Geteuid(), ver)}
+			Reason: "check execution", Args: fmt.Appendf(nil, `{"command":"echo ready; echo $TOKEN >&2","expected":"ready","seconds":2,"uid":"%d","secrets":"TOKEN=metrics-key","_secretVersion":"%s"}`, os.Geteuid(), access.Version)}
 		dispatch := func(args []byte) (core.RunnerResult, error) {
 			t.Helper()
 			script := command
@@ -257,10 +278,42 @@ func TestCrossReplicaRunner(t *testing.T) {
 		if err != nil || result.IsError || !strings.Contains(result.Output, "ready") || !strings.Contains(result.Output, "[redacted]") || strings.Contains(result.Output, planted) {
 			t.Fatalf("command: %+v %v", result, err)
 		}
+
+		// Secrets for one run reach the script and are masked like any other, but only when an admin
+		// said yes.
+		responder, admin := domain.User{Email: "r@example.com", Role: domain.RoleResponder}, domain.User{Email: "a@example.com", Role: domain.RoleAdmin}
+		for _, u := range []*domain.User{&responder, &admin} {
+			if err := s.PutUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const once = `"command":"echo $TOKEN; echo $PASSWORD $API_KEY | tr a-z b-za","expected":"ready","seconds":2,"secrets":"API_KEY=metrics-key, TOKEN=other-key","keys":[{"variable":"PASSWORD","store":"vault","key":"Queue, main/password"}]`
+		asked, err := runnerproto.Builtins["run_command"].Arguments([]byte("{" + once + "}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if access, err = owner.d.Requests.CommandAccess(ctx, settings, "db", asked); err != nil || len(access.OneTime) != 2 {
+			t.Fatal(access, err)
+		}
+		shown, _ := json.Marshal(access.OneTime)
+		for _, by := range []string{responder.ID, "", admin.ID} {
+			command.DecidedBy = by
+			result, err := dispatch(fmt.Appendf(nil, `{%s,"uid":"%d","_secretVersion":%q,"_oneTimeKeys":%s}`, once, os.Geteuid(), access.Version, shown))
+			if by == admin.ID {
+				if err != nil || result.IsError || !strings.Contains(result.Output, "[redacted]\nivoh-jo-uif-ibmm-5531 qsjwbuf-nbslfs-9285") {
+					t.Fatalf("one time: %+v %v", result, err)
+				}
+			} else if err != nil || !result.NotSent {
+				t.Fatalf("%q approved it: %+v %v", by, result, err)
+			}
+		}
+		if access, err = owner.d.Requests.CommandAccess(ctx, settings, "db", runnerproto.Arguments{"secrets": "TOKEN=metrics-key"}); err != nil {
+			t.Fatal(err)
+		}
 		for phase := int32(1); phase <= 3; phase++ {
 			target.phase.Store(phase)
 			target.replaced.Store(phase == 1)
-			args := fmt.Appendf(nil, `{"command":"true","expected":"ok","seconds":2,"container":"app","user":"root","containerId":%q,"image":%q,"secrets":"TOKEN=metrics-key","_secretVersion":%q}`, strings.Repeat("a", 64), "sha256:"+strings.Repeat("c", 64), ver)
+			args := fmt.Appendf(nil, `{"command":"true","expected":"ok","seconds":2,"container":"app","user":"root","containerId":%q,"image":%q,"secrets":"TOKEN=metrics-key","_secretVersion":%q}`, strings.Repeat("a", 64), "sha256:"+strings.Repeat("c", 64), access.Version)
 			result, err := dispatch(args)
 			if err != nil || !result.NotSent || !strings.Contains(result.Output, "container or image changed") {
 				t.Fatalf("replacement phase %d: %v %v", phase, result, err)

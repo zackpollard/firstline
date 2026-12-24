@@ -115,7 +115,7 @@ func (s *Service) run(ctx context.Context, call domain.ToolCall, t tool) (domain
 	return s.finish(ctx, call, res)
 }
 
-// reach runs a call on a runner or a connected server. limit is how long the tool may take.
+// reach runs a call on a runner, a connected server or a secret store. limit is how long the tool may take.
 func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.ToolCall, t tool) (res result) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -125,7 +125,7 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 	}()
 	var out core.RunnerResult
 	var err error
-	if t.external || t.repository || t.request != nil {
+	if t.external || t.repository || t.request != nil || t.keys {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		if t.request != nil {
@@ -134,6 +134,8 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 				return s.Store.Tx(ctx, func(ctx context.Context) error { _, err := s.stillAllowed(ctx, call); return err })
 			})
 			err = asRefused(err)
+		} else if t.keys {
+			out, err = s.searchKeys(ctx, call)
 		} else if t.repository {
 			out, err = s.readRepository(ctx, call)
 		} else {

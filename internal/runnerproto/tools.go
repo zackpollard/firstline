@@ -30,6 +30,25 @@ type property struct {
 	Enum        []string `json:"enum,omitempty"`
 	Minimum     *int     `json:"minimum,omitempty"`
 	Maximum     *int     `json:"maximum,omitempty"`
+	MaxItems    int      `json:"maxItems,omitempty"`
+	Items       *items   `json:"items,omitempty"`
+}
+
+// items is what a list holds: objects that have to have all their fields.
+type items struct {
+	Type       string              `json:"type"`
+	Properties map[string]property `json:"properties"`
+	Required   []string            `json:"required"`
+	Additional bool                `json:"additionalProperties"`
+}
+
+// storeKeys is the argument for keys from these stores.
+func storeKeys(stores []string) property {
+	from := choice(stores...)
+	return property{Type: "array", MaxItems: mostSecrets, Items: &items{
+		Type: "object", Required: []string{"variable", "store", "key"},
+		Properties: map[string]property{"variable": text(64, variable.String()), "store": from, "key": text(LongestKey, "")},
+	}}
 }
 
 func text(n int, pattern string) property {
@@ -105,7 +124,7 @@ func builtins() map[string]Tool {
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started. Read-only containers are refused.", "container", containers),
 		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
 		// A script may take 120 seconds, and stopping it in a container another ten.
-		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Use only for a fix that no listed tool or named request can make. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
+		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Use only for a fix that no listed tool or named request can make. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), argKeys: storeKeys(nil), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
 		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
@@ -171,6 +190,9 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		if key == "_secretVersion" && t.Name == "run_command" {
 			p, ok = text(64, `^[a-f0-9]{64}$`), true
 		}
+		if key == domain.ArgOneTimeKeys && t.Name == "run_command" {
+			continue // Firstline's own, for the approval
+		}
 		if key == "uid" && t.Name == "run_command" {
 			p, ok = text(10, `^[0-9]+$`), true
 		}
@@ -179,6 +201,14 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		}
 		if !ok || string(b) == "null" {
 			return nil, domain.Invalid("args", "unexpected argument or null value")
+		}
+		if p.Type == "array" {
+			keys, err := parseKeys(b)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = keys
+			continue
 		}
 		if p.Type == "boolean" {
 			var v bool
@@ -209,7 +239,7 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 		out[key] = s
 	}
 	if t.Name == "run_command" {
-		if _, err := Bindings(out.String("secrets")); err != nil {
+		if err := out.apart(); err != nil {
 			return nil, err
 		}
 		for _, key := range []string{"containerId", "image", "user"} {
@@ -226,18 +256,32 @@ func (t Tool) Arguments(raw []byte) (Arguments, error) {
 	return out, nil
 }
 
+// WithStores lets a runner's own run_command also take keys from these stores. The runner never
+// hears of them.
+func WithStores(spec domain.ToolSpec, stores ...string) domain.ToolSpec {
+	if len(stores) == 0 {
+		return spec
+	}
+	return CommandSpec(&Capabilities{CommandContainers: spec.CommandContainers, CommandSecrets: spec.CommandSecrets, CommandUID: spec.CommandUID, CommandRevision: spec.ScriptRevision}, stores...)
+}
+
 // CommandSpec has only the inputs this connection can use. Its description is all Firstline's own
 // words, because a model is told not to follow anybody else's. What the host allows is in the
-// other fields.
-func CommandSpec(v *Capabilities) domain.ToolSpec {
+// other fields. Keys can be asked for from the given stores, if there are any.
+func CommandSpec(v *Capabilities, stores ...string) domain.ToolSpec {
 	base := Builtins["run_command"]
 	inputs := maps.Clone(base.inputs)
 	required := slices.Clone(base.required[1:])
 	description := base.Description
+	delete(inputs, argKeys)
 	if !v.CommandSecrets {
 		delete(inputs, "secrets")
 	} else {
-		description += " Use secrets by name only, up to five comma-separated TOKEN=metrics-key bindings. Variables: TOKEN, PASSWORD, API_KEY, SECRET or FIRSTLINE_SECRET_ followed by uppercase letters, digits or underscores."
+		description += " Use secrets by name only, up to five comma-separated TOKEN=metrics-key bindings. Variables: TOKEN, PASSWORD, API_KEY, SECRET or FIRSTLINE_SECRET_ followed by uppercase letters, digits or underscores. Prefer a secret that's allowed on the host. For another one an admin has to approve each run."
+	}
+	if v.CommandSecrets && len(stores) > 0 {
+		inputs[argKeys] = storeKeys(stores)
+		description += " When no listed secret will do, look for a key with find_key and name it in keys exactly as that says. An admin has to approve that for each run too."
 	}
 	place := []string{"container", "containerId", "image", "user"}
 	if len(v.CommandContainers) == 0 {

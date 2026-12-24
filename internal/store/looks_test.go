@@ -220,6 +220,7 @@ func TestWhetherAFailureWasSeen(t *testing.T) {
 			"a log was read":    {read("docker_logs", domain.CallSucceeded), true},
 			"a read was denied": {read("docker_logs", domain.CallDenied), false},
 			"code was read":     {read("repo_read", domain.CallSucceeded), false},
+			"a key was found":   {read("find_key", domain.CallSucceeded), false},
 			"the responder wrote": {func(o *outages, inc domain.Incident, _ domain.Check) {
 				o.call(inc, "add_note", `{"title":"x"}`)
 				o.must(s.AppendTimeline(ctx, &domain.TimelineEntry{IncidentID: inc.ID, Kind: domain.TimelineNote, Actor: domain.AgentActor("run_1"), Title: "x"}))

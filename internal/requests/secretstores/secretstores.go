@@ -41,6 +41,10 @@ type Definition struct {
 	// calls nobody. An error from integration.Invalid is for what the fields can't express, such
 	// as two ways to sign in at once.
 	Build func(integration.Runtime, map[string]string) (Store, error)
+	// Plain writes a key the one way that all spellings of it share. Only a store that takes more
+	// than one has it. That's how Firstline knows a key that somebody said no to before. Upper and
+	// lower case make no difference there anyway.
+	Plain func(key string) string
 	// Example is complete settings, with "private-value" in each secret.
 	Example map[string]string
 	// ExampleKey is a key in it, and NotKeys are some that it has to refuse.

@@ -141,6 +141,8 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 		return post{}, "", err
 	}
 	allowed, exact := len(may) > 0 && r.app.Features().Buttons, false
+	// A group can have an admin in it and others. Whoever may not approve is told when they press it.
+	approvable := !c.NeedsAdmin() || slices.ContainsFunc(may, func(d decider) bool { return d.user.Role == domain.RoleAdmin })
 	if c.Tool == "propose_change" {
 		private := r.account != "" && len(may) > 0 && may[0].user.Role == domain.RoleAdmin
 		allowed = allowed && private
@@ -157,7 +159,10 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 		v.Body = append(v.Body, block{Text: "Open it in the console to decide. You can turn on approval from this chat in the channel settings."})
 	case !allowed && c.Tool != "propose_change": // which says so itself
 		v.Body = append(v.Body, block{Text: "Open it in the console to decide."})
-	case exact && c.Tool != "propose_change":
+	case c.Tool == "propose_change":
+	case !approvable:
+		v.Body = append(v.Body, block{Text: domain.AdminOnly + " They can do that in the console. You can deny it here."})
+	case exact:
 		v.Body = append(v.Body, block{Text: "Approval lets this run once after a final check."})
 	}
 	if !r.fits(v.Plain()) {
@@ -170,7 +175,7 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 	switch {
 	case c.Status != domain.CallPendingApproval:
 		s.showOutcome(ctx, &v, c, w)
-	case allowed && exact:
+	case allowed && exact && approvable:
 		v.Buttons = []button{action("Approve", "approve "+c.ID+" "+digest), action("Deny", "deny "+c.ID+" "+digest)}
 	case allowed:
 		v.Buttons = []button{action("Deny", "deny "+c.ID+" "+digest)}
@@ -207,8 +212,9 @@ func unmasked(c domain.ToolCall) bool {
 	c.ShowRequest()
 	var args map[string]json.RawMessage
 	if c.Tool == "run_command" && json.Unmarshal(c.Args, &args) == nil {
-		delete(args, "secrets")
-		delete(args, "_secretVersion")
+		for _, name := range []string{"secrets", "_secretVersion", "keys", domain.ArgOneTimeKeys} {
+			delete(args, name)
+		}
 		c.Args, _ = json.Marshal(args)
 	}
 	masked, err := redact.JSON(c.Args)
@@ -226,6 +232,9 @@ func showAction(r room, v *post, c domain.ToolCall, runner string) bool {
 	known := action
 	if strings.HasPrefix(c.Tool, "request_") { // masking would take the name of a secret for its value
 		known = storedSecret.ReplaceAllString(action, mask)
+	}
+	for _, k := range c.OneTimeKeys() { // or for one the name of a key
+		known = strings.ReplaceAll(known, domain.Quote(k.Key), mask)
 	}
 	if !unmasked(c) || redact.Secrets(known) != known || !r.fits(action) {
 		v.Text = "The action is too long or contains masked text. Review it in the console."

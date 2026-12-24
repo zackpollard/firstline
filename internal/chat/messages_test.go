@@ -382,7 +382,7 @@ func TestReasonForDeclining(t *testing.T) {
 		c := restart(t, db, i)
 		check(t, s.syncRoom(t.Context(), r))
 		take(t, s, []room{r}, press(1, 4, pressed(app.last(), "Deny"), "12"))
-		if p := app.last(); p.Kind != "prompt" || !strings.HasPrefix(p.Text, "Denied: restart photos.") {
+		if p := app.last(); p.Kind != "prompt" || p.Text != "Denied: restart photos. Reply to give the responder a reason, if you like." {
 			t.Fatal(p)
 		}
 		u := press(2, 0, "", "12")
@@ -391,7 +391,41 @@ func TestReasonForDeclining(t *testing.T) {
 		if len(talk.messages) != 1 || talk.messages[0].Body != "Denied: restart photos (docker_restart, call "+c.ID+"). It's being backed up." {
 			t.Fatal(talk.messages)
 		}
+		if talk.messages[0].RefID != c.ID {
+			t.Error("why they said no counts as something else they wrote")
+		}
 	})
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		talk := &listener{}
+		s.Tools, s.Conversation = refusing{db: db}, talk
+		r.app = withForms{app}
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), oneTime("true"))
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, len(app.sent()), pressed(app.last(), "Deny"), "12"))
+		p := app.last()
+		if p.Kind != "prompt" || strings.Contains(p.Text, "Reply to give") || !strings.Contains(p.Text, "To let it, reply to the incident card.") {
+			t.Fatal(p.Plain())
+		}
+		u := press(2, len(app.sent()), pressed(p, "Give a reason"), "12")
+		u.Form = "Use the other key."
+		take(t, s, []room{r}, u)
+		if len(talk.messages) != 1 || !strings.HasSuffix(talk.messages[0].Body, "Use the other key.") {
+			t.Fatal(talk.messages, app.said())
+		}
+		if talk.messages[0].RefID != c.ID {
+			t.Error("a reason from a form counts as something else they wrote")
+		}
+	})
+}
+
+// withForms is an app that asks for a text in a window of its own, like Slack and Discord.
+type withForms struct{ *recorder }
+
+func (a withForms) Features() channels.Features {
+	f := a.recorder.Features()
+	f.Forms = true
+	return f
 }
 
 // Once it's decided, what matters is what came of it, and not why somebody was asked.

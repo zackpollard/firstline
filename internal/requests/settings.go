@@ -44,6 +44,9 @@ type SecretStore struct {
 	Name   string            `json:"name"`
 	Kind   string            `json:"kind"`
 	Config map[string]string `json:"config" doc:"The settings its kind asks for. The login is never returned. Leave it out to keep it, unless an address changes."`
+	// AskForKeys stays out of the saved form while it's off, so what was approved before there was
+	// such a switch stays approved.
+	AskForKeys bool `json:"askForKeys,omitempty" doc:"The responder can search the names of all keys that the login sees, and ask an admin for one of them for a single script."`
 }
 
 type RequestSecret struct {
@@ -86,8 +89,8 @@ type (
 type Settings struct {
 	Catalog
 	LoginEnc map[string]string
-	// Versions has a hash for each request of what an approval of it rests on, and when that
-	// last changed.
+	// Versions has a hash for each request, secret and store of what an approval rests on, and when
+	// that last changed.
 	Versions map[string]string
 }
 
@@ -127,6 +130,11 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		if v.Stores[i], v.LoginEnc[st.Name], err = s.split(old, st); err != nil {
 			return Catalog{}, err
 		}
+		raw, err := json.Marshal([]any{v.Stores[i], v.LoginEnc[st.Name]})
+		if err != nil {
+			return Catalog{}, err
+		}
+		v.renew(old, "store:"+st.Name, id.Hash(string(raw)))
 	}
 	seen := map[string]bool{}
 	for _, sec := range v.Secrets {
@@ -145,18 +153,11 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 				return Catalog{}, domain.Invalid("runners", "use exact runner names")
 			}
 		}
-		if len(sec.Runners) > 0 {
-			hash, err := v.hash(Request{}, []string{sec.Name})
-			if err != nil {
-				return Catalog{}, err
-			}
-			hash = id.Hash(hash + v.LoginEnc[sec.Store])
-			key := "secret:" + sec.Name
-			v.Versions[key] = old.Versions[key]
-			if !strings.HasPrefix(v.Versions[key], hash) {
-				v.Versions[key] = id.New(hash)
-			}
+		hash, err := v.secretHash(sec.Name)
+		if err != nil {
+			return Catalog{}, err
 		}
+		v.renew(old, "secret:"+sec.Name, hash)
 		for _, h := range sec.Hosts {
 			u, err := url.Parse("https://" + h)
 			if err != nil || u.Host != h || u.Hostname() == "" || strings.ContainsAny(h, "*{}") || strings.HasSuffix(h, ":") {
@@ -182,21 +183,36 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		if err != nil {
 			return Catalog{}, err
 		}
-		// Settings that were changed and put back are new ones. The approvals before that have ended.
 		key := r.Name
 		if r.Runner != "" {
 			key = store.ThroughRunner + r.Name
 		}
-		v.Versions[key] = old.Versions[key]
-		if !strings.HasPrefix(v.Versions[key], hash) {
-			v.Versions[key] = id.New(hash)
-		}
+		v.renew(old, key, hash)
 	}
 	v.Revision = id.New("req")
 	if err := s.DB.PutSetting(ctx, setting, v, false); err != nil {
 		return Catalog{}, err
 	}
 	return v.Catalog, s.DB.AppendAudit(ctx, by, "requests.put", "settings", setting, "Named requests", nil)
+}
+
+// renew keeps a version for as long as its hash stays the same. Settings that were changed and put
+// back are new ones: the approvals before that have ended.
+func (v Settings) renew(old Settings, key, hash string) {
+	v.Versions[key] = old.Versions[key]
+	if !strings.HasPrefix(v.Versions[key], hash) {
+		v.Versions[key] = id.New(hash)
+	}
+}
+
+// secretHash covers where a secret comes from and may go, with the login of its store.
+func (v Settings) secretHash(name string) (string, error) {
+	sec, err := v.secret(name)
+	if err != nil {
+		return "", err
+	}
+	hash, err := v.hash(Request{}, []string{name})
+	return id.Hash(hash + v.LoginEnc[sec.Store]), err
 }
 
 // hash covers a request's own settings, and where each secret in it may go and comes from.
@@ -217,6 +233,7 @@ func (v Settings) hash(r Request, secrets []string) (string, error) {
 		parts = append(parts, sec)
 		for _, st := range v.Stores {
 			if st.Name == sec.Store {
+				st.AskForKeys = false // that's about the keys that nobody entered
 				parts = append(parts, st)
 			}
 		}

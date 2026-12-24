@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/integration"
@@ -23,19 +24,25 @@ import (
 // shelf is a store unlike Infisical. It's on this machine, and only the cellar needs a login.
 type shelf map[string]string
 
-// onShelf is what a test finds there.
-var onShelf func(key string) (string, error)
+// onShelf is what a test finds there, and labels are the keys on it.
+var (
+	onShelf func(key string) (string, error)
+	labels  []secretstores.StoreKey
+	// listUntil is how long the last list could have taken.
+	listUntil time.Time
+)
 
 func (s shelf) Check(context.Context) error {
 	_, err := onShelf("")
 	return err
 }
 
-func (s shelf) List(context.Context) ([]secretstores.StoreKey, error) {
+func (s shelf) List(ctx context.Context) ([]secretstores.StoreKey, error) {
+	listUntil, _ = ctx.Deadline()
 	if s["room"] == "cellar" {
 		return nil, errors.New("it's too dark to see in there with " + s["pass"])
 	}
-	return []secretstores.StoreKey{{Key: "2/b", Name: "Pears"}, {Key: "9/a", Name: "Apples"}, {Key: "1/"}}, nil
+	return labels, nil
 }
 
 func (s shelf) Fetch(_ context.Context, key string) (string, error) { return onShelf(key) }
@@ -71,6 +78,7 @@ func shelves(t *testing.T) Service {
 	}
 	db, _ := storetest.New(t)
 	onShelf = func(string) (string, error) { return "long-enough", nil }
+	labels = []secretstores.StoreKey{{Key: "2/b", Name: "Pears"}, {Key: "9/a", Name: "Apples"}, {Key: "1/"}}
 	return Service{DB: db, Box: box}
 }
 

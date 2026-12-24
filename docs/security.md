@@ -121,3 +121,17 @@ With `commands.containers`, whoever controls the server can run arbitrary script
 
 
 A server operator can read secrets available to the server and change which runners receive them. A person controlling a runner or its target container can read a delivered value. Processes with permission to inspect that environment can too. Use dedicated, limited credentials. Approval cannot prevent an approved command from sending a secret away, writing it to disk, or printing it in a form masking misses. Never enable Docker request-body logging for a runner handling secrets.
+
+### A key for a single run
+
+The responder can ask for a secret that isn't allowed on a host, for [one run of one script](responder.md#a-script-that-needs-another-key). What it takes:
+
+- An admin has to approve it. That's checked when they decide, and again right before the value is read. An API token can't, and no policy rule or standing approval can take the place of an admin.
+- The approval covers the script, the key, the store, the variable and the host, and it's used up by that run. Firstline refuses to run it when what it rests on changed since: the store's settings, login or switch, or the secret's entry.
+- The value is read when the script goes out, and masked in its output like any other. The audit log has the search, the admin who approved, the script, the key and the single use.
+
+What it can't do for you:
+
+- **The switch on a store shows names.** The responder, its model's provider and everyone who can see the incident can read the names that a search finds. Leave it off when the names themselves say too much, or give Firstline a login that sees fewer keys. A policy rule that denies `find_key` stops every search.
+- **Whoever can write to the store chooses the names,** and can put another value behind a name after you approved it. Firstline shows a name in quotes, on one line, and never as an instruction to the responder. It leaves out keys it can't show in full, and says how many.
+- **An approved script can send the key away.** Everything above about approved commands holds here too. Replace a key that you gave to a script you no longer trust.

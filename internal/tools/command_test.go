@@ -129,12 +129,18 @@ func TestSecretApproval(t *testing.T) {
 		must(t, err)
 		e.rules(domain.PolicyRule{Effect: domain.EffectAllow})
 		const args = `{"runner":"web-1","command":"echo ok\ntrue","seconds":5,"expected":"ok","secrets":"TOKEN=metrics-key","reason":"check service"}`
-		if _, err := e.Invoke(bg, e.agent(), "run_command", []byte(args)); err == nil {
+		out := e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
+		if !e.row(out.CallID).NeedsAdmin() {
 			t.Fatal("address allowed runner")
 		}
 		cfg.Secrets[0].Runners = []string{"web-1"}
 		save()
-		out := e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
+		e.tick()
+		e.settled(out.CallID, domain.CallCancelled)
+		out = e.call(e.agent(), "run_command", args, domain.CallPendingApproval)
+		if e.row(out.CallID).NeedsAdmin() {
+			t.Error("an allowed secret takes an admin")
+		}
 		text := e.row(out.CallID).ApprovalText("web-1")
 		if !strings.Contains(text, "│ echo ok\n│ true\nSecret metrics-key as TOKEN on web-1\nThe command can print or send the secret in a form Firstline doesn't recognise.\nExpected: ok") || strings.Contains(text, "_secretVersion") {
 			t.Fatal(text)
@@ -540,7 +546,7 @@ func TestHowCommandsAreListed(t *testing.T) {
 			if !strings.HasPrefix(theirs, "<") || strings.Contains(ours, "app-*") || strings.Contains(theirs, "Needs approval") {
 				t.Errorf("%s: %s", tool, spec.Description)
 			}
-			if plain := e.list(core.ToolCaller{Actor: domain.System})[tool].Description; strings.Contains(plain, "<") || !strings.Contains(plain, "app-*") {
+			if plain := e.list(core.ToolCaller{Actor: domain.System})[tool].Description; strings.Contains(plain, "<") || strings.Contains(plain, "not allowed") || !strings.Contains(plain, "app-*") {
 				t.Errorf("the console shows %s", plain)
 			}
 			return ours, theirs, schemaOf(t, spec)
@@ -553,7 +559,7 @@ func TestHowCommandsAreListed(t *testing.T) {
 				t.Errorf("it doesn't say %q: %s", want, ours)
 			}
 		}
-		if strings.Contains(ours, "as the runner") || !strings.Contains(theirs, "web-1: scripts inside containers named app-*\nSecret on web-1: metrics-key Reads metrics") || strings.Contains(theirs, "mail-key") {
+		if strings.Contains(ours, "as the runner") || !strings.Contains(theirs, "web-1: scripts inside containers named app-*\nSecret on web-1: metrics-key Reads metrics\nSecret not allowed on web-1, so only an admin can approve a script with it there: mail-key Sends mail") {
 			t.Error(ours, theirs)
 		}
 		if !slices.Contains(s.Required, "containerId") {
@@ -569,7 +575,7 @@ func TestHowCommandsAreListed(t *testing.T) {
 		if !strings.Contains(ours, "Omit container to run as the runner.") || strings.Contains(ours, "web-") || slices.Contains(s.Required, "containerId") || s.Properties["containerId"].Type == "" {
 			t.Errorf("%s %+v", ours, s)
 		}
-		if !strings.Contains(theirs, "web-1: scripts inside containers named app-*") || !strings.Contains(theirs, "web-2: scripts as the runner\nSecret on web-2: mail-key Sends mail") {
+		if !strings.Contains(theirs, "web-1: scripts inside containers named app-*") || !strings.Contains(theirs, "web-2: scripts as the runner\nSecret on web-2: mail-key Sends mail\nSecret not allowed on web-2, so only an admin can approve a script with it there: metrics-key Reads metrics\nSecret not allowed on web-1, so only an admin can approve a script with it there: mail-key Sends mail") {
 			t.Error(theirs)
 		}
 	})

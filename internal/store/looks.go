@@ -81,11 +81,11 @@ func (s *Store) Unsettled(ctx context.Context, incidentID string) (*domain.ToolC
 }
 
 // FailureSeen reports whether anything since an action ended can show that it didn't help: a check that
-// it was about still failed, something was read that isn't only code, or a person wrote. A merged change
-// reaches its host later, so what a check says may still be about the old version.
+// it was about still failed, something was read that isn't only code or the names of keys, or a person
+// wrote. A merged change reaches its host later, so what a check says may still be about the old version.
 func (s *Store) FailureSeen(ctx context.Context, inc domain.Incident, action domain.ToolCall) (bool, error) {
 	ended := ms(*action.FinishedAt)
-	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN ('repo_log', 'repo_show', 'repo_read', 'repo_search'))
+	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN ('repo_log', 'repo_show', 'repo_read', 'repo_search', 'find_key'))
 		OR EXISTS (SELECT 1 FROM timeline WHERE incident_id = ? AND actor_kind = 'user' AND kind IN ('answer', 'message', 'note') AND created_at > ?)`,
 		inc.ID, ended, inc.ID, ended)
 	if err != nil || looked || action.Merges() {

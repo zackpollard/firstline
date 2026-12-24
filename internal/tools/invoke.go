@@ -29,7 +29,7 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	if p.spec.Class.Acts() && p.reason == "" {
 		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argReason), "is required: say why this is the right thing to do now")
 	}
-	if p.tool.platform != nil && p.tool.platform.needsIncident && p.incidentID == "" {
+	if p.tool.needsIncident() && p.incidentID == "" {
 		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argIncident), "is required")
 	}
 	if name == propose {
@@ -120,6 +120,11 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
+		if decision.Effect == domain.EffectAsk && caller.Actor.Kind != domain.ActorUser && p.spec.Name == "run_command" {
+			if err := s.askedBefore(ctx, *incident, p.args); err != nil {
+				return err
+			}
+		}
 		if domain.IsCommand(p.spec.Name) && decision.Effect == domain.EffectAsk {
 			if waiting, err := s.Store.CommandOutstanding(ctx, p.incidentID); err != nil {
 				return err
@@ -142,6 +147,15 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 		}
 		if (call.Status == domain.CallPendingApproval || call.GrantID != "") && p.tool.external {
 			if err := s.Store.BindToolServer(ctx, call); err != nil {
+				return err
+			}
+		}
+		if p.tool.keys && call.Status != domain.CallDenied {
+			_, version, err := s.storeVersion(ctx, call.Args)
+			if err != nil {
+				return err
+			}
+			if err := s.Store.BindScript(ctx, call, version); err != nil {
 				return err
 			}
 		}
@@ -265,13 +279,22 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 			return core.PolicyDecision{Effect: domain.EffectDeny, Why: whyNoIncident(incident)}, nil
 		}
 		if incident.OwnerKind == domain.OwnerUser {
-			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "A person leads this incident, so commands are off until they hand it back."}, nil
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: personLeads}, nil
 		}
 		why := "A person must approve each command."
 		if failed {
 			why = "This just ran and didn't help. " + why
 		}
 		return core.PolicyDecision{Effect: domain.EffectAsk, Why: why}, nil
+	}
+	if err == nil && p.tool.keys && d.Effect != domain.EffectDeny {
+		why, err := s.maySearch(ctx, p, incident)
+		if err != nil {
+			return core.PolicyDecision{}, err
+		}
+		if why != "" {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: why}, nil
+		}
 	}
 	if n := p.tool.request; err == nil && n != nil && n.request.Ask != "policy" && d.Effect != domain.EffectDeny {
 		if !open {
@@ -293,6 +316,8 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 	}
 	return d, nil
 }
+
+const personLeads = "A person leads this incident, so commands are off until they hand it back."
 
 func whyNoIncident(incident *domain.Incident) string {
 	if incident != nil {

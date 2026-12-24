@@ -48,7 +48,7 @@ func (p prepared) runnerName() string {
 
 // prepare finds the tool, takes out the arguments the registry added, and validates the rest.
 func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (prepared, error) {
-	if name == "record_change" && !canRecordChange(caller) {
+	if name == "record_change" && !canRecordChange(caller) || name == findKey && !searchesKeys(caller) {
 		return prepared{}, noSuchTool(name) // “Forbidden” would tell a run that it's over
 	}
 	args, err := parseArgs(raw)
@@ -95,8 +95,11 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		override = true
 		delete(args, "duringDeployment")
 	}
-	if name == "run_command" && args["secrets"] != nil && !p.spec.CommandSecrets {
-		return prepared{}, domain.Invalid("secrets", runnerproto.SecretTransport)
+	if name == "run_command" {
+		if !p.spec.CommandSecrets && (args["secrets"] != nil || args["keys"] != nil) {
+			return prepared{}, domain.Invalid("secrets", runnerproto.SecretTransport)
+		}
+		p.spec = runnerproto.WithStores(p.spec, storeNames(t.stores)...)
 	}
 	if err := checkArgs(p.spec, args); err != nil {
 		return prepared{}, err
@@ -127,20 +130,6 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		args["_request"], args["_version"] = summary, n.settings.Version(n.request.Name)
 	}
 	if name == "run_command" {
-		if text, _ := args["secrets"].(string); text != "" {
-			if !p.spec.CommandSecrets || s.Requests == nil {
-				return prepared{}, domain.Invalid("secrets", runnerproto.SecretTransport)
-			}
-			settings, err := s.Requests.Load(ctx)
-			if err != nil {
-				return prepared{}, err
-			}
-			version, err := settings.CommandVersion(p.runnerName(), text)
-			if err != nil {
-				return prepared{}, err
-			}
-			args["_secretVersion"] = version
-		}
 		if args["container"] == nil {
 			if p.spec.CommandUID == "" {
 				return prepared{}, domain.Invalid("container", "choose a listed container")
@@ -148,6 +137,9 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 			args["uid"] = p.spec.CommandUID
 		} else if len(p.spec.CommandContainers) == 0 {
 			return prepared{}, domain.Invalid("container", "this runner does not offer scripts inside containers")
+		}
+		if err := s.bindSecrets(ctx, &p, args); err != nil {
+			return prepared{}, err
 		}
 	}
 	if p.args, err = canonical(args); err != nil {
@@ -169,6 +161,7 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		delete(args, "_request")
 		delete(args, "_version")
 	}
+	delete(args, domain.ArgOneTimeKeys)
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err
 	}

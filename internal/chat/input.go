@@ -168,15 +168,17 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 		out.post = said(u, responderOff)
 		return nil
 	}
+	msg := domain.Message{IncidentID: to.Incident, AuthorID: from.user.ID, Body: u.Text, Kind: domain.MessageHuman}
 	switch kind {
 	case "question", "prompt":
 		err = s.answer(ctx, r, from.user, u, key, u.Text)
 	case "reason":
-		u.Text, err = s.declined(ctx, from.user, key, u.Text)
+		msg.RefID = key // why they said no isn't a reason to ask again
+		msg.Body, err = s.declined(ctx, from.user, key, u.Text)
 		fallthrough
 	default:
 		if err == nil {
-			err = s.Conversation.Send(ctx, domain.Message{IncidentID: to.Incident, AuthorID: from.user.ID, Body: u.Text, Kind: domain.MessageHuman})
+			err = s.Conversation.Send(ctx, msg)
 		}
 	}
 	if err == nil && r.app.Features().Reactions {
@@ -400,7 +402,8 @@ func (s *Service) explain(ctx context.Context, out *response, user domain.User, 
 		return err
 	}
 	out.answer = "Sent to the responder."
-	return s.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, AuthorID: user.ID, Body: reason, Kind: domain.MessageHuman})
+	return s.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, AuthorID: user.ID, Body: reason, Kind: domain.MessageHuman,
+		RefID: call}) // as in talk
 }
 
 // state is what a confirmation relies on: who has the incident, and that it's still the same outage.
@@ -549,6 +552,9 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 	if len(preview.Buttons) == 0 || verb != "deny" && len(preview.Buttons) != 2 {
 		return domain.ErrForbidden
 	}
+	if verb != "deny" && verb != "back" && c.NeedsAdmin() && user.Role != domain.RoleAdmin {
+		return domain.Conflict("%s You can deny it.", domain.AdminOnly) // which leaves the button to an admin
+	}
 	if verb == "approve" || verb == "back" {
 		return s.turnOver(ctx, out, u, verb, c, preview, digest)
 	}
@@ -563,12 +569,18 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 		}
 		out.answer = "Denied."
 		out.item = "reason:" + c.ID
-		out.post = post{Kind: "prompt", Text: "Denied: " + words.Lower(w.Ask) + ". Reply to give the responder a reason, if you like.", Thread: u.Thread, Reply: u.MessageID}
+		text := "Denied: " + words.Lower(w.Ask) + "."
+		out.post = post{Kind: "prompt", Thread: u.Thread, Reply: u.MessageID}
 		if r.app.Features().Forms {
-			out.post.Text = "Denied: " + words.Lower(w.Ask) + "."
 			out.post.Buttons = []button{{Label: "Give a reason", Value: "reason " + c.ID, Asks: true}}
 			out.ttl = keepTime
+		} else {
+			text += " Reply to give the responder a reason, if you like."
 		}
+		if len(c.OneTimeKeys()) > 0 {
+			text += " It can’t ask for a denied key again in this incident, even if your reason says so. To let it, reply to the incident card."
+		}
+		out.post.Text = text
 	}
 	return s.DB.ChatSource(ctx, domain.UserActor(user.ID), "approval", c.ID, r.name, u.Account)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -62,11 +63,26 @@ requests:
 		}
 		v, err = s.Load(ctx)
 		must(t, err)
-		if _, err := v.CommandVersion("worker", "TOKEN=queue"); err != nil {
-			t.Fatal(err)
+		if a, err := s.CommandAccess(ctx, v, "worker", runnerproto.Arguments{"secrets": "TOKEN=queue"}); err != nil || len(a.OneTime) != 0 {
+			t.Fatal(a, err)
 		}
 		if len(v.Managed) != 3 || v.Requests[0].Description != "Read ${JOBS}" || v.Stores[0].Config["clientSecret"] != "" || v.Requests[0].Body != `{"account":9007199254740993,"name":"jobs"}` || v.Requests[0].Runner != "worker" {
 			t.Fatal("wrong settings")
+		}
+		if v.Stores[0].AskForKeys {
+			t.Error("the responder may ask for any key without anybody having said so")
+		}
+		ask := strings.Replace(file, "    kind: infisical\n", "    kind: infisical\n    askForKeys: true\n", 1)
+		if p := f.apply(ask); len(p) != 1 {
+			t.Error(p)
+		}
+		if v, err = s.Load(ctx); err != nil || !v.Stores[0].AskForKeys || len(v.Asking()) != 1 {
+			t.Error("the switch in the file does nothing", err)
+		}
+		f.refuse(strings.Replace(ask, "askForKeys: true", "askForKeys: sometimes", 1), "askForKeys")
+		f.apply(file)
+		if v, err = s.Load(ctx); err != nil || len(v.Asking()) != 0 {
+			t.Error("the switch stayed on", err)
 		}
 		f.refuse(strings.Replace(file, "[app.example]", "[]", 1), "isn't allowed")
 		f.refuse(strings.Replace(file, "runner: worker", "runner: other", 1), "isn't allowed on the runner other")

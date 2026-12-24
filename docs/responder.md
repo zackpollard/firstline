@@ -266,7 +266,9 @@ FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m .
 
 Use **Settings → Secrets** to store a read-only key or connect a store you have already: [Infisical](#secrets-in-infisical) or [1Password](#secrets-in-1password). The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
 
-Use **Test login** to check which keys the login sees. Firstline shows the list once. Check in the store itself what else the login may do. Under **Secret access**, choose the source, name the key and enter each allowed host, with its port if present. Keep descriptions free of credentials. The responder reads them.
+Use **Test login** to check which keys the login sees. Firstline shows the list once. Check in the store itself what else the login may do. Under **Secret access**, choose the source, name the key and enter each allowed host, with its port if present. Keep descriptions free of credentials. The responder reads them, also those of secrets that aren't allowed where it wants to run a script. For such a script it can [ask an admin](#a-script-that-needs-another-key).
+
+A store has the switch **The responder may ask for any key in here, one use at a time**. It's off until you turn it on. During an incident, the responder can then search the names of all keys that the login sees, never their values, and an admin has to approve each script that gets one. So look at **Test login** first, because everyone who can see the incident sees the names it finds.
 
 Under **Responder → Connected tools → Requests**, give the request a name, a question it answers and a fixed address. For a header, pick a secret and what goes before it, such as Bearer. Paste a sample JSON answer to choose the fields to return. The sample stays in your browser. Save and use **Try it** to send a real request with the saved settings. Check any fields that matched nothing. This action can change the app even if you usually require approval.
 
@@ -347,3 +349,24 @@ The result says why a script was stopped. One that starts with "It didn't run" c
 The responder reads what was tried before when the next incident starts. A long script is cut to about 500 characters there. An approval always shows all of it.
 
 For a repair that needs a script, check the runner’s allowed places. Inspect the container and compare its ID, image and user with the approval. Check the expected effect against the responder’s claim. Use a listed secret by name only, for example `TOKEN=metrics-key`. Never ask for its value. Read the script for ways it could reveal the value or pass it elsewhere, then verify the effect with a read tool.
+
+### A script that needs another key
+
+Some fixes need a key that nobody allowed on that host beforehand. The responder can then propose the script together with the key, and an admin approves that script with that key for a single run. Nothing stays allowed afterwards. The next script has to ask again, also when it's the same one. There are two kinds:
+
+- a secret that's listed under **Secret access**, but not for this runner;
+- a key that nobody entered, from a store where an admin [switched that on](#ask-an-app-a-question). The responder has to find it first, with `find_key`. That searches the store for a word and gives at most 20 names. It can search 20 times in an incident, and not at all while a person leads it.
+
+The approval says which key it is, from which store, under which variable the script gets it and on which host:
+
+```
+For this one run only, the script gets what isn't allowed on edge otherwise:
+TOKEN on edge is the key "QUEUE_ADMIN" from the store operations
+Only an admin can approve that, and the next run has to ask again.
+```
+
+Only an admin can approve it, in the console or in a chat where they turned approval on, and no policy rule can allow it without one. Other responders see it and can reject it. After a rejection, the responder can't ask for that key again in the same incident until somebody writes to it there. The reason you give with a rejection doesn't count as that. So if the key was right and only the script was wrong, reject it and then send the responder a message in the incident. Without one, it has to ask you first if it may.
+
+The script doesn't run if something that it rests on changed after it was proposed: the store's settings or login, the secret's entry or value under Secret access, or the switch, for a key that nobody entered. The result says so. If somebody changes the value in the store itself, the script gets the new one, as it does for an allowed secret.
+
+A name in a store is no promise. Check in the store what the key may do before you approve it. The responder should ask for the one that can do the least, but it only knows the names. If none fits, it says which key is missing and what that would have to be allowed to do.

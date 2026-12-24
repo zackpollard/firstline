@@ -4424,6 +4424,8 @@ export interface components {
         };
         RoomToolCall: {
             actor: components["schemas"]["Actor"];
+            /** @description Only an admin can approve this call. */
+            adminOnly?: boolean;
             /** @description The action to approve, rendered by Firstline */
             approvalAction?: string;
             /** @description The caller's labelled claim, when supplied */
@@ -4656,6 +4658,8 @@ export interface components {
             value: string;
         };
         SecretStore: {
+            /** @description The responder can search the names of all keys that the login sees, and ask an admin for one of them for a single script. */
+            askForKeys?: boolean;
             /** @description The settings its kind asks for. The login is never returned. Leave it out to keep it, unless an address changes. */
             config: {
                 [key: string]: string;
@@ -4818,6 +4822,8 @@ export interface components {
         };
         ToolCall: {
             actor: components["schemas"]["Actor"];
+            /** @description Only an admin can approve this call. */
+            adminOnly?: boolean;
             /** @description The action to approve, rendered by Firstline */
             approvalAction?: string;
             /** @description The caller's labelled claim, when supplied */

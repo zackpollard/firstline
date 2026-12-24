@@ -105,9 +105,9 @@ func commandLoss(t *testing.T, s *store.Store, clk *clock.Fake, exec storetest.E
 	check(err)
 	settings, err := service.Load(ctx)
 	check(err)
-	version, err := settings.CommandVersion(name, "TOKEN=key")
+	access, err := service.CommandAccess(ctx, settings, name, runnerproto.Arguments{"secrets": "TOKEN=key"})
 	check(err)
-	args := map[string]any{"command": "true", "expected": "ok", "seconds": 5, "secrets": "TOKEN=key", "_secretVersion": version}
+	args := map[string]any{"command": "true", "expected": "ok", "seconds": 5, "secrets": "TOKEN=key", "_secretVersion": access.Version}
 	if place == "host" {
 		args["uid"] = "1000"
 	} else {

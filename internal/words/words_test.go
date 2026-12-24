@@ -26,6 +26,8 @@ func TestToolsInPlainWords(t *testing.T) {
 		{"shell", `{"command":"df -h"}`, false, "Run a command on web-1", "Running a command on web-1"},
 		{"run_command", `{"command":"rm -f /srv/app.lock","expected":"The app starts.","seconds":10}`, false, "Run a script on web-1", "Running a script on web-1"},
 		{"run_command", `{"command":"rm -f /tmp/app.lock","container":"photos-app","expected":"The app starts.","seconds":10}`, false, "Run a script inside photos-app on web-1", "Running a script inside photos-app on web-1"},
+		{"run_command", `{"command":"rm -f /tmp/app.lock","container":"app","secrets":"TOKEN=mail-key","_oneTimeKeys":[{"variable":"TOKEN","secret":"mail-key"}]}`, false, "Run a script inside app on web-1 with a secret for this one run", "Running a script inside app on web-1 with a secret for this one run"},
+		{"find_key", `{"store":"vault","text":"queue"}`, true, "Look for a key in the store vault", "Looking for a key in the store vault"},
 		{"docker_network_connect", `{"container":"photos-app","network":"edge","expected":"It answers."}`, false, "Connect photos-app to the network edge on web-1", "Connecting photos-app to the network edge on web-1"},
 		{"request_scan-library", `{"_request":"POST https://photos.example.org/scan","_version":"cccccccc","library":"photos"}`, false, "Request scan library photos through web-1", "Running “request scan library photos” through web-1"},
 		{"zfs_status", `{}`, false, "Look at the storage pools on web-1", "Looking at the storage pools on web-1"},

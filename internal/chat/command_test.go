@@ -172,6 +172,76 @@ func TestApprovingWithAStoredSecret(t *testing.T) {
 	}
 }
 
+// oneTime is a script with two secrets that nobody allowed on its host.
+func oneTime(command string) map[string]any {
+	return script(command, map[string]any{
+		"secrets": "SECRET=mail-key", "keys": []map[string]string{{"variable": "TOKEN", "store": "vault", "key": "Apps/Queue, main/api_key=x"}}, "_secretVersion": strings.Repeat("c", 64),
+		"_oneTimeKeys": []domain.OneTimeKey{{Variable: "SECRET", Secret: "mail-key"}, {Variable: "TOKEN", Store: "vault", Key: "Apps/Queue, main/api_key=x"}},
+	})
+}
+
+func TestApprovingAKeyForOneRun(t *testing.T) {
+	const (
+		title = "Run a script on atlas with a secret for this one run?"
+		only  = "Only an admin can approve this."
+	)
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		s.Tools = deciding{db: db}
+		r.account = ""
+		rooms := []room{r, second(t, db, r)} // the second one is an admin too, until they aren't
+		becomes(t, db, rooms[1], domain.RoleResponder)
+		introduce(rooms)
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), oneTime("true"))
+		check(t, s.syncRoom(t.Context(), rooms...))
+		asked := app.last()
+		if asked.Title != title || labels(asked) != "Approve, Deny" || !strings.Contains(asked.Code, "SECRET on atlas is the secret mail-key\nTOKEN on atlas is the key \"Apps/Queue, main/api_key=x\" from the store vault\nOnly an admin can approve that") {
+			t.Fatal(labels(asked), asked.Plain())
+		}
+		message := len(app.sent())
+		is := func(want domain.ToolCallStatus) {
+			t.Helper()
+			if now, err := db.ToolCall(t.Context(), c.ID); err != nil || now.Status != want {
+				t.Fatal(now.Status, app.said(), err)
+			}
+		}
+		take(t, s, rooms, press(1, message, pressed(asked, "Approve"), "13"))
+		if !strings.Contains(app.said(), only) || len(app.sent()) != message {
+			t.Fatal("someone who isn't an admin was asked to confirm it", app.said(), app.last().Plain())
+		}
+		take(t, s, rooms, press(2, message, pressed(asked, "Approve"), "12"))
+		sure := pressed(app.last(), "Yes, run it")
+		becomes(t, db, r, domain.RoleResponder)
+		becomes(t, db, rooms[1], domain.RoleAdmin)
+		take(t, s, rooms, press(3, message, sure, "12"))
+		is(domain.CallPendingApproval)
+		if !strings.Contains(app.said(), only) {
+			t.Error("someone who isn't an admin any more isn't told", app.said())
+		}
+		becomes(t, db, r, domain.RoleAdmin)
+		take(t, s, rooms, press(4, message, sure, "12"))
+		is(domain.CallApproved)
+	})
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		s.Tools = deciding{db: db}
+		becomes(t, db, r, domain.RoleResponder)
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), oneTime("true"))
+		check(t, s.syncRoom(t.Context(), r))
+		asked := app.last()
+		if labels(asked) != "Deny" || !strings.Contains(asked.Plain(), only) || !strings.Contains(asked.Code, "mail-key") {
+			t.Fatal(labels(asked), asked.Plain())
+		}
+		take(t, s, []room{r}, press(1, len(app.sent()), pressed(asked, "Deny"), "12"))
+		if now, err := db.ToolCall(t.Context(), c.ID); err != nil || now.Status != domain.CallRejected {
+			t.Fatal(now.Status, app.said(), err)
+		}
+		if p := app.last(); p.Kind != "prompt" || !strings.Contains(p.Text, "It can’t ask for a denied key again in this incident, even if your reason says so.") {
+			t.Error("whoever writes how to do it right isn't told that this doesn't let it ask again", p.Plain())
+		}
+	})
+}
+
 // Whoever approved it has to know if it ran before they do it again. A script can print a lot
 // after what Firstline says about it.
 func TestHowACommandEnded(t *testing.T) {

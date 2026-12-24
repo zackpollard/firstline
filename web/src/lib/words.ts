@@ -348,6 +348,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	kube_logs: ['Read the log of the pod {}', 'Reading the log of the pod {}'],
 	kube_rollout_restart: ['Restart {}', 'Restarting {}'],
 	kube_delete_pod: ['Delete the pod {}', 'Deleting the pod {}'],
+	find_key: ['Look for a key in the store {}', 'Looking for a key in the store {}'],
 	propose_change: ['Change files in {}', 'Proposing a change to files in {}'],
 	repo_log: ['Look at the latest commits in {}', 'Looking at the latest commits in {}'],
 	repo_show: ['Look at a change in {}', 'Looking at a change in {}'],

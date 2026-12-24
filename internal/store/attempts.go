@@ -116,17 +116,24 @@ func (c attemptCall) words() (action, script string) {
 		v.Tool += " inside " + a.Container
 	}
 	action = v.ActionName(c.runner)
+	var names []string
 	if a.Secrets != "" {
-		var names []string
 		for item := range strings.SplitSeq(a.Secrets, ",") {
 			_, name, _ := strings.Cut(item, "=")
-			names = append(names, strings.TrimSpace(name))
+			names = append(names, domain.Visible(strings.TrimSpace(name)))
 		}
+	}
+	for _, k := range (domain.ToolCall{Tool: c.tool, Args: v.Args}).OneTimeKeys() {
+		if k.Secret == "" {
+			names = append(names, domain.Quote(k.Key)+" from the store "+domain.Visible(k.Store))
+		}
+	}
+	if len(names) > 0 {
 		what := " (with the secret "
 		if len(names) > 1 {
 			what = " (with the secrets "
 		}
-		action += what + domain.Visible(strings.Join(names, ", ")) + ")"
+		action += what + strings.Join(names, ", ") + ")"
 	}
 	return redact.Secrets(action), redact.Secrets(domain.Script(a.Command))
 }

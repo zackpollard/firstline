@@ -74,13 +74,11 @@ func (s *Service) Decide(ctx context.Context, userID, callID string, decision co
 		if call, err = s.Store.ToolCall(ctx, callID); err != nil {
 			return err
 		}
-		if call.Tool == propose {
-			if user.Role != domain.RoleAdmin {
-				return domain.ErrForbidden
-			}
-			if decision.Grant != nil {
-				return domain.Invalid("grant", "approve this change only once")
-			}
+		if call.NeedsAdmin() && user.Role != domain.RoleAdmin && (decision.Approve || call.Merges()) {
+			return fmt.Errorf("%w: only an admin can approve this", domain.ErrForbidden)
+		}
+		if call.Merges() && decision.Grant != nil {
+			return domain.Invalid("grant", "approve this change only once")
 		}
 		if call.Status != domain.CallPendingApproval {
 			return s.alreadyDecided(ctx, call)
@@ -170,6 +168,9 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 		}
 	}
 	if err := s.Store.ApproveToolCall(ctx, call.ID, user.ID); err != nil {
+		return err
+	}
+	if err := s.auditKeys(ctx, user, call, p.runnerName()); err != nil {
 		return err
 	}
 	name := call.ActionName(p.runnerName())
@@ -290,6 +291,7 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 		delete(args, "_version")
 		delete(args, "_request")
 	}
+	delete(args, domain.ArgOneTimeKeys)
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err
 	}
@@ -333,6 +335,9 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 	}
 	if t.platform != nil || t.request != nil {
 		return nil
+	}
+	if t.keys {
+		return s.sameStore(ctx, call)
 	}
 	i := slices.IndexFunc(t.runners, func(r domain.Runner) bool { return r.ID == deref(call.RunnerID) })
 	if i < 0 {

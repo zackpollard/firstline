@@ -271,6 +271,7 @@ An admin can define a store, give a secret a local name and let the responder as
 secretStores:
   - name: operations
     kind: infisical
+    askForKeys: true
     config:
       projectId: jobs
       environment: prod
@@ -303,6 +304,8 @@ requests:
         - {name: Workers, path: workers.*.state}
       limit: 10
 ```
+
+`askForKeys` lets the responder search the names of all keys that the store's login sees, and [ask an admin for one](responder.md#a-script-that-needs-another-key) for a single script. Leave it out and the responder only knows what's under `secrets`.
 
 [1Password](responder.md#secrets-in-1password) needs the address of your Connect server and a token for it. A key is a secret reference: vault, item, section if you like, and field.
 

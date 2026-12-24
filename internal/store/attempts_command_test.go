@@ -200,6 +200,7 @@ func TestTheWordsForACommand(t *testing.T) {
 			"a container":  {"run_command", script("rm -f /tmp/app.lock", inside("photos-app")), `run_command inside photos-app on atlas: "rm -f /tmp/app.lock"`},
 			"a secret":     {"run_command", script(`curl -H "X-Key: $TOKEN" http://photos/`, key), `run_command on atlas (with the secret metrics-key): "curl -H \"X-Key: $TOKEN\" http://photos/"`},
 			"two secrets":  {"run_command", script("true", map[string]any{"secrets": "A=metrics-key, B=mail-key"}), `run_command on atlas (with the secrets metrics-key, mail-key): "true"`},
+			"a store key":  {"run_command", script("true", map[string]any{"secrets": "A=metrics-key", "_oneTimeKeys": []domain.OneTimeKey{{Variable: "A", Secret: "metrics-key"}, {Variable: "B", Store: "vault", Key: "Queue, main"}}}), `run_command on atlas (with the secrets metrics-key, "Queue, main" from the store vault): "true"`},
 			"a network":    {"docker_network_connect", `{"container":"photos-app","network":"edge","containerId":"aa","image":"i","expected":"x"}`, "docker_network_connect on atlas: photos-app to the network edge"},
 			"a credential": {"run_command", script("export DB_PASSWORD=wrenches-and-lemons\ncurl https://ada:wrenches-and-lemons@photos.example.com/"), ""},
 			"hidden signs": {"run_command", script("echo \u202ebye"), `run_command on atlas: "echo \u202ebye"`},
