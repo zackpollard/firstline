@@ -141,6 +141,9 @@ func openCore(ctx context.Context, cfg *config.Config, log *slog.Logger, readOnl
 
 // New builds a server. Call Close when Run returns.
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
+	if err := hideMemory(); err != nil {
+		log.Warn("other processes of this user can read the server's memory", "error", err)
+	}
 	unlock, err := lockData(cfg)
 	if err != nil {
 		return nil, err
