@@ -183,7 +183,7 @@ func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answ
 	}
 	if recovered && c.call.Actor.Kind == domain.ActorAgent {
 		// Use the existing reply path so a person can acknowledge the note or add detail.
-		q := domain.Question{IncidentID: c.incident.ID, Body: "Note after recovery — " + title + "\n\n" + body, Options: []string{"Noted"}}
+		q := domain.Question{IncidentID: c.incident.ID, Body: "Note after recovery — " + title + "\n\n" + body, Options: []string{domain.Noted}}
 		if err = s.Store.InsertQuestion(ctx, &q); err != nil {
 			return answer{}, err
 		}

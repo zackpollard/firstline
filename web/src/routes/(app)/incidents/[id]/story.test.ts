@@ -118,6 +118,13 @@ describe('buildStory', () => {
 		expect(kinds(parts)).toEqual(['person', 'call', 'question', 'answer', 'update']);
 	});
 
+	it('has no answer for a withdrawn question, and a note only once', () => {
+		const withdrawn = { status: 'withdrawn', answeredAt: at(4), answer: '', options: [] } as Partial<Question>;
+		expect(kinds({ questions: [question('q', at(3), withdrawn)] })).toEqual(['question']);
+		const parts = { timeline: [entry('note', at(3))], questions: [question('q', at(3), { ...withdrawn, options: ['Noted'] })] };
+		expect(kinds(parts)).toEqual(['note']);
+	});
+
 	it("doesn't take one answer for another that was given at the same time", () => {
 		const answered = question('q', at(3), { answeredAt: at(4), answer: 'Yes' });
 		const messages = [

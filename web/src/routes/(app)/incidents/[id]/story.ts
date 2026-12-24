@@ -77,8 +77,12 @@ export function buildStory({ timeline, messages, toolCalls, questions, pages, up
 	}
 
 	for (const question of questions) {
+		// A note that waited for somebody to acknowledge it is on the timeline too.
+		if (question.status === 'withdrawn' && question.options.length === 1 && question.options[0] === 'Noted') continue;
 		items.push({ kind: 'question', id: question.id, at: question.createdAt, question });
-		if (question.answeredAt) items.push({ kind: 'answer', id: `${question.id} answer`, at: question.answeredAt, question });
+		// A question that was withdrawn has the time of that there.
+		if (question.answeredAt && question.status !== 'withdrawn')
+			items.push({ kind: 'answer', id: `${question.id} answer`, at: question.answeredAt, question });
 	}
 
 	for (const call of toolCalls) {

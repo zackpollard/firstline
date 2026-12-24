@@ -1,6 +1,7 @@
 package responder
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -249,6 +250,44 @@ func TestResolvingEndsARun(t *testing.T) {
 		if len(h.pager.pages) != 0 {
 			t.Errorf("paged %+v", h.pager.pages)
 		}
+	})
+}
+
+// Notes used to stay among what waits for an answer, long after they were out of date.
+func TestANoteEndsWithItsIncidentAndAQuietQuestionDoesNot(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		inc := h.incident()
+		h.settled()
+		quietly := func(body string, options ...string) domain.Question {
+			q := domain.Question{IncidentID: inc.ID, Body: body, Options: options}
+			must(t, h.store.InsertQuestion(h.ctx, &q))
+			must(t, h.store.QuietQuestion(h.ctx, q.ID))
+			return q
+		}
+		want := func(q domain.Question, status domain.QuestionStatus) {
+			t.Helper()
+			got, err := h.store.Question(h.ctx, q.ID)
+			must(t, err)
+			if got.Status != status {
+				t.Errorf("%q is %s, want %s", got.Body, got.Status, status)
+			}
+		}
+		note, question, choice := quietly("The disk is 80% full.", domain.Noted), quietly("What filled it?"), quietly("Is it new?", domain.Noted, "No")
+		h.tick()
+		want(note, domain.QuestionOpen)
+		h.resolve(inc.ID)
+		h.tick()
+		want(note, domain.QuestionWithdrawn)
+		want(question, domain.QuestionOpen)
+		want(choice, domain.QuestionOpen)
+
+		// One that an older version left open goes too, although its incident is back.
+		h.clock.Advance(time.Minute)
+		h.reopen(inc.ID)
+		_, err := h.pager.db.Exec(fmt.Sprintf(`UPDATE questions SET status='open', answered_at=NULL WHERE id='%s'`, note.ID))
+		must(t, err)
+		h.tick()
+		want(note, domain.QuestionWithdrawn)
 	})
 }
 

@@ -158,6 +158,7 @@ func (p *pass) questions(ctx context.Context) error {
 			}
 		case q.AnsweredBy != "":
 			v.Body = append(v.Body, p.answered(ctx, q))
+		case q.IsNote(): // it still says what it said
 		default:
 			v.Body = append(v.Body, block{Text: "Withdrawn."})
 		}

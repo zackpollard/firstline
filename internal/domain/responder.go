@@ -252,6 +252,13 @@ type Question struct {
 	PageAt *time.Time `json:"pageAt,omitempty" doc:"Nobody is paged for it before then, and not at all if every check has recovered by then."`
 }
 
+// Noted is the one answer that a note offers.
+const Noted = "Noted"
+
+// IsNote reports whether it asks nothing. A note after recovery is shown like a question so that
+// somebody can acknowledge it or add to it.
+func (q Question) IsNote() bool { return len(q.Options) == 1 && q.Options[0] == Noted }
+
 // ToolSpec describes a tool to a model. Schema is a JSON Schema object.
 type ToolSpec struct {
 	Name        string          `json:"name"`

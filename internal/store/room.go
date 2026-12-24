@@ -142,10 +142,13 @@ func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID s
 }
 
 // WithdrawStaleQuestions closes the open questions asked before their incident last
-// resolved, whether or not it reopened since. It returns the incident of each.
+// resolved, whether or not it reopened since. It returns the incident of each. A quiet
+// question stays, because its answer helps the next time. A note asks for nothing, and says
+// how things were, so it doesn't outlive its incident.
 func (s *Store) WithdrawStaleQuestions(ctx context.Context) ([]string, error) {
-	return all(ctx, s, scanString, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE status = 'open' AND NOT quiet AND EXISTS (
-		SELECT 1 FROM incidents i WHERE i.id = questions.incident_id AND (i.status = 'resolved' OR i.active_since > questions.created_at)) RETURNING incident_id`, ms(s.clock.Now()))
+	return all(ctx, s, scanString, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE status = 'open' AND (NOT quiet OR options = ?) AND EXISTS (
+		SELECT 1 FROM incidents i WHERE i.id = questions.incident_id AND (i.status = 'resolved' OR i.active_since > questions.created_at)) RETURNING incident_id`,
+		ms(s.clock.Now()), asJSON([]string{domain.Noted}))
 }
 
 // Tool calls ------------------------------------------------------------------

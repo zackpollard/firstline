@@ -144,6 +144,28 @@ func TestAQuietQuestionOutlivesItsIncident(t *testing.T) {
 	})
 }
 
+// A note asks nothing. Once its incident is over there's nothing to press, and it still holds.
+func TestANoteLosesItsButton(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		quietly(t, db, i, "Note after recovery: the disk is 80% full.", domain.Noted)
+		check(t, s.syncRoom(t.Context(), r))
+		if p := app.last(); p.Kind != "question" || len(p.Buttons) == 0 {
+			t.Fatal(p)
+		}
+		over(t, db, clk, &i)
+		if _, err := db.WithdrawStaleQuestions(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if card := sees(t, s, r, app); strings.Contains(card.Plain(), "When you have time") {
+			t.Error(card.Plain())
+		}
+		if p := app.last(); p.Kind != "question" || len(p.Buttons) != 0 || !strings.HasSuffix(p.Plain(), "the disk is 80% full.") {
+			t.Error(p)
+		}
+	})
+}
+
 // The rights of the moment count, not those from when the card was sent.
 func TestOnlyWhoMayAnswersAfterTheEnd(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

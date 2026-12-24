@@ -169,9 +169,9 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	var asked []string
 	open := false
 	for _, q := range slices.Backward(questions) {
-		note := slices.Equal(q.Options, []string{"Noted"}) // it asks nothing, and is among the notes already
+		note := q.IsNote() // among the notes already
 		switch {
-		case q.Status == domain.QuestionAnswered && (!note || q.Answer != "Noted"):
+		case q.Status == domain.QuestionAnswered && (!note || q.Answer != domain.Noted):
 			asked = append(asked, "Question: "+q.Body+"\nAnswer: "+q.Answer)
 		case q.Status == domain.QuestionOpen && !note:
 			open = true
