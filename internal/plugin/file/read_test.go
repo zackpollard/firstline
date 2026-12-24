@@ -1,0 +1,223 @@
+package file
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func whole(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/1/whole.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func read(raw string) (*File, string) {
+	f, err := Read([]byte(raw), "0.13.0")
+	if err != nil {
+		return f, err.Error()
+	}
+	return f, ""
+}
+
+func TestRead(t *testing.T) {
+	f, problem := read(whole(t))
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	if f.ID != "acme" || len(f.Content.Fields) != 3 || len(f.Content.Requests) != 2 || f.Content.Runbooks[0].Slug != "locker-stuck" {
+		t.Fatalf("%+v", f)
+	}
+	if got := f.Content.RequestFields(f.Content.Requests[1]); !slices.Equal(got, []string{"url", "token", "room"}) {
+		t.Fatal(got)
+	}
+}
+
+// Everything that a file could get wrong, or somebody could try with one.
+func TestReadRefuses(t *testing.T) {
+	good := whole(t)
+	replace := func(old, with string) string {
+		if !strings.Contains(good, old) {
+			t.Fatalf("the test's file has no %s", old)
+		}
+		return strings.Replace(good, old, with, 1)
+	}
+	deep := strings.Repeat(`{"a":`, maxDepth+1) + "1" + strings.Repeat("}", maxDepth+1)
+	for name, c := range map[string]struct{ raw, want string }{
+		"empty":                {"", "isn't valid JSON"},
+		"yaml":                 {"format: 1\n", "isn't valid JSON"},
+		"html":                 {"<!doctype html>", "isn't valid JSON"},
+		"a list":               {"[]", "isn't a plugin"},
+		"other JSON":           {`{"name": "web"}`, "doesn't say which format"},
+		"cut short":            {good[:len(good)/2], "isn't valid JSON"},
+		"more after it":        {good + "{}", "after the end"},
+		"byte order mark":      {"\ufeff" + good, "isn't valid JSON"},
+		"not UTF-8":            {good + "\xff", "UTF-8"},
+		"too large":            {good + strings.Repeat(" ", MaxSize), "The file has 2.0 MB. This Firstline takes plugins of up to 2 MB."},
+		"too large for data":   {good + strings.Repeat(" ", MaxContent), "up to 256 KB"},
+		"another format":       {replace(`"format": 1`, `"format": 2`), `"Acme lockers" has a format that this Firstline doesn't know`},
+		"format as text":       {replace(`"format": 1`, `"format": "1"`), "has a format"},
+		"too new":              {replace(`"needs": "0.13"`, `"needs": "0.14", "later": true`), `"Acme lockers" needs Firstline 0.14. This is 0.13.0.`},
+		"needs nonsense":       {replace(`"needs": "0.13"`, `"needs": "soon"`), "needs: write the oldest version"},
+		"code":                 {replace(`"format": 1`, `"format": 1, "code": "exports.x = {}"`), `"Acme lockers" brings code.`},
+		"provides":             {replace(`"format": 1`, `"format": 1, "provides": []`), "brings code"},
+		"a module":             {replace(`"format": 1`, `"format": 1, "module": "H4sI"`), `"Acme lockers" brings code.`},
+		"network":              {replace(`"format": 1`, `"format": 1, "network": []`), "brings code"},
+		"a key twice":          {replace(`"format": 1`, `"format": 1, "format": 1`), "format: this is there twice"},
+		"a key twice inside":   {replace(`"class": "read"`, `"class": "read", "class": "write"`), "content.requests[0].class: this is there twice"},
+		"a typo":               {replace(`"headers"`, `"hedaers"`), "content.requests[0].hedaers: Firstline doesn't know this key"},
+		"other capitals":       {replace(`"headers"`, `"Headers"`), "content.requests[0].Headers: Firstline doesn't know this key"},
+		"asks for less":        {replace(`"class": "read"`, `"class": "read", "ask": "policy"`), "content.requests[0].ask"},
+		"names a runner":       {replace(`"class": "read"`, `"class": "read", "runner": "nas"`), "content.requests[0].runner"},
+		"mutes":                {replace(`"impact": "degraded"`, `"impact": "degraded", "muted": true`), "content.checkRules[0].muted"},
+		"an enabled server":    {replace(`"slug": "acme"`, `"slug": "acme", "enabled": true`), "content.toolServers[0].enabled"},
+		"a login for a server": {replace(`"slug": "acme"`, `"slug": "acme", "headers": {}`), "content.toolServers[0].headers"},
+		"a finished runbook":   {replace(`"slug": "locker-stuck"`, `"slug": "locker-stuck", "draft": false`), "content.runbooks[0].draft"},
+		"null":                 {replace(`"by": "Acme"`, `"by": null`), "by: leave this out"},
+		"text for a list":      {replace(`"checks": ["Acme*"]`, `"checks": "Acme*"`), "content.runbooks[0].checks: this has to be a list"},
+		"a number for text":    {replace(`"by": "Acme"`, `"by": 1`), "by: this has to be text"},
+		"half a second":        {replace(`"graceSeconds": 120`, `"graceSeconds": 1.5`), "graceSeconds: this has to be a whole number"},
+		"too deep":             {replace(`{ "room": "${room}" }`, deep), "more than 32 levels deep"},
+		"hidden in a name":     {replace(`"by": "Acme"`, `"by": "Ac\u200bme"`), `nobody can see, in "Ac\u200bme"`},
+		"hidden in a runbook":  {replace(`Then open it`, `\u202eThen open it`), "content.runbooks[0].body: there's a character in line 3"},
+		"hidden in a body":     {replace(`"room": "${room}"`, `"room": "${room}\u2066"`), "content.requests[1].body.room: there's a character"},
+		"hidden in a key":      {replace(`{ "room":`, `{ "ro\u00adom":`), "nobody can see"},
+		"an ID":                {replace(`"id": "acme"`, `"id": "Acme"`), "id: use 2 to 32 lowercase"},
+		"Firstline's name":     {replace(`"id": "acme"`, `"id": "firstline-core"`), "looks like a part of Firstline"},
+		"no version":           {replace(`"version": "1.0.0"`, `"version": "latest"`), "version: use three numbers"},
+		"a page over http":     {replace(`https://example.com/acme`, `http://example.com/acme`), "home: use an address"},
+		"a script as a page":   {replace(`https://example.com/acme`, `javascript:alert(1)`), "home: use an address"},
+		"nothing to add":       {`{"format":1,"id":"acme","name":"A","version":"1.0.0","content":{}}`, "nothing in it that somebody could add"},
+		"an unknown field":     {replace(`"${url}/lockers"`, `"${url}/lockers?of=${who}"`), `there's no field called "who"`},
+		"a shell variable":     {replace(`Then open it`, `Run echo ${HOME}`), "written without braces here, as $NAME"},
+		"no end":               {replace(`Then open it`, `Then ${url`), "a ${ has no end"},
+		"a host from a text":   {replace(`"${url}/lockers"`, `"https://${room}.example.com/"`), "content.requests[0].url: start with"},
+		"a host after an @":    {replace(`"${url}/lockers"`, `"${url}@evil.example.com/"`), "content.requests[0].url: start with"},
+		"a server at home":     {replace(`"${url}/lockers"`, `"https://nas.local/"`), "content.requests[0].url: start with"},
+		"a number at home":     {replace(`"${url}/lockers"`, `"https://10.0.0.1/"`), "content.requests[0].url: start with"},
+		"the cloud's own":      {replace(`"${url}/lockers"`, `"http://169.254.169.254/latest"`), "content.requests[0].url: start with"},
+		"this computer":        {replace(`"${url}/lockers"`, `"https://localhost:2376/"`), "content.requests[0].url: start with"},
+		"plain http":           {replace(`"${url}/lockers"`, `"http://api.example.com/"`), "content.requests[0].url: start with"},
+		"a text as a host":     {replace(`"${url}/lockers"`, `"${room}/lockers"`), "room isn't a url field"},
+		"an address inside":    {replace(`"${url}/lockers"`, `"https://example.com/?to=${url}"`), "can only be at the start"},
+		"a secret address":     {replace(`"${url}/lockers"`, `"${url}/{{secret.token}}"`), "a secret can't be part of an address"},
+		"a secret as text":     {replace(`Bearer {{secret.token}}`, `Bearer ${token}`), "token is a secret, so write {{secret.token}}"},
+		"a text as a secret":   {replace(`Bearer {{secret.token}}`, `Bearer {{secret.room}}`), "room isn't a secret"},
+		"somebody's secret":    {replace(`Bearer {{secret.token}}`, `Bearer {{secret.mail_password}}`), `there's no field called "mail_password"`},
+		"a readable token":     {strings.ReplaceAll(strings.ReplaceAll(good, `"type": "secret"`, `"type": "text"`), `{{secret.token}}`, `${token}`), "content.fields[1].type: a field called token has to be a secret"},
+		"a secret in parts":    {replace(`Bearer {{secret.token}}`, `Bearer {{secret.mail_password${room}}}`), "content.requests[0].headers.Authorization: {{ is only for"},
+		"a secret by request":  {replace(`Bearer {{secret.token}}`, `Bearer {{secret.${room}}}`), "content.requests[0].headers.Authorization: {{ is only for"},
+		"braces in parts":      {replace(`"room": "${room}"`, `"room": "{${room}{secret.mail_password}}"`), "content.requests[1].body.room: {{ is only for"},
+		"a book's in parts":    {replace(`Then open it`, `Then {{secret.mail_password${room}}}`), "content.runbooks[0].body: {{secret. is only for"},
+		"a secret in a book":   {replace(`Then open it`, `Then {{secret.token}}`), "a secret can't be part of a runbook"},
+		"a filled-in title":    {replace(`"title": "A locker is stuck"`, `"title": "${url} is stuck"`), "can't be filled in here"},
+		"a rule for all":       {replace(`"matchName": "Acme*"`, `"matchName": "*"`), "A rule for every check has to be written by hand"},
+		"a rule without use":   {replace(`"impact": "degraded", "graceSeconds": 120`, `"matchLabels": {"a": "b"}`), "or it does nothing"},
+		"a broken pattern":     {replace(`"matchName": "Acme*"`, `"matchName": "Acme["`), "isn't a pattern"},
+		"an unused field":      {replace(`"type": "text" }`, `"type": "text" }, { "name": "spare", "label": "Spare", "type": "text" }`), "content.fields[3]: nothing uses this field"},
+		"a field twice":        {replace(`"name": "room"`, `"name": "TOKEN"`), "content.fields[2].name"},
+		"an optional secret":   {replace(`"type": "secret", "required": true`, `"type": "secret"`), "add required: true"},
+		"a body as text":       {replace(`{ "room": "${room}" }`, `"{\"room\": \"${room}\"}"`), "write the value itself"},
+		"a name twice":         {replace(`"name": "open"`, `"name": "lockers"`), "content.requests[1].name: there's another one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, got := read(c.raw); !strings.Contains(got, c.want) {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAProblemCantHideOrGrow(t *testing.T) {
+	_, got := read(`{"format": 1, "` + strings.Repeat("x", 5000) + "\\u202e\\n\": 1}")
+	if len(got) > 600 || strings.ContainsRune(got, '\u202e') || strings.Contains(got, "\n\"") {
+		t.Fatalf("%d %q", len(got), got)
+	}
+	_, got = read(`{"format": 1` + strings.Repeat(" ", 10) + func() string {
+		var b strings.Builder
+		for i := range 500 {
+			b.WriteString(`,"k` + strings.Repeat("a", i%50) + string(rune('a'+i%26)) + string(rune('a'+i/26)) + `": 1`)
+		}
+		return b.String()
+	}() + "}")
+	if n := strings.Count(got, "\n"); n >= enough {
+		t.Fatal(n, "lines")
+	}
+}
+
+func TestOlder(t *testing.T) {
+	for _, c := range []struct {
+		have, needs string
+		want        bool
+	}{
+		{"0.13.0", "0.14", true}, {"v0.13.0", "0.13", false}, {"0.13.0", "0.13.1", true}, {"1.0.0", "0.14", false},
+		{"0.9.0", "0.13", true}, {"dev", "9.0", false}, {"0.13.0-rc.1", "0.13", false},
+	} {
+		if got := Older(c.have, c.needs); got != c.want {
+			t.Errorf("%s with %s: %v", c.have, c.needs, got)
+		}
+	}
+}
+
+func TestFilling(t *testing.T) {
+	f, _ := read(whole(t))
+	fill := Filling{Values: map[string]string{"url": "https://acme.example.com/base", "room": `a/b?"&}`}, Secrets: map[string]string{"token": "acme_token"}}
+	r, err := fill.Request(f.Content.Requests[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.URL != "https://acme.example.com/base/rooms/a%2Fb%3F%22&%7D/open?by=a%2Fb%3F%22%26%7D" {
+		t.Error(r.URL)
+	}
+	if r.Headers["Authorization"] != "Bearer {{secret.acme_token}}" {
+		t.Error(r.Headers)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(r.Body, &body); err != nil || !reflect.DeepEqual(body, map[string]any{"room": `a/b?"&}`}) {
+		t.Error(string(r.Body), err)
+	}
+	if book := fill.Runbook(f.Content.Runbooks[0]); !strings.Contains(book.Body, "Look at https://acme.example.com/base/lockers first") {
+		t.Error(book.Body)
+	}
+	// A value is never read for fields again.
+	fill.Values["room"], fill.Values["url"] = "x", "https://h.example.com/${room}"
+	if r, _ := fill.Request(f.Content.Requests[0]); r.URL != "https://h.example.com/${room}/lockers" {
+		t.Error(r.URL)
+	}
+	for _, dots := range []string{"", ".", ".."} {
+		fill.Values["room"] = dots
+		if _, err := fill.Request(f.Content.Requests[1]); err == nil {
+			t.Errorf("%q is a part of an address", dots)
+		}
+	}
+}
+
+func TestFieldValue(t *testing.T) {
+	address, text := Field{Name: "url", Type: FieldURL, Required: true}, Field{Name: "room", Type: FieldText}
+	for in, want := range map[string]string{
+		" https://acme.example.com/ ": "https://acme.example.com", "http://10.0.0.5:8080/base//": "http://10.0.0.5:8080/base",
+	} {
+		if got, err := address.Value(in); err != nil || got != want {
+			t.Error(in, got, err)
+		}
+	}
+	for _, in := range []string{"", "acme.example.com", "ftp://x", "file:///etc/passwd", "https://u:p@x", "https://x?a=b", "https://x#y", "https://{x}", "https://", "https://x/${room}"} {
+		if got, err := address.Value(in); err == nil {
+			t.Errorf("%q became %q", in, got)
+		}
+	}
+	if got, err := text.Value(""); err != nil || got != "" {
+		t.Error(got, err)
+	}
+	for _, in := range []string{"a{b", "a}b", "a\u202eb", "a\nb", strings.Repeat("x", maxText+1)} {
+		if got, err := text.Value(in); err == nil {
+			t.Errorf("%q became %q", in, got)
+		}
+	}
+}

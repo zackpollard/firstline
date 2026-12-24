@@ -150,10 +150,10 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		}
 		v.renew(old, "store:"+st.Name, id.Hash(string(raw)))
 	}
-	seen := map[string]bool{}
+	secrets := map[string]bool{}
 	for _, sec := range v.Secrets {
 		kind, found := stores[sec.Store]
-		if seen[sec.Name] || !secretName.MatchString(sec.Name) || slices.Contains(core.GeneratedSecrets, sec.Name) || (sec.Store != "" || sec.Key != "") && (!found || sec.Key == "") {
+		if secrets[sec.Name] || !secretName.MatchString(sec.Name) || slices.Contains(core.GeneratedSecrets, sec.Name) || (sec.Store != "" || sec.Key != "") && (!found || sec.Key == "") {
 			return Catalog{}, domain.Invalid("secrets", "give each secret a unique operator name and a valid store and key for references")
 		}
 		if e, ok := secretstores.Providers.Lookup(kind); ok {
@@ -161,7 +161,7 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 				return Catalog{}, domain.Invalid("secrets", "%s: %v", sec.Name, err)
 			}
 		}
-		seen[sec.Name] = true
+		secrets[sec.Name] = true
 		for _, runner := range sec.Runners {
 			if !runnerproto.ValidID(runner) {
 				return Catalog{}, domain.Invalid("runners", "use exact runner names")
@@ -179,7 +179,7 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 			}
 		}
 	}
-	seen = map[string]bool{}
+	seen := map[string]bool{}
 	for i := range v.Requests {
 		r := &v.Requests[i]
 		if seen[r.Name] {
@@ -203,13 +203,11 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		}
 		v.renew(old, key, hash)
 	}
-	// Requests go by their name, so one that's added later under the same name is something else.
-	for _, r := range old.Requests {
-		if _, from := old.Plugins[r.Name]; from && !seen[r.Name] {
-			if err := s.DB.ForgetPluginItem(ctx, "request", r.Name); err != nil {
-				return Catalog{}, err
-			}
-		}
+	if err := s.forget(ctx, "secret", secrets); err != nil {
+		return Catalog{}, err
+	}
+	if err := s.forget(ctx, "request", seen); err != nil {
+		return Catalog{}, err
 	}
 	v.Revision = id.New("req")
 	if err := s.DB.PutSetting(ctx, setting, v, false); err != nil {
@@ -278,4 +276,21 @@ func (v Settings) secret(name string) (RequestSecret, error) {
 		}
 	}
 	return RequestSecret{}, fmt.Errorf("set allowed hosts for secret %s", name)
+}
+
+// forget unties the requests or secrets that are gone from the plugins they came from. They go by
+// their name, so one that's added later under the same name is somebody's own.
+func (s Service) forget(ctx context.Context, kind string, here map[string]bool) error {
+	from, err := s.DB.FromPlugins(ctx, kind)
+	if err != nil {
+		return err
+	}
+	for name := range from {
+		if !here[name] {
+			if err := s.DB.ForgetPluginItem(ctx, kind, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -118,7 +118,7 @@ func (r Request) Fill(values map[string]string) (Filled, error) {
 			}
 			switch place {
 			case "path":
-				if value == "" || value == "." || value == ".." {
+				if ok && (value == "" || value == "." || value == "..") {
 					problem = errors.New("give a nonempty path segment without dot traversal")
 				}
 				return url.PathEscape(value)

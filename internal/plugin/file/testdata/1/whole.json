@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "id": "acme",
+  "name": "Acme lockers",
+  "version": "1.0.0",
+  "by": "Acme",
+  "home": "https://example.com/acme",
+  "needs": "0.13",
+  "content": {
+    "fields": [
+      { "name": "url", "label": "Address", "type": "url", "required": true, "help": "The one you open in a browser." },
+      { "name": "token", "label": "Token", "type": "secret", "required": true },
+      { "name": "room", "label": "Room", "type": "text" }
+    ],
+    "requests": [
+      {
+        "name": "lockers",
+        "description": "Lists the lockers",
+        "method": "GET",
+        "url": "${url}/lockers",
+        "headers": { "Authorization": "Bearer {{secret.token}}" },
+        "answer": { "fields": [{ "name": "number", "path": "*.number" }], "limit": 50 },
+        "class": "read"
+      },
+      {
+        "name": "open",
+        "description": "Opens the lockers of the room",
+        "method": "POST",
+        "url": "${url}/rooms/${room}/open?by=${room}",
+        "headers": { "Authorization": "Bearer {{secret.token}}" },
+        "body": { "room": "${room}" },
+        "answer": { "text": true },
+        "class": "write"
+      }
+    ],
+    "runbooks": [
+      {
+        "slug": "locker-stuck",
+        "title": "A locker is stuck",
+        "checks": ["Acme*"],
+        "body": "Look at ${url}/lockers first.\n\nThen open it by hand.\n"
+      }
+    ],
+    "checkRules": [
+      { "name": "lockers", "matchName": "Acme*", "impact": "degraded", "graceSeconds": 120 }
+    ],
+    "toolServers": [
+      { "slug": "acme", "name": "Acme", "url": "${url}/mcp", "class": "write", "readTools": ["list_*"] }
+    ]
+  }
+}

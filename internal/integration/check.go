@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
+
+	"github.com/zackpollard/firstline/internal/domain"
 )
 
 // PluginRef says which plugin a provider comes from. All of it is what the plugin says about
@@ -17,14 +18,12 @@ type PluginRef struct {
 	Version string `json:"version"`
 }
 
-var pluginID = regexp.MustCompile("^[a-z][a-z0-9-]{1,31}$")
-
 // Check says what's wrong with how a provider describes itself. The kind of a plugin's starts with
 // the plugin's ID and a dot, and that of a built-in one has no dot, so neither passes for the other.
 func Check(i Info) error {
 	own := i.Kind
 	if p := i.Plugin; p != nil {
-		if !pluginID.MatchString(p.ID) {
+		if !domain.PluginID.MatchString(p.ID) {
 			return errors.New("invalid plugin: its ID needs 2 to 32 lowercase letters, digits and hyphens, and has to start with a letter")
 		}
 		if !readable(p.Name) || !readable(p.By) || !readable(p.Version) {
@@ -117,7 +116,7 @@ func checkFields(fields []Field, plugin bool) error {
 // readable is for a name by which people tell two things apart. There has to be one, and nothing
 // in it that they can't see.
 func readable(name string) bool {
-	return strings.TrimSpace(name) != "" && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsGraphic(r) })
+	return strings.TrimSpace(name) != "" && domain.Visible(name) == name
 }
 
 // looksLike reports whether people would read one of its names and think of the other.

@@ -63,8 +63,8 @@ func (s *Store) PutPluginItem(ctx context.Context, v domain.PluginItem) error {
 	return err
 }
 
-// ForgetPluginItem ends what ties an item to its plugin. Requests need it, because they go by their
-// name, and somebody may give that to one of their own later.
+// ForgetPluginItem ends what ties an item to its plugin. Requests and secrets need it, because they
+// go by their name, and somebody may give that to one of their own later.
 func (s *Store) ForgetPluginItem(ctx context.Context, kind, itemID string) error {
 	_, err := s.exec(ctx, `DELETE FROM plugin_items WHERE kind = ? AND item_id = ?`, kind, itemID)
 	return err

@@ -1,6 +1,12 @@
 package domain
 
-import "time"
+import (
+	"regexp"
+	"time"
+)
+
+// PluginID is the form of a plugin's ID. The kind of each provider that it brings starts with it.
+var PluginID = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
 // Plugin is a file that somebody installed. What was agreed to is sealed, with the digest of the
 // file, so nobody who can only write to the database can put another file in its place.

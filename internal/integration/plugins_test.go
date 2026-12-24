@@ -76,6 +76,7 @@ func TestPluginsAreChecked(t *testing.T) {
 		"a built-in label":            func(e *integration.Entry[int]) { e.Name = "bell" },
 		"a label like a name":         func(e *integration.Entry[int]) { e.Display.Label = "Loud bell" },
 		"a hidden difference":         func(e *integration.Entry[int]) { e.Name = "Loud\u200b bell" },
+		"a letter without a shape":    func(e *integration.Entry[int]) { e.Name = "Loud bell\u3164" },
 		"a pattern that isn't one": func(e *integration.Entry[int]) {
 			e.Fields = []integration.Field{{Name: "a", Label: "A", Type: "text", Pattern: "("}}
 		},
