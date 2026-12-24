@@ -93,3 +93,17 @@ func derive(secret, salt []byte, info string, size int) []byte {
 	}
 	return key
 }
+
+// With is a phone with these keys, in the base64 that a subscription uses.
+func With(private, auth string) (Phone, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(private)
+	if err != nil {
+		return Phone{}, err
+	}
+	key, err := ecdh.P256().NewPrivateKey(raw)
+	if err != nil {
+		return Phone{}, err
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(auth)
+	return Phone{key, secret}, err
+}

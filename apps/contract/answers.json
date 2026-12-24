@@ -1,0 +1,327 @@
+{
+  "phone": {
+    "endpoint": "https://push.example.net/u/phone-1",
+    "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+  },
+  "answers": [
+    {
+      "name": "about the server",
+      "request": "GET /device/server",
+      "status": 200,
+      "body": { "v": 1, "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU" },
+      "does": "go_on"
+    },
+    {
+      "name": "paired",
+      "request": "POST /device/pair",
+      "status": 201,
+      "body": {
+        "v": 1,
+        "key": "dev_Zm9yLXRoZS1kb2NzLW9ubHktbm90LWEtcmVhbC1vbmU",
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "go_on"
+    },
+    {
+      "name": "a code that was used or is too old",
+      "request": "POST /device/pair",
+      "status": 403,
+      "body": { "error": "code", "message": "This code has expired or was used already. Show a new one in Firstline." },
+      "does": "show"
+    },
+    {
+      "name": "something the server can't use",
+      "request": "POST /device/pair",
+      "status": 400,
+      "body": { "error": "invalid", "message": "Firstline couldn't use what the app sent: use a browser push endpoint." },
+      "does": "show"
+    },
+    {
+      "name": "how the channel is",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "go_on"
+    },
+    {
+      "name": "the push address is gone",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": false,
+        "urgentOnly": false,
+        "problem": "the push address of this browser or phone expired"
+      },
+      "does": "renew"
+    },
+    {
+      "name": "the last message didn't go out",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": "the provider returned HTTP 500"
+      },
+      "does": "renew"
+    },
+    {
+      "name": "the server sends to another address than this phone's",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "renew"
+    },
+    {
+      "name": "the server has another push key",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "renew"
+    },
+    {
+      "name": "its owner switched it off",
+      "request": "GET /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": false,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "off"
+    },
+    {
+      "name": "a phone that isn't paired any more",
+      "request": "GET /device/channel",
+      "status": 401,
+      "body": { "error": "unpaired", "message": "This phone isn't paired with Firstline any more. Show a new code there to pair it again." },
+      "does": "unpaired"
+    },
+    {
+      "name": "too often",
+      "request": "GET /device/channel",
+      "status": 429,
+      "body": { "error": "too_many", "message": "That was too often. Try again in a minute." },
+      "does": "again"
+    },
+    {
+      "name": "a new push address",
+      "request": "PUT /device/channel",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "go_on"
+    },
+    {
+      "name": "not while a page waits",
+      "request": "DELETE /device/channel",
+      "status": 409,
+      "body": { "error": "conflict", "message": "A live page uses this channel. Acknowledge the page first." },
+      "does": "show"
+    },
+    { "name": "unpaired", "request": "DELETE /device/channel", "status": 200, "body": {}, "does": "go_on" },
+    {
+      "name": "a test on its way",
+      "request": "POST /device/test",
+      "status": 200,
+      "body": {
+        "v": 1,
+        "name": "Pixel 9",
+        "owner": "Ada",
+        "pushKey": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "endpointHash": "f2853964b69d37d72ed65cf8e488725f26d3f4cb6081be7ee9393fd360293075",
+        "enabled": true,
+        "urgentOnly": false,
+        "problem": ""
+      },
+      "does": "go_on"
+    },
+    {
+      "name": "a test that didn't go out",
+      "request": "POST /device/test",
+      "status": 502,
+      "body": { "error": "push", "message": "The test didn't go out: the provider returned HTTP 500." },
+      "does": "show"
+    },
+    {
+      "name": "acknowledged",
+      "request": "POST /ack/abc",
+      "status": 200,
+      "body": { "v": 1, "status": "acknowledged", "by": "Ada", "title": "Photos is down", "url": "https://firstline.example.com/app/incidents/1" },
+      "does": "acknowledged"
+    },
+    {
+      "name": "the page still waits",
+      "request": "GET /ack/abc",
+      "status": 200,
+      "body": { "v": 1, "status": "waiting", "title": "Photos is down", "url": "https://firstline.example.com/app/incidents/1" },
+      "does": "waiting"
+    },
+    {
+      "name": "too late to acknowledge",
+      "request": "POST /ack/abc",
+      "status": 410,
+      "body": {
+        "error": "ended",
+        "message": "This page has ended, so nothing was acknowledged: the incident was resolved, or a newer page replaced it."
+      },
+      "does": "ended"
+    },
+    {
+      "name": "a link that never was",
+      "request": "POST /ack/abc",
+      "status": 404,
+      "body": { "error": "unknown", "message": "This page can't be acknowledged from here. Open Firstline to do it." },
+      "does": "show"
+    },
+    { "name": "the page arrived", "request": "POST /ack/abc/arrived", "status": 204, "does": "go_on" },
+    { "name": "the test arrived", "request": "POST /ack/test.chn_1.xyz/arrived", "status": 204, "does": "go_on" },
+    {
+      "name": "nothing by that name arrived",
+      "request": "POST /ack/abc/arrived",
+      "status": 404,
+      "text": "This acknowledgement link isn't valid. Sign in to Firstline to acknowledge the page.\n",
+      "does": "stop"
+    },
+    {
+      "name": "not from this server: trouble inside it",
+      "request": "POST /ack/abc",
+      "status": 500,
+      "body": { "error": "server", "message": "Firstline couldn't do that just now. Try again." },
+      "does": "again"
+    },
+    {
+      "name": "not from this server: somebody else changed the channel",
+      "request": "PUT /device/channel",
+      "status": 409,
+      "body": { "error": "conflict", "message": "Somebody changed this channel at the same moment. Try again." },
+      "does": "again"
+    },
+    {
+      "name": "not from this server: a newer one with an error this app doesn't know",
+      "request": "POST /device/pair",
+      "status": 422,
+      "body": { "error": "later", "message": "Ada has five phones already. Remove one first." },
+      "does": "show"
+    },
+    {
+      "name": "not from this server: a newer one with a state this app doesn't know",
+      "request": "GET /ack/abc",
+      "status": 200,
+      "body": { "v": 4, "status": "handed_over", "title": "Photos is down", "url": "https://firstline.example.com/app/incidents/1" },
+      "does": "waiting"
+    },
+    {
+      "name": "not from Firstline: a proxy while it restarts",
+      "request": "POST /ack/abc",
+      "status": 502,
+      "text": "<html><h1>502 Bad Gateway</h1></html>",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a sign-in page, which acknowledges nothing",
+      "request": "POST /ack/abc",
+      "status": 200,
+      "text": "<html><h1>Sign in</h1></html>",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a proxy that found nothing, which doesn't end the page",
+      "request": "POST /ack/abc",
+      "status": 404,
+      "text": "404 page not found\n",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a proxy that wants a password, which doesn't unpair the phone",
+      "request": "GET /device/channel",
+      "status": 401,
+      "text": "<html><h1>Unauthorized</h1></html>",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: JSON of something else",
+      "request": "GET /device/channel",
+      "status": 401,
+      "body": { "detail": "authentication required" },
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a redirect to a sign-in",
+      "request": "GET /device/server",
+      "status": 302,
+      "text": "",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a server that doesn't know the app",
+      "request": "GET /device/server",
+      "status": 404,
+      "text": "404 page not found\n",
+      "does": "again"
+    },
+    {
+      "name": "not from Firstline: a proxy that's in the way when the page arrives",
+      "request": "POST /ack/abc/arrived",
+      "status": 502,
+      "text": "<html><h1>502 Bad Gateway</h1></html>",
+      "does": "again"
+    }
+  ]
+}

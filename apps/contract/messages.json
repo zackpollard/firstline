@@ -1,0 +1,137 @@
+[
+  {
+    "name": "an urgent page",
+    "text": "{\"v\":1,\"title\":\"Photos is down\",\"body\":\"Photos is marked critical and has been down for 13 minutes.\",\"url\":\"https://firstline.example.com/app/incidents/9\",\"ackUrl\":\"https://firstline.example.com/ack/abc\",\"arrivedUrl\":\"https://firstline.example.com/ack/abc/arrived\",\"sentAt\":\"2026-12-24T03:00:00Z\",\"urgent\":true,\"loud\":true,\"final\":false}",
+    "shows": {
+      "title": "Photos is down",
+      "body": "Photos is marked critical and has been down for 13 minutes.",
+      "url": "https://firstline.example.com/app/incidents/9",
+      "ackUrl": "https://firstline.example.com/ack/abc",
+      "arrivedUrl": "https://firstline.example.com/ack/abc/arrived",
+      "sentAt": "2026-12-24T03:00:00Z",
+      "urgent": true,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "a page that can wait, while its reader is up",
+    "text": "{\"v\":1,\"title\":\"A question about backups\",\"body\":\"May the old copies go?\",\"url\":\"https://firstline.example.com/app/incidents/10\",\"ackUrl\":\"https://firstline.example.com/ack/def\",\"arrivedUrl\":\"https://firstline.example.com/ack/def/arrived\",\"sentAt\":\"2026-12-24T11:00:00Z\",\"urgent\":false,\"loud\":false,\"final\":false}",
+    "shows": {
+      "title": "A question about backups",
+      "body": "May the old copies go?",
+      "url": "https://firstline.example.com/app/incidents/10",
+      "ackUrl": "https://firstline.example.com/ack/def",
+      "arrivedUrl": "https://firstline.example.com/ack/def/arrived",
+      "sentAt": "2026-12-24T11:00:00Z",
+      "urgent": false,
+      "loud": false,
+      "final": false
+    }
+  },
+  {
+    "name": "a test",
+    "text": "{\"v\":1,\"title\":\"Firstline test\",\"body\":\"This channel can receive pages.\",\"url\":\"\",\"arrivedUrl\":\"https://firstline.example.com/ack/test.chn_1.xyz/arrived\",\"sentAt\":\"2026-12-24T03:00:00Z\",\"urgent\":false,\"loud\":false,\"final\":true}",
+    "shows": {
+      "title": "Firstline test",
+      "body": "This channel can receive pages.",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": "https://firstline.example.com/ack/test.chn_1.xyz/arrived",
+      "sentAt": "2026-12-24T03:00:00Z",
+      "urgent": false,
+      "loud": false,
+      "final": true
+    }
+  },
+  {
+    "name": "a newer server, with fields and a version that this app doesn't know",
+    "text": "{\"v\":7,\"title\":\"Photos is down\",\"body\":\"é🙂 \\\"quoted\\\"\\nand a second line\",\"url\":\"https://firstline.example.com/app/incidents/9\",\"ackUrl\":\"https://firstline.example.com/ack/abc\",\"arrivedUrl\":\"https://firstline.example.com/ack/abc/arrived\",\"sentAt\":\"2026-12-24T03:00:00Z\",\"urgent\":true,\"loud\":true,\"final\":false,\"actions\":[{\"kind\":\"call\"}],\"colour\":null}",
+    "shows": {
+      "title": "Photos is down",
+      "body": "é🙂 \"quoted\"\nand a second line",
+      "url": "https://firstline.example.com/app/incidents/9",
+      "ackUrl": "https://firstline.example.com/ack/abc",
+      "arrivedUrl": "https://firstline.example.com/ack/abc/arrived",
+      "sentAt": "2026-12-24T03:00:00Z",
+      "urgent": true,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "nothing but a title, which is loud because nobody said otherwise",
+    "text": "{\"title\":\"Photos is down\"}",
+    "shows": {
+      "title": "Photos is down",
+      "body": "",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": null,
+      "sentAt": null,
+      "urgent": false,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "links that aren't https, which count as missing",
+    "text": "{\"v\":1,\"title\":\"Photos is down\",\"body\":\"\",\"url\":\"javascript:alert(1)\",\"ackUrl\":\"http://firstline.example.com/ack/abc\",\"arrivedUrl\":\"/ack/abc/arrived\",\"sentAt\":\"yesterday\",\"urgent\":true,\"loud\":true,\"final\":false}",
+    "shows": {
+      "title": "Photos is down",
+      "body": "",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": null,
+      "sentAt": null,
+      "urgent": true,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "values of the wrong type, which count as missing",
+    "text": "{\"v\":\"2\",\"title\":\"Photos is down\",\"body\":7,\"url\":[],\"ackUrl\":null,\"arrivedUrl\":{},\"sentAt\":1766545200,\"urgent\":1,\"loud\":\"no\",\"final\":\"true\"}",
+    "shows": {
+      "title": "Photos is down",
+      "body": "",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": null,
+      "sentAt": null,
+      "urgent": false,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "not JSON",
+    "text": "Photos is down",
+    "shows": {
+      "title": "Firstline needs you",
+      "body": "Open it to see why.",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": null,
+      "sentAt": null,
+      "urgent": false,
+      "loud": true,
+      "final": false
+    }
+  },
+  {
+    "name": "JSON without a title",
+    "text": "{\"v\":1,\"body\":\"It needs you.\"}",
+    "shows": {
+      "title": "Firstline needs you",
+      "body": "Open it to see why.",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": null,
+      "sentAt": null,
+      "urgent": false,
+      "loud": true,
+      "final": false
+    }
+  }
+]
