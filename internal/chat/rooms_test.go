@@ -283,3 +283,77 @@ func TestAnEditThatHasToWaitHoldsUpNothing(t *testing.T) {
 		}
 	})
 }
+
+// under is an app that starts a thread from its card, like Slack and Discord.
+type under struct{ *recorder }
+
+func (a under) Features() channels.Features {
+	f := a.recorder.Features()
+	f.Under = true
+	return f
+}
+
+// An app can limit new threads by themselves too. What's asked is posted anyway, and says which
+// incident it's about. The thread starts later.
+func TestAThreadThatHasToWaitHoldsUpNothing(t *testing.T) {
+	for _, fromCard := range []bool{true, false} {
+		storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+			s, r, _, app := fixture(t, db, clk, true)
+			app.every = true
+			if fromCard {
+				r.app = under{app}
+			}
+			check(t, s.syncRoom(t.Context(), r))
+			clk.Advance(time.Second)
+			films, quiet := unpaged(t, db, "Films is down"), unpaged(t, db, "Uploads are slow")
+			call := domain.ToolCall{Tool: "docker_restart", IncidentID: &films.ID, Args: []byte(`{"container":"films"}`), Status: domain.CallPendingApproval, Decision: domain.EffectAsk}
+			check(t, db.InsertToolCall(t.Context(), &call))
+			check(t, db.InsertQuestion(t.Context(), &domain.Question{IncidentID: films.ID, Body: "Did you change anything?", Options: []string{"Yes", "No"}}))
+			check(t, db.InsertMessage(t.Context(), &domain.Message{IncidentID: films.ID, Direction: domain.FromAgent, Kind: domain.MessageText, Body: "I’m looking at it."}))
+			app.hook = func(p post) error {
+				if p.Kind == "topic" {
+					return channels.RateLimit(time.Minute)
+				}
+				return nil
+			}
+			find := func(kind, text string) (post, bool) {
+				posts := app.sent()
+				n := slices.IndexFunc(posts, func(p post) bool { return p.Kind == kind && strings.Contains(p.Plain(), text) })
+				if n < 0 {
+					return post{}, false
+				}
+				return posts[n], true
+			}
+			if err := s.syncRoom(t.Context(), r); !errors.Is(err, channels.StatusError(429)) {
+				t.Errorf("what has to wait is %v", err)
+			}
+			for kind, text := range map[string]string{"approval": "Restart films", "question": "Did you change anything?"} {
+				if p, ok := find(kind, text); !ok || p.Thread != "" || !strings.Contains(p.Plain(), titleOf(films)) {
+					t.Errorf("without a thread, the %s is %v: %+v", kind, ok, p)
+				}
+			}
+			if _, ok := find("text", "looking at it"); ok != fromCard {
+				t.Errorf("without a card nobody can tell what this is about, and it was posted: %v", ok)
+			}
+			if sent, _, _ := cards(app, titleOf(quiet)); sent > 0 != fromCard {
+				t.Errorf("there are %d cards of the other one", sent)
+			}
+			app.hook = nil
+			check(t, s.syncRoom(t.Context(), r))
+			for _, i := range []domain.Incident{films, quiet} {
+				if _, ok := find("topic", titleOf(i)); !ok {
+					t.Errorf("later %s still has no thread", titleOf(i))
+				}
+				if sent, _, _ := cards(app, titleOf(i)); sent != 1 {
+					t.Errorf("%s has %d cards", titleOf(i), sent)
+				}
+			}
+			if _, ok := find("text", "looking at it"); !ok {
+				t.Error("what it said is lost")
+			}
+			if n := len(slices.DeleteFunc(app.sent(), func(p post) bool { return p.Kind != "approval" || p.Message != "" })); n != 1 {
+				t.Errorf("it asked %d times", n)
+			}
+		})
+	}
+}

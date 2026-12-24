@@ -550,3 +550,36 @@ func TestAnOldCardDoesNotHoldUpAnApproval(t *testing.T) {
 		w.Post("Restart films-db on web-1", "Approve")
 	})
 }
+
+// Discord limits new threads by themselves. What's asked, also about another incident, doesn't wait.
+func TestALimitOnThreads(t *testing.T) {
+	night(t, map[string]string{"approve": "true", "everyIncident": "true", "topics": "true"}, func(w *chattest.World, s *service) {
+		photos := w.Post("Restart photos", "Approve")
+		s.refuseWith("POST /channels/"+room+"/messages/", 429)
+		films := w.Open("Films is down")
+		w.Call(films, "docker_restart", `{"runner":"web-1","container":"films","reason":"It may be stuck."}`)
+		w.Asks(films, "Did you change anything?", "Yes", "No")
+		w.Pass()
+		for _, text := range []string{"Restart films", "Did you change anything?"} {
+			if p := w.Post(text); p.Thread != "" || p.Reply != w.Post("Films is down", "Timeline").ID {
+				w.Errorf("without a thread %q isn't under the card: %+v", text, p)
+			}
+		}
+		w.Press(w.Account, "Approve", "Restart films")
+		w.Press(w.Account, "Yes, run it")
+		if w.Pass(); w.Run != 1 {
+			w.Errorf("it was approved, and ran %d times", w.Run)
+		}
+		if p := w.Post("Restart photos"); p.ID != photos.ID || p.Thread == "" {
+			w.Errorf("the other incident was posted again: %+v", p)
+		}
+		s.refuseWith("", 0)
+		time.Sleep(time.Minute)
+		w.Pass()
+		w.Asks(films, "Is it better now?", "Yes", "No")
+		w.Pass()
+		if p := w.Post("Is it better now?"); p.Thread == "" {
+			w.Error("once it may, it still doesn't start the thread")
+		}
+	})
+}

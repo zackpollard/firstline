@@ -45,7 +45,7 @@ type pass struct {
 	incident domain.Incident
 	calls    []domain.ToolCall
 	posted   map[string]store.ChatPost
-	late     error // why something that's there already couldn't be changed yet
+	late     error // why something couldn't be changed or started yet that the rest needn't wait for
 }
 
 // followed is an incident that a chat shows, and the first of its rooms that does.
@@ -224,8 +224,9 @@ func (p *pass) send(ctx context.Context, item string, v post) error {
 	return errMore
 }
 
-// waits reports whether a message that's there already can't be changed yet, and remembers that. An
-// app can limit edits by themselves, and what's asked now can't wait for an old message.
+// waits reports whether a message that's there already can't be changed yet, or a thread can't be
+// started yet, and remembers that. An app can limit either by itself, and what's asked now can't wait
+// for it.
 func (p *pass) waits(err error) bool {
 	if !errors.Is(err, channels.StatusError(429)) {
 		return false
@@ -347,6 +348,9 @@ func (p *pass) card(ctx context.Context) error {
 	}
 	if p.posted["card"].Message == "" && v.Thread == "" && p.room.app.Preferences().Topics && p.room.app.Features().Threads && p.incident.Status.Open() {
 		thread, err := p.write(ctx, p.room, post{Kind: "topic", Title: redact.StoredText(v.Title), Idle: p.needs == store.NeedsNobody})
+		if p.waits(err) {
+			return nil // what's asked needn't wait for the topic, and says which incident it's about
+		}
 		if err != nil {
 			if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
 				return err
@@ -371,6 +375,9 @@ func (p *pass) branch(ctx context.Context) error {
 		return nil
 	}
 	thread, err := p.write(ctx, p.room, post{Kind: "topic", Message: card, Title: redact.StoredText(titleOf(p.incident)), Idle: p.needs == store.NeedsNobody})
+	if p.waits(err) {
+		return nil // what's new goes under the card until then
+	}
 	if err != nil {
 		if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
 			return err
@@ -468,6 +475,9 @@ func (p *pass) confirmations(ctx context.Context) error {
 // messages passes on what the responder says. It never changes, so once is enough, even if the
 // topic it was said in is gone.
 func (p *pass) messages(ctx context.Context) error {
+	if p.late != nil && p.posted["card"].Message == "" {
+		return nil // nobody could tell what they're about
+	}
 	list, err := p.DB.Messages(ctx, p.incident.ID, 0, 10000)
 	if err != nil {
 		return err

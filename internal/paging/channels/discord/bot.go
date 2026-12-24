@@ -147,7 +147,8 @@ func (b bot) branch(ctx context.Context, address, channel string, p channels.Cha
 	if name == "" {
 		name = "Incident"
 	}
-	err := b.ask(ctx, address, http.MethodPost, "/channels/"+channel+"/messages/"+p.Message+"/threads", object{"name": name, "auto_archive_duration": quiet}, &thread)
+	// Threads have a limit of their own, and what's asked now can go under the card meanwhile.
+	err := b.ask(ctx, address+"/threads", http.MethodPost, "/channels/"+channel+"/messages/"+p.Message+"/threads", object{"name": name, "auto_archive_duration": quiet}, &thread)
 	if code(err) == alreadyHasThread {
 		// Somebody was faster, or it was deleted since. A message only ever has one.
 		if there := b.ask(ctx, address, http.MethodGet, "/channels/"+p.Message, nil, &thread); there != nil && code(there) != unknownChannel {

@@ -381,6 +381,52 @@ func TestRateLimitHoldsTheChat(t *testing.T) {
 	}
 }
 
+// Telegram counts topics by themselves. A chat that had enough of them can still be asked something.
+func TestALimitOnTopicsDoesNotHoldUpAMessage(t *testing.T) {
+	limited, topics := true, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "ForumTopic") {
+			topics++
+			if limited {
+				w.WriteHeader(429)
+				fmt.Fprint(w, `{"ok":false,"error_code":429,"parameters":{"retry_after":600}}`)
+				return
+			}
+		}
+		if strings.HasSuffix(r.URL.Path, "Stickers") {
+			fmt.Fprint(w, `{"ok":true,"result":[]}`)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":87,"message_thread_id":45}}`)
+	}))
+	defer server.Close()
+	now := time.Now()
+	for name, ask := range map[string]func(Channel) error{
+		"a new one": func(bot Channel) error {
+			return write(t.Context(), bot, channels.ChatPost{Kind: "topic", Title: "Photos is down"})
+		},
+		"a new name": func(bot Channel) error { return bot.UpdateTopic(t.Context(), "45", "Photos is down", "resolved") },
+	} {
+		limited, topics = true, 0
+		bot := Channel{Client: redirect{server}, ChatID: "12345", Token: "limited", pacer: &channels.Pacer{}, now: func() time.Time { return now }}
+		for range 2 {
+			if err := ask(bot); channels.RetryAfter(err, now) != 10*time.Minute {
+				t.Error(name, err)
+			}
+		}
+		if topics != 1 {
+			t.Error(name, "was asked for again before the wait was over")
+		}
+		if err := write(t.Context(), bot, channels.ChatPost{Kind: "approval", Text: "Restart photos?"}); err != nil {
+			t.Error("a question waits for", name, err)
+		}
+		limited, now = false, now.Add(11*time.Minute)
+		if err := ask(bot); err != nil {
+			t.Error(name, err)
+		}
+	}
+}
+
 // Nothing that a chat needs may hold up a page: a topic, a pin or the bot's own name can each reach
 // a limit of its own.
 func TestALimitOnTheChatDoesNotHoldUpAPage(t *testing.T) {

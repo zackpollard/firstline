@@ -18,7 +18,7 @@ If it’s your channel, open **On call → Channels** and press **Link my accoun
 
 ## In a group
 
-An incident has one topic and one card in a group, however many people get their pages there. The bot answers when somebody presses a button, sends a command, replies to one of its messages or writes in an incident’s topic. It leaves everything else alone. Somebody who isn’t linked is told so in private, at most once a day.
+An incident has one topic and one card in a group, however many people get their pages there. The bot answers when somebody presses a button, sends a command, replies to one of its messages or writes in an incident’s topic. It leaves everything else alone. Somebody who isn’t linked is told so in private, at most once a day. Telegram limits how many topics a bot can make in a short time. Until it takes the next one, questions and approvals come in the group itself and name their incident.
 
 ## During an incident
 

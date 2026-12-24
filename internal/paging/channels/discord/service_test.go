@@ -151,7 +151,9 @@ type service struct {
 	asked    []string
 	refuse   func(form) bool
 	refused  int
-	oldEdits int // the status for those it had enough of
+	oldEdits int    // the status for those it had enough of
+	limited  string // the start of a request that it answers with limit
+	limit    int
 	wrong    []string
 	window   string // what the last one asked for
 }
@@ -227,15 +229,19 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		say(n.status, dict{"code": n.code, "message": "No, with " + token, "errors": dict{}})
 	}
-	if s.status != 0 {
-		switch s.status {
+	status := s.status
+	if s.limit != 0 && strings.HasPrefix(r.Method+" "+path, s.limited) {
+		status = s.limit
+	}
+	if status != 0 {
+		switch status {
 		case 429:
 			w.Header().Set("Retry-After", "45")
 			say(429, dict{"message": "You are being rate limited.", "retry_after": 44.65, "global": false})
 		case 403:
 			reject(noAccess)
 		default:
-			reject(no{s.status, 0})
+			reject(no{status, 0})
 		}
 		return
 	}
@@ -1042,6 +1048,11 @@ func (s *service) Unconfirmed() int { s.mu.Lock(); defer s.mu.Unlock(); return s
 func (s *service) Lines() int       { s.mu.Lock(); defer s.mu.Unlock(); return s.lines }
 func (s *service) Requests() int    { s.mu.Lock(); defer s.mu.Unlock(); return s.requests }
 func (s *service) Fail(status int)  { s.mu.Lock(); defer s.mu.Unlock(); s.status = status }
+
+// refuseWith is Fail for some requests: those that start like this. 0 ends it.
+func (s *service) refuseWith(request string, status int) {
+	s.with(func() { s.limited, s.limit = request, status })
+}
 
 // Remove leaves the thread that started from a message.
 func (s *service) Remove(id string) {

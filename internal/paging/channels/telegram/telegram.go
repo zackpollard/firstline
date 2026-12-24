@@ -61,14 +61,17 @@ func (t Channel) call(ctx context.Context, method string, data, result any) erro
 	return t.post(ctx, method, "application/json", body, result)
 }
 
-// about is what a request counts against: a chat, or the bot itself. Reading, and answering a
-// press, count against neither.
+// about is what a request counts against: a chat, its topics, or the bot itself. Reading, and
+// answering a press, count against none of them. A chat that had enough new topics still takes
+// messages.
 func (t Channel) about(method string) string {
 	switch method {
 	case "getUpdates", "answerCallbackQuery":
 		return ""
 	case "getMe", "getForumTopicIconStickers", "setChatMenuButton":
 		return "bot"
+	case "createForumTopic", "editForumTopic":
+		return t.ChatID + "/topics"
 	}
 	if strings.HasPrefix(method, "getMy") || strings.HasPrefix(method, "setMy") {
 		return "bot"

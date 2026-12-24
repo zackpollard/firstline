@@ -56,6 +56,7 @@ The channel’s page in Firstline says what Discord refused and what to do about
 - **The bot is missing a permission.** Allow it in the channel’s settings, or press **Find a chat** in **Add a channel** and add the bot to the server again.
 - **The bot can’t write to you.** Share a server with it, and allow direct messages from that server in its privacy settings.
 - **A card is out of date.** Discord limits how often a message that’s older than an hour can change. New questions and approvals still arrive, and the card follows later.
+- **An incident has no thread yet.** Discord limits how many new ones there can be. What’s asked goes under the card until then.
 
 ## Only pages, without a bot
 
