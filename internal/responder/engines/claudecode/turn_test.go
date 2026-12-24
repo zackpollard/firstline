@@ -362,12 +362,26 @@ func gone(t *testing.T, pid int) {
 	t.Errorf("process %d is still running", pid)
 }
 
-func TestAHungToolIsKilledWithItsChildren(t *testing.T) {
-	recording := filepath.Join(t.TempDir(), "r.jsonl")
-	must(t, os.WriteFile(recording, []byte(`{"type":"user","isReplay":true,"uuid":"x"}`+"\n"), 0o600))
-	f := newFixture(t, script{First: recording, Hang: true})
-	f.engine.quiet = 300 * time.Millisecond
+// hangsAfter plays a tool that hears the message, says one thing and then nothing more. It may
+// be quiet for as long as given, but only from what it said: starting a process can take
+// seconds on a busy computer, and that isn't what the tests with this are about.
+func hangsAfter(t *testing.T, content string, s script, quiet time.Duration) (f *fixture, said func() time.Time) {
+	t.Helper()
+	s.First, s.Hang = filepath.Join(t.TempDir(), "r.jsonl"), true
+	must(t, os.WriteFile(s.First, []byte(`{"type":"user","isReplay":true,"uuid":"x"}
+{"type":"assistant","message":{"content":[`+content+`]}}
+`), 0o600))
+	f = newFixture(t, s)
+	var at time.Time
+	f.onText = func(string) { at, f.engine.quiet = time.Now(), quiet }
 	f.send("msg_1", "hello")
+	return f, func() time.Time { return at }
+}
+
+const saysSomething = `{"type":"text","text":"Working on it."}`
+
+func TestAHungToolIsKilledWithItsChildren(t *testing.T) {
+	f, _ := hangsAfter(t, saysSomething, script{}, 300*time.Millisecond)
 	_, err := f.turn()
 	if failed, ok := errors.AsType[*engines.EngineError](err); !ok || failed.Kind != engines.FailureHung {
 		t.Errorf("got %v", err)
@@ -379,11 +393,7 @@ func TestAHungToolIsKilledWithItsChildren(t *testing.T) {
 
 // Something the tool started may outlive it and keep its output open.
 func TestWhatTheToolStartedCantHoldTheTurnUp(t *testing.T) {
-	recording := filepath.Join(t.TempDir(), "r.jsonl")
-	must(t, os.WriteFile(recording, []byte(`{"type":"user","isReplay":true,"uuid":"x"}`+"\n"), 0o600))
-	f := newFixture(t, script{First: recording, Hang: true, Escape: true})
-	f.engine.quiet = 300 * time.Millisecond
-	f.send("msg_1", "hello")
+	f, _ := hangsAfter(t, saysSomething, script{Escape: true}, 300*time.Millisecond)
 	ended := make(chan error, 1)
 	go func() { _, err := f.turn(); ended <- err }()
 	defer func() { _ = syscall.Kill(f.calls("--print")[0].Child, syscall.SIGKILL) }()
@@ -424,19 +434,13 @@ func TestAPanicStopsTheTool(t *testing.T) {
 }
 
 func TestAToolCallMayTakeLonger(t *testing.T) {
-	recording := filepath.Join(t.TempDir(), "r.jsonl")
-	must(t, os.WriteFile(recording, []byte(`{"type":"user","isReplay":true,"uuid":"x"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t"}]}}
-`), 0o600))
-	f := newFixture(t, script{First: recording, Hang: true})
-	f.engine.quiet, f.engine.quietInTool = 200*time.Millisecond, time.Second
-	f.send("msg_1", "hello")
-	start := time.Now()
+	f, said := hangsAfter(t, saysSomething+`,{"type":"tool_use","id":"t"}`, script{}, 200*time.Millisecond)
+	f.engine.quietInTool = time.Second
 	_, err := f.turn()
 	if failed, ok := errors.AsType[*engines.EngineError](err); !ok || failed.Kind != engines.FailureHung {
 		t.Errorf("got %v", err)
 	}
-	if took := time.Since(start); took < time.Second {
+	if took := time.Since(said()); said().IsZero() || took < time.Second {
 		t.Errorf("gave up after %s while a tool was running", took)
 	}
 }
