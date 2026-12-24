@@ -38,7 +38,7 @@ Another tool that dies goes quiet, and quiet looks like good news. For each one 
 
 In your profile, set your time zone and the hours you want to be paged for ordinary things. Serious incidents ignore them; **Settings > Paging** says what counts as serious.
 
-Under **On call**, add a way to reach you and send a test. Pushover and ntfy are the loudest. With Pushover or Telegram, you can acknowledge from the notification even when Firstline can't be reached from the internet.
+Under **On call**, add a way to reach you and send a test. Pushover and ntfy are the loudest. With Pushover, or a bot in [Telegram](telegram.md), [Slack](slack.md) or [Discord](discord.md), you can acknowledge from the message even when Firstline can't be reached from the internet.
 
 ## 5. Put the responder to work
 

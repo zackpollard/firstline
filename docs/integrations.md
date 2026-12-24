@@ -64,7 +64,7 @@ The settings are stored encrypted as a whole. Leaving them out of an edit keeps 
 
 Add the `chat` capability to a channel and implement [channels.Chat](../internal/paging/channels/chat.go). Everything about incidents, accounts and approvals is done outside the adapter, which never has to know what a post is for. There are two examples. [Letter](../internal/providers/examples/letter/letter.go) reads a queue and only has plain messages. [Intercom](../internal/providers/examples/intercom/intercom.go) holds a connection and uses threads, buttons and forms.
 
-`Send` still delivers pages. `Write` returns the ID of the message, or of the thread for a new topic, as a string in whatever form the app uses. Send a post with the context from `channels.SeeThrough`, so a shutdown doesn't cut it off after the app took it. Preserve reply targets, silence and the distinction between text, code and buttons. Declare editing, buttons, threads, forms, drafts, files, reactions and pins through `Features`, and set `Under` if a thread hangs from a card. `Features` can depend on the address, when a private chat has no threads or, with `Rings`, can't be quiet. An app without editing gets a new card when the incident itself changes, but not for each step of the responder.
+`Send` still delivers pages. `Write` returns the ID of the message, or of the thread for a new topic, as a string in whatever form the app uses. Send a post with the context from `channels.SeeThrough`, so a shutdown doesn't cut it off after the app took it. Preserve reply targets, silence and the distinction between text, code and buttons. Declare editing, buttons, threads, forms, drafts, files, reactions and pins through `Features`, and set `Under` if a thread hangs from a card. If people can't write a command with a slash in front, set `Command` to what they write instead, such as `/firstline `. The help then says it that way. `Features` can depend on the address, when a private chat has no threads or, with `Rings`, can't be quiet. An app without editing gets a new card when the incident itself changes, but not for each step of the responder.
 
 `Connect` opens a connection and returns once the app has let the bot in. Firstline has one per bot at a time, reads it and closes it.
 
@@ -85,7 +85,17 @@ When a kind can also be connected in a simpler way, such as an address that only
 
 `channelstest.ChatProblems` holds every chat to this. It needs a fake of the app that answers the way its documentation says. A test makes sure that each chat runs it. `chattest.Night` plays an incident with the same fake and Firstline's real services, from the page to the end, with presses that come twice, a dropped connection and another replica in between.
 
-For Telegram, use `botToken` and a numeric `chatId` as strings. The optional string settings are `topics` (default `"true"`), `everyIncident` (default `"false"`) and `approve` (default `"false"`). See [setup and use](telegram.md). The adapter uses [Bot API messages and updates](https://core.telegram.org/bots/api), [private Start links](https://core.telegram.org/bots/features#deep-linking) and [Telegram’s sending limits](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this).
+Say the same thing in the same words as the other chats. [say.go](../internal/paging/channels/say.go) has the commands and what they do, the sentences for something that's too long, times, cutting and escaping links, and what's left of a page when an app refuses its buttons or its layout.
+
+Every chat takes its settings as strings. The switches are `topics` (default `"true"`), `everyIncident` (default `"false"`) and `approve` (default `"false"`).
+
+| Kind | Settings of a bot | Only pages |
+| --- | --- | --- |
+| `telegram` | `botToken`, and `chatId` as a number | |
+| `slack` | `appToken`, `botToken`, and `channel` with the ID of a channel or an account | `url` |
+| `discord` | `botToken`, and `channel` with the ID of a channel, or of an account with an `@` in front | `url` |
+
+See [Telegram](telegram.md), [Slack](slack.md) and [Discord](discord.md) for setup and use, and for the documentation that each adapter follows. Telegram's uses [Bot API messages and updates](https://core.telegram.org/bots/api), [private Start links](https://core.telegram.org/bots/features#deep-linking) and [Telegram’s sending limits](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this).
 
 ## Publish targets
 
