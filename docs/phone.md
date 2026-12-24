@@ -39,7 +39,15 @@ Open the console on your phone, install it, and press **Set up this device** und
   - In the phone's settings, open **Apps**, then your browser, then its battery use, and choose **Unrestricted**. Otherwise a page can wait until you pick the phone up.
   - Send a test, hold its notification until the settings come up, and turn on **Override Do Not Disturb**. In silent mode it still makes no sound.
 
-**Acknowledge** in the notification works without opening anything, also on the lock screen. It then says **Acknowledged**. If that didn't work, it says so and opens the page.
+**Acknowledge** in the notification works without opening anything, also on the lock screen. It then says who acknowledged it, or that the page is over. If Firstline can't be reached, it says loudly that nothing was acknowledged, and opens the page.
+
+Firstline notices when a page doesn't arrive on a phone that usually says so, and then pages the next person after a minute instead of waiting. **Last arrived** beside a channel is when that phone last said so.
+
+## The Firstline app
+
+**Pair a phone** under **On call > Channels** shows a code for the app. It works once, for ten minutes, and whoever scans it gets your pages. The app says by itself what would keep a page quiet on that phone, and takes you to the setting. Its channel has a **Night** button like the others.
+
+The app only pages. For everything else it opens the console in the phone's browser, so sign in there once.
 
 ## Try it at night
 

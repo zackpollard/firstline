@@ -31,16 +31,16 @@
   },
   {
     "name": "a test",
-    "text": "{\"v\":1,\"title\":\"Firstline test\",\"body\":\"This channel can receive pages.\",\"url\":\"\",\"arrivedUrl\":\"https://firstline.example.com/ack/test.chn_1.xyz/arrived\",\"sentAt\":\"2026-12-24T03:00:00Z\",\"urgent\":false,\"loud\":false,\"final\":true}",
+    "text": "{\"v\":1,\"title\":\"Firstline test\",\"body\":\"An urgent page comes like this, just as loud. If your phone stayed quiet, the list of your channels in Firstline says what to change.\",\"url\":\"\",\"arrivedUrl\":\"https://firstline.example.com/ack/test.chn_1.abc.xyz/arrived\",\"sentAt\":\"2026-12-24T03:00:00Z\",\"urgent\":true,\"loud\":true,\"final\":true}",
     "shows": {
       "title": "Firstline test",
-      "body": "This channel can receive pages.",
+      "body": "An urgent page comes like this, just as loud. If your phone stayed quiet, the list of your channels in Firstline says what to change.",
       "url": null,
       "ackUrl": null,
-      "arrivedUrl": "https://firstline.example.com/ack/test.chn_1.xyz/arrived",
+      "arrivedUrl": "https://firstline.example.com/ack/test.chn_1.abc.xyz/arrived",
       "sentAt": "2026-12-24T03:00:00Z",
-      "urgent": false,
-      "loud": false,
+      "urgent": true,
+      "loud": true,
       "final": true
     }
   },
@@ -132,6 +132,21 @@
       "urgent": false,
       "loud": true,
       "final": false
+    }
+  },
+  {
+    "name": "a word about somebody's own phone, which needs no answer",
+    "text": "{\"v\":1,\"title\":\"Sign in to Firstline again soon\",\"body\":\"Your sign-in on an iPhone ends on Thursday 31 December. Sign in again before then, and a page at night doesn't start with it.\\nhttps://firstline.example.com\",\"url\":\"\",\"arrivedUrl\":\"https://firstline.example.com/ack/test.chn_1.def.xyz/arrived\",\"sentAt\":\"2026-12-24T11:00:00Z\",\"urgent\":false,\"loud\":false,\"final\":true}",
+    "shows": {
+      "title": "Sign in to Firstline again soon",
+      "body": "Your sign-in on an iPhone ends on Thursday 31 December. Sign in again before then, and a page at night doesn't start with it.\nhttps://firstline.example.com",
+      "url": null,
+      "ackUrl": null,
+      "arrivedUrl": "https://firstline.example.com/ack/test.chn_1.def.xyz/arrived",
+      "sentAt": "2026-12-24T11:00:00Z",
+      "urgent": false,
+      "loud": false,
+      "final": true
     }
   }
 ]

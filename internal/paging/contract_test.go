@@ -111,11 +111,13 @@ func readMessage(text string) shown {
 	return v
 }
 
+type message struct {
+	Name, Text string
+	Shows      shown
+}
+
 func TestMessagesForApps(t *testing.T) {
-	var cases []struct {
-		Name, Text string
-		Shows      shown
-	}
+	var cases []message
 	vectors(t, "messages.json", &cases)
 	for _, tc := range cases {
 		if got := readMessage(tc.Text); !reflect.DeepEqual(got, tc.Shows) {
@@ -140,6 +142,30 @@ func TestMessagesForApps(t *testing.T) {
 		if len(p.last()) != len(example) {
 			f.t.Error(p.last())
 		}
+		// What isn't a page looks like its example too, but for the links, the time and who it's for.
+		same := func(name string) {
+			f.t.Helper()
+			at := slices.IndexFunc(cases, func(c message) bool { return c.Name == name })
+			var want map[string]any
+			must(f.t, json.Unmarshal([]byte(cases[at].Text), &want))
+			got := p.last()
+			for _, field := range []string{"arrivedUrl", "sentAt", "body"} {
+				if (got[field] == nil) != (want[field] == nil) {
+					f.t.Error(name, field, got[field])
+				}
+				delete(got, field)
+				delete(want, field)
+			}
+			if !reflect.DeepEqual(got, want) {
+				f.t.Errorf("%s:\n got %v\nwant %v", name, got, want)
+			}
+		}
+		p.ask("POST", "/device/test", "", 200)
+		same("a test")
+		f.clk.Set(instant(f.t, "2026-12-24T12:00:00Z"))
+		f.signIn(f.u, onPhone, 85, 0)
+		f.notices()
+		same("a word about somebody's own phone, which needs no answer")
 	})
 }
 
@@ -348,6 +374,8 @@ func good(a answered, ack bool, endpoint, pushKey string) string {
 		return "again"
 	case a.Request == "GET /device/server":
 		return "go_on"
+	case !has("endpointHash") || a.Body["enabled"] == nil || a.Request == "POST /device/pair" && !has("key"):
+		return "again"
 	case a.Body["problem"] != "" || a.Body["pushKey"] != pushKey || a.Body["endpointHash"] != id.Hash(endpoint):
 		return "renew"
 	case a.Body["enabled"] == false:
