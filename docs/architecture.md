@@ -529,6 +529,8 @@ Any replica serves HTTP and holds runner connections. One holds the `leader` lea
 
 Replicas learn about each other's writes by polling `events` every second, from where the stream stood when they started.
 
+`replicas.version` tells builds apart while they're replaced one by one (`SameVersion`). A release image has its number there, such as `0.12.1`. An image from `main` has `edge-` and the commit's first seven characters, although its own tag is just `edge`. A build by hand is `dev` unless it's given a `VERSION`.
+
 The hosts' clocks have to agree to within a few seconds, so keep them synchronised. A replica compares leases and last-seen times from others with its own clock. If one is more than ten seconds ahead, it can take the lease from a leader that's still there. From half a minute on, runners seem to be away that aren't.
 
 **Stopping.** The background work stops first, while HTTP can still answer an engine's last calls. Then HTTP gets 5 seconds. Last, the server waits for pages and notifications that are being sent. One that has been claimed is carried through even when the replica stops leading, because a message cut off halfway may have arrived and would be sent again. An unfinished tool call is settled at its deadline, as after a crash (section 8).
