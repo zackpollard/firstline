@@ -249,9 +249,44 @@
     {
       "kind": "discord",
       "name": "Discord",
-      "description": "Post to a Discord channel.",
-      "capabilities": [],
+      "description": "Work an incident and talk to the responder in chat.",
+      "capabilities": ["ack", "chat"],
       "fields": [
+        {
+          "name": "token",
+          "label": "Bot token",
+          "type": "secret",
+          "required": true
+        },
+        {
+          "name": "channel",
+          "label": "Channel ID",
+          "help": "Fills itself in when you link your account or choose a chat. A private chat has an @ in front.",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "topics",
+          "label": "One thread per incident",
+          "help": "Only in a server. A private chat has no threads.",
+          "type": "boolean",
+          "default": "true",
+          "required": false
+        },
+        {
+          "name": "everyIncident",
+          "label": "Every incident",
+          "help": "Also shows the ones that don't need you, without a sound.",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "approve",
+          "label": "Approve from this chat",
+          "help": "Anyone who can use this Discord account on an unlocked phone can approve.",
+          "type": "boolean",
+          "required": false
+        },
         {
           "name": "url",
           "label": "Webhook URL",
@@ -260,6 +295,35 @@
         }
       ],
       "display": {
+        "chat": {
+          "address": "channel",
+          "approval": "approve",
+          "help": "The link adds the bot to your server, or opens its profile if it’s there already. Then choose the bot’s name and send it the code as a direct message.",
+          "rooms": true
+        },
+        "ways": [
+          {
+            "label": "a bot",
+            "help": "Cards, buttons and answers.",
+            "fields": ["token", "channel", "topics", "everyIncident", "approve"],
+            "steps": [
+              {
+                "say": "Open [Discord’s developer portal](https://discord.com/developers/applications), choose **New Application** and name it Firstline."
+              },
+              {
+                "say": "Under **Installation**, set **Install Link** to **None**. Then turn off **Public Bot** under **Bot**, so nobody else can add the bot to a server of theirs."
+              },
+              {
+                "say": "On its **Bot** page, choose **Reset Token**, copy the token and enter it here."
+              }
+            ]
+          },
+          {
+            "label": "a webhook address",
+            "help": "Only sends pages, as text.",
+            "fields": ["url"]
+          }
+        ],
         "icon": "message"
       }
     },

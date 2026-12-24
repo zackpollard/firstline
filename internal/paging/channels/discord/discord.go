@@ -1,4 +1,5 @@
-// Package discord posts pages to a Discord channel.
+// Package discord works through incidents in Discord with a bot, or only posts pages through a
+// webhook. The bot listens on Discord's Gateway, so nothing has to reach Firstline from outside.
 package discord
 
 import (
@@ -7,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
@@ -67,20 +69,69 @@ func readable(m channels.Message) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
+// address is the ID of a channel, or @ and the ID of the account that a private chat is with.
+var address = regexp.MustCompile(`^@?[1-9][0-9]{16,19}$`)
+
+// nobody has more digits than an ID can have.
+const nobody = "@99999999999999999999"
+
 func Definition() channels.Definition {
 	return channels.Definition{
 		Info: integration.Info{
-			Kind: "discord", Name: "Discord", Description: "Post to a Discord channel.", Docs: "docs/integrations.md#channels",
-			// The address holds the credential, so it's a secret.
-			Fields:  []integration.Field{integration.Required("url", "Webhook URL", "secret")},
-			Display: integration.Display{Icon: "message"},
+			Kind: "discord", Name: "Discord", Description: "Work an incident and talk to the responder in chat.", Docs: "docs/discord.md",
+			Fields: []integration.Field{
+				integration.Required("token", "Bot token", "secret"),
+				{Name: "channel", Label: "Channel ID", Type: "text", Required: true, Help: "Fills itself in when you link your account or choose a chat. A private chat has an @ in front."},
+				{Name: "topics", Label: "One thread per incident", Type: "boolean", Default: "true", Help: "Only in a server. A private chat has no threads."},
+				{Name: "everyIncident", Label: "Every incident", Type: "boolean", Help: "Also shows the ones that don't need you, without a sound."},
+				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Discord account on an unlocked phone can approve."},
+				// The address holds the credential, so it's a secret.
+				integration.Required("url", "Webhook URL", "secret"),
+			},
+			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "chat"}},
+			Display: integration.Display{
+				Icon: "message",
+				Ways: []integration.Way{
+					{
+						Label: "a bot", Help: "Cards, buttons and answers.", Fields: []string{"token", "channel", "topics", "everyIncident", "approve"},
+						Steps: []integration.Step{
+							{Say: "Open [Discord’s developer portal](https://discord.com/developers/applications), choose **New Application** and name it Firstline."},
+							{Say: "Under **Installation**, set **Install Link** to **None**. Then turn off **Public Bot** under **Bot**, so nobody else can add the bot to a server of theirs."},
+							{Say: "On its **Bot** page, choose **Reset Token**, copy the token and enter it here."},
+						},
+					},
+					{Label: "a webhook address", Help: "Only sends pages, as text.", Fields: []string{"url"}},
+				},
+				Chat: &integration.ChatSetup{
+					Address: "channel", Unlinked: nobody, Approval: "approve", Rooms: true,
+					Help: "The link adds the bot to your server, or opens its profile if it’s there already. Then choose the bot’s name and send it the code as a direct message.",
+				},
+			},
 		},
-		Example: `{"url":"https://example.invalid/private-value"}`,
+		Example: `{"token":"private-value","channel":"100000000000000001"}`,
+		Others:  []string{`{"url":"https://example.invalid/private-value"}`},
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {
-			return Channel{Client: s.HTTP(), URL: cfg["url"]}
+			if cfg["url"] != "" {
+				return Channel{Client: s.HTTP(), URL: cfg["url"]}
+			}
+			return bot{
+				Runtime: s, pacer: s.Pacer, token: cfg["token"], address: cfg["channel"], session: &session{},
+				flat: cfg["topics"] == "false", approve: cfg["approve"] == "true", every: cfg["everyIncident"] == "true",
+			}
 		},
-		Check: channels.SecretURL("url"),
+		Check: func(cfg map[string]string) error {
+			if cfg["url"] != "" {
+				return channels.SecretURL("url")(cfg)
+			}
+			if !address.MatchString(cfg["channel"]) {
+				return integration.Invalid("channel", "use the number of a channel, or @ and the number of an account")
+			}
+			if strings.ContainsFunc(cfg["token"], unicode.IsSpace) {
+				return integration.Invalid("token", "use the bot token from Discord’s developer portal")
+			}
+			return nil
+		},
 		// JSON can need six bytes for a character, and Discord counts characters.
-		Longest: 6*2000 + 1024,
+		Longest: 6*longestText + 1024,
 	}
 }
