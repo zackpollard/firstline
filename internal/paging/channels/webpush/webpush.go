@@ -57,11 +57,8 @@ type declared struct {
 	} `json:"notification"`
 }
 
-// loud is whether a phone plays it through silent mode, and gets it at once while it saves its battery.
-func loud(m channels.Message) bool { return m.Urgent || !m.Final }
-
 func (w Channel) render(m channels.Message) string {
-	p := page{V: Version, Title: m.Title, Body: m.Body, URL: m.URL, AckURL: m.AckURL, ArrivedURL: m.ArrivedURL, Urgent: m.Urgent, Loud: loud(m), Final: m.Final}
+	p := page{V: Version, Title: m.Title, Body: m.Body, URL: m.URL, AckURL: m.AckURL, ArrivedURL: m.ArrivedURL, Urgent: m.Urgent, Loud: !m.CanWait, Final: m.Final}
 	if !m.SentAt.IsZero() {
 		p.SentAt = m.SentAt.UTC().Format(time.RFC3339)
 	}
@@ -105,7 +102,9 @@ type Channel struct {
 func (w Channel) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
 	payload := m.Fit(longest, channels.Octets, w.render)
 	opts := push.Options{HTTPClient: w.Client, Subscriber: w.Subscriber, TTL: 3600, RecordSize: Sealed, VAPIDPublicKey: w.Public, VAPIDPrivateKey: w.Private}
-	if loud(m) {
+	// A phone that saves its battery may keep anything else until it's next used. Every page asks for this,
+	// a quieter one too: held back, it looks as if it never arrived, and the next person is paged.
+	if !m.CanWait || !m.Final {
 		opts.Urgency = push.UrgencyHigh
 	}
 	res, err := push.SendNotificationWithContext(ctx, []byte(payload), &w.Subscription, &opts)

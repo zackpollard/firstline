@@ -126,6 +126,9 @@ func (s *Service) AckHandler() http.Handler {
 func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	// ntfy's web app and a console at another address press the button from there, and have to see
+	// that it worked. The link is all it takes, and no cookie counts here, so this opens nothing.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 	p, room, name, err := s.followLink(r)
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {

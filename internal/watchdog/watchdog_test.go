@@ -205,6 +205,9 @@ func TestProviderAcknowledgement(t *testing.T) {
 					if r.Header.Get("Authorization") != "Bearer ntfy-secret" {
 						t.Error("ntfy token")
 					}
+					if loud := r.Header.Get("Priority") == "5"; loud != (sent < 3) {
+						t.Error("a problem has to be as loud as ntfy gets, and only that:", sent, r.Header.Get("Priority"))
+					}
 					sent++
 				default:
 					t.Fatal(r.URL)

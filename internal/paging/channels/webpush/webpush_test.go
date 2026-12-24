@@ -77,10 +77,15 @@ func TestMessage(t *testing.T) {
 	page := message
 	page.Urgent = false
 	if got, r := send(t, "https://push.example.com/sub", page); !strings.Contains(got, `"urgent":false,"loud":true`) || r.Header.Get("Urgency") != "high" {
-		t.Error("a page has to be heard whether it's urgent or not", got)
+		t.Error("only what can wait is quieter", got)
 	}
-	if got, _ := send(t, "https://push.example.com/sub", channels.Message{Title: "Firstline test", Final: true}); got != `{"v":1,"title":"Firstline test","url":"","urgent":false,"loud":false,"final":true}` {
-		t.Error(got)
+	page.CanWait = true
+	if got, r := send(t, "https://push.example.com/sub", page); !strings.Contains(got, `"urgent":false,"loud":false`) || r.Header.Get("Urgency") != "high" {
+		t.Error("a quieter page has to reach a phone that sleeps all the same", got)
+	}
+	word := channels.Message{Title: "Sign in again soon", CanWait: true, Final: true}
+	if got, r := send(t, "https://push.example.com/sub", word); got != `{"v":1,"title":"Sign in again soon","url":"","urgent":false,"loud":false,"final":true}` || r.Header.Get("Urgency") != "" {
+		t.Error("this doesn't have to wake a phone", got)
 	}
 }
 

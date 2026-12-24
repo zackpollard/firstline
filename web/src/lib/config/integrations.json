@@ -33,7 +33,7 @@
       "kind": "ntfy",
       "name": "ntfy",
       "description": "Publish to a topic with a token or a username and password.",
-      "capabilities": [],
+      "capabilities": ["ack"],
       "fields": [
         {
           "name": "server",

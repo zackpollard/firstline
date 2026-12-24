@@ -16,13 +16,20 @@ type Channel struct {
 	Server, Topic, Token, Username, Password string
 }
 
+// loudest is the only priority that the apps can play in silent mode. 4 sounds like most other messages.
+const loudest = "5"
+
 func (n Channel) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
-	headers := map[string]string{"Title": channels.Headline(m.Title), "Priority": "5"}
+	headers := map[string]string{"Title": channels.Headline(m.Title), "Priority": loudest}
+	if m.CanWait {
+		headers["Priority"] = "4"
+	}
 	if m.URL != "" {
 		headers["Click"] = m.URL
 	}
 	if m.AckURL != "" {
-		headers["Actions"] = "view, Acknowledge, " + m.AckURL
+		// The phone sends it by itself, so one press is enough. The notification stays if that failed.
+		headers["Actions"] = "http, Acknowledge, " + m.AckURL + ", method=POST, clear=true"
 	}
 	if n.Token != "" {
 		headers["Authorization"] = "Bearer " + n.Token
@@ -49,7 +56,8 @@ func Definition() channels.Definition {
 				integration.Optional("username", "Username", "text"),
 				integration.Optional("password", "Password", "secret"),
 			},
-			Display: integration.Display{Icon: "bell"},
+			Capabilities: []integration.Capability{{Name: "ack"}},
+			Display:      integration.Display{Icon: "bell"},
 		},
 		Example: `{"topic":"pages","token":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {
@@ -81,6 +89,9 @@ func Definition() channels.Definition {
 
 func watchSend(ctx context.Context, ch channels.WatchMessage) (string, error) {
 	headers := map[string]string{}
+	if !ch.Recovered {
+		headers["Priority"] = loudest
+	}
 	if ch.Token != "" {
 		headers["Authorization"] = "Bearer " + ch.Token
 	}

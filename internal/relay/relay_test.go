@@ -191,7 +191,7 @@ func TestPage(t *testing.T) {
 // What isn't urgent may not be played through silent mode, even on a phone that would allow it.
 func TestOrdinaryMessageIsNotCritical(t *testing.T) {
 	r := start(t, nil)
-	if err := r.iphone(token, true).page(channels.Message{Title: "Firstline test", Final: true}); err != nil {
+	if err := r.iphone(token, true).page(channels.Message{Title: "Sign in to Firstline again soon", CanWait: true, Final: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, v := r.last(); v.APS.Level != "time-sensitive" || v.APS.Sound != "page.caf" {
@@ -277,7 +277,7 @@ func keys(t *testing.T, p *iphone) push.Keys {
 func TestLimits(t *testing.T) {
 	r := start(t, nil)
 	p := r.iphone(token, false)
-	ordinary := channels.Message{Title: "Firstline test", Final: true}
+	ordinary := channels.Message{Title: "Sign in to Firstline again soon", CanWait: true, Final: true}
 	for range ordinaryADay {
 		if err := p.page(ordinary); err != nil {
 			t.Fatal(err)

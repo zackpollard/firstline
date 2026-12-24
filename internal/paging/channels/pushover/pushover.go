@@ -20,8 +20,12 @@ type Channel struct {
 
 const api = "https://api.pushover.net/1/"
 
-// repeats is how long Pushover repeats an unacknowledged page by itself.
-const repeats = time.Hour
+// repeats is how long Pushover repeats an unacknowledged page by itself. A test shows that it does,
+// and nothing would ever cancel that one.
+const (
+	repeats     = time.Hour
+	testRepeats = 2 * time.Minute
+)
 
 type receipt struct {
 	Status       *int
@@ -38,10 +42,19 @@ func (p Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 		data.Set("url", m.AckURL)
 		data.Set("url_title", "Acknowledge")
 	}
-	if m.Urgent || !m.Final {
+	// An app can play the highest priority in silent mode. The next one sounds once, even in the
+	// quiet hours that somebody set in Pushover.
+	emergency := !m.CanWait && (m.Urgent || !m.Final)
+	if emergency {
+		lasts := repeats
+		if m.Final {
+			lasts = testRepeats
+		}
 		data.Set("priority", "2")
 		data.Set("retry", "60")
-		data.Set("expire", strconv.Itoa(int(repeats.Seconds())))
+		data.Set("expire", strconv.Itoa(int(lasts.Seconds())))
+	} else if !m.Final {
+		data.Set("priority", "1")
 	}
 	var out receipt
 	if err := channels.Request(ctx, p.Client, http.MethodPost, api+"messages.json", channels.Form, []byte(data.Encode()), nil, &out); err != nil {
@@ -50,7 +63,7 @@ func (p Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	if err := out.check(); err != nil {
 		return channels.Result{}, err
 	}
-	if (m.Urgent || !m.Final) && out.Receipt == "" {
+	if emergency && out.Receipt == "" {
 		return channels.Result{}, channels.ErrInvalidReply
 	}
 	return channels.Result{Ref: out.Receipt, CancelToken: p.Token}, nil

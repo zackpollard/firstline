@@ -76,3 +76,17 @@ func hours(u domain.User, now time.Time) (bool, *time.Time) {
 	}
 	return false, nil
 }
+
+// awake reports whether somebody is within hours that they chose, which says that they're up and
+// needn't be woken. Without hours, or with some that cover the whole week, it can be their night.
+func awake(u domain.User, now time.Time) bool {
+	if in, _ := hours(u, now); !in {
+		return false
+	}
+	for at := now; at.Before(now.AddDate(0, 0, 7)); at = at.Add(15 * time.Minute) {
+		if in, _ := hours(u, at); !in {
+			return true
+		}
+	}
+	return false
+}

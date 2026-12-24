@@ -139,6 +139,9 @@ func (c *Channels) Delete(ctx context.Context, by domain.Actor, channelID string
 	})
 }
 
+// test is as loud as an urgent page. A quieter one would arrive and prove nothing about the night.
+var test = channels.Message{Title: "Firstline test", Body: "An urgent page comes like this, just as loud. If your phone stayed quiet, the list of your channels in Firstline says what to change.", Urgent: true, Final: true}
+
 func (c *Channels) Test(ctx context.Context, channelID string) error {
 	ch, err := c.s.d.Store.Channel(ctx, channelID)
 	if err != nil {
@@ -146,7 +149,7 @@ func (c *Channels) Test(ctx context.Context, channelID string) error {
 	}
 	provider, err := c.s.provider(ctx, ch, "")
 	if err == nil {
-		m := channels.Message{Title: "Firstline test", Body: "This channel can receive pages.", Final: true}
+		m := test
 		c.s.addressed(ctx, ch, c.s.testToken(ch.ID), &m)
 		_, err = provider.Send(ctx, m)
 	}

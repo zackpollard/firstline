@@ -38,6 +38,9 @@ type Message struct {
 	Urgent  bool `json:"urgent"`
 	// Final means nobody has to respond, as with a test message.
 	Final bool `json:"final"`
+	// CanWait allows a lower level than the loudest. It's only set for a page that isn't urgent and
+	// reaches somebody within the hours they chose, so forgetting it is loud.
+	CanWait bool `json:"-"`
 	// Asks is the action that waits for approval, for a channel without room for the body.
 	Asks string `json:"-"`
 	// Account is who it's for in a group chat, once they have linked their account.
