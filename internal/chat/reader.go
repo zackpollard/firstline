@@ -10,12 +10,13 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
-// reader is the one long poll of a bot.
+// reader is the one that listens to a bot.
 type reader struct {
 	version string
 	stop    context.CancelFunc
@@ -27,12 +28,16 @@ func (r reader) close() {
 	<-r.done
 }
 
-// Readers polls every bot in use once, for this leadership term. The bus says when a channel
-// changed or a link was asked for. The slow pass is for an event that was missed.
+// Readers listens to every bot in use once, for this leadership term. When it returns, no connection
+// is open any more. The bus says when a channel changed or a link was asked for. The slow pass is for
+// an event that was missed.
 func (s *Service) Readers(ctx context.Context) {
 	active := map[string]reader{}
 	defer s.replies.Wait()
 	defer func() {
+		for _, r := range active {
+			r.stop()
+		}
 		for _, r := range active {
 			r.close()
 		}
@@ -65,8 +70,14 @@ func (s *Service) arrange(ctx context.Context, active map[string]reader) error {
 	if err != nil {
 		return err
 	}
+	versions := map[string]string{}
+	for bot, rooms := range bots {
+		if versions[bot], err = s.roomVersion(ctx, rooms); err != nil {
+			return err
+		}
+	}
 	for bot, r := range active {
-		if r.version != roomVersion(bots[bot]) {
+		if r.version != versions[bot] {
 			r.close()
 			delete(active, bot)
 		}
@@ -76,81 +87,29 @@ func (s *Service) arrange(ctx context.Context, active map[string]reader) error {
 			continue
 		}
 		ctx, stop := context.WithCancel(ctx)
-		r := reader{roomVersion(rooms), stop, make(chan struct{})}
+		r := reader{versions[bot], stop, make(chan struct{})}
 		active[bot] = r
 		go func() {
 			defer close(r.done)
-			s.listen(ctx, bot, rooms)
+			l := line{Service: s, bot: bot, rooms: rooms}
+			l.listen(ctx)
 		}()
 	}
 	return nil
 }
 
-func roomVersion(rooms []room) string {
+// roomVersion changes with anything that a reader relies on. The owner's role is part of that, because
+// only an admin's channel may connect to a private address.
+func (s *Service) roomVersion(ctx context.Context, rooms []room) (string, error) {
 	var v []string
 	for _, r := range rooms {
 		v = append(v, r.ID, r.ConfigEnc, r.member, r.UserID)
 	}
-	return hash(v)
-}
-
-func (s *Service) listen(ctx context.Context, bot string, rooms []room) {
-	for ctx.Err() == nil {
-		wait := 2 * time.Second // also after a panic
-		s.guard(func() {
-			n, err := s.poll(ctx, bot, rooms)
-			switch {
-			case err != nil:
-				wait = max(wait, channels.RetryAfter(err, s.Clock.Now()))
-			case n > 0:
-				wait = 0
-			default:
-				wait = 50 * time.Millisecond
-			}
-		})
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
-		}
+	user, err := s.DB.User(ctx, rooms[0].UserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		err = nil
 	}
-}
-
-// poll waits for the next updates and carries them out in order.
-func (s *Service) poll(ctx context.Context, bot string, rooms []room) (int, error) {
-	// Only this request may take a minute. What has to be said goes through rooms[0].app.
-	app, err := s.Paging.ChatClient(ctx, rooms[0].Channel, true)
-	if err != nil {
-		return 0, err
-	}
-	updates, err := s.read(ctx, bot, app)
-	if err != nil {
-		for _, r := range rooms {
-			if ctx.Err() == nil {
-				s.fails(ctx, r, "read", err)
-			}
-		}
-		return 0, err
-	}
-	for _, r := range rooms {
-		s.works(ctx, r, "read")
-	}
-	for _, u := range updates {
-		if err := s.consume(ctx, bot, rooms, u); err != nil {
-			return 0, err
-		}
-	}
-	return len(updates), nil
-}
-
-func (s *Service) read(ctx context.Context, bot string, app channels.Chat) ([]channels.Incoming, error) {
-	cursor, _, err := s.DB.Cursor(ctx, bot)
-	if err != nil {
-		return nil, err
-	}
-	if ttl := app.CursorLifetime(); ttl > 0 && s.Clock.Now().Sub(cursor.UpdatedAt) >= ttl {
-		cursor.Seq = 0
-	}
-	return app.Read(ctx, cursor.Seq)
+	return hash(append(v, string(user.Role))), err
 }
 
 // response is what an update is answered with, once its effects are stored.
@@ -169,33 +128,55 @@ type response struct {
 // doesn't hold up the next press.
 func (s *Service) consume(ctx context.Context, bot string, rooms []room, u channels.Incoming) error {
 	out, err := s.carryOut(ctx, bot, rooms, u)
-	if err != nil {
-		return err
+	if err == nil {
+		s.reply(ctx, rooms, u, out, func() {})
 	}
+	return err
+}
+
+// reply says what came of an update, after whatever has to be done first.
+func (s *Service) reply(ctx context.Context, rooms []room, u channels.Incoming, out response, first func()) {
 	s.replies.Go(func() {
+		s.guard(first)
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		s.guard(func() { s.respond(ctx, rooms[0].app, u, out) })
 	})
-	return nil
+}
+
+// claim is false for what was carried out before.
+func (s *Service) claim(ctx context.Context, bot string, u channels.Incoming) (bool, error) {
+	if u.Event != "" {
+		return s.DB.ClaimChatEvent(ctx, bot, u.Event)
+	}
+	return s.DB.ClaimChatUpdate(ctx, bot, u.ID+1)
 }
 
 func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u channels.Incoming) (response, error) {
 	var out response
+	code, typed := linking(u)
+	forUs := code != ""
+	if !forUs {
+		var err error
+		// People write to each other all the time, which is none of our business and not worth a write.
+		// Only a queue has to go on after it.
+		if forUs, err = s.meant(ctx, rooms, u); err != nil || !forUs && u.Event != "" {
+			return out, err
+		}
+	}
 	err := s.DB.Tx(ctx, func(ctx context.Context) error {
-		ok, err := s.DB.ClaimChatUpdate(ctx, bot, u.ID+1)
-		if err != nil || !ok {
+		if ok, err := s.claim(ctx, bot, u); err != nil || !ok || !forUs {
 			return err
 		}
-		if code, start := strings.CutPrefix(u.Text, "/start "); start && !u.Forwarded && u.Account != "" && u.Account == u.Recipient && u.CallbackID == "" {
+		if code != "" {
 			linked, err := s.DB.FinishLink(ctx, bot, id.Hash(code), u.Account)
-			if linked {
+			if linked || typed {
 				out.room = rooms[0]
-				out.post = post{Kind: "notice", PrivateTo: u.Account, Text: "Linked. Save the channel in Firstline to finish."}
+				out.post = post{Kind: "notice", PrivateTo: u.Account, Answers: u, Text: "Linked. Save the channel in Firstline to finish."}
 			}
-			return err
-		}
-		if ok, err := s.meant(ctx, rooms, u); err != nil || !ok {
+			if !linked {
+				out.post.Text = "This code is too old, or it’s for another bot. Link your account again in Firstline to get a new one."
+			}
 			return err
 		}
 		from, err := s.identify(ctx, rooms, u)
@@ -223,7 +204,11 @@ func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u chan
 	if errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) || invalid(err) {
 		refused := s.refuse(ctx, out.room, u, err)
 		err = s.DB.Tx(ctx, func(ctx context.Context) error {
-			if _, err := s.DB.ClaimChatUpdate(ctx, bot, u.ID+1); err != nil || out.confirms == "" {
+			ok, err := s.claim(ctx, bot, u)
+			if !ok { // another reader was faster, and has said so
+				refused = response{}
+			}
+			if err != nil || !ok || out.confirms == "" {
 				return err
 			}
 			// The confirmation can't stay as it is, or a minute later it would say that nobody pressed it.
@@ -233,6 +218,21 @@ func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u chan
 		out = refused
 	}
 	return out, err
+}
+
+// linking is the code in a private message that links an account. An app whose link to the bot can't
+// hold the code has people send it themselves, and they should hear when it's no good.
+func linking(u channels.Incoming) (code string, typed bool) {
+	if u.Forwarded || u.Account == "" || u.Account != u.Recipient || u.CallbackID != "" {
+		return "", false
+	}
+	if code, start := strings.CutPrefix(u.Text, "/start "); start {
+		return code, false
+	}
+	if text := strings.TrimSpace(u.Text); paging.LinkCode(text) {
+		return text, true
+	}
+	return "", false
 }
 
 // ours reports whether a button is one that arm made. The others are those of a page.
@@ -323,9 +323,9 @@ func (s *Service) stranger(ctx context.Context, out *response, bot string, r roo
 	if first {
 		s.Log.Info("Unlinked chat account", "app", r.name, "account", id.Hash(u.Account))
 	}
-	if u.CallbackID == "" && (first || u.Account == u.Recipient) {
+	if u.CallbackID == "" && (first || u.Account == u.Recipient || u.Command != "") { // a command waits for an answer
 		out.room = r
-		out.post = post{Kind: "notice", PrivateTo: u.Account, Text: out.answer}
+		out.post = post{Kind: "notice", PrivateTo: u.Account, Answers: u, Text: out.answer}
 	}
 	return err
 }
@@ -347,7 +347,7 @@ func (s *Service) refuse(ctx context.Context, r room, u channels.Incoming, err e
 		out.answer = conflict.Message
 	}
 	if u.CallbackID == "" && r.ID != "" {
-		out.post = post{Kind: "notice", Reply: u.MessageID, Thread: u.Thread, Text: redact.StoredText(out.answer)}
+		out.post = said(u, out.answer)
 	}
 	return out
 }
@@ -373,17 +373,17 @@ func (s *Service) decidedBefore(ctx context.Context, r room, u channels.Incoming
 // respond says what came of an update. A press is answered first, because its button waits.
 func (s *Service) respond(ctx context.Context, app channels.Chat, u channels.Incoming, out response) {
 	if u.CallbackID != "" && out.answer != "" {
-		_ = app.Answer(ctx, u.Update, redact.StoredText(out.answer))
+		_ = app.Tell(ctx, u, channels.Answer{Text: redact.StoredText(out.answer), Shown: out.post.Kind != ""})
 	}
 	if out.post.Kind == "" {
 		return
 	}
-	if err := s.reply(ctx, out); err != nil && out.post.PrivateTo == "" {
+	if err := s.say(ctx, out); err != nil && out.post.PrivateTo == "" {
 		s.problem(ctx, out.room, err)
 	}
 }
 
-func (s *Service) reply(ctx context.Context, out response) error {
+func (s *Service) say(ctx context.Context, out response) error {
 	if out.incident == "" {
 		_, err := s.write(ctx, out.room, out.post)
 		return err

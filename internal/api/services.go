@@ -86,7 +86,9 @@ type MonitorService interface {
 
 // ChannelService is paging.Channels.
 type ChannelService interface {
-	LinkChat(ctx context.Context, user string, in core.ChatLink) (link, value string, err error)
+	LinkChat(ctx context.Context, user string, in core.ChatSetup) (core.ChatLink, error)
+	LinkedChat(ctx context.Context, user, code string) (string, error)
+	ChatRooms(ctx context.Context, user string, in core.ChatSetup) (core.ChatRooms, error)
 	Kinds() []core.ChannelKindInfo
 	ForUser(ctx context.Context, userID string) ([]domain.Channel, error)
 	Create(ctx context.Context, by domain.Actor, ch domain.Channel, config json.RawMessage) (*domain.Channel, error)

@@ -37,7 +37,10 @@ func (s *Service) handle(ctx context.Context, out *response, from sender, u chan
 	case name != "":
 		var err error
 		out.post, err = s.command(ctx, name, out.room)
-		out.post.Reply, out.post.Thread = u.MessageID, u.Thread
+		if u.Command != "" && out.post.Text == help { // an app has its own way to write a command
+			out.post.Text = strings.ReplaceAll(help, "/", "")
+		}
+		out.post.Reply, out.post.Thread, out.post.Answers = u.MessageID, u.Thread, u
 		return err
 	case strings.TrimSpace(u.Text) == "":
 		return nil
@@ -49,20 +52,26 @@ func (s *Service) handle(ctx context.Context, out *response, from sender, u chan
 // just text.
 func commandOf(u channels.Incoming) string {
 	words := strings.Fields(u.Text)
-	if u.CallbackID != "" || u.Forwarded || len(words) == 0 {
+	if u.CallbackID != "" || u.Forwarded || len(words) == 0 && u.Command == "" {
 		return ""
 	}
-	name, _, _ := strings.Cut(words[0], "@")
+	name := "/" + u.Command
+	if u.Command == "" {
+		name, _, _ = strings.Cut(words[0], "@")
+	}
 	switch name {
 	case "/start", "/help", "/status", "/incidents", "/oncall", "/responder":
 		return name
+	}
+	if u.Command != "" {
+		return "/help"
 	}
 	return ""
 }
 
 // said is a short reply to a message.
 func said(u channels.Incoming, text string) post {
-	return post{Kind: "notice", Reply: u.MessageID, Thread: u.Thread, Text: redact.StoredText(text)}
+	return post{Kind: "notice", Reply: u.MessageID, Thread: u.Thread, Answers: u, Text: redact.StoredText(text)}
 }
 
 // button carries out a press on one of our own buttons. Its value belongs to the room it was
@@ -116,6 +125,11 @@ func (s *Service) acknowledge(ctx context.Context, out *response, from sender, u
 	return s.DB.RouteChat(ctx, d.ID, out.room.ID, out.room.rev)
 }
 
+const (
+	noReader     = "This incident is over, so nobody would read that."
+	responderOff = "The responder is off. Your message wasn’t sent."
+)
+
 // talk passes a text on to the responder, or takes it as the answer to what it replies to.
 func (s *Service) talk(ctx context.Context, out *response, from sender, u channels.Incoming) error {
 	r, to, err := s.repliesTo(ctx, from.rooms, u)
@@ -136,7 +150,7 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 		switch {
 		case !over:
 		case len(list) == 0 || kind == "reason":
-			out.post = said(u, "This incident is over, so nobody would read that.")
+			out.post = said(u, noReader)
 			return nil
 		case len(list) == 1:
 			kind, key = "question", list[0].ID
@@ -154,7 +168,7 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 		ready = ready || q.Quiet // nobody works on it anyway
 	}
 	if !ready {
-		out.post = said(u, "The responder is off. Your message wasn’t sent.")
+		out.post = said(u, responderOff)
 		return nil
 	}
 	switch kind {
@@ -169,7 +183,7 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 		}
 	}
 	if err == nil && r.app.Features().Reactions {
-		out.post = post{Kind: "reaction", Message: u.MessageID}
+		out.post = post{Kind: "reaction", Message: u.MessageID, Thread: u.Thread}
 	}
 	return err
 }
@@ -215,6 +229,15 @@ func (s *Service) press(ctx context.Context, out *response, user domain.User, u 
 		return domain.ErrForbidden
 	}
 	out.post = post{Kind: "detail", Thread: u.Thread, Reply: u.MessageID}
+	if u.Thread == "" && out.room.app.Features().Under { // the card isn't in its own thread
+		topics, err := s.DB.ChatTopics(ctx, out.room.ID, out.room.rev)
+		if err != nil {
+			return err
+		}
+		if thread := topics[out.incident]; thread != "" {
+			out.post.Thread, out.post.Reply = thread, ""
+		}
+	}
 	verb, about := value[0], value[1:]
 	switch verb + strconv.Itoa(len(about)) {
 	case "timeline0":
@@ -222,7 +245,9 @@ func (s *Service) press(ctx context.Context, out *response, user domain.User, u 
 	case "output0":
 		return s.showOutput(ctx, out)
 	case "prompt1":
-		return s.prompt(ctx, out, about[0])
+		return s.prompt(ctx, out, user, u, about[0])
+	case "reason1":
+		return s.explain(ctx, out, user, about[0], u.Form)
 	case "answer2":
 		return s.choose(ctx, out, user, u, about[0], about[1])
 	case "take0", "handback0", "resolve0":
@@ -291,8 +316,8 @@ func (s *Service) showOutput(ctx context.Context, out *response) error {
 		out.post.State.Description = redact.StoredText(w.Ask)
 	}
 	limit := 3500
-	if out.room.app.Features().Rich {
-		limit = 32600
+	if longest := out.room.app.Features().Longest; longest > 0 {
+		limit = longest - 168
 	}
 	text := redact.StoredText(calls[n].Output)
 	if channels.Characters(text) > limit && out.room.app.Features().Files {
@@ -303,7 +328,8 @@ func (s *Service) showOutput(ctx context.Context, out *response) error {
 	return nil
 }
 
-func (s *Service) prompt(ctx context.Context, out *response, question string) error {
+// prompt asks for a text as the answer to a question, unless that came with the press.
+func (s *Service) prompt(ctx context.Context, out *response, user domain.User, u channels.Incoming, question string) error {
 	q, err := s.DB.Question(ctx, question)
 	if err != nil {
 		return err
@@ -315,6 +341,10 @@ func (s *Service) prompt(ctx context.Context, out *response, question string) er
 		out.post = post{}
 		out.answer = "The responder is off."
 		return nil
+	}
+	if u.Form != "" {
+		out.post, out.answer = post{}, sentTo(q)
+		return s.answer(ctx, out.room, user, u, q.ID, u.Form)
 	}
 	out.answer = "Reply with your answer."
 	out.item = "prompt:" + q.ID
@@ -341,11 +371,39 @@ func (s *Service) choose(ctx context.Context, out *response, user domain.User, u
 		out.answer = "The responder is off."
 		return nil
 	}
-	out.answer = "Answer sent."
-	if q.Quiet {
-		out.answer = "Answer saved."
-	}
+	out.answer = sentTo(q)
 	return s.answer(ctx, out.room, user, u, q.ID, q.Options[n])
+}
+
+func sentTo(q domain.Question) string {
+	if q.Quiet {
+		return "Answer saved."
+	}
+	return "Answer sent."
+}
+
+// explain passes on why somebody denied an action, which came with their press.
+func (s *Service) explain(ctx context.Context, out *response, user domain.User, call, reason string) error {
+	out.post = post{}
+	i, err := s.DB.Incident(ctx, out.incident)
+	if err != nil {
+		return err
+	}
+	switch {
+	case reason == "":
+		return domain.ErrForbidden
+	case !i.Status.Open():
+		out.answer = noReader
+		return nil
+	case !s.Ready(ctx):
+		out.answer = responderOff
+		return nil
+	}
+	if reason, err = s.declined(ctx, user, call, reason); err != nil {
+		return err
+	}
+	out.answer = "Sent to the responder."
+	return s.Conversation.Send(ctx, domain.Message{IncidentID: i.ID, AuthorID: user.ID, Body: reason, Kind: domain.MessageHuman})
 }
 
 // state is what a confirmation relies on: who has the incident, and that it's still the same outage.
@@ -509,6 +567,11 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 		out.answer = "Denied."
 		out.item = "reason:" + c.ID
 		out.post = post{Kind: "prompt", Text: "Denied: " + words.Lower(w.Ask) + ". Reply to give the responder a reason, if you like.", Thread: u.Thread, Reply: u.MessageID}
+		if r.app.Features().Forms {
+			out.post.Text = "Denied: " + words.Lower(w.Ask) + "."
+			out.post.Buttons = []button{{Label: "Give a reason", Value: "reason " + c.ID, Asks: true}}
+			out.ttl = keepTime
+		}
 	}
 	return s.DB.ChatSource(ctx, domain.UserActor(user.ID), "approval", c.ID, r.name, u.Account)
 }

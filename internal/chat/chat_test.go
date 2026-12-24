@@ -37,7 +37,7 @@ type recorder struct {
 }
 
 func (a *recorder) Features() channels.Features {
-	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full}
+	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full, Pins: a.full, Queue: true}
 }
 func (a *recorder) Preferences() channels.Preferences {
 	return channels.Preferences{Topics: a.full, Approvals: a.full, EveryIncident: a.every}
@@ -60,10 +60,10 @@ func (a *recorder) Write(_ context.Context, p post) (string, error) {
 	return strconv.Itoa(len(a.posts)), nil
 }
 
-func (a *recorder) Answer(_ context.Context, _ channels.Update, text string) error {
+func (a *recorder) Tell(_ context.Context, _ channels.Incoming, answer channels.Answer) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.answers = append(a.answers, text)
+	a.answers = append(a.answers, answer.Text)
 	return nil
 }
 
@@ -465,7 +465,7 @@ type richRecorder struct {
 }
 
 func (a *richRecorder) Features() channels.Features {
-	return channels.Features{Rich: true, Buttons: true, Edit: true}
+	return channels.Features{Longest: 32768, Buttons: true, Edit: true, Pins: true, Queue: true}
 }
 func (a *richRecorder) Preferences() channels.Preferences {
 	return channels.Preferences{Topics: true, Approvals: a.enabled}

@@ -8,18 +8,61 @@ import (
 	"time"
 )
 
-// Chat is optional. A channel without it only sends pages. The IDs of messages and threads are the
-// provider's own, whatever they look like, and empty where there's none.
+// Chat is optional. A channel without it only sends pages. The IDs of messages, threads and accounts
+// are the app's own, whatever they look like, and empty where there's none. Everything that goes
+// through here is plain data.
 type Chat interface {
+	// Account tells bots apart, for example by their token. Only a hash of it is stored. Channels
+	// with the same one share its connection.
 	Account() string
-	CursorLifetime() time.Duration
-	Answer(context.Context, Update, string) error
-	Features() Features
+	// Address is where the channel posts, and whose account that is if it's a private chat. The
+	// address of a private chat is that account, also in what comes in from there.
 	Address() (room, privateAccount string)
+	Features() Features
 	Preferences() Preferences
 
-	Read(context.Context, int64) ([]Incoming, error)
+	// Connect opens the one line that the bot listens on, and returns once the app has let it in. The
+	// context is only for that. When the line ends, this is called again on the same value, so an app
+	// can go on where it was.
+	Connect(context.Context, Gap) (Connection, error)
+	// Write sends a post, or changes the one with the ID in Message, and returns the ID.
 	Write(context.Context, ChatPost) (string, error)
+	// Tell answers a press, so that only whoever pressed sees it.
+	Tell(context.Context, Incoming, Answer) error
+}
+
+// Connection is how a bot hears what people press and write. Only one is open at a time, wherever
+// Firstline runs.
+type Connection interface {
+	// Read waits for what comes next, and returns nothing after a minute without anything. After is
+	// the place in the app's queue, for one that has a queue. An error that is ErrClosed ends the
+	// connection. After any other it's read again.
+	Read(ctx context.Context, after int64) ([]Incoming, error)
+	// Received confirms something with an AnswerBy to the app, by then at the latest. That's once, and
+	// before Tell. It's left out if it couldn't be carried out, and for an app with a queue.
+	Received(context.Context, Incoming) error
+	// Close hangs up, and is quick, because the next connection waits for it.
+	Close()
+}
+
+// ErrClosed means that a connection has ended, for whatever reason.
+var ErrClosed = errors.New("the connection to the chat app ended")
+
+// Gap is the time in which nobody listened, for an app that doesn't keep what it couldn't deliver.
+// Its connection starts with what people wrote then, if the app can look that up.
+type Gap struct {
+	// Since is zero if nobody ever listened before.
+	Since time.Time
+	// Places are where people could have written something that's for Firstline.
+	Places []Place
+}
+type Place struct{ Room, Thread string }
+
+// Answer is what came of a press. Shown means that the chat shows it too, so an app whose answers
+// don't go away by themselves can leave it out.
+type Answer struct {
+	Text  string
+	Shown bool
 }
 
 // SeeThrough is for a post that's about to be sent. The provider can have it before its answer is
@@ -35,10 +78,26 @@ func (d Definition) Approvals(raw json.RawMessage) bool {
 	return d.Display.Chat != nil && json.Unmarshal(raw, &cfg) == nil && cfg[d.Display.Chat.Approval] == "true"
 }
 
-// Linker and Configurer are optional setup steps.
+// Linker, Finder and Configurer are optional setup steps.
 type Linker interface {
-	Link(context.Context, string) (string, error)
+	// Link says how to prove whose account it is. Either opening the URL sends the code to the bot,
+	// or the person sends the Text there, which then holds the code.
+	Link(ctx context.Context, code string) (Invite, error)
 }
+type Invite struct{ URL, Text string }
+
+// Finder saves people from looking up the ID of a chat.
+type Finder interface {
+	Find(context.Context) (Found, error)
+}
+type Found struct {
+	// Rooms are the chats that the bot can post in.
+	Rooms []Room
+	// Add is a link that brings the bot into more of them, with the permissions that it needs.
+	Add string
+}
+type Room struct{ ID, Name string }
+
 type Configurer interface {
 	Configure(context.Context, string, bool) error
 }
@@ -47,14 +106,46 @@ type Configurer interface {
 // paged for too, without a sound.
 type Preferences struct{ Topics, Approvals, EveryIncident bool }
 
-type Features struct{ Rich, Edit, Buttons, Threads, Drafts, Files, Reactions bool }
+type Features struct {
+	Edit, Buttons, Threads, Drafts, Files, Reactions, Pins bool
+	// Longest is how many characters a post has room for, if that's more than 3400. What's longer
+	// can't be approved there.
+	Longest int
+	// Under means that a thread starts from a message. An incident's card is then posted in the chat
+	// itself, and the thread hangs from it. Otherwise the card goes in the thread.
+	Under bool
+	// Forms means that the app can ask for a text in a window of its own. See Button.Asks.
+	Forms bool
+	// Rings means that people hear every post in this chat, because the app can't keep any of them
+	// quiet there. The form has to say so.
+	Rings bool
+	// Queue means that the app keeps what nobody has read yet, and numbers it. Every Incoming then
+	// has an ID, and the others an Event.
+	Queue bool
+}
+
+// Incoming is a press, a text or a command.
 type Incoming struct {
+	// Update.ID is a place in the app's queue, which starts at 1, and CallbackID is only for a press.
 	Update
+	// Event is the app's own ID for this, for an app without a queue. Whatever comes twice has to
+	// have the same one, and a text also if it was looked up later. It only counts once.
+	Event string
+	// Command is what somebody asked for through a command of the app, such as "status".
+	Command string
+	// Form is the text that somebody entered after a press. See Button.Asks.
+	Form                   string
 	Account, Thread, Reply string
 	// Attachment is a photo or a file, and Forwarded a message that somebody else wrote.
 	Attachment, Forwarded bool
-	// ToBot means that it replies to something the bot said.
+	// ToBot means that it replies to something the bot said, or mentions it.
 	ToBot bool
+	// AnswerBy is when Received has to be called at the latest, which leaves enough time to get
+	// there. It's zero if the app doesn't wait for that.
+	AnswerBy time.Time
+	// Handle is all that the app needs to confirm this and to answer it. Nobody else looks at it, and
+	// it's never stored or logged.
+	Handle string
 }
 type Button struct {
 	Thread            string
@@ -62,7 +153,13 @@ type Button struct {
 	Copy, Style       string
 	Row               int
 	Done              bool
+	// Asks means that the app opens a form for a text when it's pressed, if it has Forms. It comes in
+	// as a press with that text in Form, and only once somebody sent it.
+	Asks bool `json:",omitempty"`
 }
+
+// ChatPost is what to say. How it was before is compared by its JSON, so a field that's new has to
+// be left out while it's empty.
 type ChatPost struct {
 	State     State
 	Facts     []Fact
@@ -76,6 +173,26 @@ type ChatPost struct {
 	Buttons                       []Button
 	// Idle is for a topic that nobody waits for. It should take a turn like a message.
 	Idle bool `json:",omitempty"`
+	// Answers is what a notice answers, for an app that can show it to that person alone.
+	Answers Incoming `json:"-"`
+	// For is the account that a page is for, if it goes to a group and that's known. An app in which
+	// messages make no sound by themselves mentions it, and nobody else ever.
+	For string `json:"-"`
+}
+
+// Priority is how much somebody waits for this.
+func (p ChatPost) Priority() Priority {
+	switch p.Kind {
+	case "page":
+		return Paging
+	case "notice", "prompt", "detail", "confirmation":
+		return Answering
+	case "approval":
+		if p.Message != "" {
+			return Answering
+		}
+	}
+	return Refreshing
 }
 
 // TopicEditor keeps a thread's title and icon in step with the incident.

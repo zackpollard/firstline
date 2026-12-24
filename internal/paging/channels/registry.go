@@ -40,10 +40,13 @@ type Setup struct {
 //	repeat        the provider repeats a page by itself until Cancel stops it
 //	smtp          it sends mail, and its condition says what to do without a server
 //	subscription  the settings come from a browser, which the console sets up
+//	chat          the channel is a Chat, in at least one of the ways to connect it
 type Definition struct {
 	integration.Info
 	// Example is a configuration that passes Validate, with "private-value" for each secret.
 	Example string
+	// Others are an example of each other way to connect it.
+	Others []string
 	// Build makes a channel from settings that passed Info.Check and Check.
 	Build func(Setup, map[string]string) Channel
 	// Check is for rules that the fields can't express.
@@ -142,6 +145,9 @@ func Register(d Definition) {
 	Providers.Register(d.Info, d)
 }
 
+// Examples are one of each way to connect it.
+func (d Definition) Examples() []string { return append([]string{d.Example}, d.Others...) }
+
 func (d Definition) problem() string {
 	switch {
 	case (d.Build == nil) == (d.Decode == nil):
@@ -151,8 +157,13 @@ func (d Definition) problem() string {
 	case d.Has("callback") != (d.CallbackName != ""):
 		return "callback needs CallbackName"
 	}
-	if err := d.Validate([]byte(d.Example)); err != nil {
-		return "its example isn't valid: " + err.Error()
+	for _, example := range d.Examples() {
+		if err := d.Validate([]byte(example)); err != nil {
+			return "its example isn't valid: " + err.Error()
+		}
+	}
+	if len(d.Examples()) != max(1, len(d.Display.Ways)) {
+		return "it needs an example of each way to connect it"
 	}
 	return ""
 }

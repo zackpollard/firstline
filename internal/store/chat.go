@@ -20,14 +20,18 @@ func (s *Store) PendingLinks(ctx context.Context) ([]ChatLink, error) {
 	}, `SELECT digest,user_id,bot,kind,config_enc FROM chat_links WHERE account='' AND expires>?`, ms(s.clock.Now()))
 }
 
-// PruneChat removes links and buttons that can't be used any more.
+// PruneChat removes links and buttons that can't be used any more, and events that can't come again.
 func (s *Store) PruneChat(ctx context.Context, before time.Time) (int64, error) {
 	links, err := s.exec(ctx, `DELETE FROM chat_links WHERE expires<=?`, ms(before))
 	if err != nil {
 		return 0, err
 	}
 	actions, err := s.exec(ctx, `DELETE FROM chat_actions WHERE expires<=?`, ms(before))
-	return links + actions, err
+	if err != nil {
+		return 0, err
+	}
+	seen, err := s.exec(ctx, `DELETE FROM chat_seen WHERE expires<=?`, ms(before))
+	return links + actions + seen, err
 }
 
 // FinishLink leaves an hour to fill in the rest of the form, because the bot is no longer read for
@@ -193,6 +197,14 @@ func (s *Store) ForgetThread(ctx context.Context, ch, rev, incident string) erro
 	_, err := s.exec(ctx, `DELETE FROM chat_posts WHERE channel_id=? AND revision=? AND incident_id=? AND item NOT LIKE 'page:%' AND item NOT LIKE 'text:%'`, ch, rev, incident)
 	return err
 }
+
+// ForgetPosts is for a thread that's gone while the card it hung from is still there. Only what was
+// in it is posted anew.
+func (s *Store) ForgetPosts(ctx context.Context, ch, rev, incident, thread string) error {
+	_, err := s.exec(ctx, `DELETE FROM chat_posts WHERE channel_id=? AND revision=? AND incident_id=? AND thread=? AND item<>'card' AND item NOT LIKE 'page:%' AND item NOT LIKE 'text:%'`, ch, rev, incident, thread)
+	return err
+}
+
 func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest, message string) (incident, action string, err error) {
 	type pair struct{ i, a string }
 	v, err := one(ctx, s, func(r scanner) (p pair, e error) { e = r.Scan(&p.i, &p.a); return p, e }, `DELETE FROM chat_actions WHERE digest=? AND channel_id=? AND revision=? AND (account=? OR account='') AND message=? AND expires>? RETURNING incident_id,action`, digest, ch, rev, account, message, ms(s.clock.Now()))
@@ -206,6 +218,13 @@ func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest, me
 // Claim the update before running its effects in this transaction.
 func (s *Store) ClaimChatUpdate(ctx context.Context, key string, seq int64) (bool, error) {
 	n, err := s.exec(ctx, `INSERT INTO cursors(name,seq,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET seq=excluded.seq,updated_at=excluded.updated_at WHERE cursors.seq<excluded.seq OR cursors.updated_at<?`, key, seq, ms(s.clock.Now()), ms(s.clock.Now().Add(-24*time.Hour)))
+	return n == 1, err
+}
+
+// ClaimChatEvent does the same for an app that gives each event an ID instead of a place in a queue.
+// It's remembered for longer than the day that a look at what nobody heard goes back.
+func (s *Store) ClaimChatEvent(ctx context.Context, bot, event string) (bool, error) {
+	n, err := s.exec(ctx, `INSERT INTO chat_seen(bot,event,expires) VALUES(?,?,?) ON CONFLICT DO NOTHING`, bot, event, ms(s.clock.Now().Add(48*time.Hour)))
 	return n == 1, err
 }
 

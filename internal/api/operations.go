@@ -15,17 +15,24 @@ import (
 
 // Paging ----------------------------------------------------------------------
 
+type chatRequest struct {
+	Kind      string            `json:"kind"`
+	Config    map[string]string `json:"config,omitempty" doc:"What was entered so far. The address isn't needed yet."`
+	ChannelID string            `json:"channelId,omitempty" doc:"Your own channel, to use its stored settings"`
+}
 type chatLinkRequest struct {
-	Kind      string `json:"kind"`
-	Token     string `json:"token,omitempty" maxLength:"256"`
-	ChannelID string `json:"channelId,omitempty" doc:"Your own channel, to use its stored token"`
-	Code      string `json:"code,omitempty" maxLength:"64"`
+	Kind      string            `json:"kind"`
+	Config    map[string]string `json:"config,omitempty" doc:"What was entered so far. The address isn't needed yet."`
+	ChannelID string            `json:"channelId,omitempty" doc:"Your own channel, to use its stored settings"`
+	Code      string            `json:"code,omitempty" maxLength:"64" doc:"From the first answer, to ask whether it was used"`
 }
 type ChatLinkResult struct {
-	Link    string `json:"link"`
+	Link    string `json:"link" doc:"Opens the private chat with the bot"`
+	Text    string `json:"text" doc:"What to send there, for an app whose link can't do that by itself"`
 	Code    string `json:"code"`
-	Account string `json:"account"`
+	Account string `json:"account" doc:"Who used the code, once somebody has"`
 }
+
 type channelBody struct {
 	LinkCode   string             `json:"linkCode,omitempty" maxLength:"64" doc:"Private Start code when linking a group channel"`
 	Kind       domain.ChannelKind `json:"kind"`
@@ -98,12 +105,20 @@ func (a *API) registerPaging() {
 		if err != nil {
 			return nil, err
 		}
-		b := in.Body
-		link, value, err := a.Channels.LinkChat(ctx, u.ID, core.ChatLink{Kind: b.Kind, Token: b.Token, Code: b.Code, ChannelID: b.ChannelID})
-		if b.Code != "" {
-			return &ChatLinkResult{Account: value}, err
+		if in.Body.Code != "" {
+			account, err := a.Channels.LinkedChat(ctx, u.ID, in.Body.Code)
+			return &ChatLinkResult{Account: account}, err
 		}
-		return &ChatLinkResult{Link: link, Code: value}, err
+		link, err := a.Channels.LinkChat(ctx, u.ID, core.ChatSetup{Kind: in.Body.Kind, Config: in.Body.Config, ChannelID: in.Body.ChannelID})
+		return &ChatLinkResult{Link: link.URL, Text: link.Text, Code: link.Code}, err
+	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/rooms", "findChatRooms", "List the chats that a bot can post in", func(ctx context.Context, in *Sent[chatRequest]) (*core.ChatRooms, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		found, err := a.Channels.ChatRooms(ctx, u.ID, core.ChatSetup(in.Body))
+		return &found, err
 	})
 	fill := func(ch domain.Channel, b channelBody) domain.Channel {
 		ch.LinkCode = b.LinkCode

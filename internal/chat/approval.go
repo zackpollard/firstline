@@ -19,8 +19,8 @@ import (
 
 // fits reports whether an app can show that much in one message.
 func (r room) fits(text string) bool {
-	if r.app.Features().Rich {
-		return utf8.RuneCountInString(text) <= 32768
+	if longest := r.app.Features().Longest; longest > 0 {
+		return utf8.RuneCountInString(text) <= longest
 	}
 	return channels.Characters(text) <= 3400
 }

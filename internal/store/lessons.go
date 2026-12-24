@@ -107,10 +107,10 @@ type QuietItem struct{ ID, Text, mentionedIn string }
 // a message of its own or on the card of an incident that's over, isn't said again. In a group that
 // can be where somebody else's channel posted it. It only counts if a page led there, because it's
 // easy to miss where everything came without a sound. Neither is what the chat is about to
-// ask, because the same page goes to a channel of one of these kinds.
+// ask, because the same page goes to one of these channels.
 func (s *Store) QuietItems(ctx context.Context, deliveryID string, chats ...string) ([]QuietItem, error) {
-	marks, kinds := in(chats)
-	args := slices.Concat([]any{deliveryID, deliveryID}, kinds, []any{deliveryID, ms(s.clock.Now()), deliveryID})
+	marks, ids := in(chats)
+	args := slices.Concat([]any{deliveryID, deliveryID}, ids, []any{deliveryID, ms(s.clock.Now()), deliveryID})
 	return all(ctx, s, func(r scanner) (v QuietItem, err error) {
 		var number int64
 		var text string
@@ -124,7 +124,7 @@ func (s *Store) QuietItems(ctx context.Context, deliveryID string, chats ...stri
   AND (p.item='question:'||q.id OR p.item='card' AND i.resolved_at IS NOT NULL)
   AND EXISTS (SELECT 1 FROM pages g CROSS JOIN page_deliveries l CROSS JOIN chat_routes r WHERE g.incident_id=q.incident_id AND l.page_id=g.id AND r.delivery_id=l.id AND r.revision=p.revision))
  AND NOT EXISTS (SELECT 1 FROM page_deliveries d JOIN pages p ON p.id=d.page_id JOIN page_deliveries o ON o.page_id=d.page_id AND o.user_id=d.user_id
-  WHERE d.id=? AND p.incident_id=q.incident_id AND o.status NOT IN ('failed','dropped') AND o.channel_kind IN `+marks+`)
+  WHERE d.id=? AND p.incident_id=q.incident_id AND o.status NOT IN ('failed','dropped') AND o.channel_id IN `+marks+`)
  AND (q.mentioned_in IN ('',?)
  OR NOT EXISTS (SELECT 1 FROM page_deliveries d WHERE d.id=q.mentioned_in
   AND (d.status NOT IN ('failed','dropped') OR d.status='dropped' AND d.next_attempt_at>?)))

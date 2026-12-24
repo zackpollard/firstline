@@ -329,9 +329,13 @@ type kite struct {
 	reads *atomic.Int32
 }
 
-func (*kite) Account() string               { return "kite" }
-func (*kite) Address() (string, string)     { return "1", "1" }
-func (*kite) CursorLifetime() time.Duration { return 0 }
+func (*kite) Account() string                                   { return "kite" }
+func (*kite) Address() (string, string)                         { return "1", "1" }
+func (*kite) Received(context.Context, channels.Incoming) error { return nil }
+func (*kite) Close()                                            {}
+func (k *kite) Connect(context.Context, channels.Gap) (channels.Connection, error) {
+	return k, nil
+}
 func (*kite) Send(context.Context, channels.Message) (channels.Result, error) {
 	return channels.Result{}, nil
 }

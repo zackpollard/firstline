@@ -201,5 +201,5 @@ func (p *pass) offer(v *post, q domain.Question, mark string) {
 			v.Buttons = append(v.Buttons, b)
 		}
 	}
-	v.Buttons = append(v.Buttons, button{Label: mark + other, Value: "prompt " + q.ID, Row: row + len(q.Options)})
+	v.Buttons = append(v.Buttons, button{Label: mark + other, Value: "prompt " + q.ID, Row: row + len(q.Options), Asks: p.room.app.Features().Forms})
 }

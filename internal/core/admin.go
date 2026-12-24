@@ -93,11 +93,26 @@ type ChannelKindInfo struct {
 
 type ChannelField integration.Field
 
-// ChatLink asks for a link to somebody's private chat or, with its code, who pressed Start there.
-type ChatLink struct {
-	Kind, Token, Code string
-	// ChannelID is a channel of theirs to use the stored token of.
+// ChatSetup is a chat app that somebody sets up. The settings are what they typed so far, or those
+// of the channel with that ID, which has to be theirs.
+type ChatSetup struct {
+	Kind      string
+	Config    map[string]string
 	ChannelID string
+}
+
+// ChatLink is how to show whose account it is: open the URL, or send the Text to the bot. The Code
+// then tells which account did.
+type ChatLink struct{ URL, Text, Code string }
+
+// ChatRooms are the chats that a bot can post in, and a link that adds it to more of them.
+type ChatRooms struct {
+	Rooms []ChatRoom `json:"rooms"`
+	Add   string     `json:"add"`
+}
+type ChatRoom struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type OnCallNow struct {

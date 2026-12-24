@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,6 +33,20 @@ type Message struct {
 	Final bool `json:"final"`
 	// Asks is the action that waits for approval, for a channel without room for the body.
 	Asks string `json:"-"`
+	// Account is who it's for in a group chat, once they have linked their account.
+	Account string `json:"-"`
+}
+
+// Post is a page in a chat, with a button to acknowledge it.
+func (m Message) Post() ChatPost {
+	p := ChatPost{Kind: "page", Title: m.Title, Text: m.Body, Since: m.Since, State: m.State, For: m.Account}
+	if m.AckURL != "" {
+		p.Buttons = append(p.Buttons, Button{Label: "Acknowledge", Style: "primary", Value: path.Base(m.AckURL)})
+	}
+	if m.URL != "" {
+		p.Buttons = append(p.Buttons, Button{Label: "Open", URL: m.URL})
+	}
+	return p
 }
 
 // Details is the body, and the link to the incident room unless the body ends with it.

@@ -76,7 +76,7 @@ func (s *Service) syncOne(ctx context.Context, rooms []room, share bool) error {
 			if err := p.load(ctx, rooms, f); err != nil {
 				return err
 			}
-			for _, bring := range []func(context.Context) error{p.card, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
+			for _, bring := range []func(context.Context) error{p.card, p.branch, p.pin, p.topic, p.questions, p.approvals, p.confirmations, p.messages} {
 				if err := bring(ctx); err != nil {
 					if ctx.Err() == nil { // or it was cut off before it had its turn
 						p.hadTurn()
@@ -219,11 +219,10 @@ func (p *pass) send(ctx context.Context, item string, v post) error {
 // topic that somebody deleted, must not hold up everything after it.
 func (p *pass) failed(ctx context.Context, err error) error {
 	switch {
-	case errors.Is(err, channels.ErrNoThread):
-		if err := p.DB.ForgetThread(ctx, p.room.ID, p.room.rev, p.incident.ID); err != nil {
-			return err
-		}
-		return errMore
+	case errors.Is(err, channels.ErrNoThread) && p.room.app.Features().Under && p.thread() != "": // the card isn't in it
+		return cmp.Or(p.DB.ForgetPosts(ctx, p.room.ID, p.room.rev, p.incident.ID, p.thread()), errMore)
+	case errors.Is(err, channels.ErrNoThread), errors.Is(err, errNoCard):
+		return cmp.Or(p.DB.ForgetThread(ctx, p.room.ID, p.room.rev, p.incident.ID), errMore)
 	case errors.Is(err, channels.StatusError(400)):
 		p.problem(ctx, p.room, err)
 		p.hadTurn()
@@ -232,12 +231,19 @@ func (p *pass) failed(ctx context.Context, err error) error {
 	return err
 }
 
+// thread is the incident's own, if it has one.
+func (p *pass) thread() string {
+	if p.room.app.Features().Under {
+		return p.posted["topic"].Thread
+	}
+	return p.posted["card"].Thread
+}
+
 // place puts a post in the incident's topic, or under its card.
 func (p *pass) place(v post) post {
-	card := p.posted["card"]
-	v.Thread = card.Thread
-	if card.Thread == "" {
-		v.Reply = card.Message
+	v.Thread = p.thread()
+	if v.Thread == "" {
+		v.Reply = p.posted["card"].Message
 	}
 	return v
 }
@@ -277,7 +283,7 @@ func (p *pass) pages(ctx context.Context, r room) error {
 }
 
 func (p *pass) page(ctx context.Context, r room, a store.ChatAck) (post, bool) {
-	i, thread := p.incident, p.posted["card"].Thread
+	i, thread := p.incident, p.thread()
 	v := post{Kind: "ack", Message: a.Message, Title: redact.StoredText(a.Title), Text: redact.StoredText(a.Body), Since: i.ActiveSince, State: channels.State{Severity: string(i.Severity)}}
 	if a.By != "" {
 		v.Buttons = []button{{Label: "Acknowledged by " + redact.StoredText(p.person(ctx, a.By)), Done: true}}
@@ -311,6 +317,9 @@ func (p *pass) card(ctx context.Context) error {
 	if !p.responds {
 		v.Buttons = slices.DeleteFunc(v.Buttons, func(b button) bool { return b.Value != "" })
 	}
+	if p.room.app.Features().Under {
+		return p.send(ctx, "card", v)
+	}
 	v.Thread = p.posted["card"].Thread
 	if v.Thread == "" {
 		v.Thread = p.posted["topic"].Thread
@@ -333,6 +342,23 @@ func (p *pass) card(ctx context.Context) error {
 	return p.send(ctx, "card", v)
 }
 
+// branch starts the incident's thread from its card, where an app does it that way round. One that's
+// refused isn't asked for again, and the rest then replies to the card.
+func (p *pass) branch(ctx context.Context) error {
+	f, card := p.room.app.Features(), p.posted["card"].Message
+	if _, tried := p.posted["topic"]; tried || card == "" || !f.Under || !f.Threads || !p.room.app.Preferences().Topics || !p.incident.Status.Open() {
+		return nil
+	}
+	thread, err := p.write(ctx, p.room, post{Kind: "topic", Message: card, Title: redact.StoredText(titleOf(p.incident)), Idle: p.needs == store.NeedsNobody})
+	if err != nil {
+		if !errors.Is(err, channels.StatusError(400)) && !errors.Is(err, channels.StatusError(403)) {
+			return err
+		}
+		p.problem(ctx, p.room, err)
+	}
+	return p.saveTopic(ctx, thread, "")
+}
+
 func (p *pass) saveTopic(ctx context.Context, thread, fingerprint string) error {
 	v := store.ChatPost{Channel: p.room.ID, Revision: p.room.rev, Incident: p.incident.ID, Item: "topic", Thread: thread, Fingerprint: fingerprint}
 	p.posted["topic"] = v
@@ -342,7 +368,7 @@ func (p *pass) saveTopic(ctx context.Context, thread, fingerprint string) error 
 // pin keeps the card of an open incident at the top of the chat, once somebody is needed.
 func (p *pass) pin(ctx context.Context) error {
 	card := p.posted["card"].Message
-	if card == "" || !p.room.app.Features().Edit {
+	if card == "" || !p.room.app.Features().Pins {
 		return nil
 	}
 	const pinned = "open:"
@@ -448,7 +474,7 @@ func (p *pass) working(ctx context.Context) *post {
 	if doing == "" {
 		doing = "Checking the incident"
 	}
-	thread := p.posted["card"].Thread
+	thread := p.thread()
 	if thread == "" { // so it has to say which incident
 		doing = redact.StoredText(titleOf(p.incident)) + ": " + doing
 	}

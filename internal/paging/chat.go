@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -13,6 +15,8 @@ import (
 	"github.com/zackpollard/firstline/internal/store"
 )
 
+// Chat opens a channel that's a conversation. It's ErrForbidden for one that only sends pages, which
+// for some kinds depends on how it was connected.
 func (s *Service) Chat(ctx context.Context, ch domain.Channel) (channels.Chat, error) {
 	return s.ChatClient(ctx, ch, false)
 }
@@ -28,52 +32,100 @@ func (s *Service) ChatClient(ctx context.Context, ch domain.Channel, poll bool) 
 	return app, nil
 }
 
-// LinkChat returns a link to the user's private chat, with its code. Given the code, it returns the
-// account that pressed Start there, once it has.
-func (c *Channels) LinkChat(ctx context.Context, user string, in core.ChatLink) (link, value string, err error) {
-	if in.Code != "" {
-		account, err := c.s.d.Store.LinkedAccount(ctx, user, id.Hash(in.Code))
-		return "", account, err
-	}
-	kind, token := in.Kind, in.Token
-	e, ok := channels.Providers.Lookup(kind)
+// LinkCode reports whether a text is a code from LinkChat.
+func LinkCode(text string) bool {
+	return len(text) == len(id.Token("link")) && strings.HasPrefix(text, "link")
+}
+
+// bot opens the bot of a chat that somebody sets up. It has no address yet.
+func (c *Channels) bot(ctx context.Context, user string, in core.ChatSetup) (domain.Channel, channels.Chat, error) {
+	var none domain.Channel
+	e, ok := channels.Providers.Lookup(in.Kind)
 	if !ok || e.Display.Chat == nil {
-		return "", "", domain.ErrForbidden
+		return none, nil, domain.ErrForbidden
 	}
-	setup := e.Display.Chat
+	cfg := maps.Clone(in.Config)
 	if in.ChannelID != "" {
 		ch, err := c.s.d.Store.Channel(ctx, in.ChannelID)
 		if err != nil {
-			return "", "", err
+			return none, nil, err
 		}
-		if ch.UserID != user || string(ch.Kind) != kind {
-			return "", "", domain.ErrForbidden
+		if ch.UserID != user || string(ch.Kind) != in.Kind {
+			return none, nil, domain.ErrForbidden
 		}
-		var cfg map[string]string
+		cfg = nil
 		if err := c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &cfg); err != nil {
-			return "", "", err
+			return none, nil, err
 		}
-		token = cfg[setup.Token]
 	}
-	raw, _ := json.Marshal(map[string]string{setup.Token: token, setup.Address: setup.Unlinked})
+	if cfg == nil {
+		cfg = map[string]string{}
+	}
+	cfg[e.Display.Chat.Address] = e.Display.Chat.Unlinked
+	raw, _ := json.Marshal(cfg)
 	if err := e.Provider.Validate(raw); err != nil {
-		return "", "", err
+		return none, nil, err
 	}
 	code := id.Token("link")
-	digest := id.Hash(code)
-	enc := integration.Seal(c.s.d.Box, "channel/"+digest, "", string(raw))
-	app, err := c.s.Chat(ctx, domain.Channel{ID: digest, ConfigEnc: enc, UserID: user, Kind: domain.ChannelKind(kind)})
+	ch := domain.Channel{ID: id.Hash(code), UserID: user, Kind: domain.ChannelKind(in.Kind), LinkCode: code}
+	ch.ConfigEnc = integration.Seal(c.s.d.Box, "channel/"+ch.ID, "", string(raw))
+	app, err := c.s.Chat(ctx, ch)
+	return ch, app, err
+}
+
+// unreachable says what's wrong with a bot that somebody sets up, in the app's words if it knows.
+func unreachable(err error) error {
+	if problem, ok := errors.AsType[channels.ChatProblem](err); ok {
+		return domain.Invalid("config", "%s", problem)
+	}
+	return domain.Invalid("config", "the bot could not be reached. Check its token")
+}
+
+// LinkChat starts to link somebody's account to a chat. They show whose it is in the app.
+func (c *Channels) LinkChat(ctx context.Context, user string, in core.ChatSetup) (core.ChatLink, error) {
+	var link core.ChatLink
+	ch, app, err := c.bot(ctx, user, in)
 	if err != nil {
-		return "", "", err
+		return link, err
 	}
 	linker, ok := app.(channels.Linker)
 	if !ok {
-		return "", "", domain.ErrForbidden
+		return link, domain.ErrForbidden
 	}
-	if link, err = linker.Link(ctx, code); err != nil {
-		return "", "", domain.Invalid("token", "the bot could not be reached. Check its token")
+	invite, err := linker.Link(ctx, ch.LinkCode)
+	if err != nil {
+		return link, unreachable(err)
 	}
-	return link, code, c.s.d.Store.StartLink(ctx, store.ChatLink{Digest: digest, User: user, Kind: kind, Config: enc, Bot: kind + ":" + id.Hash(app.Account())})
+	link = core.ChatLink{URL: invite.URL, Text: invite.Text, Code: ch.LinkCode}
+	return link, c.s.d.Store.StartLink(ctx, store.ChatLink{Digest: ch.ID, User: user, Kind: in.Kind, Config: ch.ConfigEnc, Bot: in.Kind + ":" + id.Hash(app.Account())})
+}
+
+// LinkedChat is the account that a code was used from, once it was.
+func (c *Channels) LinkedChat(ctx context.Context, user, code string) (string, error) {
+	return c.s.d.Store.LinkedAccount(ctx, user, id.Hash(code))
+}
+
+// ChatRooms lists where a bot can post, for an app that says so. For the others somebody has to find
+// the ID of their chat.
+func (c *Channels) ChatRooms(ctx context.Context, user string, in core.ChatSetup) (core.ChatRooms, error) {
+	out := core.ChatRooms{Rooms: []core.ChatRoom{}}
+	_, app, err := c.bot(ctx, user, in)
+	if err != nil {
+		return out, err
+	}
+	finder, ok := app.(channels.Finder)
+	if !ok {
+		return out, nil
+	}
+	found, err := finder.Find(ctx)
+	if err != nil {
+		return out, unreachable(err)
+	}
+	out.Add = found.Add
+	for _, r := range found.Rooms {
+		out.Rooms = append(out.Rooms, core.ChatRoom{ID: r.ID, Name: channels.Headline(r.Name)})
+	}
+	return out, nil
 }
 
 // link makes a group count its owner's own account, which has just pressed Start in private.
@@ -141,8 +193,8 @@ func (c *Channels) chatOptions(ch *domain.Channel) {
 		return
 	}
 	var cfg map[string]string
-	if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &cfg) != nil {
-		return
+	if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &cfg) != nil || cfg[e.Display.Chat.Address] == "" {
+		return // or it's connected in a way that only sends pages
 	}
 	ch.ChatOptions = map[string]string{}
 	for _, f := range e.Fields {
@@ -186,6 +238,9 @@ func (c *Channels) mergeChat(ch domain.Channel, raw json.RawMessage) (json.RawMe
 	}
 	if err := c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &old); err != nil {
 		return nil, false, err
+	}
+	if old[e.Display.Chat.Address] == "" { // which has no switches
+		return raw, false, nil
 	}
 	for k, v := range patch {
 		old[k] = v

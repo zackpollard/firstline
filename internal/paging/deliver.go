@@ -200,9 +200,13 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: p.Body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Urgent: p.Urgency == domain.UrgencyUrgent}
 	if e, _ := channels.Providers.Lookup(string(ch.Kind)); err == nil && !message.Urgent && !e.Has("title") {
 		// The page matters more than what can wait.
-		if e := s.mentionQuiet(ctx, d.ID, &message); e != nil {
+		if e := s.mentionQuiet(ctx, d, &message); e != nil {
 			s.d.Log.Warn("Could not mention what waits without a page", "error", e)
 		}
+	}
+	if app, ok := provider.Channel.(channels.Chat); err == nil && ok {
+		// Without it the page still goes out, only without a mention.
+		message.Account, _ = s.d.Store.ChatMember(ctx, ch.ID, ChatDestination(app))
 	}
 	if err == nil {
 		send, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -238,11 +242,12 @@ const roomForQuiet = 1000
 
 // mentionQuiet adds the questions and notes that wait without a page to a message that goes out
 // anyway. Each goes with one delivery, and with another only if that one never arrives.
-func (s *Service) mentionQuiet(ctx context.Context, deliveryID string, m *channels.Message) error {
-	var chats []string
-	if s.d.ChatReader {
-		chats = channels.Providers.With("chat")
+func (s *Service) mentionQuiet(ctx context.Context, d domain.PageDelivery, m *channels.Message) error {
+	chats, err := s.chatsOf(ctx, d.UserID)
+	if err != nil {
+		return err
 	}
+	deliveryID := d.ID
 	items, err := s.d.Store.QuietItems(ctx, deliveryID, chats...)
 	for _, item := range items {
 		with := *m
@@ -264,6 +269,22 @@ func (s *Service) mentionQuiet(ctx context.Context, deliveryID string, m *channe
 		}
 	}
 	return err
+}
+
+// chatsOf are somebody's channels that are conversations, while anything follows those.
+func (s *Service) chatsOf(ctx context.Context, user string) (list []string, err error) {
+	if !s.d.ChatReader {
+		return nil, nil
+	}
+	all, err := s.d.Store.Channels(ctx, user)
+	for _, ch := range all {
+		if e, ok := channels.Providers.Lookup(string(ch.Kind)); ok && e.Has("chat") {
+			if _, err := s.Chat(ctx, ch); err == nil {
+				list = append(list, ch.ID)
+			}
+		}
+	}
+	return list, err
 }
 
 var errDisabled = errors.New("the user or channel is no longer available")
@@ -318,10 +339,10 @@ func (s *Service) record(ctx context.Context, original domain.Page, d domain.Pag
 		if sendErr == nil && s.d.ChatReader {
 			if e, ok := channels.Providers.Lookup(string(ch.Kind)); ok && e.Has("chat") {
 				app, err := s.Chat(ctx, ch)
-				if err != nil {
-					return err
+				if err == nil {
+					err = s.d.Store.RouteChat(ctx, d.ID, ch.ID, ChatDestination(app))
 				}
-				if err := s.d.Store.RouteChat(ctx, d.ID, ch.ID, ChatDestination(app)); err != nil {
+				if err != nil && !errors.Is(err, domain.ErrForbidden) {
 					return err
 				}
 			}

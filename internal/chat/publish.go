@@ -75,8 +75,15 @@ func (s *Service) console(number int64) string {
 	return s.URL.JoinPath("app", "incidents", strconv.FormatInt(number, 10)).String()
 }
 
+// errNoCard means that the card an incident's thread hangs from is gone.
+var errNoCard = errors.New("the card was deleted")
+
 // publish sends a post about an incident, or edits the old one, and remembers it with its buttons.
 func (s *Service) publish(ctx context.Context, r room, incident, item string, p post, old store.ChatPost, ttl time.Duration) error {
+	f := r.app.Features()
+	if f.Edit && old.Message != "" { // it stays where it is
+		p.Message, p.Thread = old.Message, old.Thread
+	}
 	v := store.ChatPost{Channel: r.ID, Revision: r.rev, Incident: incident, Item: item, Thread: p.Thread, Fingerprint: fingerprint(p)}
 	if (p.Kind == "approval" || p.Kind == "confirmation") && ttl == confirmTime {
 		v.Fingerprint = confirming(s.Clock.Now().Add(ttl))
@@ -86,10 +93,6 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 		return err
 	}
 	p.Title, p.Text = redact.StoredText(p.Title), redact.StoredText(p.Text)
-	f := r.app.Features()
-	if f.Edit && old.Message != "" {
-		p.Message = old.Message
-	}
 	var tokens map[string]string
 	if f.Buttons {
 		tokens = s.arm(&p, i, ttl)
@@ -97,6 +100,9 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 		s.spell(&p, i)
 	}
 	if v.Message, err = s.write(ctx, r, p); ttl != confirmTime && p.Message != "" && errors.Is(err, channels.StatusError(400)) { // it can't be edited any more
+		if item == "card" && i.Status.Open() && f.Under {
+			return errNoCard
+		}
 		if item == "card" && i.Status.Open() || len(tokens) > 0 {
 			p.Message = ""
 			v.Message, err = s.write(ctx, r, p)

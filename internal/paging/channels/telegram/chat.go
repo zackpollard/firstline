@@ -22,6 +22,10 @@ import (
 )
 
 type object = map[string]any
+
+// longest is how many characters a rich message can have.
+const longest = 32768
+
 type message struct {
 	ID     int64 `json:"message_id"`
 	Thread int64 `json:"message_thread_id"`
@@ -40,7 +44,11 @@ type message struct {
 }
 
 func (t Channel) Features() channels.Features {
-	return channels.Features{Rich: t.FormatProblem() == "", Edit: true, Buttons: true, Threads: true, Drafts: true, Reactions: true, Files: true}
+	f := channels.Features{Edit: true, Buttons: true, Threads: true, Drafts: true, Reactions: true, Files: true, Pins: true, Queue: true}
+	if t.FormatProblem() == "" {
+		f.Longest = longest
+	}
+	return f
 }
 func (t Channel) Address() (string, string) {
 	if strings.HasPrefix(t.ChatID, "-") {
@@ -74,12 +82,12 @@ func (t Channel) name(ctx context.Context) (string, error) {
 	}
 	return me.Username, nil
 }
-func (t Channel) Link(ctx context.Context, code string) (string, error) {
+func (t Channel) Link(ctx context.Context, code string) (channels.Invite, error) {
 	name, err := t.name(ctx)
 	if err != nil {
-		return "", err
+		return channels.Invite{}, err
 	}
-	return "https://t.me/" + name + "?start=" + code, nil
+	return channels.Invite{URL: "https://t.me/" + name + "?start=" + code}, nil
 }
 
 // named is a command for one bot of a group, by name.
@@ -94,6 +102,22 @@ func (t Channel) ours(ctx context.Context, text string) bool {
 	name, err := t.name(ctx)
 	return err != nil || strings.EqualFold(name, to[1])
 }
+
+// polling is a connection to a bot whose updates Telegram keeps for a day, so there's nothing to
+// open, to confirm or to close.
+type polling struct{ Channel }
+
+func (polling) Received(context.Context, channels.Incoming) error { return nil }
+func (polling) Close()                                            {}
+
+func (t Channel) Connect(context.Context, channels.Gap) (channels.Connection, error) {
+	return polling{t}, nil
+}
+
+func (t Channel) Tell(ctx context.Context, u channels.Incoming, a channels.Answer) error {
+	return t.Answer(ctx, u.Update, a.Text)
+}
+
 func (t Channel) Read(ctx context.Context, offset int64) ([]channels.Incoming, error) {
 	var updates []struct {
 		ID       int64 `json:"update_id"`
@@ -165,7 +189,7 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	if p.PrivateTo != "" {
 		data["chat_id"] = p.PrivateTo
 	}
-	if p.Thread != "" {
+	if p.Thread != "" && p.Kind != "reaction" { // a message has the same ID in every topic
 		data["message_thread_id"] = number(p.Thread)
 	}
 	switch p.Kind {
@@ -213,8 +237,8 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 			if p.Kind == "approval" {
 				text = "Review the full action in the console. It is too long for this chat.\n" + text
 			}
-			if utf8.RuneCountInString(text) > 32768 {
-				text = string([]rune(text)[:32767]) + "…"
+			if utf8.RuneCountInString(text) > longest {
+				text = string([]rune(text)[:longest-1]) + "…"
 			}
 			content = []object{{"type": "paragraph", "text": text}}
 		}
@@ -268,21 +292,6 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	return method, data
 }
 
-// priority is how much somebody waits for this.
-func priority(p channels.ChatPost) channels.Priority {
-	switch p.Kind {
-	case "page":
-		return channels.Paging
-	case "notice", "prompt", "detail", "confirmation":
-		return channels.Answering
-	case "approval":
-		if p.Message != "" {
-			return channels.Answering
-		}
-	}
-	return channels.Refreshing
-}
-
 // wait holds a message until the chat and the bot may send another. What isn't a message
 // doesn't take a turn, but many topics at once do.
 func (t Channel) wait(ctx context.Context, p channels.ChatPost) error {
@@ -301,7 +310,7 @@ func (t Channel) wait(ctx context.Context, p channels.ChatPost) error {
 	if strings.HasPrefix(t.ChatID, "-") {
 		interval = 3 * time.Second
 	}
-	return t.pacer.Wait(ctx, t.Token, t.ChatID, t.now(), 35*time.Millisecond, interval, priority(p))
+	return t.pacer.Wait(ctx, t.Token, t.ChatID, t.now(), 35*time.Millisecond, interval, p.Priority())
 }
 
 func (t Channel) Write(ctx context.Context, p channels.ChatPost) (string, error) {
@@ -311,7 +320,7 @@ func (t Channel) Write(ctx context.Context, p channels.ChatPost) (string, error)
 	if p.Kind == "draft" && p.Message == "" {
 		return "", channels.ErrInvalidReply
 	}
-	t.urgency = priority(p)
+	t.urgency = p.Priority()
 	if err := t.wait(ctx, p); err != nil {
 		return "", err
 	}
@@ -382,7 +391,7 @@ func (t Channel) linkThreads(ctx context.Context, buttons []channels.Button) []c
 func (t Channel) write(ctx context.Context, p channels.ChatPost, plain bool) (string, error) {
 	if (p.Kind == "text" || p.Kind == "detail") && p.Message == "" {
 		text := p.Plain()
-		if plain && channels.Characters(text) > 4096 || utf8.RuneCountInString(text) > 32768 {
+		if plain && channels.Characters(text) > 4096 || utf8.RuneCountInString(text) > longest {
 			p.File = text
 			return t.document(ctx, p)
 		}

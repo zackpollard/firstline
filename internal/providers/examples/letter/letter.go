@@ -4,7 +4,6 @@ package letter
 
 import (
 	"context"
-	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
@@ -15,7 +14,10 @@ type app struct {
 	key, room string
 }
 
-var _ channels.Chat = app{}
+var (
+	_ channels.Chat       = app{}
+	_ channels.Connection = app{}
+)
 
 func Definition() channels.Definition {
 	return channels.Definition{
@@ -28,9 +30,13 @@ func Definition() channels.Definition {
 }
 func (a app) Account() string                 { return a.key }
 func (a app) Address() (string, string)       { return a.room, a.room }
-func (app) Features() channels.Features       { return channels.Features{} }
+func (app) Features() channels.Features       { return channels.Features{Queue: true} }
 func (app) Preferences() channels.Preferences { return channels.Preferences{} }
-func (app) CursorLifetime() time.Duration     { return 24 * time.Hour }
+
+// There's nothing to open, because the service keeps what nobody has read yet.
+func (a app) Connect(context.Context, channels.Gap) (channels.Connection, error) { return a, nil }
+func (app) Received(context.Context, channels.Incoming) error                    { return nil }
+func (app) Close()                                                               {}
 func (a app) Read(ctx context.Context, after int64) ([]channels.Incoming, error) {
 	var list []channels.Incoming
 	err := channels.Post(ctx, a.client, "https://letter.invalid/read", map[string]any{"key": a.key, "offset": after}, &list)
@@ -50,4 +56,4 @@ func (a app) Send(ctx context.Context, m channels.Message) (channels.Result, err
 	id, err := a.post(ctx, m.Linked(), "")
 	return channels.Result{Ref: id}, err
 }
-func (app) Answer(context.Context, channels.Update, string) error { return nil }
+func (app) Tell(context.Context, channels.Incoming, channels.Answer) error { return nil }

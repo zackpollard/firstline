@@ -66,8 +66,12 @@ func TestLinkingAGroupThatIsThereAlready(t *testing.T) {
 			}
 			press := func() string {
 				f.t.Helper()
-				_, code, err := f.s.Channels().LinkChat(f.ctx, owner.ID, core.ChatLink{Kind: "telegram", ChannelID: ch.ID})
+				link, err := f.s.Channels().LinkChat(f.ctx, owner.ID, core.ChatSetup{Kind: "telegram", ChannelID: ch.ID})
 				must(f.t, err)
+				code := link.Code
+				if link.URL != "https://t.me/firstline_example_bot?start="+code || link.Text != "" || !LinkCode(code) {
+					f.t.Fatal(link)
+				}
 				f.clk.Advance(9 * time.Minute)
 				if ok, err := f.db.FinishLink(f.ctx, "telegram:"+id.Hash("123:bot"), id.Hash(code), "55"); err != nil || !ok {
 					f.t.Fatal("the link was over too soon", err)
@@ -75,7 +79,7 @@ func TestLinkingAGroupThatIsThereAlready(t *testing.T) {
 				return code
 			}
 			unlinked(true)
-			if _, _, err := f.s.Channels().LinkChat(f.ctx, f.u.ID, core.ChatLink{Kind: "telegram", ChannelID: ch.ID}); !errors.Is(err, domain.ErrForbidden) {
+			if _, err := f.s.Channels().LinkChat(f.ctx, f.u.ID, core.ChatSetup{Kind: "telegram", ChannelID: ch.ID}); !errors.Is(err, domain.ErrForbidden) {
 				f.t.Fatal("somebody else used its token", err)
 			}
 			code := press()

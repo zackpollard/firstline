@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,22 +76,13 @@ func (t Channel) about(method string) string {
 	return t.ChatID
 }
 
-// post sends one request. What Telegram wants left alone isn't asked for again before that's
-// over, because each try can make the wait longer. Only a page's own limit holds up a page.
 func (t Channel) post(ctx context.Context, method, content string, body []byte, result any) error {
+	send := func() error { return t.request(ctx, method, content, body, result) }
 	about := t.about(method)
-	paced := t.pacer != nil && about != ""
-	if paced {
-		if left := t.pacer.Held(t.Token, about, t.now(), t.urgency); left > 0 {
-			return channels.RateLimit(left)
-		}
+	if about == "" {
+		return send()
 	}
-	err := t.request(ctx, method, content, body, result)
-	if paced && errors.Is(err, channels.StatusError(http.StatusTooManyRequests)) {
-		now := t.now()
-		t.pacer.Hold(t.Token, about, now.Add(max(5*time.Second, channels.RetryAfter(err, now))), t.urgency)
-	}
-	return err
+	return t.pacer.Do(t.Token, about, t.now, t.urgency, send)
 }
 
 func (t Channel) request(ctx context.Context, method, content string, body []byte, result any) error {
@@ -160,14 +150,7 @@ func explain(code int, reason string) error {
 }
 
 func (t Channel) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
-	p := channels.ChatPost{Kind: "page", Title: m.Title, Text: m.Body, Since: m.Since, State: m.State}
-	if m.AckURL != "" {
-		p.Buttons = append(p.Buttons, channels.Button{Label: "Acknowledge", Style: "primary", Value: path.Base(m.AckURL)})
-	}
-	if m.URL != "" {
-		p.Buttons = append(p.Buttons, channels.Button{Label: "Open", URL: m.URL})
-	}
-	n, err := t.Write(ctx, p)
+	n, err := t.Write(ctx, m.Post())
 	if err != nil {
 		return channels.Result{}, err
 	}
@@ -217,7 +200,7 @@ func Definition() channels.Definition {
 				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Telegram account on an unlocked phone can approve."},
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "updates"}, {Name: "chat"}},
-			Display:      integration.Display{Icon: "send", Chat: &integration.ChatSetup{Token: "botToken", Address: "chatId", Unlinked: "1", Approval: "approve", Help: "Press Start in a private chat. For a group, link privately first and enter the group ID."}},
+			Display:      integration.Display{Icon: "send", Chat: &integration.ChatSetup{Address: "chatId", Unlinked: "1", Approval: "approve", Help: "Press Start in a private chat. For a group, link privately first and enter the group ID."}},
 		},
 		Example: `{"chatId":"-42","botToken":"private-value"}`,
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {

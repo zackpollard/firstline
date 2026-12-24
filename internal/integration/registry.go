@@ -207,11 +207,31 @@ func (i Info) Complete(settings map[string]string) map[string]string {
 	return out
 }
 
+// way returns whether a setting belongs to the way to connect that the others are for, and false when
+// they're for several ways at once.
+func (i Info) way(cfg map[string]string) (func(name string) bool, bool) {
+	all := func(string) bool { return true }
+	if len(i.Display.Ways) == 0 {
+		return all, true
+	}
+	for _, w := range i.Display.Ways {
+		has := func(name string) bool { return slices.Contains(w.Fields, name) }
+		if !slices.ContainsFunc(i.Fields, func(f Field) bool { return cfg[f.Name] != "" && !has(f.Name) }) {
+			return has, true
+		}
+	}
+	return all, false
+}
+
 // Check returns only field names from the schema, never submitted keys or values. Patterns
 // come last, after everything that holds for any provider.
 func (i Info) Check(cfg map[string]string) (string, string) {
 	if len(cfg) > len(i.Fields) {
 		return "config", "unknown setting"
+	}
+	has, ok := i.way(cfg)
+	if !ok {
+		return "config", "use the settings of only one way to connect it"
 	}
 	count := 0
 	for _, f := range i.Fields {
@@ -219,7 +239,7 @@ func (i Info) Check(cfg map[string]string) (string, string) {
 		if ok {
 			count++
 		}
-		if f.Required && strings.TrimSpace(v) == "" {
+		if f.Required && has(f.Name) && strings.TrimSpace(v) == "" {
 			return f.Name, "is required"
 		}
 		if v == "" {

@@ -10,6 +10,8 @@ import (
 // text, and the console decides how it looks. Everything in it is optional.
 type Display struct {
 	Chat *ChatSetup `json:"chat,omitempty"`
+	// Ways are for a provider that can be connected in more than one way.
+	Ways []Way `json:"ways,omitempty"`
 	// Label is what people call it where Name would be odd, such as "Phone call".
 	Label string `json:"label,omitempty"`
 	// Spoken is the name in the middle of a sentence, such as "the Anthropic API".
@@ -41,6 +43,18 @@ type Guide struct {
 	Test Step `json:"test"`
 	// Notes are worth knowing, but aren't steps.
 	Notes []Step `json:"notes,omitempty"`
+}
+
+// Way is one way to connect a provider. It has its own settings, and some can be in several. People
+// see one at a time, the first one first. A field that's required is so in the ways that have it, and
+// every way has one that no other has. So stored settings say by themselves which way they're for.
+type Way struct {
+	// Label ends the sentence "Connect it with ...", such as "a bot".
+	Label  string   `json:"label"`
+	Help   string   `json:"help,omitempty"`
+	Fields []string `json:"fields"`
+	// Steps are what to do in the other tool first, with what to copy.
+	Steps []Step `json:"steps,omitempty"`
 }
 
 type Step struct {
@@ -112,6 +126,12 @@ func (d Display) problem(fields []Field) string {
 	known := func(name string) bool {
 		return slices.ContainsFunc(fields, func(f Field) bool { return f.Name == name })
 	}
+	if why := d.waysProblem(fields); why != "" {
+		return why
+	}
+	if c := d.Chat; c != nil && (!known(c.Address) || c.Approval != "" && !known(c.Approval) || c.Help == "") {
+		return "a chat needs its help and a field for the address"
+	}
 	if d.Guide != nil {
 		if len(d.Guide.Steps) == 0 || d.Guide.Test.Say == "" {
 			return "a guide needs steps and a way to try it"
@@ -154,11 +174,55 @@ func (d Display) problem(fields []Field) string {
 	return ""
 }
 
+// waysProblem makes sure that the settings always say which way they're for.
+func (d Display) waysProblem(fields []Field) string {
+	if len(d.Ways) == 0 {
+		return ""
+	}
+	in := map[string]int{}
+	labels := map[string]bool{}
+	for _, w := range d.Ways {
+		if w.Label == "" || labels[w.Label] || len(d.Ways) == 1 {
+			return "several ways to connect need a label each"
+		}
+		labels[w.Label] = true
+		for _, name := range w.Fields {
+			in[name]++
+		}
+		for _, step := range w.Steps {
+			if step.Say == "" || step.Code != nil && (step.Code.Label == "" || step.Code.Text == "") || placeholder.MatchString(step.Say) {
+				return "a step without text, or with a placeholder"
+			}
+		}
+	}
+	own := map[string]bool{}
+	for _, f := range fields {
+		if in[f.Name] == 0 {
+			return "no way to connect has the field " + f.Name
+		}
+		for _, w := range d.Ways {
+			if f.Required && in[f.Name] == 1 && slices.Contains(w.Fields, f.Name) {
+				own[w.Label] = true
+			}
+		}
+		delete(in, f.Name)
+	}
+	if len(in) > 0 || len(own) != len(d.Ways) {
+		return "each way to connect needs a required field of its own, and only fields that exist"
+	}
+	return ""
+}
+
+// ChatSetup is how a chat app is connected to one person's account. Everything that's required
+// besides the address has to be filled in before that.
 type ChatSetup struct {
-	Token   string `json:"token"`
+	// Address is the field for the chat. A private one's is the account that was linked.
 	Address string `json:"address"`
 	// Unlinked stands in for the address until somebody has linked their account.
 	Unlinked string `json:"-"`
+	// Approval is the switch that lets its owner approve from there.
 	Approval string `json:"approval"`
 	Help     string `json:"help"`
+	// Rooms means that the app can say which chats its bot is in, so nobody has to look for an ID.
+	Rooms bool `json:"rooms,omitempty"`
 }

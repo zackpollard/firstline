@@ -3,6 +3,7 @@ package channels
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"strconv"
 	"sync"
@@ -145,6 +146,23 @@ func (p *Pacer) Held(account, address string, now time.Time, priority Priority) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return max(0, p.holds(priority)[chatSlot(account, address)].Sub(now))
+}
+
+// Do sends one request about a chat. What the app wants left alone isn't asked for again before
+// that's over, because each try can make the wait longer. Only a page's own limit holds up a page.
+func (p *Pacer) Do(account, address string, now func() time.Time, priority Priority, send func() error) error {
+	if p == nil {
+		return send()
+	}
+	if left := p.Held(account, address, now(), priority); left > 0 {
+		return RateLimit(left)
+	}
+	err := send()
+	if errors.Is(err, StatusError(http.StatusTooManyRequests)) {
+		at := now()
+		p.Hold(account, address, at.Add(max(5*time.Second, RetryAfter(err, at))), priority)
+	}
+	return err
 }
 
 // RateLimit is the error for a message that has to wait that long.
