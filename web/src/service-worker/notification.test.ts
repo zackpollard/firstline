@@ -1,59 +1,74 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { notificationFor, payloadOf, reportArrival } from './notification.ts';
+import { read, reportArrival, show, type Alert } from './notification.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
+const push = (text: string) => ({ data: { text: () => text } });
+const page = { title: 'Photos is down', body: 'It needs you.', url: '/app/incidents/142', ackUrl: '/ack/abc', loud: true };
+
 it('offers to acknowledge when the page can be', () => {
-	const { title, options } = notificationFor(
-		JSON.stringify({
-			title: 'Photos is down',
-			body: 'It needs you.',
-			url: '/app/incidents/142',
-			ackUrl: '/ack/abc',
-			urgent: true
-		}),
-		'/app/'
-	);
+	const { title, options } = show(read(push(JSON.stringify(page)), '/app/'), '/app/');
 	expect(title).toBe('Photos is down');
 	expect(options.actions?.map((a) => a.action)).toEqual(['ack', 'open']);
-	expect(options.requireInteraction).toBe(true);
 	expect(options.tag).toBe('/app/incidents/142');
 });
 
 it('offers only to open messages that need no answer', () => {
 	// What the server sends when someone tests a channel. It has no address, and a notification needs a tag.
-	const test = { title: 'Firstline test', body: 'This channel can receive pages.', url: '', urgent: false, final: true };
-	const { options } = notificationFor(JSON.stringify(test), '/app/');
+	const test = { title: 'Firstline test', body: 'An urgent page comes like this.', url: '', loud: true, final: true };
+	const { options } = show(read(push(JSON.stringify(test)), '/app/'), '/app/');
 	expect(options.actions?.map((a) => a.action)).toEqual(['open']);
-	expect(options.requireInteraction).toBe(false);
 	expect(options.data).toMatchObject({ url: '/app/' });
 	expect(options.tag).toBe('/app/');
 });
 
+it('is only quieter when the server says so', () => {
+	const { loud, ...silent } = page;
+	for (const [sent, want] of [
+		[page, loud],
+		[silent, true],
+		[{ ...page, loud: false }, false],
+		[{ ...page, loud: 'no' }, true]
+	] as const) {
+		const { options } = show(read(push(JSON.stringify(sent)), '/app/'), '/app/');
+		expect(options.requireInteraction).toBe(want);
+		expect(!!options.vibrate).toBe(want);
+	}
+});
+
+// The apps read the same examples.
+it('reads the messages in the contract', () => {
+	const examples = JSON.parse(readFileSync('../apps/contract/messages.json', 'utf8')) as {
+		name: string;
+		text: string;
+		shows: Partial<Record<keyof Alert, unknown>>;
+	}[];
+	for (const { name, text, shows } of examples) {
+		if (/of the wrong type|aren't https/.test(name)) continue; // no server sends that, and the browser checks addresses itself
+		const alert = read(push(text), '/app/');
+		expect(alert.title, name).toBe(shows.title);
+		expect(alert.loud, name).toBe(shows.loud);
+		expect(alert.ackUrl ?? null, name).toBe(shows.ackUrl);
+		expect(alert.arrivedUrl ?? null, name).toBe(shows.arrivedUrl);
+		expect(alert.url, name).toBe(shows.url ?? '/app/');
+		if (shows.title !== 'Firstline needs you') expect(alert.body, name).toBe(shows.body);
+	}
+});
+
 it.each(['', 'not json', '{}', 'null'])('still shows something for %j', (payload) => {
-	expect(notificationFor(payload, '/app/').title).toBe('Firstline needs you');
+	expect(read(push(payload), '/app/')).toMatchObject({ title: 'Firstline needs you', loud: true });
+	expect(read({ data: null }, '/app/').title).toBe('Firstline needs you');
 });
 
 it('reads the form that Safari can show by itself', () => {
-	const data = {
-		v: 1,
-		url: '/app/incidents/142',
-		ackUrl: '/ack/abc',
-		arrivedUrl: '/ack/abc/arrived',
-		urgent: true,
-		final: false
-	};
+	const data = { v: 1, url: '/app/incidents/142', ackUrl: '/ack/abc', arrivedUrl: '/ack/abc/arrived', loud: false, final: false };
 	const notification = { title: 'Photos is down', body: 'It needs you.', navigate: '/app/incidents/142', data };
-	const want = { ...data, v: undefined, title: 'Photos is down', body: 'It needs you.' };
+	const { v: _v, final: _final, ...rest } = data;
 	// An older Safari doesn't know that form, and passes it on as text.
 	const text = JSON.stringify({ web_push: 8030, mutable: true, notification });
-	for (const event of [{ data: { text: () => text } }, { data: null, notification: notification as unknown as Notification }]) {
-		const { title, options } = notificationFor(payloadOf(event), '/app/');
-		expect(title).toBe('Photos is down');
-		expect(options.body).toBe('It needs you.');
-		expect(options.data).toEqual(want);
-	}
-	expect(payloadOf({ data: null })).toBe('');
+	for (const event of [push(text), { data: null, notification: notification as unknown as Notification }])
+		expect(read(event, '/app/')).toEqual({ ...rest, title: 'Photos is down', body: 'It needs you.' });
 });
 
 it('says that a page arrived, and tries again when it can not', async () => {

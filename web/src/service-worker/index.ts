@@ -2,7 +2,8 @@ import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
 import { resolve } from '$app/paths';
 import { self } from '$app/service-worker';
-import { notificationFor, payloadOf, reportArrival, type Alert } from './notification.ts';
+import { acknowledge, answerFor } from './acknowledge.ts';
+import { read, reportArrival, show, type Alert } from './notification.ts';
 
 /**
  * Two jobs: show pages that arrive by Web Push, and open the console when the server can't be
@@ -54,18 +55,27 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
 	// Browsers drop the subscription of a site that takes a push without showing anything, so an
 	// unreadable one still shows up.
-	const { title, options } = notificationFor(payloadOf(event), shell);
-	event.waitUntil(
-		self.registration.showNotification(title, options).then(() => reportArrival((options.data as Alert).arrivedUrl))
-	);
+	const alert = read(event, shell);
+	const { title, options } = show(alert, shell);
+	event.waitUntil(self.registration.showNotification(title, options).then(() => reportArrival(alert.arrivedUrl)));
 });
 
 self.addEventListener('notificationclick', (event) => {
 	const alert = event.notification.data as Alert;
 	event.notification.close();
-	// The link shows a button, and pressing that acknowledges. The link alone proves nothing.
-	event.waitUntil(event.action === 'ack' && alert.ackUrl ? self.clients.openWindow(alert.ackUrl) : openConsole(alert.url));
+	event.waitUntil(event.action === 'ack' && alert.ackUrl ? answer(alert, alert.ackUrl) : openConsole(alert.url));
 });
+
+/** Acknowledges on the spot, also while the phone is locked, and says how that went. */
+async function answer(alert: Alert, link: string) {
+	const outcome = await acknowledge(link);
+	const { title, options } = answerFor(alert, outcome, shell);
+	await self.registration.showNotification(title, options);
+	if (outcome.does === 'acknowledged' || outcome.does === 'ended') return;
+	// The page behind the link says what's wrong and has the button too. A browser may find that the press
+	// was too long ago to open a window. Then there's the notification.
+	await self.clients.openWindow(link).catch(() => null);
+}
 
 /** Reuses a window that's already open, because a phone shouldn't collect one for every page. */
 async function openConsole(address: string) {
