@@ -1709,6 +1709,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installed plugins
+         * @description Needs the viewer role.
+         */
+        get: operations["listPlugins"];
+        put?: never;
+        /**
+         * Install a plugin that you looked at
+         * @description Needs the admin role.
+         */
+        post: operations["installPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See what a plugin's file would bring, without changing anything
+         * @description Needs the admin role.
+         */
+        post: operations["lookAtPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A plugin, what it offers and what came from it
+         * @description Needs the admin role.
+         */
+        get: operations["getPlugin"];
+        /**
+         * Update a plugin, or pick more from it
+         * @description Needs the admin role.
+         */
+        put: operations["updatePlugin"];
+        post?: never;
+        /**
+         * Remove a plugin
+         * @description Needs the admin role.
+         */
+        delete: operations["removePlugin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{id}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go back to the version before the last update
+         * @description Needs the admin role.
+         */
+        post: operations["revertPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch a plugin and everything that came from it on or off
+         * @description Needs the admin role.
+         */
+        post: operations["switchPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{id}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A plugin's file
+         * @description Needs the admin role.
+         */
+        get: operations["getPluginSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/policy/rules": {
         parameters: {
             query?: never;
@@ -4226,11 +4358,248 @@ export interface components {
             /** @description One that jobs use already. Left out, it's a new one */
             key?: string;
         };
+        PluginBack: {
+            /** @description beforeSha256 as you saw it */
+            before: string;
+            /** @description installedSha256 as you saw it. If somebody changed the plugin since, the answer is 409. */
+            installed: string;
+        };
+        PluginChanged: {
+            /** @description What stays as it is */
+            kept: components["schemas"]["PluginKept"][];
+        };
+        PluginDetail: {
+            /** Format: date-time */
+            agreedAt?: string;
+            agreedBy: components["schemas"]["Actor"];
+            /** @description Stands for the lines. Send it back with the file to agree to them */
+            agreement: string;
+            /** @description The version that it can go back to */
+            before: string;
+            /** @description The file that it can go back to. Going back has to name it */
+            beforeSha256: string;
+            by: string;
+            /** @description Why this file may not be the installed one's next version */
+            doubts: string[];
+            enabled: boolean;
+            fields: components["schemas"]["PluginField"][];
+            home: string;
+            id: string;
+            /** @description The version that's installed, or empty */
+            installed: string;
+            /** @description The file that's installed. An update has to name it */
+            installedSha256: string;
+            items: components["schemas"]["PluginItem"][];
+            /** @description What came from an earlier file, and isn't in this one */
+            left: components["schemas"]["PluginLeft"][];
+            lines: components["schemas"]["PluginLine"][];
+            managed: boolean;
+            name: string;
+            origin: string;
+            problem: string;
+            /** @description What the installed one says about itself, if this file would take its place */
+            replaces?: components["schemas"]["PluginMade"];
+            sha256: string;
+            /** Format: date-time */
+            updatedAt: string;
+            version: string;
+        };
+        PluginField: {
+            /** @description For a secret: the stored one can be used again */
+            choose: boolean;
+            help?: string;
+            label: string;
+            name: string;
+            required?: boolean;
+            /** @enum {string} */
+            type: "url" | "text" | "secret";
+            /** @description What's entered now. For a secret, the name of the stored one */
+            value: string;
+        };
+        PluginItem: {
+            /** @description The last update brought it, so going back deletes it */
+            added: boolean;
+            /** @description The title and the preview of the one in the installed file, if the copy was made from that and this is another version */
+            before: string;
+            /** @description Somebody changed the copy */
+            changed: boolean;
+            /** @description Checks that a rule would be for now */
+            checks: string[];
+            /** @description A runbook that nobody has taken over */
+            draft: boolean;
+            /** @description The fields it needs */
+            fields: string[];
+            /** @description The ID of the copy, or its name if it's a request */
+            itemId: string;
+            /** @enum {string} */
+            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            name: string;
+            /** @description What to look at before adding it */
+            notes: string[];
+            /** @description What the copy says, if somebody changed it */
+            now: string;
+            /**
+             * Format: int64
+             * @description Checks that it fits as well, but that follow an earlier rule or their own settings
+             */
+            others: number;
+            /** @description What's in it, as plain text */
+            preview: string;
+            /** @description Why it can't be added */
+            problem: string;
+            /** @enum {string} */
+            state: "new" | "offered" | "same" | "newer";
+            title: string;
+        };
+        PluginKept: {
+            /** @enum {string} */
+            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            name: string;
+            /** @description What the copy is called here */
+            title: string;
+            why: string;
+        };
+        PluginLeft: {
+            changed: boolean;
+            itemId: string;
+            /** @enum {string} */
+            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            name: string;
+            /** @description What the copy is called here */
+            title: string;
+        };
+        PluginLine: {
+            about: string;
+            new: boolean;
+            text: string;
+        };
+        PluginLook: {
+            /** @description Stands for the lines. Send it back with the file to agree to them */
+            agreement: string;
+            by: string;
+            /** @description Why this file may not be the installed one's next version */
+            doubts: string[];
+            fields: components["schemas"]["PluginField"][];
+            /** @description The file. Send it back unchanged to install it */
+            file: string;
+            home: string;
+            id: string;
+            /** @description The version that's installed, or empty */
+            installed: string;
+            /** @description The file that's installed. An update has to name it */
+            installedSha256: string;
+            items: components["schemas"]["PluginItem"][];
+            /** @description What came from an earlier file, and isn't in this one */
+            left: components["schemas"]["PluginLeft"][];
+            lines: components["schemas"]["PluginLine"][];
+            managed: boolean;
+            name: string;
+            origin: string;
+            /** @description What the installed one says about itself, if this file would take its place */
+            replaces?: components["schemas"]["PluginMade"];
+            sha256: string;
+            version: string;
+        };
+        PluginLookBody: {
+            /** @description Where to get the file instead. It has to start with https:// */
+            address?: string;
+            /** @description The text of the file, exactly as it is */
+            file?: string;
+            /** @description What the file is called */
+            name?: string;
+        };
+        PluginMade: {
+            by: string;
+            home: string;
+            name: string;
+            origin: string;
+        };
+        PluginOrder: {
+            /** @description As it was shown */
+            agreement: string;
+            file: string;
+            /** @description Where the file came from */
+            origin?: string;
+            picks?: components["schemas"]["PluginPick"][];
+            secrets?: {
+                [key: string]: components["schemas"]["PluginSecretAnswer"];
+            };
+            /** @description As it was shown */
+            sha256: string;
+            /** @description What was entered for the fields that aren't secret */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        PluginPick: {
+            /** @description The component that a check rule's checks belong to */
+            componentId?: string;
+            /** @enum {string} */
+            do: "add" | "replace" | "keep";
+            /** @enum {string} */
+            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            name: string;
+            /** @description Replace it although somebody changed it here */
+            overwrite?: boolean;
+            /** @description Let its tools do what the plugin suggests. Otherwise each one counts as dangerous, and asks */
+            suggested?: boolean;
+        };
         PluginRef: {
             by: string;
             id: string;
             name: string;
             version: string;
+        };
+        PluginSecretAnswer: {
+            /** @description The name of a stored secret */
+            use?: string;
+            /** @description A new one. It's never returned */
+            value?: string;
+        };
+        PluginSource: {
+            file: string;
+        };
+        PluginSummary: {
+            by: string;
+            enabled: boolean;
+            home: string;
+            id: string;
+            /**
+             * Format: int64
+             * @description How many things came from it
+             */
+            items: number;
+            managed: boolean;
+            name: string;
+            /** @description Why its file can't be used any more */
+            problem: string;
+            /** @description The named requests among them */
+            requests: string[];
+            /** Format: date-time */
+            updatedAt: string;
+            version: string;
+        };
+        PluginSwitch: {
+            enabled: boolean;
+        };
+        PluginUpdate: {
+            /** @description As it was shown */
+            agreement: string;
+            file: string;
+            /** @description installedSha256 as you saw it. If somebody changed the plugin since, the answer is 409. */
+            installed: string;
+            /** @description Where the file came from */
+            origin?: string;
+            picks?: components["schemas"]["PluginPick"][];
+            secrets?: {
+                [key: string]: components["schemas"]["PluginSecretAnswer"];
+            };
+            /** @description As it was shown */
+            sha256: string;
+            /** @description What was entered for the fields that aren't secret */
+            values?: {
+                [key: string]: string;
+            };
         };
         PolicyAnswer: {
             effect: string;
@@ -5245,7 +5614,25 @@ export type PagingSettings = components['schemas']['PagingSettings'];
 export type PasswordChange = components['schemas']['PasswordChange'];
 export type PingKey = components['schemas']['PingKey'];
 export type PingKeyBody = components['schemas']['PingKeyBody'];
+export type PluginBack = components['schemas']['PluginBack'];
+export type PluginChanged = components['schemas']['PluginChanged'];
+export type PluginDetail = components['schemas']['PluginDetail'];
+export type PluginField = components['schemas']['PluginField'];
+export type PluginItem = components['schemas']['PluginItem'];
+export type PluginKept = components['schemas']['PluginKept'];
+export type PluginLeft = components['schemas']['PluginLeft'];
+export type PluginLine = components['schemas']['PluginLine'];
+export type PluginLook = components['schemas']['PluginLook'];
+export type PluginLookBody = components['schemas']['PluginLookBody'];
+export type PluginMade = components['schemas']['PluginMade'];
+export type PluginOrder = components['schemas']['PluginOrder'];
+export type PluginPick = components['schemas']['PluginPick'];
 export type PluginRef = components['schemas']['PluginRef'];
+export type PluginSecretAnswer = components['schemas']['PluginSecretAnswer'];
+export type PluginSource = components['schemas']['PluginSource'];
+export type PluginSummary = components['schemas']['PluginSummary'];
+export type PluginSwitch = components['schemas']['PluginSwitch'];
+export type PluginUpdate = components['schemas']['PluginUpdate'];
 export type PolicyAnswer = components['schemas']['PolicyAnswer'];
 export type PolicyRule = components['schemas']['PolicyRule'];
 export type PolicyTest = components['schemas']['PolicyTest'];
@@ -8728,6 +9115,300 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewPingKey"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listPlugins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginSummary"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    installPlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginOrder"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    lookAtPlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginLookBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginLook"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getPlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updatePlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    removePlugin: {
+        parameters: {
+            query?: {
+                /** @description What to delete along with it, each as kind/name. What somebody changed stays. */
+                delete?: string[];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    revertPlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginBack"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    switchPlugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginSwitch"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getPluginSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginSource"];
                 };
             };
             /** @description Error */

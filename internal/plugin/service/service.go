@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/mcp"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	"github.com/zackpollard/firstline/internal/requests"
@@ -22,12 +22,18 @@ import (
 	"github.com/zackpollard/firstline/internal/vault"
 )
 
+// Servers saves tool servers the way the console does.
+type Servers interface {
+	Put(ctx context.Context, by domain.Actor, s domain.MCPServer, headers *map[string]string) (*domain.MCPServer, error)
+	Delete(ctx context.Context, by domain.Actor, serverID string) error
+}
+
 type Service struct {
 	Store     *store.Store
 	Box       *secretbox.Box
 	Vault     *vault.Vault
 	Requests  requests.Service
-	Servers   *mcp.Admin
+	Servers   Servers
 	Publisher core.Publisher
 	Clock     clock.Clock
 	// ApplyRules gives the checks what the check rules say now.
@@ -45,6 +51,7 @@ type Summary struct {
 	Managed   bool      `json:"managed"`
 	Problem   string    `json:"problem" doc:"Why its file can't be used any more"`
 	Items     int       `json:"items" doc:"How many things came from it"`
+	Requests  []string  `json:"requests" doc:"The named requests among them"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -77,16 +84,27 @@ type Item struct {
 	Changed bool   `json:"changed" doc:"Somebody changed the copy"`
 	Draft   bool   `json:"draft" doc:"A runbook that nobody has taken over"`
 	Problem string `json:"problem" doc:"Why it can't be added"`
-	// Before is what an earlier file said.
-	Before string `json:"before" doc:"The preview of the one that was copied, if it's another version"`
+	// Before is what an earlier file said. Its title is there too, because the responder reads the one of a request.
+	Before string `json:"before" doc:"The title and the preview of the one in the installed file, if the copy was made from that and this is another version"`
+	Now    string `json:"now" doc:"What the copy says, if somebody changed it"`
+	Added  bool   `json:"added" doc:"The last update brought it, so going back deletes it"`
 	// For check rules.
 	Checks []string `json:"checks" doc:"Checks that a rule would be for now"`
 	Others int      `json:"others" doc:"Checks that it fits as well, but that follow an earlier rule or their own settings"`
 }
 
+// Made is what a file says about where it's from. Nobody checks that, so it can only show a difference.
+type Made struct {
+	Name   string `json:"name"`
+	By     string `json:"by"`
+	Home   string `json:"home"`
+	Origin string `json:"origin"`
+}
+
 // Left is a copy whose item isn't in the file any more.
 type Left struct {
 	content.Key
+	Title   string `json:"title" doc:"What the copy is called here"`
 	ItemID  string `json:"itemId"`
 	Changed bool   `json:"changed"`
 }
@@ -109,6 +127,9 @@ type Looked struct {
 	Installed       string `json:"installed" doc:"The version that's installed, or empty"`
 	InstalledSHA256 string `json:"installedSha256" doc:"The file that's installed. An update has to name it"`
 	Managed         bool   `json:"managed"`
+	// Anybody can write the ID of another plugin into a file.
+	Replaces *Made    `json:"replaces,omitempty" doc:"What the installed one says about itself, if this file would take its place"`
+	Doubts   []string `json:"doubts" doc:"Why this file may not be the installed one's next version"`
 }
 
 // Detail is the page of an installed plugin.
@@ -120,17 +141,29 @@ type Detail struct {
 	AgreedAt  *time.Time   `json:"agreedAt,omitempty"`
 	Before    string       `json:"before" doc:"The version that it can go back to"`
 	UpdatedAt time.Time    `json:"updatedAt"`
+	// BeforeSHA256 is the file of that version.
+	BeforeSHA256 string `json:"beforeSha256" doc:"The file that it can go back to. Going back has to name it"`
 }
 
 // grant is what somebody agreed to, sealed. Whoever can write to the database but doesn't have the
 // key can't make one for another file.
 type grant struct {
 	SHA256  string            `json:"sha256"`
+	Name    string            `json:"name"` // this and the next three are for lists, which don't read the file
+	Version string            `json:"version"`
+	By      string            `json:"by"`
+	Home    string            `json:"home"`
+	Origin  string            `json:"origin"` // the plugin's own, once it's in place again
 	Lines   []content.Line    `json:"lines"`
-	By      domain.Actor      `json:"by"`
+	Who     domain.Actor      `json:"who"`
 	At      time.Time         `json:"at"`
 	Values  map[string]string `json:"values,omitempty"`
 	Secrets map[string]string `json:"secrets,omitempty"`
+}
+
+// grantFor is for a file that's agreed to now.
+func (s *Service) grantFor(f *file.File, sha256 string, lines []content.Line, by domain.Actor) grant {
+	return grant{SHA256: sha256, Name: f.Name, Version: f.Version, By: f.By, Home: f.Home, Lines: lines, Who: by, At: s.Clock.Now()}
 }
 
 func sealContext(id string) string { return "plugin/" + id }
@@ -144,6 +177,8 @@ type opened struct {
 	grant   grant
 	problem string
 }
+
+func (o *opened) canGoBack() bool { return o.BeforeFile != "" && !o.Managed }
 
 func (s *Service) open(p domain.Plugin) opened {
 	o := opened{Plugin: p}
@@ -176,6 +211,7 @@ func firstLine(err error) string {
 	return err.Error()
 }
 
+// List doesn't read the files. One that was changed is noticed when somebody opens its plugin.
 func (s *Service) List(ctx context.Context) ([]Summary, error) {
 	plugins, err := s.Store.Plugins(ctx)
 	if err != nil {
@@ -191,14 +227,19 @@ func (s *Service) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := []Summary{}
 	for _, p := range plugins {
-		o := s.open(p)
-		v := Summary{ID: p.ID, Name: p.ID, Version: p.Version, Enabled: p.Enabled, Managed: p.Managed, Problem: o.problem, UpdatedAt: p.UpdatedAt}
-		if o.file != nil {
-			v.Name, v.By, v.Home = o.file.Name, o.file.By, o.file.Home
+		v := Summary{ID: p.ID, Name: p.ID, Enabled: p.Enabled, Managed: p.Managed, UpdatedAt: p.UpdatedAt, Requests: []string{}}
+		var g grant
+		if err := s.Box.OpenJSON(sealContext(p.ID), p.GrantEnc, &g); err != nil || g.SHA256 != p.SHA256 {
+			v.Problem = tampered
+		} else {
+			v.Name, v.Version, v.By, v.Home = g.Name, g.Version, g.By, g.Home
 		}
 		for _, it := range items {
 			if _, here := have.sum(it.Kind, it.ItemID); here && it.PluginID == p.ID && it.Kind != secretItem {
 				v.Items++
+				if it.Kind == content.Request {
+					v.Requests = append(v.Requests, it.ItemID)
+				}
 			}
 		}
 		out = append(out, v)
@@ -241,14 +282,14 @@ func (s *Service) Get(ctx context.Context, id string) (*Detail, error) {
 		return nil, err
 	}
 	o := s.open(p)
-	d := &Detail{Enabled: p.Enabled, Problem: o.problem, AgreedBy: o.grant.By, UpdatedAt: p.UpdatedAt}
+	d := &Detail{Enabled: p.Enabled, Problem: o.problem, AgreedBy: o.grant.Who, UpdatedAt: p.UpdatedAt}
 	if !o.grant.At.IsZero() {
 		d.AgreedAt = &o.grant.At
 	}
 	if before, _, problem := s.check(id, p.BeforeFile, p.BeforeGrantEnc); p.BeforeFile != "" && problem == "" && !p.Managed {
-		d.Before = before.Version
+		d.Before, d.BeforeSHA256 = before.Version, file.Digest([]byte(p.BeforeFile))
 	}
-	d.Looked = Looked{ID: p.ID, Name: p.ID, Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Version: p.Version, Installed: p.Version, InstalledSHA256: p.SHA256, SHA256: p.SHA256, Managed: p.Managed}
+	d.Looked = Looked{ID: p.ID, Name: p.ID, Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{}, Version: p.Version, Installed: p.Version, InstalledSHA256: p.SHA256, SHA256: p.SHA256, Managed: p.Managed}
 	if o.file != nil {
 		v, err := s.look(ctx, o.file, []byte(p.File), &o)
 		if err != nil {
@@ -276,13 +317,19 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 	lines := content.Lines(f)
 	v := &Looked{
 		ID: f.ID, Name: f.Name, Version: f.Version, By: f.By, Home: f.Home, SHA256: file.Digest(raw), Agreement: content.Digest(lines),
-		Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{},
+		Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{},
 	}
 	var agreed []content.Line
 	var g grant
 	if before != nil {
 		v.Installed, v.InstalledSHA256, v.Managed = before.Version, before.SHA256, before.Managed
 		agreed, g = before.grant.Lines, before.grant
+		if v.SHA256 != before.SHA256 {
+			if g.Name != "" {
+				v.Replaces = &Made{g.Name, g.By, g.Home, before.Origin}
+			}
+			v.Doubts = doubts(f, before)
+		}
 	}
 	for _, l := range lines {
 		v.Lines = append(v.Lines, Line{l, before != nil && !slices.Contains(agreed, l)})
@@ -322,6 +369,10 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 	}
 	for _, it := range content.Items(f) {
 		view := Item{Item: it, State: StateNew, Checks: []string{}}
+		rule, others := domain.CheckRule{}, have.rules
+		if it.Kind == content.CheckRule {
+			rule = ruleOf(f, it.Name)
+		}
 		if _, known := old[it.Key]; known {
 			view.State = StateOffered
 		}
@@ -330,11 +381,25 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 		sum, here := have.sum(it.Kind, row.ItemID)
 		if wasCopied && here {
 			view.ItemID, view.Changed, view.State = row.ItemID, sum != row.SHA256, StateSame
+			view.Added = before.canGoBack() && row.Previous == added
+			if view.Changed {
+				is, _ := have.copy(it.Kind, row.ItemID)
+				view.Now = content.Now(is)
+			}
 			if row.SourceSHA256 != it.Sum {
-				view.State, view.Before = StateNewer, old[it.Key].Preview
+				view.State = StateNewer
+				// Config files can bring a file without anybody deciding about its items. Then the copy is from
+				// a file that isn't here any more.
+				if was := old[it.Key]; was.Sum == row.SourceSHA256 {
+					view.Before = strings.TrimSpace(was.Title + "\n" + was.Preview)
+				}
 			}
 			if it.Kind == content.Runbook {
 				view.Draft = have.runbooks[row.ItemID].Draft
+			}
+			if it.Kind == content.CheckRule {
+				old, at := have.rule(row.ItemID)
+				rule.SourceID, others = old.SourceID, have.rules[:at]
 			}
 			if have.managed(it.Kind, row.ItemID) {
 				view.Problem = "The config files have it, so change it there."
@@ -342,18 +407,43 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 		} else {
 			view.Problem = have.taken(it.Key)
 		}
-		if it.Kind == content.CheckRule && view.ItemID == "" {
-			view.Checks, view.Others = have.matches(ruleOf(f, it.Name), checks)
+		if it.Kind == content.CheckRule && (view.State != StateSame || view.Changed) {
+			view.Checks, view.Others = matches(rule, others, checks)
 		}
 		v.Items = append(v.Items, view)
 	}
 	for key, row := range copied {
 		if sum, here := have.sum(key.Kind, row.ItemID); here && key.Kind != secretItem {
-			v.Left = append(v.Left, Left{Key: key, ItemID: row.ItemID, Changed: sum != row.SHA256})
+			v.Left = append(v.Left, Left{Key: key, Title: have.title(key.Kind, row.ItemID), ItemID: row.ItemID, Changed: sum != row.SHA256})
 		}
 	}
 	slices.SortFunc(v.Left, func(a, b Left) int { return content.Compare(a.Key, b.Key) })
 	return v, nil
+}
+
+// doubts compares a file with the installed one that it says it's the next version of.
+func doubts(f *file.File, before *opened) []string {
+	out := []string{}
+	if was := before.grant; was.Name != "" && (was.Name != f.Name || was.By != f.By || was.Home != f.Home) {
+		out = append(out, fmt.Sprintf("You have %s, and this file calls itself %s. Anybody can write a file with the ID %s, so make sure that it's from the same people.", called(was.Name, was.By, was.Home), called(f.Name, f.By, f.Home), f.ID))
+	}
+	switch {
+	case file.Before(f.Version, before.Version):
+		out = append(out, fmt.Sprintf("This is an older version. You have %s, and this is %s.", before.Version, f.Version))
+	case f.Version == before.Version:
+		out = append(out, fmt.Sprintf("You have %s already, and this is another file with the same version.", f.Version))
+	}
+	return out
+}
+
+func called(name, by, home string) string {
+	if by != "" {
+		name += " by " + by
+	}
+	if home != "" {
+		name += " (" + home + ")"
+	}
+	return name
 }
 
 func ruleOf(f *file.File, name string) domain.CheckRule {
@@ -368,12 +458,13 @@ func ruleOf(f *file.File, name string) domain.CheckRule {
 // most is how many checks are named for a rule.
 const most = 20
 
-func (h *installed) matches(rule domain.CheckRule, checks []domain.Check) ([]string, int) {
+// matches says which checks would follow a rule, and how many would if the earlier rules didn't decide.
+func matches(rule domain.CheckRule, earlier []domain.CheckRule, checks []domain.Check) ([]string, int) {
 	names, others := []string{}, 0
 	for _, c := range checks {
 		switch {
 		case !rule.Matches(c):
-		case c.Configured || c.Managed || slices.ContainsFunc(h.rules, func(r domain.CheckRule) bool { return r.Matches(c) }):
+		case c.Configured || c.Managed || slices.ContainsFunc(earlier, func(r domain.CheckRule) bool { return r.Matches(c) }):
 			others++
 		default:
 			names = append(names, c.Name)
@@ -436,40 +527,58 @@ func (h *installed) secret(name string) (requests.RequestSecret, bool) {
 	return h.requests.Secrets[i], true
 }
 
-func (h *installed) rule(id string) (domain.CheckRule, bool) {
+// rule also says where in the list it is, or -1.
+func (h *installed) rule(id string) (domain.CheckRule, int) {
 	i := slices.IndexFunc(h.rules, func(r domain.CheckRule) bool { return r.ID == id })
 	if i < 0 {
-		return domain.CheckRule{}, false
+		return domain.CheckRule{}, i
 	}
-	return h.rules[i], true
+	return h.rules[i], i
+}
+
+// copy is what an item became here, and whether it's still there.
+func (h *installed) copy(kind, id string) (any, bool) {
+	switch kind {
+	case content.Request:
+		return h.request(id)
+	case content.Runbook:
+		return found(h.runbooks, id)
+	case content.CheckRule:
+		r, at := h.rule(id)
+		return r, at >= 0
+	case content.ToolServer:
+		return found(h.servers, id)
+	case secretItem:
+		return h.secret(id)
+	}
+	return nil, false
 }
 
 // sum is the digest of a copy as it is now, and whether it's still here.
 func (h *installed) sum(kind, id string) (string, bool) {
-	var item any
-	var here bool
-	switch kind {
-	case content.Request:
-		item, here = h.request(id)
-	case content.Runbook:
-		item, here = found(h.runbooks, id)
-	case content.CheckRule:
-		item, here = h.rule(id)
-	case content.ToolServer:
-		item, here = found(h.servers, id)
-	case secretItem:
-		_, here = h.secret(id)
+	is, here := h.copy(kind, id)
+	if !here || kind == secretItem {
 		return "", here
 	}
-	if !here {
-		return "", false
-	}
-	return content.Sum(item), true
+	return content.Sum(is), true
 }
 
 func found[T any](m map[string]T, id string) (any, bool) {
 	v, ok := m[id]
 	return v, ok
+}
+
+func (h *installed) title(kind, id string) string {
+	switch kind {
+	case content.Runbook:
+		return h.runbooks[id].Title
+	case content.CheckRule:
+		r, _ := h.rule(id)
+		return content.Matching(r.MatchName, r.MatchLabels)
+	case content.ToolServer:
+		return h.servers[id].Name
+	}
+	return id
 }
 
 func (h *installed) managed(kind, id string) bool {
@@ -511,9 +620,12 @@ func (h *installed) taken(key content.Key) string {
 	return ""
 }
 
+// added is what's remembered of a copy that an update brought.
+const added = `{"added":true}`
+
 // previous is a copy as it was before an update, so that going back can restore it.
 type previous struct {
-	Added   bool              `json:"added,omitempty"` // the update brought it
+	Added   bool              `json:"added,omitempty"`
 	SHA256  string            `json:"sha256,omitempty"`
 	Source  string            `json:"source,omitempty"`
 	Request *requests.Request `json:"request,omitempty"`
@@ -522,26 +634,38 @@ type previous struct {
 	Server  *domain.MCPServer `json:"server,omitempty"`
 }
 
-func (h *installed) remember(row domain.PluginItem, replaced bool) string {
-	v := previous{SHA256: row.SHA256, Source: row.SourceSHA256}
-	if replaced {
-		switch row.Kind {
-		case content.Request:
-			r, _ := h.request(row.ItemID)
-			v.Request = &r
-		case content.Runbook:
-			r := h.runbooks[row.ItemID]
-			v.Runbook = &r
-		case content.CheckRule:
-			r, _ := h.rule(row.ItemID)
-			v.Rule = &r
-		case content.ToolServer:
-			m := h.servers[row.ItemID]
-			v.Server = &m
-		}
-	}
+// replaced reports whether the copy itself was replaced, and not only the file that it came from.
+func (v previous) replaced() bool {
+	return v.Request != nil || v.Runbook != nil || v.Rule != nil || v.Server != nil
+}
+
+func (v previous) String() string {
 	raw, _ := json.Marshal(v) // nothing in it that JSON can't hold
 	return string(raw)
+}
+
+// remember adds the copy as it is to what's remembered of it, when it's replaced for the first time
+// since the update. One that the update brought, or that was added later, has nothing to go back to.
+func (h *installed) remember(row domain.PluginItem) (string, error) {
+	if row.Previous == "" || row.Previous == added {
+		return row.Previous, nil
+	}
+	v, err := decode(row.Previous)
+	if err != nil || v.replaced() {
+		return row.Previous, err
+	}
+	is, _ := h.copy(row.Kind, row.ItemID)
+	switch is := is.(type) {
+	case requests.Request:
+		v.Request = &is
+	case domain.Runbook:
+		v.Runbook = &is
+	case domain.CheckRule:
+		v.Rule = &is
+	case domain.MCPServer:
+		v.Server = &is
+	}
+	return v.String(), nil
 }
 
 // audit records a change of a plugin and tells the consoles.
@@ -552,7 +676,7 @@ func (s *Service) audit(ctx context.Context, by domain.Actor, action string, p d
 	}
 	about := map[string]any{"version": p.Version, "sha256": p.SHA256}
 	if len(names) > 0 {
-		about["items"] = names
+		about["items"] = strings.Join(names, ", ")
 	}
 	if err := s.Store.AppendAudit(ctx, by, "plugin."+action, "plugin", p.ID, cmp.Or(p.ID, "plugin"), about); err != nil {
 		return err

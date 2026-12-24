@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -26,6 +27,8 @@ type copier struct {
 	have   *installed
 	rows   map[content.Key]domain.PluginItem
 	did    []content.Key
+	// updating is while another file takes the place of one that somebody can go back to.
+	updating bool
 
 	catalog         requests.Catalog
 	rules           []domain.CheckRule
@@ -59,18 +62,28 @@ func (s *Service) begin(ctx context.Context, by domain.Actor, p domain.Plugin, f
 	return c, nil
 }
 
-func (c *copier) forgetPrevious(ctx context.Context) error {
+// rememberAll notes which file each copy came from, in the place of what was noted at the last
+// update. The copies themselves are only remembered when they're replaced.
+func (c *copier) rememberAll(ctx context.Context) error {
 	for key, row := range c.rows {
-		if row.Previous == "" {
+		before := ""
+		if c.updating && row.Kind != secretItem {
+			before = previous{SHA256: row.SHA256, Source: row.SourceSHA256}.String()
+		}
+		if row.Previous == before {
 			continue
 		}
-		row.Previous = ""
+		row.Previous = before
 		c.rows[key] = row
 		if err := c.Store.PutPluginItem(ctx, row); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *copier) stays(row domain.PluginItem, why string) Kept {
+	return Kept{Key: content.Key{Kind: row.Kind, Name: row.Name}, Title: c.have.title(row.Kind, row.ItemID), Why: why}
 }
 
 func (c *copier) pick(ctx context.Context, o Order) error {
@@ -103,7 +116,7 @@ func (c *copier) pick(ctx context.Context, o Order) error {
 		}
 		filled, err := c.fill.Request(r)
 		if err != nil {
-			return err
+			return inValues(err)
 		}
 		if u, err := url.Parse(filled.URL); err == nil {
 			for _, name := range c.file.Content.RequestFields(r) {
@@ -150,7 +163,7 @@ func (c *copier) answers(o Order, wanted map[string]bool) error {
 		}
 		value, err := f.Value(given)
 		if err != nil {
-			return at("values", err)
+			return inValues(err)
 		}
 		c.grant.Values[f.Name] = value
 	}
@@ -158,10 +171,10 @@ func (c *copier) answers(o Order, wanted map[string]bool) error {
 	return nil
 }
 
-// at says that a field's problem is in one of the maps.
-func at(where string, err error) error {
+// inValues says that a field's problem is in the map of values.
+func inValues(err error) error {
 	if e, ok := err.(*domain.InvalidError); ok { //nolint:errorlint // Value returns nothing else
-		return domain.Invalid(where+"."+e.Field, "%s", e.Message)
+		return domain.Invalid("values."+e.Field, "%s", e.Message)
 	}
 	return err
 }
@@ -196,6 +209,13 @@ func (c *copier) secrets(ctx context.Context, o Order, wanted map[string]bool, h
 			return domain.Invalid(where, "is required")
 		}
 		if !ok {
+			names, err := c.Vault.Names(ctx)
+			if err != nil {
+				return err
+			}
+			if slices.Contains(names, answer.Use) {
+				return domain.Invalid(where, "can't be %s, because that secret may not go anywhere yet. Allow it for %s under Settings > Secrets, or enter one here", answer.Use, strings.Join(hosts[f.Name], " and "))
+			}
 			return domain.Invalid(where, "isn't there any more. Enter it again, or choose another one")
 		}
 		for _, host := range hosts[f.Name] {
@@ -208,8 +228,12 @@ func (c *copier) secrets(ctx context.Context, o Order, wanted map[string]bool, h
 	return nil
 }
 
-// shortest is what a request needs to mask a secret in an answer.
-const shortest = 8
+const (
+	// shortest is what a request needs to mask a secret in an answer.
+	shortest = 8
+	// longestName leaves room for a number within what the API takes as the name of a secret.
+	longestName = 60
+)
 
 func (c *copier) store(ctx context.Context, f file.Field, value string, hosts []string) (string, error) {
 	value = strings.TrimSpace(value)
@@ -220,7 +244,10 @@ func (c *copier) store(ctx context.Context, f file.Field, value string, hosts []
 	if err != nil {
 		return "", err
 	}
-	base := strings.ReplaceAll(c.plugin.ID, "-", "_") + "_" + strings.ToLower(f.Name)
+	// Firstline goes by the names of some secrets, such as the responder's own key. None of those can
+	// be made from what a file says, and no later one will start with this.
+	base := "plugin_" + strings.ReplaceAll(c.plugin.ID, "-", "_") + "_" + strings.ToLower(f.Name)
+	base = base[:min(len(base), longestName)]
 	name := base
 	for n := 2; slices.Contains(names, name) || c.inCatalog(name); n++ {
 		name = fmt.Sprintf("%s_%d", base, n)
@@ -230,19 +257,20 @@ func (c *copier) store(ctx context.Context, f file.Field, value string, hosts []
 	}
 	sec := requests.RequestSecret{Name: name, Description: "Entered for the plugin " + c.plugin.ID + ".", Hosts: hosts}
 	c.catalog.Secrets, c.requestsChanged = append(c.catalog.Secrets, sec), true
-	return name, c.row(ctx, domain.PluginItem{Kind: secretItem, Name: name, ItemID: name}, c.added())
+	return name, c.row(ctx, domain.PluginItem{Kind: secretItem, Name: name, ItemID: name}, c.brought())
 }
 
 func (c *copier) inCatalog(name string) bool {
 	return slices.ContainsFunc(c.catalog.Secrets, func(s requests.RequestSecret) bool { return s.Name == name })
 }
 
-// added is what to remember of something that wasn't there before.
-func (c *copier) added() string {
-	if c.plugin.BeforeFile == "" {
-		return ""
+// brought is what to remember of something that wasn't there before. Going back takes away what the
+// update brought, and not what somebody picks from the same file later.
+func (c *copier) brought() string {
+	if c.updating {
+		return added
 	}
-	return `{"added":true}`
+	return ""
 }
 
 func (c *copier) row(ctx context.Context, row domain.PluginItem, before string) error {
@@ -274,7 +302,7 @@ func (c *copier) take(ctx context.Context, it content.Item, pick Pick) error {
 			c.newRules = append(c.newRules, newRule{row, len(c.rules) - 1})
 			return nil
 		}
-		return c.row(ctx, row, c.added())
+		return c.row(ctx, row, c.brought())
 	}
 	if pick.Do == Add {
 		return domain.Conflict("%s is here already. Look at the plugin again.", it.Name)
@@ -282,16 +310,16 @@ func (c *copier) take(ctx context.Context, it content.Item, pick Pick) error {
 	if c.have.managed(it.Kind, row.ItemID) {
 		return domain.Conflict("The config files have %s, so change it there.", it.Name)
 	}
-	before := row.Previous
-	if before == "" && c.plugin.BeforeFile != "" {
-		before = c.have.remember(row, pick.Do == Replace)
-	}
 	row.SourceSHA256 = it.Sum
 	if pick.Do == Keep {
-		return c.row(ctx, row, before)
+		return c.row(ctx, row, row.Previous)
 	}
 	if sum != row.SHA256 && !pick.Overwrite {
 		return domain.Conflict("Somebody changed %s. Look at it again before you replace it.", it.Name)
+	}
+	before, err := c.have.remember(row)
+	if err != nil {
+		return err
 	}
 	item, err := c.write(ctx, it, row.ItemID, pick)
 	if err != nil {
@@ -309,30 +337,31 @@ type written struct {
 
 // write saves an item the way it is in the file. What the installer decided about an earlier copy
 // stays, except that it has to earn their trust again: a request asks, a runbook is a draft and a
-// server is off.
+// server is off. It also keeps the name that it has here, because other things go by that.
 func (c *copier) write(ctx context.Context, it content.Item, id string, pick Pick) (written, error) {
 	switch it.Kind {
 	case content.Request:
 		i := slices.IndexFunc(c.file.Content.Requests, func(r file.Request) bool { return r.Name == it.Name })
 		filled, err := c.fill.Request(c.file.Content.Requests[i])
 		if err != nil {
-			return written{}, at("values", err)
+			return written{}, inValues(err)
 		}
 		r := content.ToRequest(filled)
-		old, _ := c.have.request(id)
-		r.Runner = old.Runner
+		if old, ok := c.have.request(id); ok {
+			r.Name, r.Runner = old.Name, old.Runner
+		}
 		return written{r.Name, r}, c.putRequest(r)
 	case content.Runbook:
 		i := slices.IndexFunc(c.file.Content.Runbooks, func(r file.Runbook) bool { return r.Slug == it.Name })
 		r := content.ToRunbook(c.fill.Runbook(c.file.Content.Runbooks[i]))
 		if old, ok := c.have.runbooks[id]; ok {
-			r.ID, r.CreatedAt, r.Components = old.ID, old.CreatedAt, old.Components
+			r.ID, r.CreatedAt, r.Slug, r.Components = old.ID, old.CreatedAt, old.Slug, old.Components
 		}
 		err := c.Store.PutRunbook(ctx, &r)
 		return written{r.ID, r}, err
 	case content.CheckRule:
 		r := ruleOf(c.file, it.Name)
-		if old, ok := c.have.rule(id); ok {
+		if old, at := c.have.rule(id); at >= 0 {
 			r.ID, r.SourceID, r.ComponentID, r.CreatedAt = old.ID, old.SourceID, old.ComponentID, old.CreatedAt
 		}
 		if pick.ComponentID != nil {
@@ -349,11 +378,15 @@ func (c *copier) write(ctx context.Context, it content.Item, id string, pick Pic
 		i := slices.IndexFunc(c.file.Content.ToolServers, func(s file.ToolServer) bool { return s.Slug == it.Name })
 		filled, err := c.fill.ToolServer(c.file.Content.ToolServers[i])
 		if err != nil {
-			return written{}, at("values", err)
+			return written{}, inValues(err)
 		}
 		m := content.ToServer(filled, pick.Suggested)
-		if old, ok := c.have.servers[id]; ok && !pick.Suggested {
-			m.Class, m.ReadTools = old.Class, old.ReadTools
+		// What its tools may do was said about the server at the old address.
+		if old, ok := c.have.servers[id]; ok {
+			m.Slug = old.Slug
+			if !pick.Suggested && sameOrigin(old.URL, m.URL) {
+				m.Class, m.ReadTools = old.Class, old.ReadTools
+			}
 		}
 		return c.putServer(ctx, m, id)
 	}
@@ -418,14 +451,19 @@ func (c *copier) delete(ctx context.Context, row domain.PluginItem) error {
 	return nil
 }
 
-// dropSecrets takes out the secrets among these rows that no request and no runner uses any more.
-func (c *copier) dropSecrets(rows []domain.PluginItem) {
+// dropSecrets takes out the secrets among these rows that nothing uses any more.
+func (c *copier) dropSecrets(ctx context.Context, rows []domain.PluginItem) error {
+	rows = slices.DeleteFunc(rows, func(row domain.PluginItem) bool { return row.Kind != secretItem })
+	if len(rows) == 0 {
+		return nil
+	}
+	elsewhere, err := c.usedElsewhere(ctx)
+	if err != nil {
+		return err
+	}
 	for _, row := range rows {
-		if row.Kind != secretItem {
-			continue
-		}
 		i := slices.IndexFunc(c.catalog.Secrets, func(s requests.RequestSecret) bool { return s.Name == row.ItemID })
-		if i < 0 || c.catalog.Managed["secret/"+row.ItemID] || len(c.catalog.Secrets[i].Runners) > 0 || c.catalog.Secrets[i].Store != "" {
+		if i < 0 || c.catalog.Managed["secret/"+row.ItemID] || len(c.catalog.Secrets[i].Runners) > 0 || c.catalog.Secrets[i].Store != "" || elsewhere[row.ItemID] {
 			continue
 		}
 		used := slices.ContainsFunc(c.catalog.Requests, func(r requests.Request) bool {
@@ -436,59 +474,83 @@ func (c *copier) dropSecrets(rows []domain.PluginItem) {
 			c.forget = append(c.forget, row.ItemID)
 		}
 	}
+	return nil
 }
 
-// back undoes the last update. It returns what somebody changed since then, which stays.
-func (c *copier) back(ctx context.Context) ([]content.Key, error) {
-	kept := []content.Key{}
-	var gone []domain.PluginItem
+// usedElsewhere has the stored secrets that monitors and publish targets go by. Nobody stops an
+// admin from giving them one that was entered for a plugin.
+func (c *copier) usedElsewhere(ctx context.Context) (map[string]bool, error) {
+	used := map[string]bool{}
+	monitors, err := c.Store.Monitors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range monitors {
+		for _, name := range m.Config.Secrets() {
+			used[name] = true
+		}
+	}
+	settings, err := c.Vault.Settings(ctx)
+	for _, t := range settings.Publish.Targets {
+		used[t.SecretName] = true
+	}
+	return used, err
+}
+
+// back undoes the last update. It returns what stays as it is.
+func (c *copier) back(ctx context.Context) ([]Kept, error) {
+	kept := []Kept{}
+	var brought []domain.PluginItem // secrets
 	for _, key := range c.order() {
 		row := c.rows[key]
 		if row.Previous == "" {
+			continue
+		}
+		if row.Kind == secretItem {
+			brought = append(brought, row)
 			continue
 		}
 		v, err := decode(row.Previous)
 		if err != nil {
 			return nil, err
 		}
-		if row.Kind == secretItem {
-			gone = append(gone, row)
-			continue
-		}
-		sum, here := c.have.sum(row.Kind, row.ItemID)
-		restore := v.Added || v.Request != nil || v.Runbook != nil || v.Rule != nil || v.Server != nil
-		if here && restore && (sum != row.SHA256 || c.have.managed(row.Kind, row.ItemID)) {
-			kept = append(kept, key)
-			row.Previous = ""
-			if err := c.Store.PutPluginItem(ctx, row); err != nil {
-				return nil, err
+		row.Previous = ""
+		if _, here := c.have.copy(row.Kind, row.ItemID); here && (v.Added || v.replaced()) {
+			why := c.have.kept(row)
+			if why == "" {
+				why = c.unfit(v)
 			}
-			continue
-		}
-		if v.Added {
-			if here {
-				if err := c.delete(ctx, row); err != nil {
+			if why != "" {
+				kept = append(kept, c.stays(row, why))
+				if err := c.Store.PutPluginItem(ctx, row); err != nil {
 					return nil, err
 				}
+				continue
 			}
-			if err := c.Store.ForgetPluginItem(ctx, row.Kind, row.ItemID); err != nil {
+			if v.Added {
+				err = c.delete(ctx, row)
+			} else {
+				err = c.restore(ctx, v)
+				c.did = append(c.did, key)
+			}
+			if err != nil {
 				return nil, err
 			}
-			continue
 		}
-		if here && restore {
-			if err := c.restore(ctx, v); err != nil {
-				return nil, err
-			}
-			c.did = append(c.did, key)
+		if v.Added {
+			err = c.Store.ForgetPluginItem(ctx, row.Kind, row.ItemID)
+		} else {
+			row.SHA256, row.SourceSHA256 = v.SHA256, v.Source
+			err = c.Store.PutPluginItem(ctx, row)
 		}
-		row.SHA256, row.SourceSHA256, row.Previous = v.SHA256, v.Source, ""
-		if err := c.Store.PutPluginItem(ctx, row); err != nil {
+		if err != nil {
 			return nil, err
 		}
 	}
-	c.dropSecrets(gone)
-	for _, row := range gone {
+	if err := c.dropSecrets(ctx, slices.Clone(brought)); err != nil {
+		return nil, err
+	}
+	for _, row := range brought {
 		if c.inCatalog(row.ItemID) {
 			row.Previous = ""
 			if err := c.Store.PutPluginItem(ctx, row); err != nil {
@@ -497,6 +559,18 @@ func (c *copier) back(ctx context.Context) ([]content.Key, error) {
 		}
 	}
 	return kept, nil
+}
+
+// unfit says why a request from before the update can't be saved again, or nothing. The secret that
+// it needs may be gone since, or not allowed there any more.
+func (c *copier) unfit(v previous) string {
+	if v.Request == nil {
+		return ""
+	}
+	if _, err := (requests.Settings{Catalog: c.catalog}).Spec(*v.Request); err != nil {
+		return "the one from before can't be sent: " + err.Error()
+	}
+	return ""
 }
 
 func (c *copier) order() []content.Key {
@@ -515,7 +589,24 @@ func (c *copier) restore(ctx context.Context, v previous) error {
 	case v.Runbook != nil:
 		return c.Store.PutRunbook(ctx, v.Runbook)
 	case v.Rule != nil:
-		c.putRule(*v.Rule)
+		r := *v.Rule
+		// Where its source or its component is gone, it keeps what it has now.
+		now, _ := c.have.rule(r.ID)
+		if r.SourceID != nil {
+			if _, err := c.Store.Source(ctx, *r.SourceID); errors.Is(err, domain.ErrNotFound) {
+				r.SourceID = now.SourceID
+			} else if err != nil {
+				return err
+			}
+		}
+		if r.ComponentID != nil {
+			if _, err := c.Store.Component(ctx, *r.ComponentID); errors.Is(err, domain.ErrNotFound) {
+				r.ComponentID = now.ComponentID
+			} else if err != nil {
+				return err
+			}
+		}
+		c.putRule(r)
 		return nil
 	default:
 		_, err := c.putServer(ctx, *v.Server, v.Server.ID)
@@ -543,7 +634,7 @@ func (c *copier) finish(ctx context.Context) error {
 	}
 	for _, r := range c.newRules {
 		r.row.ItemID = c.rules[r.at].ID
-		if err := c.row(ctx, r.row, c.added()); err != nil {
+		if err := c.row(ctx, r.row, c.brought()); err != nil {
 			return err
 		}
 	}

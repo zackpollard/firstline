@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -141,6 +142,20 @@ type MonitorConfig struct {
 	HeartbeatGrace int64             `json:"heartbeatGraceSeconds,omitempty" doc:"Extra time before a missing heartbeat fires, and how long a run may take. With a schedule it's an hour if left out"`
 	// IgnoreUnfinished is what an upgrade sets, so nil keeps what's stored.
 	IgnoreUnfinished *bool `json:"ignoreUnfinished,omitempty" doc:"Don't fire for a run that has started and not finished within the grace"`
+}
+
+// SecretRef is how a header of a monitor names a stored secret.
+var SecretRef = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_]{1,64})\s*\}\}`)
+
+// Secrets names the stored secrets that the headers refer to.
+func (c MonitorConfig) Secrets() []string {
+	var names []string
+	for _, value := range c.Headers {
+		for _, ref := range SecretRef.FindAllStringSubmatch(value, -1) {
+			names = append(names, ref[1])
+		}
+	}
+	return names
 }
 
 type Monitor struct {

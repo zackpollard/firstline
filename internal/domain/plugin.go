@@ -26,6 +26,16 @@ type Plugin struct {
 	UpdatedAt      time.Time
 }
 
+// InstalledPlugin is a Plugin in a list, which leaves out its files because they can be large.
+type InstalledPlugin struct {
+	ID        string
+	SHA256    string
+	GrantEnc  string
+	Enabled   bool
+	Managed   bool
+	UpdatedAt time.Time
+}
+
 // PluginItem is something that was copied out of a plugin's file.
 type PluginItem struct {
 	PluginID     string

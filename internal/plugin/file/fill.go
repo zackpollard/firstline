@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -24,7 +25,7 @@ const (
 
 var (
 	filler     = regexp.MustCompile(`\$\{([^{}]*)\}|\{\{secret\.([^{}]*)\}\}`)
-	fixedHost  = regexp.MustCompile(`^https://([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?::[0-9]{1,5})?([/?]|$)`)
+	fixedHost  = regexp.MustCompile(`^https://([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?::([0-9]{1,5}))?(?:[/?]|$)`)
 	fieldFirst = regexp.MustCompile(`^\$\{([^{}]*)\}([/?]|$)`)
 )
 
@@ -33,6 +34,11 @@ func inNetwork(host string) bool {
 	return slices.ContainsFunc([]string{".local", ".localhost", ".internal", ".lan", ".home", ".home.arpa", ".intranet", ".corp", ".private", ".svc", ".docker"}, func(end string) bool {
 		return strings.HasSuffix(host, end)
 	})
+}
+
+func port(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return s == "" || err == nil && n > 0
 }
 
 // fixed is for a text that's the same for everybody.
@@ -60,17 +66,21 @@ func (p *Problems) body(place string, n node, c Content, used map[string]bool) {
 
 // fillable checks the fields in a text, and notes which ones are used.
 func (p *Problems) fillable(place string, in where, s string, c Content, used map[string]bool) {
-	first := ""
+	first, query := "", len(s)
 	if in == inURL {
+		if i := strings.IndexByte(s, '?'); i >= 0 {
+			query = i
+		}
 		if m := fieldFirst.FindStringSubmatch(s); m != nil {
 			first = m[1]
-		} else if m := fixedHost.FindStringSubmatch(s); m == nil || inNetwork(m[1]) {
+		} else if m := fixedHost.FindStringSubmatch(s); m == nil || inNetwork(m[1]) || !port(m[2]) {
 			// A field can't change which server gets the rest, because the installer agrees to a server.
 			// And nobody who writes a plugin knows what's in somebody else's network.
 			p.add(place, "start with ${name} of a url field and a slash, or with a public address such as https://api.example.com/")
 			return
 		}
 	}
+	places := filler.FindAllStringIndex(s, -1)
 	for i, m := range filler.FindAllStringSubmatch(s, -1) {
 		name, secret := m[1], m[2] != "" || strings.HasPrefix(m[0], "{{")
 		if secret {
@@ -100,6 +110,9 @@ func (p *Problems) fillable(place string, in where, s string, c Content, used ma
 			p.add(place, "%s isn't a url field, so an address can't start with it", name)
 		case in == inURL && !isFirst && field.Type == FieldURL:
 			p.add(place, "%s is an address, so it can only be at the start of one", name)
+		case in == inURL && !isFirst && !field.Required && places[i][0] < query:
+			// Without a value there'd be an address that nobody wrote.
+			p.add(place, "%s is a part of the path, so add required: true to that field", name)
 		}
 	}
 	open := "{{"
@@ -265,8 +278,8 @@ func (c Content) uses(texts ...string) []string {
 	return names
 }
 
-// RequestFields are the fields that a request needs.
-func (c Content) RequestFields(r Request) []string {
+// texts are all the places of a request that can hold a field or an argument.
+func (r Request) texts() []string {
 	found := []string{r.URL}
 	for _, value := range r.Headers {
 		found = append(found, value)
@@ -275,8 +288,11 @@ func (c Content) RequestFields(r Request) []string {
 		found = append(found, s)
 		return s
 	})
-	return c.uses(found...)
+	return found
 }
+
+// RequestFields are the fields that a request needs.
+func (c Content) RequestFields(r Request) []string { return c.uses(r.texts()...) }
 
 // Host is the fixed server of an address, or the name of the url field that it starts with.
 func Host(address string) (host, field string) {

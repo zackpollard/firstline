@@ -19,8 +19,11 @@ func scanPlugin(r scanner) (v domain.Plugin, err error) {
 	return v, err
 }
 
-func (s *Store) Plugins(ctx context.Context) ([]domain.Plugin, error) {
-	return all(ctx, s, scanPlugin, `SELECT `+pluginCols+` FROM plugins ORDER BY id`)
+func (s *Store) Plugins(ctx context.Context) ([]domain.InstalledPlugin, error) {
+	return all(ctx, s, func(r scanner) (v domain.InstalledPlugin, err error) {
+		err = r.Scan(&v.ID, &v.SHA256, &v.GrantEnc, &v.Enabled, &v.Managed, timeCol{&v.UpdatedAt})
+		return v, err
+	}, `SELECT id, sha256, grant_enc, enabled, managed, updated_at FROM plugins ORDER BY id`)
 }
 
 func (s *Store) Plugin(ctx context.Context, pluginID string) (domain.Plugin, error) {
@@ -67,6 +70,12 @@ func (s *Store) PutPluginItem(ctx context.Context, v domain.PluginItem) error {
 // go by their name, and somebody may give that to one of their own later.
 func (s *Store) ForgetPluginItem(ctx context.Context, kind, itemID string) error {
 	_, err := s.exec(ctx, `DELETE FROM plugin_items WHERE kind = ? AND item_id = ?`, kind, itemID)
+	return err
+}
+
+// RenamePluginItem follows an item that goes by its name to its new one.
+func (s *Store) RenamePluginItem(ctx context.Context, kind, from, to string) error {
+	_, err := s.exec(ctx, `UPDATE plugin_items SET item_id = ? WHERE kind = ? AND item_id = ?`, to, kind, from)
 	return err
 }
 

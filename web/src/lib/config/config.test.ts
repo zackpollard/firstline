@@ -89,6 +89,11 @@ describe('rules', () => {
 		expect(outcomeOf(rules, check('Films'))).toEqual({ componentId: 'rest', impact: null, graceSeconds: null, muted: true });
 	});
 
+	it('a rule from a plugin that is off is passed over', () => {
+		const rules = [rule({ matchName: 'mail*', componentId: 'mail', paused: true }), rule({ componentId: 'rest' })];
+		expect(outcomeOf(rules, check('Mail SMTP')).componentId).toBe('rest');
+	});
+
 	it('every part has to match, and a missing label never does', () => {
 		const strict = rule({ sourceId: 'src_kuma', matchName: 'p*', matchLabels: { host: 'at*' } });
 		const matches = (c: Check) => outcomeOf([{ ...strict, componentId: 'yes' }], c).componentId === 'yes';
@@ -719,6 +724,14 @@ describe('runbooks', () => {
 			'Mail',
 			'Files'
 		]);
+	});
+
+	it("don't cover anything while the responder can't see them", () => {
+		const book = { components: ['mail'], checks: [] };
+		const names = (more: object) => uncovered([{ ...book, ...more }], components, checks).map((c) => c.name);
+		expect(names({})).not.toContain('Mail');
+		expect(names({ draft: true })).toContain('Mail');
+		expect(names({ paused: true })).toContain('Mail');
 	});
 });
 

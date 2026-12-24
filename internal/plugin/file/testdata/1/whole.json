@@ -10,7 +10,7 @@
     "fields": [
       { "name": "url", "label": "Address", "type": "url", "required": true, "help": "The one you open in a browser." },
       { "name": "token", "label": "Token", "type": "secret", "required": true },
-      { "name": "room", "label": "Room", "type": "text" }
+      { "name": "room", "label": "Room", "type": "text", "required": true }
     ],
     "requests": [
       {

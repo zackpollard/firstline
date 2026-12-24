@@ -206,6 +206,11 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 	if err := s.forget(ctx, "secret", secrets); err != nil {
 		return Catalog{}, err
 	}
+	for from, to := range renamed(old, next) {
+		if err := s.DB.RenamePluginItem(ctx, "request", from, to); err != nil {
+			return Catalog{}, err
+		}
+	}
 	if err := s.forget(ctx, "request", seen); err != nil {
 		return Catalog{}, err
 	}
@@ -276,6 +281,25 @@ func (v Settings) secret(name string) (RequestSecret, error) {
 		}
 	}
 	return RequestSecret{}, fmt.Errorf("set allowed hosts for secret %s", name)
+}
+
+// renamed finds the requests that have another name now. Whoever edits one sends the whole list, with
+// the new one in the place of the old one. A request that came from a plugin is still from there, so
+// it's switched off with the plugin, and what the plugin's author wrote stays marked.
+func renamed(old Settings, next Catalog) map[string]string {
+	found := map[string]string{}
+	if len(old.Requests) != len(next.Requests) {
+		return found
+	}
+	has := func(list []Request, name string) bool {
+		return slices.ContainsFunc(list, func(r Request) bool { return r.Name == name })
+	}
+	for i, was := range old.Requests {
+		if now := next.Requests[i]; !has(next.Requests, was.Name) && !has(old.Requests, now.Name) && !next.Managed["request/"+now.Name] {
+			found[was.Name] = now.Name
+		}
+	}
+	return found
 }
 
 // forget unties the requests or secrets that are gone from the plugins they came from. They go by

@@ -15,6 +15,8 @@ interface Route {
 	method: string;
 	pattern: RegExp;
 	params: string[];
+	/** Query parameters that can be there more than once. */
+	lists: string[];
 	needs: keyof typeof ranks | undefined;
 	bodySchema: string | undefined;
 	bodyRequired: boolean;
@@ -31,7 +33,7 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			{
 				operationId: string;
 				description?: string;
-				parameters?: { name: string; required?: boolean }[];
+				parameters?: { name: string; required?: boolean; explode?: boolean }[];
 				requestBody?: { required?: boolean; content?: object };
 				responses: object;
 			}
@@ -45,6 +47,7 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			method: method.toUpperCase(),
 			pattern: new RegExp(`^${path.replace(/\{\w+\}/g, '([^/]+)')}$`),
 			params,
+			lists: (operation.parameters ?? []).filter((p) => p.explode).map((p) => p.name),
 			needs: /Needs the (\w+) role/.exec(operation.description ?? '')?.[1] as Route['needs'],
 			bodySchema:
 				operation.requestBody && !takesFile
@@ -138,6 +141,7 @@ export function createDemo({ lively = false } = {}) {
 				value === 'true' ? true : /^\d+$/.test(value) && name !== 'search' ? Number(value) : value
 			])
 		);
+		for (const name of route.lists) if (name in query) Object.assign(query, { [name]: url.searchParams.getAll(name) });
 		const current = versionedBy[route.operation];
 		const based = request.headers.get('if-match');
 		if (route.needsVersion && !based) throw new Refusal(422, 'required header parameter is missing');

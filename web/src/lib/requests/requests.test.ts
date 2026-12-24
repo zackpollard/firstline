@@ -59,7 +59,7 @@ it('saves a request exactly as it was when nothing in it changes', async () => {
 	await pick(/^Stored secret/, 'spare');
 	await press('Save access');
 	await closed('Save access');
-	expect(catalog().secrets.map((s) => s.name)).toEqual(['storage_token', 'spare']);
+	expect(catalog().secrets.map((s) => s.name)).toEqual(['storage_token', 'plugin_heating_token', 'spare']);
 	expect(catalog().requests[0]).toEqual(before);
 });
 

@@ -45,9 +45,9 @@ func (s *Service) pluginFiles(ctx context.Context, dir string, pins []item[pinne
 	if err != nil {
 		return nil, []error{err}
 	}
-	have := map[string]string{}
+	have := map[string]string{} // IDs by digest
 	for _, p := range installed {
-		have[p.SHA256] = p.File
+		have[p.SHA256] = p.ID
 	}
 	var out []pluginFile
 	seen := map[string]bool{}
@@ -60,7 +60,14 @@ func (s *Service) pluginFiles(ctx context.Context, dir string, pins []item[pinne
 			bad(pin.field("sha256"), "Pin the plugin's file with its sha256. firstline plugin show prints it")
 			continue
 		}
-		raw := []byte(have[pin.v.SHA256])
+		var raw []byte
+		if id, there := have[pin.v.SHA256]; there {
+			p, err := s.Store.Plugin(ctx, id)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return nil, []error{err}
+			}
+			raw = []byte(p.File)
+		}
 		if file.Digest(raw) != pin.v.SHA256 {
 			if raw, err = readPlugin(ctx, dir, pin.v.From); err != nil {
 				bad(pin.field("from"), "%s", err)
@@ -115,13 +122,16 @@ func (a *apply) setPlugins(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	have := index(rows, func(p domain.Plugin) string { return p.ID })
+	have := index(rows, func(p domain.InstalledPlugin) string { return p.ID })
 	for _, pin := range a.pinned {
-		old, there := have[pin.file.ID]
-		delete(have, pin.file.ID)
-		key := "plugin/" + pin.file.ID
-		if !there {
-			key = ""
+		var old domain.Plugin
+		key := ""
+		if _, there := have[pin.file.ID]; there {
+			if old, err = a.Store.Plugin(ctx, pin.file.ID); err != nil {
+				return err
+			}
+			key = "plugin/" + pin.file.ID
+			delete(have, pin.file.ID)
 		}
 		origin := pin.from
 		if strings.Contains(origin, "://") {
@@ -134,9 +144,13 @@ func (a *apply) setPlugins(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, p := range have {
-		if !p.Managed {
+	for id, row := range have {
+		if !row.Managed {
 			continue
+		}
+		p, err := a.Store.Plugin(ctx, id)
+		if err != nil {
+			return err
 		}
 		if a.remove("plugin "+p.ID, "plugin/"+p.ID, false) {
 			err = a.Store.DeletePlugin(ctx, p.ID)

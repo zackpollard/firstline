@@ -207,7 +207,12 @@ func (p *Problems) fits(place string, n node, t reflect.Type, manyLines bool) {
 	case reflect.String:
 		s, ok := n.value.(string)
 		if !ok {
-			wrong("text")
+			switch n.value.(type) {
+			case json.Number, bool:
+				wrong("text, so put it in quotes") // YAML takes 1.2 for a number
+			default:
+				wrong("text")
+			}
 			return
 		}
 		p.visible(place, s, manyLines)

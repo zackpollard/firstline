@@ -36,6 +36,15 @@ func and(parts []string) string {
 	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
+// fields names some of them the way the form does, so that a name isn't read as a word of the sentence.
+func fields(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = file.Quote(name)
+	}
+	return and(quoted)
+}
+
 // Lines works out from the items alone what a file brings.
 func Lines(f *file.File) []Line {
 	c := f.Content
@@ -77,7 +86,7 @@ func Lines(f *file.File) []Line {
 	case 1:
 		places = append(places, "the address you enter")
 	default:
-		places = append(places, "the addresses you enter for "+and(sorted(entered)))
+		places = append(places, "the addresses you enter for "+fields(sorted(entered)))
 	}
 	places = append(places, sorted(hosts)...)
 	if len(places) == 0 {
@@ -96,10 +105,10 @@ func Lines(f *file.File) []Line {
 		}
 	}
 	if len(texts) > 0 {
-		lines = append(lines, Line{"It uses", "What you enter for " + and(texts) + ". It becomes a part of what you add, so it's no place for a password."})
+		lines = append(lines, Line{"It uses", "What you enter for " + fields(texts) + ". It becomes a part of what you add, so it's no place for a password."})
 	}
 	if len(secrets) > 0 {
-		text := "What you enter or choose for " + and(secrets) + " is kept as a secret, and only goes where the request goes that needs it. " +
+		text := "What you enter or choose for " + fields(secrets) + " is kept as a secret, and only goes where the request goes that needs it. " +
 			"A request can use that login for whatever the login allows"
 		if classes[domain.ClassOperate]+classes[domain.ClassWrite] == 0 {
 			text += ", so use one that can only read"
@@ -109,14 +118,14 @@ func Lines(f *file.File) []Line {
 	if n := len(c.Requests); n > 0 {
 		var says []string
 		for _, x := range []struct {
-			class domain.ToolClass
-			what  string
-		}{{domain.ClassRead, "only read"}, {domain.ClassOperate, "operate something"}, {domain.ClassWrite, "change something"}} {
-			if classes[x.class] > 0 {
-				says = append(says, fmt.Sprintf("%d %s", classes[x.class], x.what))
+			class     domain.ToolClass
+			one, many string
+		}{{domain.ClassRead, "1 only reads", "only read"}, {domain.ClassOperate, "1 operates something", "operate something"}, {domain.ClassWrite, "1 changes something", "change something"}} {
+			if n := classes[x.class]; n > 0 {
+				says = append(says, count(n, x.one, x.many))
 			}
 		}
-		lines = append(lines, Line{"Requests", "Each asks for approval every time, until you change that. According to the plugin " + and(says) + "."})
+		lines = append(lines, Line{"Requests", "Each asks for approval every time, until you change that. According to the plugin, " + and(says) + "."})
 	}
 	if len(c.Runbooks) > 0 {
 		lines = append(lines, Line{"Runbooks", "A runbook tells the responder what to do. These are drafts that it can't see, until somebody has read them and takes them over."})

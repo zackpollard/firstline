@@ -4,6 +4,7 @@ import { configOperations } from './configOperations.ts';
 import type { operations, User } from './db.ts';
 import { pause, refuse, secret } from './helpers.ts';
 import { people } from './people.ts';
+import { pluginOperations } from './plugins.ts';
 import { room } from './room.ts';
 import { changeSettings } from './settings.ts';
 import { uptimeOf } from './uptime.ts';
@@ -105,6 +106,7 @@ export function handlers(world: World, story: Story): Handlers {
 		// Components, signals, maintenance and runbooks
 		...configOperations(world),
 		...memoryOperations(world),
+		...pluginOperations(world),
 
 		...paging,
 

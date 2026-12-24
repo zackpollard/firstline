@@ -47,7 +47,7 @@ func Fetch(ctx context.Context, address string) (raw []byte, origin string, err 
 		return invalid("stopped before the file was complete")
 	}
 	if len(raw) > file.MaxSize {
-		return invalid("has a file of more than 2 MB, which is too large for this Firstline")
+		return invalid("has a file of more than 2 MB. A plugin can have up to 256 KB")
 	}
 	// What's after the path can hold a token.
 	return raw, "https://" + u.Host + u.EscapedPath(), nil

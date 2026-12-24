@@ -37,7 +37,8 @@ describe('the demo API', () => {
 			toolcalls: 'tcl_2',
 			repositories: 'repo_demo',
 			'mcp-servers': 'mcp_storage',
-			monitors: 'mon_photos-database'
+			monitors: 'mon_photos-database',
+			plugins: 'heating'
 		};
 		const reads = routes.filter((route) => route.method === 'GET');
 		expect(reads.length).toBeGreaterThan(30);

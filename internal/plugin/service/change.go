@@ -49,7 +49,29 @@ type Order struct {
 
 // Changed is what a removal or going back left alone.
 type Changed struct {
-	Kept []content.Key `json:"kept" doc:"What stays, because somebody changed it"`
+	Kept []Kept `json:"kept" doc:"What stays as it is"`
+}
+
+type Kept struct {
+	content.Key
+	Title string `json:"title" doc:"What the copy is called here"`
+	Why   string `json:"why"`
+}
+
+const (
+	whyChanged = "somebody changed it"
+	whyManaged = "the config files have it"
+)
+
+// kept says why a copy has to stay, or nothing.
+func (h *installed) kept(row domain.PluginItem) string {
+	switch sum, _ := h.sum(row.Kind, row.ItemID); {
+	case h.managed(row.Kind, row.ItemID):
+		return whyManaged
+	case sum != row.SHA256:
+		return whyChanged
+	}
+	return ""
 }
 
 // agreed reads the file again, and refuses one that isn't what was shown.
@@ -126,13 +148,14 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, id, installed str
 
 // put stores the file with what was agreed to, and carries out the picks.
 func (s *Service) put(ctx context.Context, by domain.Actor, action string, p domain.Plugin, before *opened, f *file.File, lines []content.Line, o Order) error {
-	g := grant{SHA256: o.SHA256, Lines: lines, By: by, At: s.Clock.Now(), Values: map[string]string{}, Secrets: map[string]string{}}
+	g := s.grantFor(f, o.SHA256, lines, by)
+	g.Values, g.Secrets = map[string]string{}, map[string]string{}
 	other := before != nil && before.SHA256 != o.SHA256
 	if before != nil {
 		maps.Copy(g.Values, before.grant.Values)
 		maps.Copy(g.Secrets, before.grant.Secrets)
 		if !other && before.problem == "" {
-			g.By, g.At = before.grant.By, before.grant.At // nothing new was agreed to
+			g.Who, g.At = before.grant.Who, before.grant.At // nothing new was agreed to
 		}
 	}
 	if other {
@@ -148,6 +171,7 @@ func (s *Service) put(ctx context.Context, by domain.Actor, action string, p dom
 	if before == nil || other || before.problem != "" {
 		p.Origin = domain.Visible(origin)
 	}
+	g.Origin = p.Origin
 	p.Version, p.SHA256, p.File, p.GrantEnc = f.Version, o.SHA256, o.File, ""
 	// The items refer to it, so it has to be there first.
 	if err := s.Store.PutPlugin(ctx, &p); err != nil {
@@ -158,7 +182,8 @@ func (s *Service) put(ctx context.Context, by domain.Actor, action string, p dom
 		return err
 	}
 	if other {
-		if err := c.forgetPrevious(ctx); err != nil {
+		c.updating = p.BeforeFile != ""
+		if err := c.rememberAll(ctx); err != nil {
 			return err
 		}
 	}
@@ -177,9 +202,10 @@ func (s *Service) put(ctx context.Context, by domain.Actor, action string, p dom
 	return s.audit(ctx, by, action, p, c.did)
 }
 
-// Back restores the file from before the last update, and the copies that nobody changed since.
-func (s *Service) Back(ctx context.Context, by domain.Actor, id string) (*Changed, error) {
-	out := &Changed{Kept: []content.Key{}}
+// Back restores the file from before the last update, and the copies that nobody changed since. What
+// somebody added after the update stays. installed and before are the two files as they were shown.
+func (s *Service) Back(ctx context.Context, by domain.Actor, id, installed, before string) (*Changed, error) {
+	out := &Changed{}
 	err := s.change(ctx, func(ctx context.Context) error {
 		p, err := s.Store.Plugin(ctx, id)
 		if err != nil {
@@ -188,9 +214,12 @@ func (s *Service) Back(ctx context.Context, by domain.Actor, id string) (*Change
 		if p.Managed {
 			return domain.ErrManaged
 		}
-		f, _, problem := s.check(id, p.BeforeFile, p.BeforeGrantEnc)
+		f, earlier, problem := s.check(id, p.BeforeFile, p.BeforeGrantEnc)
 		if p.BeforeFile == "" || problem != "" {
 			return domain.Conflict("There's no earlier version of %s to go back to.", id)
+		}
+		if p.SHA256 != installed || earlier.SHA256 != before {
+			return domain.Conflict("%s was changed since you opened it. Open it again.", id)
 		}
 		c, err := s.begin(ctx, by, p, f, nil)
 		if err != nil {
@@ -202,7 +231,7 @@ func (s *Service) Back(ctx context.Context, by domain.Actor, id string) (*Change
 		if err := c.finish(ctx); err != nil {
 			return err
 		}
-		p.Version, p.SHA256 = f.Version, file.Digest([]byte(p.BeforeFile))
+		p.Version, p.SHA256, p.Origin = f.Version, earlier.SHA256, earlier.Origin
 		p.File, p.GrantEnc, p.BeforeFile, p.BeforeGrantEnc = p.BeforeFile, p.BeforeGrantEnc, "", ""
 		if err := s.Store.PutPlugin(ctx, &p); err != nil {
 			return err
@@ -243,7 +272,7 @@ func (s *Service) Enable(ctx context.Context, by domain.Actor, id string, on boo
 // Remove forgets a plugin, and deletes the copies that are named, unless somebody changed them.
 // The others stay, and count again if the plugin was switched off.
 func (s *Service) Remove(ctx context.Context, by domain.Actor, id string, remove []content.Key) (*Changed, error) {
-	out := &Changed{Kept: []content.Key{}}
+	out := &Changed{}
 	err := s.change(ctx, func(ctx context.Context) error {
 		p, err := s.Store.Plugin(ctx, id)
 		if err != nil {
@@ -256,25 +285,26 @@ func (s *Service) Remove(ctx context.Context, by domain.Actor, id string, remove
 		if err != nil {
 			return err
 		}
-		out.Kept = []content.Key{}
+		out.Kept = []Kept{}
 		for _, key := range remove {
 			row, ok := c.rows[key]
 			if !ok || key.Kind == secretItem {
 				return domain.Invalid("delete", "names %s, which didn't come from %s", file.Quote(key.Name), id)
 			}
-			sum, here := c.have.sum(row.Kind, row.ItemID)
-			if !here {
+			if _, here := c.have.copy(row.Kind, row.ItemID); !here {
 				continue
 			}
-			if sum != row.SHA256 || c.have.managed(row.Kind, row.ItemID) {
-				out.Kept = append(out.Kept, key)
+			if why := c.have.kept(row); why != "" {
+				out.Kept = append(out.Kept, c.stays(row, why))
 				continue
 			}
 			if err := c.delete(ctx, row); err != nil {
 				return err
 			}
 		}
-		c.dropSecrets(slices.Collect(maps.Values(c.rows)))
+		if err := c.dropSecrets(ctx, slices.Collect(maps.Values(c.rows))); err != nil {
+			return err
+		}
 		c.rulesChanged = c.rulesChanged || !p.Enabled
 		if err := s.Store.DeletePlugin(ctx, id); err != nil {
 			return err

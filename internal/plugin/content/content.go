@@ -3,6 +3,7 @@
 package content
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
-	"github.com/zackpollard/firstline/internal/mcp"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/version"
@@ -82,7 +82,7 @@ func check(c file.Content) file.Problems {
 	for i, s := range c.ToolServers {
 		filled, err := try.ToolServer(s)
 		if err == nil {
-			err = mcp.Valid(ToServer(filled, true))
+			err = ToServer(filled, true).Validate()
 		}
 		add("toolServers", i, err)
 	}
@@ -164,8 +164,11 @@ func ToServer(s file.ToolServer, suggested bool) domain.MCPServer {
 // doesn't make an item theirs.
 func Sum(item any) string {
 	switch v := item.(type) {
+	case file.Request:
+		v.Answer.Limit = most(v.Answer.Limit)
+		item = v
 	case requests.Request:
-		v.Ask, v.Runner = "", ""
+		v.Ask, v.Runner, v.Answer.Limit = "", "", most(v.Answer.Limit)
 		item = v
 	case domain.Runbook:
 		item = []any{v.Slug, v.Title, v.Body, append([]string{}, v.Checks...)}
@@ -182,6 +185,9 @@ func Sum(item any) string {
 	return id.Hash(string(raw))
 }
 
+// most is how many items come back for a field. Writing the usual number down changes nothing.
+func most(limit int) int { return requests.Answer{Limit: limit}.Most() }
+
 // Items lists everything in a file.
 func Items(f *file.File) []Item {
 	c := f.Content
@@ -190,14 +196,10 @@ func Items(f *file.File) []Item {
 		items = append(items, Item{Key: Key{Request, r.Name}, Title: r.Description, Preview: previewRequest(r), Notes: notesRequest(r), Fields: c.RequestFields(r), Sum: Sum(r)})
 	}
 	for _, r := range c.Runbooks {
-		preview := r.Body
-		if len(r.Checks) > 0 {
-			preview = "For checks named " + strings.Join(r.Checks, ", ") + "\n\n" + preview
-		}
-		items = append(items, Item{Key: Key{Runbook, r.Slug}, Title: r.Title, Preview: preview, Notes: []string{}, Fields: c.RunbookFields(r), Sum: Sum(r)})
+		items = append(items, Item{Key: Key{Runbook, r.Slug}, Title: r.Title, Preview: previewRunbook(r.Checks, r.Body), Notes: []string{}, Fields: c.RunbookFields(r), Sum: Sum(r)})
 	}
 	for _, r := range c.CheckRules {
-		items = append(items, Item{Key: Key{CheckRule, r.Name}, Title: matching(r), Preview: matching(r) + "\n" + deciding(r), Notes: notesRule(r), Fields: []string{}, Sum: Sum(r)})
+		items = append(items, Item{Key: Key{CheckRule, r.Name}, Title: Matching(r.MatchName, r.MatchLabels), Preview: deciding(r), Notes: notesRule(r), Fields: []string{}, Sum: Sum(r)})
 	}
 	for _, s := range c.ToolServers {
 		items = append(items, Item{Key: Key{ToolServer, s.Slug}, Title: s.Name, Preview: previewServer(s), Notes: []string{}, Fields: c.ToolServerFields(s), Sum: Sum(s)})
@@ -205,13 +207,57 @@ func Items(f *file.File) []Item {
 	return items
 }
 
-func previewRequest(r file.Request) string {
+// says is the class of a request, which policy goes by once it may run without asking.
+var says = map[domain.ToolClass]string{
+	domain.ClassRead:    "The plugin says that it only reads",
+	domain.ClassOperate: "The plugin says that it operates something",
+	domain.ClassWrite:   "The plugin says that it changes something",
+}
+
+func previewRequest(r file.Request) string { return sends(r) + "\n" + says[r.Class] }
+
+// Now writes out a copy that somebody changed, the way Items does it for the file.
+func Now(item any) string {
+	switch v := item.(type) {
+	case requests.Request:
+		r := file.Request{Method: v.Method, URL: v.URL, Headers: v.Headers, Body: json.RawMessage(v.Body), Args: map[string]file.Argument{}, Answer: file.Answer{Text: v.Answer.Text, Limit: v.Answer.Limit}}
+		for name, a := range v.Args {
+			r.Args[name] = file.Argument(a)
+		}
+		for _, f := range v.Answer.Fields {
+			r.Answer.Fields = append(r.Answer.Fields, file.AnswerField(f))
+		}
+		return v.Description + "\n" + sends(r) + "\nIts class is " + string(v.Class)
+	case domain.Runbook:
+		return v.Title + "\n" + previewRunbook(v.Checks, v.Body)
+	case domain.CheckRule:
+		what := deciding(file.CheckRule{Impact: v.Impact, GraceSeconds: v.GraceSeconds})
+		if v.Muted {
+			what = strings.TrimSpace(what + "\nIt's muted, so nobody hears of a failure")
+		}
+		return Matching(v.MatchName, v.MatchLabels) + "\n" + what
+	case domain.MCPServer:
+		return v.Name + "\n" + v.URL
+	}
+	return ""
+}
+
+func previewRunbook(checks []string, body string) string {
+	if len(checks) > 0 {
+		return "For checks named " + strings.Join(checks, ", ") + "\n\n" + body
+	}
+	return body
+}
+
+func sends(r file.Request) string {
 	lines := []string{r.Method + " " + r.URL}
 	for _, name := range sorted(r.Headers) {
 		lines = append(lines, "Header "+name+": "+r.Headers[name])
 	}
 	if len(r.Body) > 0 {
-		lines = append(lines, "Body: "+string(r.Body))
+		var body bytes.Buffer
+		_ = json.Compact(&body, r.Body) // it was read as JSON
+		lines = append(lines, "Body: "+body.String())
 	}
 	for _, name := range sorted(r.Args) {
 		a := r.Args[name]
@@ -229,7 +275,7 @@ func previewRequest(r file.Request) string {
 		for _, f := range r.Answer.Fields {
 			fields = append(fields, f.Name+" ("+f.Path+")")
 		}
-		lines = append(lines, "Returns "+strings.Join(fields, ", ")+" of the answer")
+		lines = append(lines, fmt.Sprintf("Returns %s of the answer, up to %d items", strings.Join(fields, ", "), most(r.Answer.Limit)))
 	default:
 		lines = append(lines, "Returns the status only")
 	}
@@ -244,13 +290,14 @@ func notesRequest(r file.Request) []string {
 	return notes
 }
 
-func matching(r file.CheckRule) string {
+// Matching says which checks a rule is for.
+func Matching(name string, labels map[string]string) string {
 	var says []string
-	if r.MatchName != "" {
-		says = append(says, "named "+r.MatchName)
+	if name != "" {
+		says = append(says, "named "+name)
 	}
-	for _, label := range sorted(r.MatchLabels) {
-		says = append(says, "with "+label+"="+r.MatchLabels[label])
+	for _, label := range sorted(labels) {
+		says = append(says, "with "+label+"="+labels[label])
 	}
 	return "Checks " + strings.Join(says, " and ")
 }

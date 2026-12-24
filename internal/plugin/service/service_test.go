@@ -105,7 +105,7 @@ func (e *env) order(raw string, picks ...Pick) Order {
 	e.t.Helper()
 	v := e.look(raw)
 	return Order{
-		File: raw, SHA256: v.SHA256, Agreement: v.Agreement, Origin: "acme.json", Picks: picks,
+		File: raw, SHA256: v.SHA256, Agreement: v.Agreement, Origin: "acme-" + v.Version + ".json", Picks: picks,
 		Values:  map[string]string{"url": "https://lockers.example.com/", "room": "north"},
 		Secrets: map[string]SecretAnswer{"token": {Value: login}},
 	}
@@ -230,7 +230,7 @@ func TestLookingChangesNothing(t *testing.T) {
 func TestInstall(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		d := e.install(acme(t), everything()...)
-		if !d.Enabled || d.Problem != "" || d.Origin != "acme.json" || d.AgreedBy != ada || d.Before != "" {
+		if !d.Enabled || d.Problem != "" || d.Origin != "acme-1.0.0.json" || d.AgreedBy != ada || d.Before != "" {
 			t.Fatalf("%+v", d)
 		}
 		for _, it := range d.Items {
@@ -244,14 +244,14 @@ func TestInstall(t *testing.T) {
 			}
 		}
 		r := e.request("open")
-		if r.Ask != "always" || r.URL != "https://lockers.example.com/rooms/north/open?by=north" || r.Headers["Authorization"] != "Bearer {{secret.acme_token}}" || r.Body != `{"room":"north"}` {
+		if r.Ask != "always" || r.URL != "https://lockers.example.com/rooms/north/open?by=north" || r.Headers["Authorization"] != "Bearer {{secret.plugin_acme_token}}" || r.Body != `{"room":"north"}` {
 			t.Fatalf("%+v", r)
 		}
 		sec := e.catalog().Secrets
-		if len(sec) != 1 || sec[0].Name != "acme_token" || !slices.Equal(sec[0].Hosts, []string{"lockers.example.com"}) || len(sec[0].Runners) != 0 {
+		if len(sec) != 1 || sec[0].Name != "plugin_acme_token" || !slices.Equal(sec[0].Hosts, []string{"lockers.example.com"}) || len(sec[0].Runners) != 0 {
 			t.Fatalf("%+v", sec)
 		}
-		if value, err := e.Vault.Secret(t.Context(), "acme_token"); err != nil || value != login {
+		if value, err := e.Vault.Secret(t.Context(), "plugin_acme_token"); err != nil || value != login {
 			t.Fatal(value, err)
 		}
 		if b := e.runbook("locker-stuck"); !b.Draft || b.Plugin != "acme" || !strings.Contains(b.Body, "https://lockers.example.com/lockers first") {
@@ -290,6 +290,26 @@ func TestSuggestionsAreOnlyTakenOnRequest(t *testing.T) {
 		p.Suggested = true
 		e.install(acme(t), p)
 		if m := e.server(); m.Enabled || m.Class != domain.ClassWrite || !slices.Equal(m.ReadTools, []string{"list_*"}) {
+			t.Fatalf("%+v", m)
+		}
+	})
+}
+
+// A login and what tools may do are for one server. They stay with it, however the plugin words the rest.
+func TestAServerThatStaysKeepsWhatItMayDo(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.install(acme(t), pick(Add, content.ToolServer, "acme"))
+		m := e.server()
+		m.Enabled, m.Class, m.ReadTools = true, domain.ClassOperate, []string{"list_*"}
+		_, err := e.Servers.Put(t.Context(), ada, m, &map[string]string{"Authorization": login})
+		must(t, err)
+		var f file.File
+		must(t, json.Unmarshal([]byte(acme(t)), &f))
+		f.Version, f.Content.ToolServers[0].URL = "1.1.0", f.Content.ToolServers[0].URL+"/v2"
+		raw, err := json.Marshal(f)
+		must(t, err)
+		e.update(string(raw), pick(Replace, content.ToolServer, "acme"))
+		if m := e.server(); m.Enabled || m.HeadersEnc == "" || m.Class != domain.ClassOperate || !slices.Equal(m.ReadTools, []string{"list_*"}) || !strings.HasSuffix(m.URL, "/v2") {
 			t.Fatalf("%+v", m)
 		}
 	})
@@ -394,6 +414,23 @@ func (e *env) update(raw string, picks ...Pick) *Detail {
 	return d
 }
 
+// back goes back from what the page shows now.
+func (e *env) back() (*Changed, error) {
+	e.t.Helper()
+	d, err := e.Get(e.t.Context(), "acme")
+	must(e.t, err)
+	return e.Back(e.t.Context(), ada, "acme", d.SHA256, d.BeforeSHA256)
+}
+
+// kept is what stayed, each with the reason.
+func (e *env) kept(c *Changed) string {
+	var all []string
+	for _, k := range c.Kept {
+		all = append(all, k.Kind+" "+k.Name+": "+k.Why)
+	}
+	return strings.Join(all, "\n")
+}
+
 func TestUpdateAndBack(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		first := e.install(acme(t), everything()...)
@@ -421,7 +458,11 @@ func TestUpdateAndBack(t *testing.T) {
 		if it := e.item(v, content.Runbook, "locker-stuck"); it.State != StateNewer || !strings.Contains(it.Before, "open it by hand") {
 			t.Fatalf("%+v", it)
 		}
-		if len(v.Left) != 1 || v.Left[0].Kind != content.CheckRule {
+		// The responder goes by a request's description, so a change of that alone has to be seen.
+		if it := e.item(v, content.Request, "lockers"); !strings.HasPrefix(it.Before, "Lists the lockers\n") || it.Title != "Lists all lockers" {
+			t.Fatalf("%+v", it)
+		}
+		if len(v.Left) != 1 || v.Left[0].Kind != content.CheckRule || v.Left[0].Title != "Checks named Acme*" {
 			t.Fatal(v.Left)
 		}
 		var news []string
@@ -435,31 +476,31 @@ func TestUpdateAndBack(t *testing.T) {
 		}
 
 		d := e.update(second(t), pick(Replace, content.Request, "lockers"), pick(Add, content.Request, "count"), pick(Replace, content.Runbook, "locker-stuck"), pick(Replace, content.ToolServer, "acme"))
-		if d.Version != "1.1.0" || d.Before != "1.0.0" {
+		if d.Version != "1.1.0" || d.Before != "1.0.0" || d.Origin != "acme-1.1.0.json" {
 			t.Fatalf("%+v", d)
 		}
 		// What the plugin brought anew has to earn trust again. What's the installer's stays.
-		if r := e.request("lockers"); r.Ask != "always" || r.Description != "Lists all lockers" || r.Headers["Authorization"] != "Bearer {{secret.acme_token}}" {
+		if r := e.request("lockers"); r.Ask != "always" || r.Description != "Lists all lockers" || r.Headers["Authorization"] != "Bearer {{secret.plugin_acme_token}}" {
 			t.Fatalf("%+v", r)
 		}
 		if b := e.runbook("locker-stuck"); !b.Draft || !slices.Equal(b.Components, []string{"lockers"}) || b.Body != "Turn it off and on again.\n" {
 			t.Fatalf("%+v", b)
 		}
-		if m := e.server(); m.Enabled || m.HeadersEnc != "" || m.Class != domain.ClassOperate || m.URL != "https://mcp.example.com/" {
-			t.Fatalf("a login went along to another server: %+v", m)
+		if m := e.server(); m.Enabled || m.HeadersEnc != "" || m.Class != domain.ClassDangerous || m.URL != "https://mcp.example.com/" {
+			t.Fatalf("another server got the login, or what the old one's tools may do: %+v", m)
 		}
 		if len(e.rules()) != 1 {
 			t.Fatal("an item that's not in the file any more was taken away")
 		}
 
-		out, err := e.Back(t.Context(), ada, "acme")
+		out, err := e.back()
 		must(t, err)
 		if len(out.Kept) != 0 {
 			t.Fatal(out)
 		}
 		d, err = e.Get(t.Context(), "acme")
 		must(t, err)
-		if d.Version != "1.0.0" || d.SHA256 != first.SHA256 || d.Before != "" || d.Problem != "" {
+		if d.Version != "1.0.0" || d.SHA256 != first.SHA256 || d.Origin != first.Origin || d.Before != "" || d.Problem != "" {
 			t.Fatalf("%+v", d)
 		}
 		if after := []any{e.request("lockers"), e.runbook("locker-stuck").Body}; !reflect.DeepEqual(before, after) {
@@ -471,7 +512,7 @@ func TestUpdateAndBack(t *testing.T) {
 		if e.item(&d.Looked, content.Request, "lockers").State != StateSame {
 			t.Fatal(d.Items)
 		}
-		_, err = e.Back(t.Context(), ada, "acme")
+		_, err = e.back()
 		says(t, err, "no earlier version")
 	})
 }
@@ -498,14 +539,14 @@ func TestKeepYours(t *testing.T) {
 		if it := e.item(&d.Looked, content.Runbook, "locker-stuck"); it.State != StateNewer {
 			t.Fatalf("%+v", it)
 		}
-		// Changed since the update: it stays when going back.
+		// Changed or added since the update: both stay when going back.
 		e.update(second(t), pick(Replace, content.Runbook, "locker-stuck"), pick(Add, content.Request, "count"))
 		b := e.runbook("locker-stuck")
 		b.Body = "Mine now"
 		must(t, e.Store.PutRunbook(t.Context(), &b))
-		out, err := e.Back(t.Context(), ada, "acme")
+		out, err := e.back()
 		must(t, err)
-		if !slices.Equal(out.Kept, []content.Key{{Kind: content.Runbook, Name: "locker-stuck"}}) || e.runbook("locker-stuck").Body != "Mine now" || e.request("count").Name != "" {
+		if e.kept(out) != "runbook locker-stuck: somebody changed it" || e.runbook("locker-stuck").Body != "Mine now" || e.request("count").Name == "" {
 			t.Fatal(out, e.runbook("locker-stuck"))
 		}
 		// Now it's the plugin's old file again, and the kept request is still newer than nothing.
@@ -573,6 +614,66 @@ func TestAnOwnRequestUnderAnOldName(t *testing.T) {
 	}
 }
 
+// One that somebody renames is still what a stranger wrote, whatever it's called.
+func TestARenamedRequestIsStillThePlugins(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.install(acme(t), everything()[:2]...)
+		must(t, e.Enable(t.Context(), ada, "acme", false))
+		e.edit(func(c *requests.Catalog) { c.Requests[1].Name = "open-it" })
+		cat := e.catalog()
+		if from := cat.Plugins["open-it"]; from.Plugin != "acme" || !from.Paused {
+			t.Fatalf("%+v", cat.Plugins)
+		}
+		says(t, e.Requests.Unchanged(t.Context(), requests.Order{Name: "open-it", Version: cat.Version("open-it")}), "switched off")
+		d, err := e.Get(t.Context(), "acme")
+		must(t, err)
+		if it := e.item(&d.Looked, content.Request, "open"); it.ItemID != "open-it" || !it.Changed || it.State != StateSame {
+			t.Fatalf("%+v", it)
+		}
+
+		// An update puts its text there, and leaves the name that people use here.
+		must(t, e.Enable(t.Context(), ada, "acme", true))
+		var f file.File
+		must(t, json.Unmarshal([]byte(acme(t)), &f))
+		f.Version, f.Content.Requests[1].Description = "1.1.0", "Opens them all"
+		raw, err := json.Marshal(f)
+		must(t, err)
+		over := pick(Replace, content.Request, "open")
+		over.Overwrite = true
+		e.update(string(raw), over)
+		if e.request("open-it").Description != "Opens them all" || e.request("open").Name != "" || len(e.catalog().Requests) != 2 {
+			t.Fatalf("%+v", e.catalog().Requests)
+		}
+		_, err = e.back()
+		must(t, err)
+		if e.request("open-it").Description != "Opens the lockers of the room" {
+			t.Fatalf("%+v", e.catalog().Requests)
+		}
+
+		// One that's added while another goes is no new name for that.
+		mine := e.request("lockers")
+		mine.Name = "mine"
+		e.edit(func(c *requests.Catalog) { c.Requests = append(c.Requests, mine) })
+		e.edit(func(c *requests.Catalog) { c.Requests = c.Requests[1:] })
+		if from := e.catalog().Plugins; len(from) != 1 || from["open-it"].Plugin != "acme" {
+			t.Fatalf("%+v", from)
+		}
+		// Neither is one that takes its place in the same edit, or stands where it was before.
+		mine = e.catalog().Requests[1]
+		another := mine
+		another.Name = "another"
+		e.edit(func(c *requests.Catalog) { c.Requests = []requests.Request{another, c.Requests[0]} })
+		if from := e.catalog().Plugins; len(from) != 1 || from["open-it"].Plugin != "acme" {
+			t.Fatalf("%+v", from)
+		}
+		e.edit(func(c *requests.Catalog) { c.Requests = []requests.Request{c.Requests[1], another} })
+		e.edit(func(c *requests.Catalog) { c.Requests = []requests.Request{another, mine} })
+		if from := e.catalog().Plugins; len(from) != 0 {
+			t.Fatalf("%+v", from)
+		}
+	})
+}
+
 func TestSwitchingOff(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.install(acme(t), everything()...)
@@ -624,11 +725,11 @@ func TestRemove(t *testing.T) {
 		}
 		_, err := e.Remove(t.Context(), ada, "acme", append(all, content.Key{Kind: content.Request, Name: "mail"}))
 		says(t, err, "didn't come from acme")
-		_, err = e.Remove(t.Context(), ada, "acme", []content.Key{{Kind: secretItem, Name: "acme_token"}})
+		_, err = e.Remove(t.Context(), ada, "acme", []content.Key{{Kind: secretItem, Name: "plugin_acme_token"}})
 		says(t, err, "didn't come from acme")
 		out, err := e.Remove(t.Context(), ada, "acme", all)
 		must(t, err)
-		if !slices.Equal(out.Kept, []content.Key{{Kind: content.Request, Name: "open"}}) {
+		if e.kept(out) != "request open: somebody changed it" {
 			t.Fatal(out)
 		}
 		if e.request("open").Name == "" || e.request("lockers").Name != "" || len(e.rules()) != 0 {
@@ -702,13 +803,20 @@ func TestAChangedFileIsNoticed(t *testing.T) {
 			got, err := e.Get(t.Context(), "acme")
 			must(t, err)
 			if strings.HasPrefix(name, "an old file") {
-				if _, err := e.Back(t.Context(), ada, "acme"); err == nil || got.Before != "" {
+				if _, err := e.back(); err == nil || got.Before != "" {
 					t.Fatal("went back to a file that nobody agreed to")
 				}
 				continue
 			}
 			if got.Problem != tampered || len(got.Items) != 0 {
 				t.Fatalf("%s: %+v", name, got)
+			}
+			// A list doesn't read the file, and says what the grant says.
+			list, err := e.List(t.Context())
+			must(t, err)
+			alone := name == "the file" || name == "the version"
+			if len(list) != 1 || (list[0].Problem == "") != alone || alone && (list[0].Version != "1.0.0" || list[0].Name != "Acme lockers") {
+				t.Fatalf("%s: %+v", name, list)
 			}
 			if _, err := e.Source(t.Context(), "acme"); err == nil {
 				t.Fatalf("%s: its source was shown", name)
@@ -744,11 +852,21 @@ func TestManaged(t *testing.T) {
 		if _, err := e.Remove(t.Context(), ada, "acme", nil); !errors.Is(err, domain.ErrManaged) {
 			t.Fatal(err)
 		}
-		if _, err := e.Back(t.Context(), ada, "acme"); !errors.Is(err, domain.ErrManaged) {
+		if _, err := e.back(); !errors.Is(err, domain.ErrManaged) {
 			t.Fatal(err)
 		}
 		if _, err := e.Update(t.Context(), ada, "acme", d.SHA256, e.order(acme(t), everything()...)); err != nil {
 			t.Fatal(err)
+		}
+		// The files bring the next version. Nobody has decided about the changed request yet, and the file
+		// that it was made from is gone, so the page can't say what it was.
+		next, err := content.Read([]byte(second(t)))
+		must(t, err)
+		must(t, e.Pin(t.Context(), []byte(second(t)), next, "acme.json"))
+		d, err = e.Get(t.Context(), "acme")
+		must(t, err)
+		if it := e.item(&d.Looked, content.Request, "lockers"); it.State != StateNewer || it.Before != "" || it.Title != "Lists all lockers" {
+			t.Fatalf("%+v", it)
 		}
 	})
 }
@@ -770,7 +888,7 @@ func TestItemsOfConfigFiles(t *testing.T) {
 		says(t, err, "config files have locker-stuck")
 		out, err := e.Remove(t.Context(), ada, "acme", []content.Key{everything()[2].Key})
 		must(t, err)
-		if len(out.Kept) != 1 || e.runbook("locker-stuck").Title == "" {
+		if e.kept(out) != "runbook locker-stuck: the config files have it" || e.runbook("locker-stuck").Title == "" {
 			t.Fatal(out)
 		}
 	})

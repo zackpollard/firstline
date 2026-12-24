@@ -165,7 +165,7 @@ func validateHTTP(c *domain.MonitorConfig) error {
 		if k == "" || strings.ContainsAny(k+v, "\r\n") {
 			return domain.Invalid("config.headers", "expected single-line HTTP headers")
 		}
-		for _, ref := range secretRef.FindAllStringSubmatch(v, -1) {
+		for _, ref := range domain.SecretRef.FindAllStringSubmatch(v, -1) {
 			if slices.Contains(core.GeneratedSecrets, ref[1]) {
 				return domain.Invalid("config.headers", "%s belongs to Firstline and can't be sent anywhere", ref[1])
 			}

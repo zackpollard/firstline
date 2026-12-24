@@ -4965,6 +4965,634 @@
         },
         "type": "object"
       },
+      "PluginBack": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "beforeSha256 as you saw it",
+            "type": "string"
+          },
+          "installed": {
+            "description": "installedSha256 as you saw it. If somebody changed the plugin since, the answer is 409.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installed",
+          "before"
+        ],
+        "type": "object"
+      },
+      "PluginChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "description": "What stays as it is",
+            "items": {
+              "$ref": "#/components/schemas/PluginKept"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
+      "PluginDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "agreedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "agreedBy": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "agreement": {
+            "description": "Stands for the lines. Send it back with the file to agree to them",
+            "type": "string"
+          },
+          "before": {
+            "description": "The version that it can go back to",
+            "type": "string"
+          },
+          "beforeSha256": {
+            "description": "The file that it can go back to. Going back has to name it",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "doubts": {
+            "description": "Why this file may not be the installed one's next version",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PluginField"
+            },
+            "type": "array"
+          },
+          "home": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed": {
+            "description": "The version that's installed, or empty",
+            "type": "string"
+          },
+          "installedSha256": {
+            "description": "The file that's installed. An update has to name it",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PluginItem"
+            },
+            "type": "array"
+          },
+          "left": {
+            "description": "What came from an earlier file, and isn't in this one",
+            "items": {
+              "$ref": "#/components/schemas/PluginLeft"
+            },
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PluginLine"
+            },
+            "type": "array"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/PluginMade",
+            "description": "What the installed one says about itself, if this file would take its place"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "problem",
+          "agreedBy",
+          "before",
+          "updatedAt",
+          "beforeSha256",
+          "id",
+          "name",
+          "version",
+          "by",
+          "home",
+          "origin",
+          "sha256",
+          "agreement",
+          "lines",
+          "fields",
+          "items",
+          "left",
+          "installed",
+          "installedSha256",
+          "managed",
+          "doubts"
+        ],
+        "type": "object"
+      },
+      "PluginField": {
+        "additionalProperties": false,
+        "properties": {
+          "choose": {
+            "description": "For a secret: the stored one can be used again",
+            "type": "boolean"
+          },
+          "help": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "url",
+              "text",
+              "secret"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "description": "What's entered now. For a secret, the name of the stored one",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "choose",
+          "name",
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PluginItem": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "description": "The last update brought it, so going back deletes it",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "The title and the preview of the one in the installed file, if the copy was made from that and this is another version",
+            "type": "string"
+          },
+          "changed": {
+            "description": "Somebody changed the copy",
+            "type": "boolean"
+          },
+          "checks": {
+            "description": "Checks that a rule would be for now",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "draft": {
+            "description": "A runbook that nobody has taken over",
+            "type": "boolean"
+          },
+          "fields": {
+            "description": "The fields it needs",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "itemId": {
+            "description": "The ID of the copy, or its name if it's a request",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "runbook",
+              "checkRule",
+              "toolServer"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "What to look at before adding it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "now": {
+            "description": "What the copy says, if somebody changed it",
+            "type": "string"
+          },
+          "others": {
+            "description": "Checks that it fits as well, but that follow an earlier rule or their own settings",
+            "format": "int64",
+            "type": "integer"
+          },
+          "preview": {
+            "description": "What's in it, as plain text",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why it can't be added",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "new",
+              "offered",
+              "same",
+              "newer"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "itemId",
+          "changed",
+          "draft",
+          "problem",
+          "before",
+          "now",
+          "added",
+          "checks",
+          "others",
+          "title",
+          "preview",
+          "notes",
+          "fields",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PluginKept": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "request",
+              "runbook",
+              "checkRule",
+              "toolServer"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "description": "What the copy is called here",
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "why",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PluginLeft": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "runbook",
+              "checkRule",
+              "toolServer"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "description": "What the copy is called here",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "itemId",
+          "changed",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PluginLine": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "new": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new",
+          "about",
+          "text"
+        ],
+        "type": "object"
+      },
+      "PluginLook": {
+        "additionalProperties": false,
+        "properties": {
+          "agreement": {
+            "description": "Stands for the lines. Send it back with the file to agree to them",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "doubts": {
+            "description": "Why this file may not be the installed one's next version",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PluginField"
+            },
+            "type": "array"
+          },
+          "file": {
+            "description": "The file. Send it back unchanged to install it",
+            "type": "string"
+          },
+          "home": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed": {
+            "description": "The version that's installed, or empty",
+            "type": "string"
+          },
+          "installedSha256": {
+            "description": "The file that's installed. An update has to name it",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PluginItem"
+            },
+            "type": "array"
+          },
+          "left": {
+            "description": "What came from an earlier file, and isn't in this one",
+            "items": {
+              "$ref": "#/components/schemas/PluginLeft"
+            },
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PluginLine"
+            },
+            "type": "array"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/PluginMade",
+            "description": "What the installed one says about itself, if this file would take its place"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "id",
+          "name",
+          "version",
+          "by",
+          "home",
+          "origin",
+          "sha256",
+          "agreement",
+          "lines",
+          "fields",
+          "items",
+          "left",
+          "installed",
+          "installedSha256",
+          "managed",
+          "doubts"
+        ],
+        "type": "object"
+      },
+      "PluginLookBody": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "Where to get the file instead. It has to start with https://",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "file": {
+            "description": "The text of the file, exactly as it is",
+            "type": "string"
+          },
+          "name": {
+            "description": "What the file is called",
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PluginMade": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "home": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "by",
+          "home",
+          "origin"
+        ],
+        "type": "object"
+      },
+      "PluginOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "agreement": {
+            "description": "As it was shown",
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "origin": {
+            "description": "Where the file came from",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/PluginPick"
+            },
+            "type": "array"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginSecretAnswer"
+            },
+            "type": "object"
+          },
+          "sha256": {
+            "description": "As it was shown",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What was entered for the fields that aren't secret",
+            "type": "object"
+          }
+        },
+        "required": [
+          "file",
+          "sha256",
+          "agreement"
+        ],
+        "type": "object"
+      },
+      "PluginPick": {
+        "additionalProperties": false,
+        "properties": {
+          "componentId": {
+            "description": "The component that a check rule's checks belong to",
+            "type": "string"
+          },
+          "do": {
+            "enum": [
+              "add",
+              "replace",
+              "keep"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "runbook",
+              "checkRule",
+              "toolServer"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Replace it although somebody changed it here",
+            "type": "boolean"
+          },
+          "suggested": {
+            "description": "Let its tools do what the plugin suggests. Otherwise each one counts as dangerous, and asks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "do",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
       "PluginRef": {
         "additionalProperties": false,
         "properties": {
@@ -4986,6 +5614,155 @@
           "name",
           "by",
           "version"
+        ],
+        "type": "object"
+      },
+      "PluginSecretAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "use": {
+            "description": "The name of a stored secret",
+            "type": "string"
+          },
+          "value": {
+            "description": "A new one. It's never returned",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PluginSource": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "PluginSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "home": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "description": "How many things came from it",
+            "format": "int64",
+            "type": "integer"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why its file can't be used any more",
+            "type": "string"
+          },
+          "requests": {
+            "description": "The named requests among them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "by",
+          "home",
+          "enabled",
+          "managed",
+          "problem",
+          "items",
+          "requests",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "PluginSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "PluginUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "agreement": {
+            "description": "As it was shown",
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "installed": {
+            "description": "installedSha256 as you saw it. If somebody changed the plugin since, the answer is 409.",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Where the file came from",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/PluginPick"
+            },
+            "type": "array"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginSecretAnswer"
+            },
+            "type": "object"
+          },
+          "sha256": {
+            "description": "As it was shown",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What was entered for the fields that aren't secret",
+            "type": "object"
+          }
+        },
+        "required": [
+          "installed",
+          "file",
+          "sha256",
+          "agreement"
         ],
         "type": "object"
       },
@@ -13647,6 +14424,486 @@
         "summary": "Make or replace the ping key",
         "tags": [
           "Signals"
+        ]
+      }
+    },
+    "/api/v1/plugins": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listPlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Installed plugins",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "installPlugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Install a plugin that you looked at",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/look": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "lookAtPlugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginLookBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLook"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "See what a plugin's file would bring, without changing anything",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}": {
+      "delete": {
+        "description": "Needs the admin role.",
+        "operationId": "removePlugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "What to delete along with it, each as kind/name. What somebody changed stays.",
+            "explode": true,
+            "in": "query",
+            "name": "delete",
+            "schema": {
+              "description": "What to delete along with it, each as kind/name. What somebody changed stays.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 500,
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginChanged"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove a plugin",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getPlugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A plugin, what it offers and what came from it",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "put": {
+        "description": "Needs the admin role.",
+        "operationId": "updatePlugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Update a plugin, or pick more from it",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/back": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "revertPlugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginChanged"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Go back to the version before the last update",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/enabled": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "switchPlugin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Switch a plugin and everything that came from it on or off",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/source": {
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getPluginSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginSource"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A plugin's file",
+        "tags": [
+          "Knowledge"
         ]
       }
     },

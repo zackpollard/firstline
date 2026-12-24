@@ -20,6 +20,7 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	plugins "github.com/zackpollard/firstline/internal/plugin/service"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -29,6 +30,7 @@ import (
 // the service that owns the data.
 type Deps struct {
 	Requests       *requests.Service
+	Plugins        *plugins.Service
 	Box            *secretbox.Box
 	TestRepository func(context.Context, domain.Repository) error
 	ConfigProblem  func() string
@@ -89,6 +91,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	cfg := huma.DefaultConfig("Firstline", "1")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "", "/api/schemas"
 	cfg.CreateHooks = nil // no $schema fields in responses
+	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
 	cfg.Transformers = append(cfg.Transformers, noNulls, noEcho, versionHeaders)
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"session": {Type: "apiKey", In: "cookie", Name: "firstline_session"},
@@ -103,6 +106,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerRoom()
 	a.registerPaging()
 	a.registerRunners()
+	a.registerPlugins()
 	a.registerPolicy()
 	a.registerResponder()
 	a.registerRepositories()

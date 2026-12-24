@@ -26,8 +26,9 @@ func (s *Service) Pin(ctx context.Context, raw []byte, f *file.File, origin stri
 		return err
 	}
 	_, old, _ := s.check(p.ID, p.File, p.GrantEnc)
-	g := grant{SHA256: file.Digest(raw), Lines: content.Lines(f), By: domain.System, At: s.Clock.Now(), Values: old.Values, Secrets: old.Secrets}
-	p.Version, p.SHA256, p.File, p.Origin = f.Version, g.SHA256, string(raw), domain.Visible(origin)
+	g := s.grantFor(f, file.Digest(raw), content.Lines(f), domain.System)
+	g.Origin, g.Values, g.Secrets = domain.Visible(origin), old.Values, old.Secrets
+	p.Version, p.SHA256, p.File, p.Origin = f.Version, g.SHA256, string(raw), g.Origin
 	p.BeforeFile, p.BeforeGrantEnc, p.Enabled, p.Managed = "", "", true, true
 	if p.GrantEnc, err = s.Box.SealJSON(sealContext(p.ID), g); err != nil {
 		return err
