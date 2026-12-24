@@ -153,6 +153,7 @@ type service struct {
 	refused  int
 	oldEdits int // the status for those it had enough of
 	wrong    []string
+	window   string // what the last one asked for
 }
 
 var _ channelstest.App = (*service)(nil)
@@ -721,7 +722,7 @@ func (s *service) payload(m *message, isNew bool) dict {
 			toBot = toBot || id == botID
 		}
 	}
-	out := dict{"id": m.id, "channel_id": m.channel, "author": person(m.author), "type": m.kind, "flags": m.Flags, "attachments": []dict{}, "timestamp": m.at}
+	out := dict{"id": m.id, "channel_id": m.channel, "author": person(m.author), "type": m.kind, "components": m.Components, "flags": m.Flags, "attachments": []dict{}, "timestamp": m.at}
 	if m.Reference != nil {
 		reference := dict{"type": map[bool]int{true: 1}[m.forwarded], "message_id": m.Reference.Message, "channel_id": m.channel}
 		out["message_reference"] = reference
@@ -911,6 +912,7 @@ func (s *service) answer(id, secret string, raw []byte) no {
 		if c.Type != 18 || c.Label == "" || channels.Characters(c.Label) > 45 || c.Component == nil || c.Component.Type != 4 || c.Component.ID == "" || c.Component.Style != 2 || c.Component.Max > 4000 {
 			return badForm
 		}
+		s.window = window.Title + ": " + c.Label
 		if p.enters != "" {
 			m, n := s.found(p.message)
 			if n == fine {

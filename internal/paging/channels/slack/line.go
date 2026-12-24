@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// Slack waits three seconds for a confirmation, and this much is left for it to get there.
-	patience = 3*time.Second - time.Second
+	deadline = 3 * time.Second // for confirming a press
+	margin   = time.Second     // to get there
 
 	// What was missed is looked up in the newest messages of a chat, in pages.
 	pages, perPage = 5, 200
@@ -133,7 +133,7 @@ func (l *line) Read(ctx context.Context, _ int64) ([]channels.Incoming, error) {
 }
 
 func (l *line) Received(ctx context.Context, u channels.Incoming) error {
-	envelope := unpack(u.Handle).Envelope
+	envelope := unpack(u).Envelope
 	if envelope == "" {
 		return nil // it was looked up
 	}
@@ -190,7 +190,7 @@ func (l *line) unwrap(e envelope) (u channels.Incoming, ok bool) {
 		}
 		return u, false
 	}
-	u.Handle, u.AnswerBy = h.pack(), l.Now().Add(patience)
+	u.Handle, u.AnswerBy = h.pack(), l.Now().Add(deadline-margin)
 	return u, true
 }
 
@@ -341,7 +341,7 @@ const field = "text"
 
 // askFor opens a form. That only works for a moment, so whoever pressed is told by Slack if it fails.
 func (l *line) askFor(envelope string, u channels.Incoming, i interaction) {
-	ctx, cancel := context.WithTimeout(l.alive, patience)
+	ctx, cancel := context.WithTimeout(l.alive, deadline-margin)
 	defer cancel()
 	about, _ := json.Marshal(asked{Token: u.Token, Room: u.Recipient, Channel: i.Channel.ID, Message: u.MessageID, Thread: u.Thread})
 	b := l.bot
@@ -350,7 +350,7 @@ func (l *line) askFor(envelope string, u channels.Incoming, i interaction) {
 		"type": "modal", "private_metadata": string(about),
 		"title": plainText("Firstline"), "submit": plainText("Send"), "close": plainText("Cancel"),
 		"blocks": []object{{
-			"type": "input", "block_id": field, "label": plainText(clip(i.Actions[0].Text.Text, longestLabel)),
+			"type": "input", "block_id": field, "label": plainText(channels.Clip(i.Actions[0].Text.Text, longestLabel)),
 			"element": object{"type": "plain_text_input", "action_id": field, "multiline": true, "max_length": 3000, "focus_on_load": true},
 		}},
 	}}, nil)

@@ -88,7 +88,7 @@ func TestWhatPeopleWriteToEachOther(t *testing.T) {
 }
 
 // An app can have its own way to write a command. The answer goes where it was asked for, and help
-// doesn't say to write it like Telegram's.
+// says it the way people have to write it there.
 func TestACommandOfTheApp(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, _, app := fixture(t, db, clk, true)
@@ -107,8 +107,11 @@ func TestACommandOfTheApp(t *testing.T) {
 			t.Error("the incidents are", p.Title)
 		}
 		for n, name := range []string{"help", "start", "restart"} {
-			if p := asks("help"+string(rune('0'+n)), name); !strings.HasPrefix(p.Text, "status  Health") || strings.Contains(p.Text, "/") {
-				t.Errorf("%s got %q", name, p.Text)
+			for before, want := range map[string]string{"": "/status  Health", "/bot ": "/bot status  Health"} {
+				app.before = before
+				if p := asks("help"+before+string(rune('0'+n)), name); !strings.HasPrefix(p.Text, want) || strings.Contains(p.Text, "help") {
+					t.Errorf("%s got %q", name, p.Text)
+				}
 			}
 		}
 		stranger := says(0, 0, "")

@@ -1,34 +1,47 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/words"
 )
 
-const help = "/status  Health and maintenance\n/incidents  Open incidents\n/oncall  Who is on call\n/responder  Current work\nReply to a card to talk to the responder."
+// help lists the commands the way people write them in that app.
+func (r room) help() string {
+	before := cmp.Or(r.app.Features().Command, "/")
+	var lines []string
+	for _, c := range channels.Commands {
+		if c.Name != "help" {
+			lines = append(lines, before+c.Name+"  "+c.Description)
+		}
+	}
+	return strings.Join(append(lines, "Reply to a card to talk to the responder."), "\n")
+}
 
 func (s *Service) command(ctx context.Context, name string, r room) (post, error) {
 	p := post{Kind: "notice"}
 	var err error
 	switch name {
-	case "/status":
+	case "status":
 		err = s.showHealth(ctx, &p, r)
-	case "/incidents":
+	case "incidents":
 		_, err = s.showIncidents(ctx, &p, r)
-	case "/responder":
+	case "responder":
 		err = s.showResponder(ctx, &p)
-	case "/oncall":
+	case "oncall":
 		err = s.showOnCall(ctx, &p)
 	default:
-		p.Text = help
+		p.Text = r.help()
 	}
 	return p, err
 }

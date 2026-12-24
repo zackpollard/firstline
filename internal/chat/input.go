@@ -37,9 +37,6 @@ func (s *Service) handle(ctx context.Context, out *response, from sender, u chan
 	case name != "":
 		var err error
 		out.post, err = s.command(ctx, name, out.room)
-		if u.Command != "" && out.post.Text == help { // an app has its own way to write a command
-			out.post.Text = strings.ReplaceAll(help, "/", "")
-		}
 		out.post.Reply, out.post.Thread, out.post.Answers = u.MessageID, u.Thread, u
 		return err
 	case strings.TrimSpace(u.Text) == "":
@@ -55,16 +52,16 @@ func commandOf(u channels.Incoming) string {
 	if u.CallbackID != "" || u.Forwarded || len(words) == 0 && u.Command == "" {
 		return ""
 	}
-	name := "/" + u.Command
-	if u.Command == "" {
+	name, written := u.Command, true
+	if name == "" {
 		name, _, _ = strings.Cut(words[0], "@")
+		name, written = strings.CutPrefix(name, "/")
 	}
-	switch name {
-	case "/start", "/help", "/status", "/incidents", "/oncall", "/responder":
+	switch {
+	case written && (name == "start" || slices.ContainsFunc(channels.Commands, func(c channels.Command) bool { return c.Name == name })):
 		return name
-	}
-	if u.Command != "" {
-		return "/help"
+	case u.Command != "":
+		return "help"
 	}
 	return ""
 }

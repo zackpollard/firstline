@@ -85,7 +85,7 @@ func (s *Service) byWhom(ctx context.Context, e domain.TimelineEntry, title stri
 	}
 	switch e.Kind {
 	case domain.TimelineMessage:
-		said := []rune(oneLine(redact.StoredText(e.Body)))
+		said := []rune(channels.OneLine(redact.StoredText(e.Body)))
 		if len(said) > longestQuote {
 			said = append(said[:longestQuote-1], '…')
 		}
@@ -123,9 +123,9 @@ func (s *Service) person(ctx context.Context, key string) string {
 }
 
 // titleOf is one line, whatever an alert put in its name.
-func titleOf(i domain.Incident) string { return fmt.Sprintf("#%d %s", i.Number, oneLine(i.Title)) }
-
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+func titleOf(i domain.Incident) string {
+	return fmt.Sprintf("#%d %s", i.Number, channels.OneLine(i.Title))
+}
 
 // about names the incident on a post that isn't in a topic of its own, where several incidents
 // can be open at once.

@@ -3,7 +3,6 @@ package discord
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,10 +38,11 @@ const (
 )
 
 const (
-	notAllowed channels.ChatProblem = "The bot doesn’t have the permissions it needs in this channel. Add it to the server again with the link from the channel’s form, or change what it may do in the channel’s settings in Discord."
-	noChannel  channels.ChatProblem = "The channel was deleted. Choose another one."
-	noPrivate  channels.ChatProblem = "The bot can’t write to you. Share a server with it, and allow direct messages from that server in its privacy settings."
-	locked     channels.ChatProblem = "An incident’s thread is locked, so Firstline can’t write there. Unlock it in Discord."
+	badToken   channels.ChatProblem = "Discord refused the bot token. Reset it under Bot in the app’s settings, and enter the new one here."
+	notAllowed channels.ChatProblem = "The bot is missing a permission in this Discord channel. Allow it in the channel’s settings, or add the bot to the server again with the link from Add a channel."
+	noChannel  channels.ChatProblem = "This Discord channel was deleted. Choose another one."
+	noPrivate  channels.ChatProblem = "The bot can’t write to this Discord account. Share a server with it, and allow direct messages from that server in its privacy settings."
+	locked     channels.ChatProblem = "The bot can’t write in an incident’s thread, because it’s locked. Unlock it in Discord."
 )
 
 // refusal is an answer that isn't a success, with Discord's number for it.
@@ -58,21 +58,15 @@ func code(err error) int {
 	return r.code
 }
 
-// advised is a refusal that somebody can do something about.
-type advised struct {
-	refused error
-	advice  channels.ChatProblem
-}
-
-func (a advised) Error() string   { return a.advice.Error() }
-func (a advised) Unwrap() []error { return []error{a.advice, a.refused} }
-
 func refused(res *http.Response) error {
 	var why struct{ Code int }
 	_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&why) // the status says enough without it
 	err := channels.ResponseError(res)
 	if why.Code == tooManyEdits { // the documentation doesn't say which status it has, or how long it takes
 		err = channels.RateLimit(max(time.Minute, channels.RetryAfter(err, time.Now())))
+	}
+	if res.StatusCode == http.StatusUnauthorized {
+		err = channels.Because(err, badToken)
 	}
 	return refusal{err, why.Code}
 }
@@ -142,13 +136,9 @@ func (b bot) ask(ctx context.Context, about, method, path string, body, answer a
 	})
 }
 
-// opened holds the channel of each private chat, which stays the same. A bot is made anew for each
-// post, and one that keeps asking for private chats can be stopped from it.
-var opened sync.Map
-
-func (b bot) chat(account string) [sha256.Size]byte {
-	return sha256.Sum256([]byte(b.token + "\x00" + account))
-}
+// privateChats has the channel of each private chat, which stays the same. A bot is made anew for
+// each post, and one that keeps asking for private chats can be stopped from it.
+var privateChats sync.Map
 
 // channelOf is where to post for an address. For somebody's private chat that has to be asked.
 func (b bot) channelOf(ctx context.Context, address string) (string, error) {
@@ -156,7 +146,7 @@ func (b bot) channelOf(ctx context.Context, address string) (string, error) {
 	if !private {
 		return address, nil
 	}
-	if id, ok := opened.Load(b.chat(account)); ok {
+	if id, ok := privateChats.Load(channels.Key(b.token, account)); ok {
 		return id.(string), nil
 	}
 	var chat struct{ ID string }
@@ -166,7 +156,7 @@ func (b bot) channelOf(ctx context.Context, address string) (string, error) {
 	if chat.ID == "" {
 		return "", channels.ErrInvalidReply
 	}
-	opened.Store(b.chat(account), chat.ID)
+	privateChats.Store(channels.Key(b.token, account), chat.ID)
 	return chat.ID, nil
 }
 
@@ -180,7 +170,7 @@ func (b bot) at(ctx context.Context, address, thread string, do func(channel str
 		return err
 	}
 	if err = do(channel); code(err) == unknownChannel && channel != address {
-		opened.Delete(b.chat(strings.TrimPrefix(address, "@")))
+		privateChats.Delete(channels.Key(b.token, strings.TrimPrefix(address, "@")))
 		if channel, err = b.channelOf(ctx, address); err == nil {
 			err = do(channel)
 		}
@@ -197,13 +187,13 @@ func explain(err error, thread string) error {
 		if thread != "" {
 			return channels.ErrNoThread
 		}
-		return advised{err, noChannel}
+		return channels.Because(err, noChannel)
 	case missingAccess, missingRight:
-		return advised{err, notAllowed}
+		return channels.Because(err, notAllowed)
 	case noPrivateChat, noSharedServer:
-		return advised{err, noPrivate}
+		return channels.Because(err, noPrivate)
 	case lockedThread:
-		return advised{channels.StatusError(http.StatusBadRequest), locked}
+		return channels.Because(channels.StatusError(http.StatusBadRequest), locked)
 	}
 	return err
 }

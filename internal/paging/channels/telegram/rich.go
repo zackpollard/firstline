@@ -9,7 +9,7 @@ import (
 )
 
 func stamp(at time.Time, format string) object {
-	return object{"type": "date_time", "text": at.UTC().Format("02 Jan 15:04 UTC"), "unix_time": at.Unix(), "date_time_format": format}
+	return object{"type": "date_time", "text": channels.Moment(at), "unix_time": at.Unix(), "date_time_format": format}
 }
 
 // paragraphs makes one for each line, because the documentation doesn't say what a line
@@ -96,11 +96,7 @@ func blocks(p channels.ChatPost) []object {
 		out = append(out, object{"type": "thinking", "text": p.Thinking})
 	}
 	if p.Title != "" {
-		mark := map[string]string{"critical": "🔴 ", "major": "🟠 ", "minor": "🟡 "}[p.State.Severity]
-		if p.State.Status == "resolved" {
-			mark = "✅ "
-		}
-		out = append(out, object{"type": "heading", "size": 2, "text": mark + p.Title})
+		out = append(out, object{"type": "heading", "size": 2, "text": p.State.Mark() + p.Title})
 	}
 	if p.Kind == "page" || p.Kind == "ack" {
 		out = append(out, paragraphs(p.Text)...)

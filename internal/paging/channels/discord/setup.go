@@ -140,17 +140,12 @@ func (c channel) allows(may uint64, everybody string, roles []string, account st
 	return may
 }
 
-var commands = []object{
-	command("status", "Health and maintenance"),
-	command("incidents", "Open incidents"),
-	command("oncall", "Who is on call"),
-	command("responder", "Current work"),
-	command("help", "What you can do here"),
-}
-
-// command is one that works in servers and in private with the bot.
-func command(name, description string) object {
-	return object{"name": name, "description": description, "contexts": []int{0, 1}}
+// commands work in servers and in private with the bot.
+func commands() (list []object) {
+	for _, c := range channels.Commands {
+		list = append(list, object{"name": c.Name, "description": c.Description, "contexts": []int{0, 1}})
+	}
+	return list
 }
 
 // Configure gives the bot its commands, and says what it may not do in its channel before that
@@ -160,7 +155,7 @@ func (b bot) Configure(ctx context.Context, _ string, _ bool) error {
 	if err != nil {
 		return err
 	}
-	if err := b.ask(ctx, "", http.MethodPut, "/applications/"+app.ID+"/commands", commands, nil); err != nil {
+	if err := b.ask(ctx, "", http.MethodPut, "/applications/"+app.ID+"/commands", commands(), nil); err != nil {
 		return err
 	}
 	if _, private := b.Address(); private != "" {
@@ -171,14 +166,14 @@ func (b bot) Configure(ctx context.Context, _ string, _ bool) error {
 		return explain(err, "")
 	}
 	if !c.posts() {
-		return channels.ChatProblem("Choose a text channel. Firstline can’t work in a thread, a forum or a voice channel.")
+		return channels.ChatProblem("The bot only works in a text channel of Discord, not in a thread, a forum or a voice channel. Choose another one.")
 	}
 	var may struct{ Permissions string }
 	if err := b.ask(ctx, b.address, http.MethodGet, "/channels/"+b.address+"/permissions/member/"+app.account(), nil, &may); err != nil {
 		return explain(err, "")
 	}
 	if names := lacking(bits(may.Permissions)); len(names) > 0 {
-		return channels.ChatProblem("The bot needs more permissions in this channel: " + strings.Join(names, ", ") + ".")
+		return channels.ChatProblem("The bot is missing a permission in this Discord channel: " + strings.Join(names, ", ") + ". Allow it in the channel’s settings.")
 	}
 	return nil
 }

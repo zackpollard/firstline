@@ -29,11 +29,7 @@ type Pacer struct {
 	waiting map[slot]*[Paging + 1]int
 }
 
-type slot [sha256.Size]byte
-
-func chatSlot(account, address string) slot {
-	return sha256.Sum256([]byte(account + "\x00" + address))
-}
+type slot = [sha256.Size]byte
 
 // Wait returns when a message may be sent. It takes the chat's turn first and the bot's
 // after that, so a message that waits for a busy chat doesn't hold up the others. When the
@@ -44,7 +40,7 @@ func (p *Pacer) Wait(ctx context.Context, account, address string, now time.Time
 	}
 	start := time.Now()
 	clock := func() time.Time { return now.Add(time.Since(start)) }
-	if err := p.turn(ctx, chatSlot(account, address), clock, chatInterval, priority); err != nil {
+	if err := p.turn(ctx, Key(account, address), clock, chatInterval, priority); err != nil {
 		return err
 	}
 	return p.turn(ctx, sha256.Sum256([]byte(account)), clock, botInterval, priority)
@@ -130,7 +126,7 @@ func (p *Pacer) Hold(account, address string, until time.Time, priority Priority
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.prepare()
-	key := chatSlot(account, address)
+	key := Key(account, address)
 	for of := range priority + 1 {
 		if holds := p.holds(of); until.After(holds[key]) {
 			holds[key] = until
@@ -145,7 +141,7 @@ func (p *Pacer) Held(account, address string, now time.Time, priority Priority) 
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return max(0, p.holds(priority)[chatSlot(account, address)].Sub(now))
+	return max(0, p.holds(priority)[Key(account, address)].Sub(now))
 }
 
 // Do sends one request about a chat. What the app wants left alone isn't asked for again before

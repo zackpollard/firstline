@@ -58,6 +58,9 @@ func TestHold(t *testing.T) {
 		if err := wait("another", time.Second, Refreshing); err != nil || time.Now() != start {
 			t.Fatal("another chat was held", err)
 		}
+		if left := pace.Held("another bot", "chat", start, Paging); left != 0 {
+			t.Fatal("another bot's chat was held", left)
+		}
 		if err := wait("chat", time.Minute, Answering); err != nil || time.Since(start) != 40*time.Second {
 			t.Fatal("the answer wasn't sent after the wait", err, time.Since(start))
 		}

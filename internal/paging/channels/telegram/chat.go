@@ -3,13 +3,11 @@ package telegram
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"html"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -158,27 +156,12 @@ func (t Channel) Read(ctx context.Context, offset int64) ([]channels.Incoming, e
 	}
 	return list, nil
 }
-func clip(s string, n int) string {
-	if channels.Characters(s) <= n {
-		return s
-	}
-	for i, r := range s {
-		n--
-		if r > 0xffff {
-			n--
-		}
-		if n < 1 {
-			return s[:i] + "…"
-		}
-	}
-	return s
-}
 
 var refused sync.Map
 var errFormat = errors.New("rich messages refused")
 
 func (t Channel) FormatProblem() channels.ChatProblem {
-	if _, ok := refused.Load(sha256.Sum256([]byte(t.Token + "\x00" + t.ChatID))); ok {
+	if _, ok := refused.Load(channels.Key(t.Token, t.ChatID)); ok {
 		return "This chat refused rich messages. Firstline is using simpler text. Check the bot’s permission to send rich messages."
 	}
 	return ""
@@ -194,7 +177,7 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	}
 	switch p.Kind {
 	case "topic":
-		data["name"] = clip(p.Title, 128)
+		data["name"] = channels.Clip(p.Title, 128)
 		return "createForumTopic", data
 	case "pin", "unpin":
 		data["message_id"] = number(p.Message)
@@ -226,16 +209,16 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 	complete := fits(content)
 	if plain {
 		text := p.Plain()
-		if channels.Characters(text) > 4096 && p.Kind == "approval" {
-			text = "Review the full action in the console. It is too long for this chat.\n" + text
+		if channels.Characters(text) > 4096 && p.Decides() {
+			text = channels.Unseen + "\n" + text
 		}
-		data["text"] = "<pre>" + html.EscapeString(clip(text, 4096)) + "</pre>"
+		data["text"] = "<pre>" + html.EscapeString(channels.Clip(text, 4096)) + "</pre>"
 		data["parse_mode"] = "HTML"
 	} else {
 		if !complete {
 			text := p.Plain()
-			if p.Kind == "approval" {
-				text = "Review the full action in the console. It is too long for this chat.\n" + text
+			if p.Decides() {
+				text = channels.Unseen + "\n" + text
 			}
 			if utf8.RuneCountInString(text) > longest {
 				text = string([]rune(text)[:longest-1]) + "…"
@@ -250,14 +233,13 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 			method = "sendRichMessageDraft"
 		}
 	}
+	if (plain && channels.Characters(p.Plain()) > 4096 || !complete) && p.Decides() {
+		p = p.OnlyLinks()
+	}
 	var rows [][]object
 	last := -1
 	for _, b := range p.Buttons {
-		if (plain && channels.Characters(p.Plain()) > 4096 || !complete) && (p.Kind == "approval" || p.Kind == "confirmation") && b.URL == "" {
-			continue
-		}
-
-		button := object{"text": clip(b.Label, 60)}
+		button := object{"text": channels.Clip(b.Label, 60)}
 		switch {
 		case b.Done:
 			button["disabled"] = object{}
@@ -333,8 +315,8 @@ func (t Channel) Write(ctx context.Context, p channels.ChatPost) (string, error)
 		return t.document(ctx, p)
 	}
 	p.Buttons = t.linkThreads(ctx, p.Buttons)
-	p = spellLinks(p, func(link string) bool { return !linkable(link) })
-	key := sha256.Sum256([]byte(t.Token + "\x00" + t.ChatID))
+	p = spellLinks(p, func(link string) bool { return !channels.Linkable(link) })
+	key := channels.Key(t.Token, t.ChatID)
 	_, plain := refused.Load(key)
 	n, err := t.write(ctx, p, plain)
 	if !plain && errors.Is(err, errFormat) {
@@ -349,23 +331,12 @@ func (t Channel) Write(ctx context.Context, p channels.ChatPost) (string, error)
 	return n, err
 }
 
-// linkable reports whether Telegram takes an address on a button. It refuses the whole message
-// for one without a dot in its host, like http://localhost:8080.
-func linkable(link string) bool {
-	u, err := url.Parse(link)
-	return err == nil && strings.ContainsAny(u.Hostname(), ".:")
-}
-
 // spellLinks writes the addresses of some buttons in the text instead.
 func spellLinks(p channels.ChatPost, which func(string) bool) channels.ChatPost {
-	buttons := p.Buttons
-	p.Buttons, p.Body = nil, slices.Clone(p.Body)
-	for _, b := range buttons {
-		if b.URL == "" || !which(b.URL) {
-			p.Buttons = append(p.Buttons, b)
-			continue
-		}
-		p.Body = append(p.Body, channels.Block{Text: b.Label + ": " + b.URL})
+	p, links := p.Spell(which)
+	p.Body = slices.Clone(p.Body)
+	for _, link := range links {
+		p.Body = append(p.Body, channels.Block{Text: link})
 	}
 	return p
 }
@@ -452,8 +423,8 @@ func (t Channel) document(ctx context.Context, p channels.ChatPost) (string, err
 func (t Channel) Configure(ctx context.Context, console string, canRead bool) error {
 	var commands []object
 	if canRead {
-		for _, v := range [][2]string{{"status", "Health and maintenance"}, {"incidents", "Open incidents"}, {"oncall", "Who is on call"}, {"responder", "What the responder is doing"}, {"help", "How to use this chat"}} {
-			commands = append(commands, object{"command": v[0], "description": v[1]})
+		for _, c := range channels.Commands {
+			commands = append(commands, object{"command": c.Name, "description": c.Description})
 		}
 	}
 	_, account := t.Address()
@@ -504,7 +475,7 @@ func (t Channel) Configure(ctx context.Context, console string, canRead bool) er
 	if err := t.call(ctx, "setMyCommands", object{"scope": object{"type": "chat", "chat_id": t.ChatID}, "commands": append([]object{}, commands...)}, nil); err != nil {
 		return err
 	}
-	if strings.HasPrefix(console, "https://") && linkable(console) {
+	if strings.HasPrefix(console, "https://") && channels.Linkable(console) {
 		return t.call(ctx, "setChatMenuButton", object{"chat_id": number(t.ChatID), "menu_button": object{"type": "web_app", "text": "Console", "web_app": object{"url": console}}}, nil)
 	}
 	return nil
@@ -518,7 +489,7 @@ func (t Channel) UpdateTopic(ctx context.Context, thread, name, state string) er
 	if err := t.call(ctx, "getForumTopicIconStickers", object{}, &icons); err != nil {
 		return err
 	}
-	data := object{"chat_id": t.ChatID, "message_thread_id": number(thread), "name": clip(name, 128)}
+	data := object{"chat_id": t.ChatID, "message_thread_id": number(thread), "name": channels.Clip(name, 128)}
 	want := map[string]string{"triggered": "🔥", "investigating": "🔍", "identified": "🔧", "monitoring": "👀", "resolved": "✅"}[state]
 	for _, icon := range icons {
 		if icon.Emoji == want && icon.ID != "" {
@@ -527,7 +498,7 @@ func (t Channel) UpdateTopic(ctx context.Context, thread, name, state string) er
 		}
 	}
 	if _, ok := data["icon_custom_emoji_id"]; !ok {
-		data["name"] = clip(want+" "+name, 128)
+		data["name"] = channels.Clip(want+" "+name, 128)
 	}
 	return t.call(ctx, "editForumTopic", data, nil)
 }

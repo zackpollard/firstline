@@ -2,7 +2,6 @@ package discord
 
 import (
 	"cmp"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -120,8 +119,6 @@ func escape(text string) string {
 	})
 }
 
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
-
 // fenced is a block of code. Three backticks would end it, so there's something invisible between them.
 func fenced(language, code string) string {
 	if strings.TrimSpace(code) == "" {
@@ -139,7 +136,7 @@ func stamp(at time.Time, style string) string {
 }
 
 func bold(text string) string {
-	if text = escape(oneLine(text)); text == "" {
+	if text = escape(channels.OneLine(text)); text == "" {
 		return ""
 	}
 	return "**" + text + "**"
@@ -160,7 +157,7 @@ func inline(b channels.Block) string {
 		case v.Bold:
 			s.WriteString(before + bold(text) + after)
 		case v.Code && !strings.Contains(text, "`"):
-			s.WriteString(before + "`" + oneLine(text) + "`" + after)
+			s.WriteString(before + "`" + channels.OneLine(text) + "`" + after)
 		default:
 			s.WriteString(escape(v.Text))
 		}
@@ -177,7 +174,7 @@ func markdown(b channels.Block) string {
 	}
 	switch b.Kind {
 	case "heading":
-		if text := oneLine(inline(b)); text != "" {
+		if text := channels.OneLine(inline(b)); text != "" {
 			return "### " + text
 		}
 		return ""
@@ -209,32 +206,28 @@ func summary(b channels.Block) string {
 	if b.At.IsZero() {
 		return b.Summary
 	}
-	return strings.TrimSpace(b.Summary + " " + b.At.UTC().Format("2 Jan 15:04 UTC"))
+	return strings.TrimSpace(b.Summary + " " + channels.Moment(b.At))
 }
 
 func lines(list ...string) string {
 	return strings.Join(slices.DeleteFunc(list, func(s string) bool { return strings.TrimSpace(s) == "" }), "\n")
 }
 
-// Severity has a color and a mark, because not everybody can tell the colors apart.
-var severities = map[string]struct {
-	mark  string
-	color int
-}{"critical": {"🔴 ", 0xdc2626}, "major": {"🟠 ", 0xea580c}, "minor": {"🟡 ", 0xca8a04}, "resolved": {"✅ ", 0x16a34a}}
-
-func severity(s channels.State) string {
+// color is for the edge of a card. The title has a mark too, because not everybody can tell the
+// colors apart.
+func color(s channels.State) int {
 	if s.Status == "resolved" {
-		return s.Status
+		return 0x16a34a
 	}
-	return s.Severity
+	return map[string]int{"critical": 0xdc2626, "major": 0xea580c, "minor": 0xca8a04}[s.Severity]
 }
 
 func title(p channels.ChatPost) string {
-	text := escape(oneLine(p.Title))
+	text := escape(channels.OneLine(p.Title))
 	if text == "" {
 		return ""
 	}
-	return "### " + severities[severity(p.State)].mark + text
+	return "### " + p.State.Mark() + text
 }
 
 func since(p channels.ChatPost) string {
@@ -251,7 +244,7 @@ func since(p channels.ChatPost) string {
 func facts(p channels.ChatPost) string {
 	var list []string
 	for _, f := range p.Facts {
-		text := bold(f.Label+":") + " " + escape(oneLine(f.Value))
+		text := bold(f.Label+":") + " " + escape(channels.OneLine(f.Value))
 		if !f.At.IsZero() {
 			text = strings.TrimSpace(text) + " " + stamp(f.At, "s") + escape(f.After)
 		}
@@ -280,8 +273,8 @@ func compose(p channels.ChatPost) []component {
 		say(text...)
 		text = nil
 		// A label is cut after a line, so a long one is there again as a whole.
-		f, full := fold{Label: cut(oneLine(summary(b)), longestFold), Expanded: b.Open || b.Kind == "diff"}, b
-		if f.Label == oneLine(summary(b)) {
+		f, full := fold{Label: channels.Clip(channels.OneLine(summary(b)), longestFold), Expanded: b.Open || b.Kind == "diff"}, b
+		if f.Label == channels.OneLine(summary(b)) {
 			full.Summary, full.At = "", time.Time{}
 		}
 		content := markdown(full)
@@ -320,23 +313,16 @@ func fits(list []component) bool {
 	return parts <= mostComponents && characters <= longestDisplay
 }
 
-// linkable leaves out addresses that Discord may not take for a button, such as http://firstline:8080.
+// linkable leaves out addresses that Discord may not take for a button.
 func linkable(address string) bool {
-	u, err := url.Parse(address)
-	return err == nil && strings.ContainsAny(u.Hostname(), ".:") && len(address) <= longestLink
+	return channels.Linkable(address) && len(address) <= longestLink
 }
 
 // spell writes the addresses of some buttons in the text instead.
 func spell(p channels.ChatPost, which func(string) bool) (channels.ChatPost, string) {
-	var links []string
-	buttons := p.Buttons
-	p.Buttons = nil
-	for _, b := range buttons {
-		if b.URL != "" && which(b.URL) {
-			links = append(links, escape(oneLine(b.Label)+": "+b.URL))
-		} else {
-			p.Buttons = append(p.Buttons, b)
-		}
+	p, links := p.Spell(which)
+	for n, link := range links {
+		links[n] = escape(link)
 	}
 	return p, lines(links...)
 }
@@ -356,7 +342,7 @@ func rows(buttons []channels.Button) []component {
 	var list []component
 	var in []int // the row of each
 	for i, b := range buttons {
-		c := component{Type: aButton, Label: cmp.Or(cut(oneLine(b.Label), longestButton), "…")}
+		c := component{Type: aButton, Label: cmp.Or(channels.Clip(channels.OneLine(b.Label), longestButton), "…")}
 		switch {
 		case b.Copy != "" || len(list) == mostButtons:
 			continue // it can't copy, but the text has the same
@@ -436,20 +422,18 @@ func arrange(p channels.ChatPost, body []component, buttons []channels.Button) m
 		return m
 	}
 	body = slices.DeleteFunc(body, func(c component) bool { return c.Type == collapsible })
-	if m := framed(p, slices.Concat(body, under)); len(body) > 0 && !decides(p) && fits(m.Components) {
+	body = append(body, component{Type: textDisplay, Content: channels.Rest})
+	if m := framed(p, slices.Concat(body, under)); len(body) > 1 && !p.Decides() && fits(m.Components) {
 		return m
 	}
 	return simple(p, linkable)
 }
 
-// decides reports whether somebody says yes to what a post shows, so all of it has to be there.
-func decides(p channels.ChatPost) bool { return p.Kind == "approval" || p.Kind == "confirmation" }
-
 // framed gives a box to what changes or asks for something, so it stands out from what people write.
 func framed(p channels.ChatPost, list []component) message {
 	switch p.Kind {
 	case "card", "question", "approval", "confirmation":
-		list = []component{{Type: container, Accent: severities[severity(p.State)].color, Components: list}}
+		list = []component{{Type: container, Accent: color(p.State), Components: list}}
 	}
 	return message{Flags: ofComponents, Components: list, file: p.File}
 }
@@ -459,16 +443,16 @@ func framed(p channels.ChatPost, list []component) message {
 func simple(p channels.ChatPost, button func(string) bool) message {
 	p.File = ""
 	if p.Kind == "page" || p.Kind == "ack" {
-		p.Buttons = slices.DeleteFunc(slices.Clone(p.Buttons), func(b channels.Button) bool { return b.URL == "" })
 		return page(p, button)
 	}
-	note := ""
-	if decides(p) {
-		p.Buttons = slices.DeleteFunc(slices.Clone(p.Buttons), func(b channels.Button) bool { return b.URL == "" })
-		note = "This can’t be checked here as a whole. Review it in the console."
+	note, whole := "", p.Plain()
+	if p.Decides() {
+		p, note = p.OnlyLinks(), channels.Unseen
+	} else if channels.Characters(escape(whole)) > longestDisplay {
+		note = channels.Rest
 	}
 	p, links := spell(p, func(address string) bool { return !button(address) })
-	body := fit(p.Plain(), longestDisplay, func(text string) string { return lines(escape(text), note, links) })
+	body := fit(whole, longestDisplay, func(text string) string { return lines(note, escape(text), links) })
 	return framed(p, append([]component{{Type: textDisplay, Content: body}}, rows(p.Buttons)...))
 }
 
@@ -480,9 +464,4 @@ func fit(text string, most int, whole func(string) string) string {
 	letters := []rune(text)
 	tooLong := sort.Search(len(letters), func(n int) bool { return channels.Characters(whole(string(letters[:n])+"…")) > most })
 	return whole(string(letters[:max(tooLong-1, 0)]) + "…")
-}
-
-// cut is for what Discord shows as it is.
-func cut(text string, most int) string {
-	return fit(text, most, func(text string) string { return text })
 }

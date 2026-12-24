@@ -326,7 +326,7 @@ func TestOnCallListsEverybodyOnce(t *testing.T) {
 		twice := []domain.EscalationStep{{Targets: []domain.PageTarget{{Kind: "rota", ID: rota.ID}}, WaitMinutes: 5}, {Targets: []domain.PageTarget{{Kind: "user", ID: r.UserID}}, WaitMinutes: 5}}
 		lists := func() string {
 			t.Helper()
-			p, err := s.command(t.Context(), "/oncall", r)
+			p, err := s.command(t.Context(), "oncall", r)
 			check(t, err)
 			var out []string
 			for _, f := range p.Facts {
@@ -438,7 +438,7 @@ func TestStatus(t *testing.T) {
 		is(domain.StatusOutage)
 		expect := func(title, facts string) {
 			t.Helper()
-			p, err := s.command(t.Context(), "/status", r)
+			p, err := s.command(t.Context(), "status", r)
 			check(t, err)
 			got := ""
 			for _, f := range p.Facts {

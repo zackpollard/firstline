@@ -3,7 +3,6 @@ package slack
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -53,7 +52,7 @@ func (b bot) Address() (string, string) {
 }
 
 func (b bot) Features() channels.Features {
-	return channels.Features{Edit: true, Buttons: true, Threads: true, Under: true, Forms: true, Reactions: true, Rings: isAccount(b.address), Longest: roomy}
+	return channels.Features{Edit: true, Buttons: true, Threads: true, Under: true, Forms: true, Reactions: true, Rings: isAccount(b.address), Command: command + " ", Longest: roomy}
 }
 
 func (b bot) Preferences() channels.Preferences {
@@ -65,11 +64,6 @@ func (b bot) Send(ctx context.Context, m channels.Message) (channels.Result, err
 	return channels.Result{Ref: ts}, err
 }
 
-// key is for what's remembered about a bot and one of its chats, or about all of them.
-func (b bot) key(about string) [sha256.Size]byte {
-	return sha256.Sum256([]byte(b.token + "\x00" + about))
-}
-
 // privateChats has the ID of the chat with each person. It never changes, and each edit needs it.
 var privateChats sync.Map
 
@@ -78,7 +72,7 @@ func (b bot) channel(ctx context.Context) (string, error) {
 	if !isAccount(b.address) {
 		return b.address, nil
 	}
-	if id, ok := privateChats.Load(b.key(b.address)); ok {
+	if id, ok := privateChats.Load(channels.Key(b.token, b.address)); ok {
 		return id.(string), nil
 	}
 	var opened struct{ Channel struct{ ID string } }
@@ -88,7 +82,7 @@ func (b bot) channel(ctx context.Context) (string, error) {
 	if !strings.HasPrefix(opened.Channel.ID, "D") {
 		return "", channels.ErrInvalidReply
 	}
-	privateChats.Store(b.key(b.address), opened.Channel.ID)
+	privateChats.Store(channels.Key(b.token, b.address), opened.Channel.ID)
 	return opened.Channel.ID, nil
 }
 
@@ -102,7 +96,7 @@ func (b bot) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 		b.address = p.PrivateTo
 	}
 	b.urgency = p.Priority()
-	command := unpack(p.Answers.Handle).Reply
+	command := unpack(p.Answers).Reply
 	if p.Kind != "reaction" && command == "" {
 		if err := b.wait(ctx, p.Message != ""); err != nil {
 			return "", err
@@ -130,13 +124,13 @@ func (b bot) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 	err = b.send(ctx, editing, object{"channel": channel, "ts": p.Message}, p, nil)
 	if !errors.Is(err, errTooOld) {
 		if err == nil {
-			tooOld.Delete(b.key(""))
+			tooOld.Delete(channels.Key(b.token, ""))
 		}
 		return p.Message, err
 	}
 	// The workspace doesn't let old messages be changed. A new one each time would be too much for
 	// what only shows how things are. But somebody waits for what comes of an action.
-	tooOld.Store(b.key(""), true)
+	tooOld.Store(channels.Key(b.token, ""), true)
 	if p.Kind == "approval" || p.Kind == "confirmation" {
 		return b.post(ctx, channel, p)
 	}
@@ -147,7 +141,7 @@ func (b bot) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 var tooOld sync.Map
 
 func (b bot) FormatProblem() channels.ChatProblem {
-	if _, ok := tooOld.Load(b.key("")); ok {
+	if _, ok := tooOld.Load(channels.Key(b.token, "")); ok {
 		return "This Slack workspace doesn’t let older messages be changed, so cards can be out of date. An owner can allow it in the workspace’s settings, under Message editing."
 	}
 	return ""
@@ -206,7 +200,8 @@ func (b bot) send(ctx context.Context, method string, where object, p channels.C
 	}
 	if p.Kind == "page" && refused() {
 		delete(where, "blocks")
-		where["text"] = caption(p, mention, simplest) + escape(links(p), 500)
+		_, links := p.Spell(func(string) bool { return true })
+		where["text"] = caption(p, mention, simplest) + escape("\n"+strings.Join(links, "\n"), 500)
 		err = b.call(ctx, method, where, sent)
 	}
 	return err
@@ -267,14 +262,14 @@ func (h handle) pack() string {
 	return string(raw)
 }
 
-func unpack(text string) (h handle) {
-	_ = json.Unmarshal([]byte(text), &h) // there's none for what nobody asked for
+func unpack(u channels.Incoming) (h handle) {
+	_ = json.Unmarshal([]byte(u.Handle), &h) // there's none for what nobody asked for
 	return h
 }
 
 // answer shows something to whoever sent a command, and to nobody else.
 func (b bot) answer(ctx context.Context, address string, p channels.ChatPost) error {
-	p.Buttons = slices.DeleteFunc(slices.Clone(p.Buttons), func(v channels.Button) bool { return v.URL == "" })
+	p = p.OnlyLinks()
 	return channels.Post(ctx, b.HTTP(), address, object{"response_type": "ephemeral", "text": caption(p, "", shortest), "blocks": render(p, "")}, nil)
 }
 
@@ -285,7 +280,7 @@ func (b bot) Tell(ctx context.Context, u channels.Incoming, a channels.Answer) e
 		return nil
 	}
 	b.urgency = channels.Answering
-	data := object{"channel": unpack(u.Handle).Channel, "user": u.Account, "text": escape(a.Text, simplest), "blocks": []object{paragraph(styled(clip(a.Text, simplest)))}}
+	data := object{"channel": unpack(u).Channel, "user": u.Account, "text": escape(a.Text, simplest), "blocks": []object{paragraph(styled(channels.Clip(a.Text, simplest)))}}
 	if u.Thread != "" {
 		data["thread_ts"] = u.Thread
 	}

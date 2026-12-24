@@ -50,35 +50,19 @@ func plainText(text string) object {
 const (
 	full  = "{date_short_pretty} at {time}"
 	clock = "{time}"
+	ago   = "{ago}"
 )
 
 // stamp is a time in the reader's own zone.
 func stamp(at time.Time, format string) object {
-	return object{"type": "date", "timestamp": at.Unix(), "format": format, "fallback": at.UTC().Format("2 Jan 15:04 UTC")}
-}
-
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
-
-func clip(text string, most int) string {
-	if channels.Characters(text) <= most {
-		return text
-	}
-	for i, r := range text {
-		if most--; r > 0xffff {
-			most--
-		}
-		if most < 1 {
-			return text[:i] + "…"
-		}
-	}
-	return text
+	return object{"type": "date", "timestamp": at.Unix(), "format": format, "fallback": channels.Moment(at)}
 }
 
 // take cuts a text that's too long for what's left, and leaves room for the others.
 func (s *sheet) take(text string) string {
 	if channels.Characters(text) > s.left {
 		s.whole = false
-		text = clip(text, s.left/2)
+		text = channels.Clip(text, s.left/2)
 	}
 	s.left -= channels.Characters(text)
 	return text
@@ -146,9 +130,9 @@ func (s *sheet) spans(b channels.Block) []object {
 }
 
 func (s *sheet) summary(b channels.Block) []object {
-	text := oneLine(b.Summary)
+	text := channels.OneLine(b.Summary)
 	s.whole = s.whole && channels.Characters(text) <= longestTitle
-	parts := []object{styled(s.take(clip(text, longestTitle)))}
+	parts := []object{styled(s.take(channels.Clip(text, longestTitle)))}
 	if !b.At.IsZero() {
 		if text != "" {
 			parts = append(parts, styled(" "))
@@ -173,7 +157,7 @@ func (s *sheet) block(b channels.Block) {
 	case "quote":
 		// Whose words they are comes first, so that nothing in them can say it's somebody else's.
 		if b.Credit != "" {
-			s.say("\n\n", styled(s.take(oneLine(b.Credit))+":", "bold"))
+			s.say("\n\n", styled(s.take(channels.OneLine(b.Credit))+":", "bold"))
 		}
 		if parts := s.spans(b); len(parts) > 0 {
 			s.put(object{"type": "rich_text_quote", "elements": parts})
@@ -229,13 +213,6 @@ func (s *sheet) fold(b channels.Block) {
 	})
 }
 
-// decides reports whether a post has buttons for something that can't be taken back.
-func decides(p channels.ChatPost) bool {
-	return (p.Kind == "approval" || p.Kind == "confirmation") && slices.ContainsFunc(p.Buttons, func(b channels.Button) bool { return b.Value != "" && !b.Done })
-}
-
-const inConsole = "Review the full action in the console. It’s too long for this chat."
-
 // render is a post as blocks. It mentions one person at most.
 func render(p channels.ChatPost, mention string) []object {
 	s := &sheet{left: longest, whole: true}
@@ -257,7 +234,7 @@ func render(p channels.ChatPost, mention string) []object {
 			if p.State.Description != "" {
 				state = append(state, styled(" · "))
 			}
-			state = append(state, styled("Opened "), stamp(p.Since, full))
+			state = append(state, styled("Opened "), stamp(p.Since, ago))
 		}
 		s.say("\n\n", state...)
 	}
@@ -269,7 +246,7 @@ func render(p channels.ChatPost, mention string) []object {
 	s.code(p.Code)
 	gap := "\n\n"
 	for _, f := range p.Facts {
-		parts := []object{styled(s.take(oneLine(f.Label))+":", "bold"), styled(" " + s.take(oneLine(f.Value)))}
+		parts := []object{styled(s.take(channels.OneLine(f.Label))+":", "bold"), styled(" " + s.take(channels.OneLine(f.Value)))}
 		if !f.At.IsZero() {
 			parts = append(parts, styled(" "), stamp(f.At, full), styled(f.After))
 		}
@@ -285,11 +262,11 @@ func render(p channels.ChatPost, mention string) []object {
 		s.block(b)
 	}
 	switch {
-	case !s.whole && decides(p):
-		s.say("\n\n", styled(inConsole))
+	case !s.whole && p.Decides():
+		s.say("\n\n", styled(channels.Unseen))
 	case !s.whole:
-		s.say("\n\n", styled("The rest is in the console."))
-	case decides(p) && (longest-s.left > folds || breaks >= foldsLines):
+		s.say("\n\n", styled(channels.Rest))
+	case p.Decides() && (longest-s.left > folds || breaks >= foldsLines):
 		// It comes first and stands alone, because what's folded is the end.
 		after := 0
 		if len(s.blocks) > 0 && s.blocks[0]["type"] == "header" {
@@ -301,11 +278,7 @@ func render(p channels.ChatPost, mention string) []object {
 }
 
 func (s *sheet) title(p channels.ChatPost) {
-	mark := map[string]string{"critical": "🔴 ", "major": "🟠 ", "minor": "🟡 "}[p.State.Severity]
-	if p.State.Status == "resolved" {
-		mark = "✅ "
-	}
-	title := s.take(mark + oneLine(p.Title))
+	title := s.take(p.State.Mark() + channels.OneLine(p.Title))
 	if channels.Characters(title) > longestTitle {
 		s.say("", styled(title, "bold"))
 		return
@@ -333,26 +306,19 @@ func paragraph(parts ...object) object {
 
 // simple is a post without anything that Slack could object to.
 func simple(p channels.ChatPost, mention string) []object {
-	text := clip(p.Plain(), simplest)
-	if decides(p) {
-		text = inConsole + "\n" + text
+	all := p.Plain()
+	text := channels.Clip(all, simplest)
+	if p.Decides() {
+		text = channels.Unseen + "\n" + text
+	} else if text != all {
+		text = channels.Rest + "\n" + text
 	}
-	parts := []object{styled(text + links(p))}
+	short, links := p.Spell(func(string) bool { return true })
+	parts := []object{styled(strings.Join(append([]string{text}, links...), "\n"))}
 	if mention != "" {
 		parts = append([]object{{"type": "user", "user_id": mention}, styled(" ")}, parts...)
 	}
-	p.Buttons = slices.DeleteFunc(slices.Clone(p.Buttons), func(b channels.Button) bool { return b.URL != "" })
-	return append([]object{paragraph(parts...)}, buttons(p, false)...)
-}
-
-// links are the addresses of a post's buttons, spelled out.
-func links(p channels.ChatPost) (text string) {
-	for _, b := range p.Buttons {
-		if b.URL != "" {
-			text += "\n" + oneLine(b.Label) + ": " + b.URL
-		}
-	}
-	return text
+	return append([]object{paragraph(parts...)}, buttons(short, false)...)
 }
 
 // What a button does is in its ID, because only that and its value come back.
@@ -371,7 +337,7 @@ func buttons(p channels.ChatPost, whole bool) []object {
 		row = nil
 	}
 	for n, b := range list {
-		o := object{"type": "button", "text": plainText(cmp.Or(clip(oneLine(b.Label), longestLabel), "…"))}
+		o := object{"type": "button", "text": plainText(cmp.Or(channels.Clip(channels.OneLine(b.Label), longestLabel), "…"))}
 		does := press
 		switch {
 		case b.Done:
@@ -380,7 +346,7 @@ func buttons(p channels.ChatPost, whole bool) []object {
 		case b.URL != "":
 			does = open
 			o["url"] = b.URL
-		case b.Value == "" || len(b.Value) > longestValue || decides(p) && !whole: // Copy, too
+		case b.Value == "" || len(b.Value) > longestValue || p.Decides() && !whole: // Copy, too
 			continue
 		default:
 			if b.Asks {

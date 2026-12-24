@@ -29,6 +29,7 @@ type recorder struct {
 	channels.Chat
 	full    bool
 	every   bool
+	before  string // a command's name
 	hook    func(post) error
 	after   func(post)
 	mu      sync.Mutex
@@ -37,7 +38,7 @@ type recorder struct {
 }
 
 func (a *recorder) Features() channels.Features {
-	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full, Pins: a.full, Queue: true}
+	return channels.Features{Edit: a.full, Buttons: a.full, Threads: a.full, Drafts: a.full, Files: a.full, Reactions: a.full, Pins: a.full, Queue: true, Command: a.before}
 }
 func (a *recorder) Preferences() channels.Preferences {
 	return channels.Preferences{Topics: a.full, Approvals: a.full, EveryIncident: a.every}

@@ -116,6 +116,9 @@ type Features struct {
 	Under bool
 	// Forms means that the app can ask for a text in a window of its own. See Button.Asks.
 	Forms bool
+	// Command is what people write in front of a command's name, such as "/firstline ". Without it
+	// that's a slash.
+	Command string
 	// Rings means that people hear every post in this chat, because the app can't keep any of them
 	// quiet there. The form has to say so.
 	Rings bool
@@ -231,22 +234,18 @@ type Block struct {
 	Children []Block
 }
 
-// moment is a time for an app that can't show it in the reader's own zone.
-const moment = "2 Jan 15:04 UTC"
-
 // Plain is a post as text alone. Nothing sets a title, a fact or somebody's words apart there, so
 // each is one line that starts with what it is. Otherwise a line of an alert's name could pass for
 // one of Firstline's own.
 func (p ChatPost) Plain() string {
-	oneLine := func(text string) string { return strings.Join(strings.Fields(text), " ") }
-	lines := []string{oneLine(p.Title), p.State.Description, p.Thinking, p.Code}
+	lines := []string{OneLine(p.Title), p.State.Description, p.Thinking, p.Code}
 	if !p.Since.IsZero() {
-		lines = append(lines, "Since "+p.Since.UTC().Format(moment))
+		lines = append(lines, "Since "+Moment(p.Since))
 	}
 	for _, f := range p.Facts {
-		v := oneLine(f.Label + ": " + f.Value)
+		v := OneLine(f.Label + ": " + f.Value)
 		if !f.At.IsZero() {
-			v += " " + f.At.UTC().Format(moment) + f.After
+			v += " " + Moment(f.At) + f.After
 		}
 		lines = append(lines, v)
 	}
@@ -256,16 +255,16 @@ func (p ChatPost) Plain() string {
 		v := b.Text
 		for _, s := range b.Spans {
 			if !s.At.IsZero() {
-				v += s.At.UTC().Format(moment)
+				v += Moment(s.At)
 			}
 			v += s.Text
 		}
 		if b.Credit != "" {
-			v = oneLine(b.Credit + ": " + v)
+			v = OneLine(b.Credit + ": " + v)
 		}
 		summary := b.Summary
 		if !b.At.IsZero() {
-			summary += b.At.UTC().Format(moment)
+			summary += Moment(b.At)
 		}
 		lines = append(lines, summary, v)
 		for _, child := range b.Children {

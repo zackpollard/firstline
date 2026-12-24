@@ -22,14 +22,14 @@ import (
 const intents = 1<<9 | 1<<12 | 1<<15
 
 // readsMessages are the flags of an application that may ask for the text of messages: the one for
-// a bot in many servers, and mayRead, which its owner can switch on. That's one of those in canSwitchOn.
+// a bot in many servers, and mayRead, which its owner can turn on. That's one of those in canSwitchOn.
 const (
 	readsMessages = 1<<18 | mayRead
 	mayRead       = 1 << 19
 	canSwitchOn   = 1<<13 | 1<<15 | mayRead
 )
 
-const mustRead channels.ChatProblem = "Switch on Message Content Intent on the Bot page of your app in Discord’s developer portal, and save it there. The bot can’t read what you write to it otherwise."
+const mustRead channels.ChatProblem = "Message Content Intent is off for the Discord app, so the bot can’t read what you write. Turn it on under Bot in the app’s settings, and save it there."
 
 const (
 	deadline = 3 * time.Second // for confirming a press
@@ -139,7 +139,7 @@ func (b bot) Connect(ctx context.Context, gap channels.Gap) (channels.Connection
 		return nil, err
 	}
 	if !gap.Since.IsZero() {
-		l.catchUp(ctx, gap)
+		l.lookUp(ctx, gap)
 	}
 	return l, nil
 }
@@ -302,9 +302,9 @@ func (l *line) listen(ctx context.Context, every time.Duration) {
 func ended(err error) error {
 	switch channels.CloseCode(err) {
 	case 4004:
-		return channels.StatusError(401)
+		return channels.Because(channels.StatusError(401), badToken)
 	case 4011:
-		return channels.ChatProblem("The bot is in too many servers. Use one of its own for Firstline.")
+		return channels.ChatProblem("The Discord app is in too many servers. Make one of its own for Firstline.")
 	case 4014:
 		return mustRead
 	}
@@ -405,7 +405,8 @@ type said struct {
 		Type    int
 		Message string `json:"message_id"`
 	} `json:"message_reference"`
-	Answered struct{ Author user } `json:"referenced_message"`
+	Answered   struct{ Author user } `json:"referenced_message"`
+	Components []component
 }
 
 // These are types of messages, of what they refer to, and of channels.
@@ -545,7 +546,7 @@ const (
 func (l *line) press(ctx context.Context, i interaction, at time.Time) channels.Incoming {
 	h := handle{ID: i.ID, App: i.App, Token: i.Token, Command: i.Type == aCommand}
 	who := cmp.Or(i.Member.User.ID, i.User.ID)
-	u := channels.Incoming{Event: i.ID, Account: "@" + who, AnswerBy: at.Add(deadline - margin), Handle: h.String()}
+	u := channels.Incoming{Event: i.ID, Account: "@" + who, AnswerBy: at.Add(deadline - margin), Handle: h.pack()}
 	switch {
 	case who == "" || i.Token == "":
 		return channels.Incoming{}
@@ -576,7 +577,7 @@ func (l *line) press(ctx context.Context, i interaction, at time.Time) channels.
 	if value, ok := strings.CutPrefix(i.Data.ID, asks); ok {
 		ctx, cancel := context.WithTimeout(ctx, deadline)
 		defer cancel()
-		_ = l.reply(ctx, h, answerForm, form(value)) // if that fails, Discord tells them
+		_ = l.reply(ctx, h, answerForm, form(value, labelOf(i.Message.Components, i.Data.ID))) // if that fails, Discord tells them
 		return channels.Incoming{}
 	}
 	value, ok := strings.CutPrefix(i.Data.ID, entered)
@@ -592,19 +593,35 @@ func (l *line) press(ctx context.Context, i interaction, at time.Time) channels.
 	return u
 }
 
-func form(value string) object {
-	const paragraph, longest = 2, 4000
+// labelOf is what a button of a message says.
+func labelOf(list []component, id string) string {
+	for _, c := range list {
+		if c.ID == id {
+			return c.Label
+		}
+		if label := labelOf(c.Components, id); label != "" {
+			return label
+		}
+	}
+	return ""
+}
+
+// form asks for a text, and says the same as the button that opens it.
+func form(value, label string) object {
+	const paragraph, longest, longestLabel = 2, 4000, 45
 	field := component{Type: textInput, ID: "text", Style: paragraph, MaxLength: longest}
-	return object{"custom_id": entered + value, "title": "Answer Firstline", "components": []component{{Type: aLabel, Label: "In your own words", Component: &field}}}
+	return object{"custom_id": entered + value, "title": "Firstline", "components": []component{{
+		Type: aLabel, Label: cmp.Or(channels.Clip(label, longestLabel), "In your own words"), Component: &field,
+	}}}
 }
 
 // Received tells Discord that a press got here, which doesn't show anywhere, or that the answer to
 // a command is on its way.
 func (l *line) Received(ctx context.Context, u channels.Incoming) error {
-	if h := parse(u); h.Command {
+	if h := unpack(u); h.Command {
 		return l.reply(ctx, h, answerLater, object{"flags": forOnePerson})
 	}
-	return l.reply(ctx, parse(u), answerSilent, nil)
+	return l.reply(ctx, unpack(u), answerSilent, nil)
 }
 
 // after is the ID that a message from that time would have.
@@ -613,9 +630,9 @@ func after(at time.Time) string {
 	return strconv.FormatInt(max(0, at.UnixMilli()-discordsFirstDay)<<22, 10)
 }
 
-// catchUp looks up what people wrote while nobody listened. Presses are lost, and whoever pressed
+// lookUp looks up what people wrote while nobody listened. Presses are lost, and whoever pressed
 // was told so.
-func (l *line) catchUp(ctx context.Context, gap channels.Gap) {
+func (l *line) lookUp(ctx context.Context, gap channels.Gap) {
 	const most, pages = 100, 5
 	for _, p := range gap.Places {
 		_, private := strings.CutPrefix(p.Room, "@")

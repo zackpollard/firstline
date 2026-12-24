@@ -58,7 +58,7 @@ func (b bot) Send(ctx context.Context, m channels.Message) (channels.Result, err
 
 func (b bot) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 	b.urgency = p.Priority()
-	if h := parse(p.Answers); h.Token != "" && p.Kind == "notice" {
+	if h := unpack(p.Answers); h.Token != "" && p.Kind == "notice" {
 		return "", b.whisper(ctx, h, rich(p))
 	}
 	address := b.address
@@ -90,12 +90,17 @@ func (b bot) Write(ctx context.Context, p channels.ChatPost) (string, error) {
 	return id, explain(err, p.Thread)
 }
 
-// post sends a message or changes one. What Discord refuses because of its form goes out once more
-// as text, because somebody has to be told.
+// post sends a message or changes one. It tries a simpler one if Discord refuses how it's built, and
+// a page even without a button. Whatever Discord had against it, somebody has to be told.
 func (b bot) post(ctx context.Context, address, channel string, p channels.ChatPost) (string, error) {
+	refused := func(err error) bool { return errors.Is(err, channels.StatusError(http.StatusBadRequest)) }
+	noLink := func(string) bool { return false }
 	id, err := b.deliver(ctx, address, channel, p, render(p))
-	if errors.Is(err, channels.StatusError(http.StatusBadRequest)) {
-		id, err = b.deliver(ctx, address, channel, p, simple(p, func(string) bool { return false }))
+	if refused(err) {
+		id, err = b.deliver(ctx, address, channel, p, simple(p, noLink))
+	}
+	if p.Kind == "page" && refused(err) {
+		id, err = b.deliver(ctx, address, channel, p, simple(p.OnlyLinks(), noLink))
 	}
 	return id, err
 }
@@ -138,7 +143,7 @@ const quiet = 3 * 24 * 60
 // branch starts the thread of a card. It gets the card's ID.
 func (b bot) branch(ctx context.Context, address, channel string, p channels.ChatPost) (string, error) {
 	var thread struct{ ID string }
-	name := cut(channels.Headline(p.Title), 100)
+	name := channels.Clip(channels.Headline(p.Title), 100)
 	if name == "" {
 		name = "Incident"
 	}
@@ -165,9 +170,12 @@ type handle struct {
 	Command        bool `json:",omitempty"`
 }
 
-func (h handle) String() string { raw, _ := json.Marshal(h); return string(raw) }
+func (h handle) pack() string {
+	raw, _ := json.Marshal(h) // strings can always be written
+	return string(raw)
+}
 
-func parse(u channels.Incoming) (h handle) {
+func unpack(u channels.Incoming) (h handle) {
 	_ = json.Unmarshal([]byte(u.Handle), &h) // a text has none
 	return h
 }
@@ -212,5 +220,5 @@ func (b bot) Tell(ctx context.Context, u channels.Incoming, answer channels.Answ
 	if answer.Shown {
 		return nil
 	}
-	return b.whisper(ctx, parse(u), message{Content: escape(cut(answer.Text, 900)), Components: []component{}, Flags: noPreviews})
+	return b.whisper(ctx, unpack(u), message{Content: escape(channels.Clip(answer.Text, 900)), Components: []component{}, Flags: noPreviews})
 }

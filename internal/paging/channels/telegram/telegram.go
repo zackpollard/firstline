@@ -124,7 +124,7 @@ func refusal(res *http.Response, answer reply) error {
 			return nil // it says so already
 		}
 		if why := explain(res.StatusCode, reason); why != nil {
-			return errors.Join(channels.StatusError(res.StatusCode), why)
+			return channels.Because(channels.StatusError(res.StatusCode), why)
 		}
 	}
 	return channels.ResponseError(res)
@@ -173,7 +173,7 @@ func (t Channel) Updates(ctx context.Context, offset int64) ([]channels.Update, 
 
 // Answer tells whoever pressed a button what came of it.
 func (t Channel) Answer(ctx context.Context, u channels.Update, text string) error {
-	return t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": u.CallbackID, "text": clip(text, 200)}, nil)
+	return t.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": u.CallbackID, "text": channels.Clip(text, 200)}, nil)
 }
 
 func (t Channel) Confirm(ctx context.Context, u channels.Update) error {
@@ -197,7 +197,7 @@ func Definition() channels.Definition {
 				integration.Required("chatId", "Numeric chat ID", "text"),
 				{Name: "topics", Label: "One topic per incident", Type: "boolean", Default: "true", Help: "Requires permission to manage topics in a forum group."},
 				{Name: "everyIncident", Label: "Every incident", Type: "boolean", Help: "Also shows the ones that don't need you, without a sound."},
-				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Telegram account on an unlocked phone can approve."},
+				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Telegram account on an unlocked phone or computer can approve."},
 			},
 			Capabilities: []integration.Capability{{Name: "ack"}, {Name: "updates"}, {Name: "chat"}},
 			Display:      integration.Display{Icon: "send", Chat: &integration.ChatSetup{Address: "chatId", Unlinked: "1", Approval: "approve", Help: "Press Start in a private chat. For a group, link privately first and enter the group ID."}},
@@ -261,7 +261,7 @@ func watchPoll(ctx context.Context, ch channels.WatchMessage, d *channels.WatchS
 		if !current {
 			text = "This page is out of date. If there's a newer one, acknowledge that."
 		}
-		if err := channels.Post(ctx, ch.HTTP(), base+"answerCallbackQuery", map[string]string{"callback_query_id": q.ID, "text": clip(text, 200)}, nil); err != nil {
+		if err := channels.Post(ctx, ch.HTTP(), base+"answerCallbackQuery", map[string]string{"callback_query_id": q.ID, "text": channels.Clip(text, 200)}, nil); err != nil {
 			ch.Log(integration.Unreachable)
 		}
 		if current {

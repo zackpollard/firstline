@@ -15,7 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels/discord"
 )
 
-const private = `{"token":"` + token + `","channel":"@` + sam + `"}`
+const private = `{"botToken":"` + token + `","channel":"@` + sam + `"}`
 
 type bot interface {
 	channels.Channel
@@ -191,7 +191,7 @@ func TestSparesItsLogins(t *testing.T) {
 			t.Errorf("that took %d logins", 1000-s.logins)
 		}
 		s.Fail(0)
-		// The one that can be switched on is for small bots. Discord gives the other one to big ones.
+		// The one that can be turned on is for small bots. Discord gives the other one to big ones.
 		s.flags = 1 << 18
 		if _, err := b.Connect(t.Context(), channels.Gap{}); err == nil || s.logins != 999 {
 			t.Errorf("Discord has the last word: %v", err)
@@ -200,7 +200,7 @@ func TestSparesItsLogins(t *testing.T) {
 }
 
 func TestSaysWhyDiscordHangsUp(t *testing.T) {
-	for code, says := range map[int]string{4004: "HTTP 401", 4014: "Message Content Intent", 4011: "too many servers", 4000: "ended", 4008: "ended"} {
+	for code, says := range map[int]string{4004: "refused the bot token", 4014: "Message Content Intent", 4011: "too many servers", 4000: "ended", 4008: "ended"} {
 		inBubble(t, group, func(t *testing.T, s *service, b bot) {
 			s.hangUp = code
 			conn, err := b.Connect(t.Context(), channels.Gap{})

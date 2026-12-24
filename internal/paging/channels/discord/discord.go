@@ -1,5 +1,5 @@
-// Package discord works through incidents in Discord with a bot, or only posts pages through a
-// webhook. The bot listens on Discord's Gateway, so nothing has to reach Firstline from outside.
+// Package discord brings incidents to Discord with a bot, or only sends pages through a webhook. The
+// bot opens its connection itself, so nothing has to reach Firstline from outside.
 package discord
 
 import (
@@ -14,6 +14,7 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
+// Channel is a webhook.
 type Channel struct {
 	Client integration.HTTP
 	URL    string
@@ -80,11 +81,11 @@ func Definition() channels.Definition {
 		Info: integration.Info{
 			Kind: "discord", Name: "Discord", Description: "Work an incident and talk to the responder in chat.", Docs: "docs/discord.md",
 			Fields: []integration.Field{
-				integration.Required("token", "Bot token", "secret"),
-				{Name: "channel", Label: "Channel ID", Type: "text", Required: true, Help: "Fills itself in when you link your account or choose a chat. A private chat has an @ in front."},
-				{Name: "topics", Label: "One thread per incident", Type: "boolean", Default: "true", Help: "Only in a server. A private chat has no threads."},
-				{Name: "everyIncident", Label: "Every incident", Type: "boolean", Help: "Also shows the ones that don't need you, without a sound."},
-				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Discord account on an unlocked phone can approve."},
+				integration.Required("botToken", "Bot token", "secret"),
+				{Name: "channel", Label: "Channel or account", Type: "text", Required: true, Help: "Fills itself in when you link your account or choose a chat. It’s the ID of the channel, or @ and the ID of the account."},
+				{Name: "topics", Label: "One thread per incident", Type: "boolean", Default: "true", Help: "Everything about an incident goes under its card, and not into the chat itself. A private chat has no threads."},
+				{Name: "everyIncident", Label: "Every incident", Type: "boolean", Help: "Also shows the ones that don’t need you, without a sound."},
+				{Name: "approve", Label: "Approve from this chat", Type: "boolean", Help: "Anyone who can use this Discord account on an unlocked phone or computer can approve."},
 				// The address holds the credential, so it's a secret.
 				integration.Required("url", "Webhook URL", "secret"),
 			},
@@ -93,29 +94,30 @@ func Definition() channels.Definition {
 				Icon: "message",
 				Ways: []integration.Way{
 					{
-						Label: "a bot", Help: "Cards, buttons and answers.", Fields: []string{"token", "channel", "topics", "everyIncident", "approve"},
+						Label: "a bot", Help: "Cards, buttons and answers. Firstline connects to Discord by itself, so nothing has to reach it from outside.", Fields: []string{"botToken", "channel", "topics", "everyIncident", "approve"},
 						Steps: []integration.Step{
-							{Say: "Open [Discord’s developer portal](https://discord.com/developers/applications), choose **New Application** and name it Firstline."},
+							{Say: "[Make an app in Discord](https://discord.com/developers/applications). Press **New Application** and name it Firstline."},
 							{Say: "Under **Installation**, set **Install Link** to **None**. Then turn off **Public Bot** under **Bot**, so nobody else can add the bot to a server of theirs."},
-							{Say: "On its **Bot** page, choose **Reset Token**, copy the token and enter it here."},
+							{Say: "Under **Bot**, press **Reset Token** and copy the bot token."},
+							{Say: "To use a private channel, add the bot to it in the channel’s settings, once it’s in your server. Your private chat with the bot doesn’t need it."},
 						},
 					},
-					{Label: "a webhook address", Help: "Only sends pages, as text.", Fields: []string{"url"}},
+					{Label: "a webhook address", Help: "Only sends pages. Each links to where you can acknowledge it.", Fields: []string{"url"}},
 				},
 				Chat: &integration.ChatSetup{
 					Address: "channel", Unlinked: nobody, Approval: "approve", Rooms: true,
-					Help: "The link adds the bot to your server, or opens its profile if it’s there already. Then choose the bot’s name and send it the code as a direct message.",
+					Help: "The link adds the bot to your server, or opens its profile if it’s there already. Open its private chat from its name and send it the code. For a channel, link your account first and choose the channel after that.",
 				},
 			},
 		},
-		Example: `{"token":"private-value","channel":"100000000000000001"}`,
+		Example: `{"botToken":"private-value","channel":"100000000000000001"}`,
 		Others:  []string{`{"url":"https://example.invalid/private-value"}`},
 		Build: func(s channels.Setup, cfg map[string]string) channels.Channel {
 			if cfg["url"] != "" {
 				return Channel{Client: s.HTTP(), URL: cfg["url"]}
 			}
 			return bot{
-				Runtime: s, pacer: s.Pacer, token: cfg["token"], address: cfg["channel"], session: &session{},
+				Runtime: s, pacer: s.Pacer, token: cfg["botToken"], address: cfg["channel"], session: &session{},
 				flat: cfg["topics"] == "false", approve: cfg["approve"] == "true", every: cfg["everyIncident"] == "true",
 			}
 		},
@@ -124,10 +126,10 @@ func Definition() channels.Definition {
 				return channels.SecretURL("url")(cfg)
 			}
 			if !address.MatchString(cfg["channel"]) {
-				return integration.Invalid("channel", "use the number of a channel, or @ and the number of an account")
+				return integration.Invalid("channel", "use the ID of a channel, such as 100000000000000001, or link your account")
 			}
-			if strings.ContainsFunc(cfg["token"], unicode.IsSpace) {
-				return integration.Invalid("token", "use the bot token from Discord’s developer portal")
+			if strings.ContainsFunc(cfg["botToken"], unicode.IsSpace) {
+				return integration.Invalid("botToken", "use the bot token, which has no spaces in it")
 			}
 			return nil
 		},

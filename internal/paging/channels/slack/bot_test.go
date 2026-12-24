@@ -160,6 +160,15 @@ func TestManifest(t *testing.T) {
 		}
 	})
 	s := newWorkspace()
+	if list := s.app.Features.Commands; len(list) != 1 || list[0].Command+" " != talk(t, s, nil).Features().Command {
+		t.Errorf("the help tells people to write something else than %+v", list)
+	} else {
+		for _, c := range channels.Commands {
+			if !strings.Contains(list[0].Hint, c.Name) {
+				t.Errorf("Slack doesn't say that there's %s", c.Name)
+			}
+		}
+	}
 	for _, scope := range s.app.OAuth.Scopes.Bot {
 		in(t, func(t *testing.T, s *workspace) {
 			list := &s.app.OAuth.Scopes.Bot
@@ -291,6 +300,26 @@ func TestARefusedApprovalHasNoButton(t *testing.T) {
 		}
 		if p := s.shown(t, id); !strings.Contains(p.Text, "https://firstline.example/app/incidents/9") || !strings.Contains(p.Text, "Review the full action") {
 			t.Errorf("it doesn't lead to the console: %s", p.Text)
+		}
+	})
+}
+
+// Somebody who reads a card that was cut knows that there's more.
+func TestACutCardSaysSo(t *testing.T) {
+	in(t, func(t *testing.T, s *workspace) {
+		for _, text := range []string{"Uploads fail.", strings.Repeat("Uploads fail. ", 2000)} {
+			refused := false
+			s.refuse = func(string, object) string {
+				if refused {
+					return ""
+				}
+				refused = true
+				return "invalid_blocks"
+			}
+			id := must[string](t)(talk(t, s, nil).Write(t.Context(), channels.ChatPost{Kind: "card", Title: "Photos is down", Body: []channels.Block{{Text: text}}}))
+			if p := s.shown(t, id); strings.Contains(p.Text, channels.Rest) != (len(text) > 1000) || !strings.Contains(p.Text, "Uploads fail.") {
+				t.Errorf("a card with %d characters says %.200q", len(text), p.Text)
+			}
 		}
 	})
 }

@@ -86,7 +86,10 @@ type workspace struct {
 				On       bool `json:"messages_tab_enabled"`
 				ReadOnly bool `json:"messages_tab_read_only_enabled"`
 			} `json:"app_home"`
-			Commands []struct{ Command string } `json:"slash_commands"`
+			Commands []struct {
+				Command string
+				Hint    string `json:"usage_hint"`
+			} `json:"slash_commands"`
 		}
 		OAuth struct{ Scopes struct{ Bot []string } } `json:"oauth_config"`
 	}

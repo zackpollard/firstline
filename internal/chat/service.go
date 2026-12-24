@@ -381,7 +381,7 @@ func advice(err error) (why string, lasts bool) {
 	case errors.Is(err, channels.StatusError(403)):
 		return "The bot was blocked or removed. Check its permissions.", true
 	case errors.Is(err, channels.StatusError(400)):
-		return "The chat app refused a message. Check that the bot may send and pin messages and manage topics.", true
+		return "The chat app refused a message. Check what the bot may do in this chat.", true
 	case errors.Is(err, channels.StatusError(409)):
 		return contested, false
 	case errors.Is(err, channels.StatusError(429)):

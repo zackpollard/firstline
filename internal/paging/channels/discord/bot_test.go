@@ -63,24 +63,49 @@ func TestAPageCallsOnePerson(t *testing.T) {
 // Somebody has to be told, whatever Discord has against the form of a page.
 func TestARefusedPageGoesOutSimpler(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
-		s.refuse = func(f form) bool { return len(f.Components) > 0 }
-		sent, err := b.Send(t.Context(), alarm)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p := s.shows(sent.Ref)
-		if !p.Loud || !strings.Contains(p.Text, "Photos is down") || !strings.Contains(p.Text, "Uploads fail.") || !strings.Contains(p.Text, alarm.URL) {
-			t.Errorf("it says %q", p.Text)
+		isLink := func(c part) bool { return c.URL != "" }
+		for what, refuse := range map[string]func(form) bool{
+			"a link": func(f form) bool {
+				return slices.ContainsFunc(f.Components, func(row part) bool { return slices.ContainsFunc(row.Components, isLink) })
+			},
+			"any button": func(f form) bool { return len(f.Components) > 0 },
+		} {
+			s.refuse = refuse
+			sent, err := b.Send(t.Context(), alarm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := s.shows(sent.Ref)
+			if !p.Loud || !strings.Contains(p.Text, "Photos is down") || !strings.Contains(p.Text, "Uploads fail.") || !strings.Contains(p.Text, alarm.URL) {
+				t.Errorf("without %s it says %q", what, p.Text)
+			}
+			if (len(p.Buttons) == 1) != (what == "a link") {
+				t.Errorf("without %s it has %+v", what, p.Buttons)
+			}
 		}
 		// Nothing that was refused can be approved, because nobody knows what's wrong with it.
 		s.refuse = func(f form) bool { return len(f.Components[0].Components) > 2 }
-		p = s.shows(write(t, b, channels.ChatPost{Kind: "approval", Title: "Restart photos?", Code: "docker restart photos", Buttons: []channels.Button{{Label: "Approve", Value: "b_1"}, {Label: "Open", URL: alarm.URL}}}))
+		p := s.shows(write(t, b, channels.ChatPost{Kind: "approval", Title: "Restart photos?", Code: "docker restart photos", Buttons: []channels.Button{{Label: "Approve", Value: "b_1"}, {Label: "Open", URL: alarm.URL}}}))
 		if len(p.Buttons) > 0 || !strings.Contains(p.Text, "console") || !strings.Contains(p.Text, alarm.URL) || !strings.Contains(p.Text, "docker restart photos") {
 			t.Errorf("a refused approval is %+v", p)
 		}
 		s.refuse = func(form) bool { return true }
 		if _, err := b.Send(t.Context(), alarm); !errors.Is(err, channels.StatusError(400)) {
 			t.Errorf("a page that can't be sent at all: %v", err)
+		}
+	})
+}
+
+// Somebody who reads a card that was cut knows that there's more.
+func TestACutCardSaysSo(t *testing.T) {
+	inBubble(t, group, func(t *testing.T, s *service, b bot) {
+		for _, text := range []string{"Uploads fail.", strings.Repeat("Uploads fail. ", 2000)} {
+			first := s.refused
+			s.refuse = func(form) bool { return s.refused == first }
+			p := s.shows(write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Body: []channels.Block{{Text: text}}}))
+			if strings.Contains(p.Text, channels.Rest) != (len(text) > 1000) || !strings.Contains(p.Text, "Uploads fail.") {
+				t.Errorf("a card with %d characters says %.200q", len(text), p.Text)
+			}
 		}
 	})
 }
@@ -102,6 +127,26 @@ func TestLinksInAHomeNetwork(t *testing.T) {
 		}
 		if s.refused > 0 {
 			t.Error("Discord refused one")
+		}
+	})
+}
+
+// A form asks for the same as the button that opens it, whatever that is.
+func TestAFormSaysWhatItsButtonSays(t *testing.T) {
+	inBubble(t, group, func(t *testing.T, s *service, b bot) {
+		conn := connect(t, b, channels.Gap{})
+		defer conn.Close()
+		for label, want := range map[string]string{"Give a reason": "Firstline: Give a reason", strings.Repeat("long ", 14): "Firstline: " + strings.Repeat("long ", 8) + "long…"} {
+			id := write(t, b, channels.ChatPost{Kind: "question", Text: "Which disk?", Buttons: []channels.Button{{Label: "The first", Value: "b_1"}, {Label: label, Value: "b_2", Asks: true}}})
+			if !s.Press("@"+sam, id, strings.TrimSpace(label), "The second") {
+				t.Fatal("there's no such button")
+			}
+			if got := hears(t, conn); len(got) != 1 || got[0].Form != "The second" || got[0].Token != "b_2" {
+				t.Errorf("it heard %+v", got)
+			}
+			if s.window != want {
+				t.Errorf("the form says %q", s.window)
+			}
 		}
 	})
 }
@@ -137,9 +182,9 @@ func TestWhatSomebodyHasToChange(t *testing.T) {
 	inBubble(t, group, func(t *testing.T, s *service, b bot) {
 		post := channels.ChatPost{Kind: "card", Title: "Photos is down"}
 		for want, change := range map[string]func(){
-			"permissions": func() { s.may &^= sendMessages },
-			"deleted":     func() { b = open(t, s, strings.Replace(group, room, "100000000000000009", 1)) },
-			"server":      func() { b, s.alone = open(t, s, private), true },
+			"permission": func() { s.may &^= sendMessages },
+			"deleted":    func() { b = open(t, s, strings.Replace(group, room, "100000000000000009", 1)) },
+			"server":     func() { b, s.alone = open(t, s, private), true },
 		} {
 			before, may := b, s.may
 			change()
@@ -317,7 +362,7 @@ func TestTheInvitationAsksForWhatItNeeds(t *testing.T) {
 				t.Errorf("nothing needs %b", bit)
 			}
 			problem, _ := errors.AsType[channels.ChatProblem](b.Configure(t.Context(), "", true))
-			if bit != viewChannel && !strings.Contains(problem.Error(), "more permissions in this channel: ") || problem == "" {
+			if bit != viewChannel && !strings.Contains(problem.Error(), "missing a permission in this Discord channel: ") || problem == "" {
 				t.Errorf("without %b it only says %q", bit, problem)
 			}
 			if found, _ := b.Find(t.Context()); len(found.Rooms) > 0 && bit != sendMessages { // which that channel gives it
@@ -346,7 +391,7 @@ func TestLinking(t *testing.T) {
 			t.Errorf("without a server: %+v %v", invite, err)
 		}
 		if s.flags != 1<<13|reading {
-			t.Errorf("it should switch the intent on and leave the others, and it's %b", s.flags)
+			t.Errorf("it should turn the intent on and leave the others, and it's %b", s.flags)
 		}
 		s.alone = false
 		if invite, err = b.Link(t.Context(), "code"); err != nil || invite.URL != "https://discord.com/users/"+botID || invite.Text != "code" {
@@ -357,7 +402,7 @@ func TestLinking(t *testing.T) {
 		}
 		s.flags, s.fixed = 0, true
 		if _, err := b.Link(t.Context(), "code"); err == nil || !strings.Contains(err.Error(), "Message Content Intent") {
-			t.Errorf("when it can't switch it on: %v", err)
+			t.Errorf("when it can't turn it on: %v", err)
 		}
 	})
 }
@@ -368,12 +413,12 @@ func TestSettings(t *testing.T) {
 		`{"url":"https://discord.com/api/webhooks/1/a"}`: true, // from before there was a bot
 		group:   true,
 		private: true,
-		`{"token":"` + token + `","channel":"general"}`:                                                   false,
-		`{"token":"` + token + `","channel":"https://discord.com/channels/1/2"}`:                          false,
-		`{"token":"Bot x","channel":"` + room + `"}`:                                                      false,
-		`{"token":"` + token + `"}`:                                                                       false,
-		`{"token":"` + token + `","channel":"` + room + `","url":"https://discord.com/api/webhooks/1/a"}`: false,
-		`{"token":"` + token + `","channel":"` + d.Display.Chat.Unlinked + `"}`:                           true,
+		`{"botToken":"` + token + `","channel":"general"}`:                                                   false,
+		`{"botToken":"` + token + `","channel":"https://discord.com/channels/1/2"}`:                          false,
+		`{"botToken":"Bot x","channel":"` + room + `"}`:                                                      false,
+		`{"botToken":"` + token + `"}`:                                                                       false,
+		`{"botToken":"` + token + `","channel":"` + room + `","url":"https://discord.com/api/webhooks/1/a"}`: false,
+		`{"botToken":"` + token + `","channel":"` + d.Display.Chat.Unlinked + `"}`:                           true,
 	} {
 		if err := d.Validate([]byte(settings)); (err == nil) != ok {
 			t.Errorf("%s: %v", settings, err)
@@ -399,7 +444,7 @@ func night(t *testing.T, settings map[string]string, test func(*chattest.World, 
 	synctest.Test(t, func(t *testing.T) {
 		s := app().(*service)
 		w := chattest.New(t, discord.Definition(), s)
-		config := map[string]string{"token": token}
+		config := map[string]string{"botToken": token}
 		code := w.Link(config)
 		config["channel"] = room
 		for k, v := range settings {

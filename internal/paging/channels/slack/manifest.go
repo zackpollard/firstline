@@ -35,6 +35,9 @@ const manifest = `{
   }
 }`
 
+// command is the one that Slack gets. What people want to know comes after it.
+const command = "/firstline"
+
 // newApp opens Slack's form for a new app with the manifest in it. A plus only means a space to some.
 func newApp() string {
 	var short bytes.Buffer

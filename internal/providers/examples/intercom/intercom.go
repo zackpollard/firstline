@@ -211,45 +211,33 @@ func (a app) render(p channels.ChatPost) message {
 	p.Code = ""
 	m.Text = p.Plain()
 	if p.File != "" {
-		m.Text, m.Code = m.Text+"\nThe rest is in the console.", p.File
+		m.Text, m.Code = m.Text+"\n"+channels.Rest, p.File
 	}
 	whole := channels.Characters(m.Text)+channels.Characters(m.Code) <= longest
 	if !whole {
-		m.Text = clip(m.Text, longest/2)
-		m.Code = clip(m.Code, longest/2)
+		m.Text = channels.Clip(m.Text, longest/2)
+		m.Code = channels.Clip(m.Code, longest/2)
 	}
 	if p.Kind == "page" {
 		_, private := a.Address()
 		m.Ring = cmp.Or(p.For, private)
 	}
+	if !whole && p.Decides() {
+		p = p.OnlyLinks()
+	}
 	for _, b := range p.Buttons {
-		if !whole && b.URL == "" && (p.Kind == "approval" || p.Kind == "confirmation") {
-			continue
-		}
 		if len(m.Buttons) == 25 {
 			break
 		}
-		m.Buttons = append(m.Buttons, button{Label: clip(b.Label, 60), Value: b.Value, URL: b.URL, Asks: b.Asks, Done: b.Done})
+		m.Buttons = append(m.Buttons, button{Label: channels.Clip(b.Label, 60), Value: b.Value, URL: b.URL, Asks: b.Asks, Done: b.Done})
 	}
 	return m
-}
-
-func clip(text string, most int) string {
-	for i, r := range text {
-		if most--; r > 0xffff {
-			most--
-		}
-		if most < 1 {
-			return text[:i] + "…"
-		}
-	}
-	return text
 }
 
 // Tell uses the ID of the press, which works for a while after it.
 func (a app) Tell(ctx context.Context, u channels.Incoming, answer channels.Answer) error {
 	a.urgency = channels.Answering
-	return a.ask(ctx, "tell", "", map[string]any{"press": u.Handle, "text": clip(answer.Text, 200)}, nil)
+	return a.ask(ctx, "tell", "", map[string]any{"press": u.Handle, "text": channels.Clip(answer.Text, 200)}, nil)
 }
 
 func (a app) Link(ctx context.Context, code string) (channels.Invite, error) {

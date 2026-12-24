@@ -96,7 +96,7 @@ func (b bot) request(ctx context.Context, method string, in, out any) error {
 // was nothing left to do.
 func (b bot) refusal(method, reason string) error {
 	because := func(status int, why channels.ChatProblem) error {
-		return errors.Join(channels.StatusError(status), why)
+		return channels.Because(channels.StatusError(status), why)
 	}
 	_, private := b.Address()
 	switch reason {
