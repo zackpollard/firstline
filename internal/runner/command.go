@@ -132,9 +132,61 @@ func (h host) prepare(ctx context.Context, c config, call runnerproto.Call, a ru
 	return func() (string, error) { return h.join(ctx, found, target.ID, network) }, nil
 }
 
+// namesOn is what others on a network call a container of Docker Compose. Compose gives them on
+// connecting, and Docker by itself only the container's name.
+func (found container) namesOn(network string) []string {
+	service := found.Config.Labels["com.docker.compose.service"]
+	// Docker refuses names on its own default network.
+	if service == "" || network == "bridge" {
+		return nil
+	}
+	names := []string{strings.TrimPrefix(found.Name, "/")}
+	// "docker compose run" doesn't pass its container off as the service.
+	if !strings.EqualFold(found.Config.Labels["com.docker.compose.oneoff"], "true") {
+		names = append(names, service)
+	}
+	for _, known := range found.NetworkSettings.Networks[network].Aliases {
+		if !slices.Contains(names, known) {
+			names = append(names, known)
+		}
+	}
+	return names
+}
+
+// joined says what a connection has, and what may be missing.
+func (found container) joined(network string, names []string) string {
+	text := "Connected " + strings.TrimPrefix(found.Name, "/") + " to " + network
+	if len(names) > 0 {
+		text += ", where others find it as " + strings.Join(names, " or ")
+	}
+	before, known := found.NetworkSettings.Networks[network]
+	var fixed []string
+	for _, address := range []string{before.IPAMConfig.IPv4Address, before.IPAMConfig.IPv6Address} {
+		if address != "" {
+			fixed = append(fixed, address)
+		}
+	}
+	switch {
+	case len(fixed) > 0:
+		text += ". It had asked for the fixed address " + strings.Join(fixed, " and ") + " there, which isn't set now. What relies on that may still fail until the container is created again"
+	case len(names) > 0 && !known:
+		text += ". If its Compose file gives it another name or a fixed address there, that's missing until the container is created again"
+	}
+	return text
+}
+
 // join connects a container to a network. Only a clear no from Docker means that nothing happened.
 func (h host) join(ctx context.Context, found container, networkID, network string) (string, error) {
-	body, _ := json.Marshal(map[string]string{"Container": found.ID})
+	type endpoint struct{ Aliases []string }
+	request := struct {
+		Container      string
+		EndpointConfig *endpoint `json:",omitempty"`
+	}{Container: found.ID}
+	names := found.namesOn(network)
+	if len(names) > 0 {
+		request.EndpointConfig = &endpoint{names}
+	}
+	body, _ := json.Marshal(request)
 	resp, err := h.engineRequest(ctx, http.MethodPost, "/networks/"+networkID+"/connect", bytes.NewReader(body))
 	refusal, answered := errors.AsType[engineError](err)
 	dial, unsent := errors.AsType[*net.OpError](err)
@@ -143,7 +195,7 @@ func (h host) join(ctx context.Context, found container, networkID, network stri
 	case err == nil:
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
-			return "Connected " + strings.TrimPrefix(found.Name, "/") + " to " + network, nil
+			return found.joined(network, names), nil
 		}
 		why = "the Docker Engine did not confirm the connection"
 	case answered:

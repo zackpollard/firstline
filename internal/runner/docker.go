@@ -40,6 +40,14 @@ type container struct {
 		StartedAt string
 		Health    struct{ Status string }
 	}
+	NetworkSettings struct {
+		// Networks has what the container asked for on each. Docker forgets that when a container
+		// is taken off a network, but not when the network was removed under a stopped one.
+		Networks map[string]struct {
+			Aliases    []string
+			IPAMConfig struct{ IPv4Address, IPv6Address string }
+		}
+	}
 }
 
 // container finds the one with this name, if the tool may use it. It also returns all of what the

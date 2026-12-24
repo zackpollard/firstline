@@ -149,7 +149,7 @@ func (c ToolCall) ArgumentLines() string {
 
 func (c ToolCall) ApprovalAction(runner string) string {
 	if c.Tool == "docker_network_connect" {
-		return c.ActionName(runner) + " (write)\nConnect once through the Docker API. Time limit 30 seconds.\n" + c.ArgumentLines()
+		return c.ActionName(runner) + " (write)\nConnect once through the Docker API. A container of Docker Compose gets its service's name there too. Time limit 30 seconds.\n" + c.ArgumentLines()
 	}
 	if c.Tool == "run_command" {
 		var a struct {

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,6 +104,139 @@ func TestCommandNetwork(t *testing.T) {
 	put(t, h.configFile, settings+"\nread_only: {containers: [app]}")
 	if run() == nil {
 		t.Fatal("read only")
+	}
+}
+
+// Docker gives a connection only the container's own name. Compose adds the service's, and the
+// neighbours use that one.
+func TestANetworkConnectionHasItsComposeNames(t *testing.T) {
+	cid, nid, image := strings.Repeat("a", 64), strings.Repeat("b", 64), "sha256:"+strings.Repeat("c", 64)
+	compose := func(oneoff string) map[string]string {
+		return map[string]string{"com.docker.compose.project": "shop", "com.docker.compose.service": "web", "com.docker.compose.oneoff": oneoff}
+	}
+	const forgotten = ". If its Compose file gives it another name or a fixed address there, that's missing until the container is created again"
+	const moved = " there, which isn't set now. What relies on that may still fail until the container is created again"
+	for name, tc := range map[string]struct {
+		network string
+		labels  map[string]string
+		before  string // what Docker still knows of the connection
+		names   string // the names in the request, or nothing for a request without them
+		want    string
+	}{
+		"compose":          {"edge", compose("False"), `null`, `["shop-web-1","web"]`, ", where others find it as shop-web-1 or web" + forgotten},
+		"compose run":      {"edge", compose("True"), `null`, `["shop-web-1"]`, ", where others find it as shop-web-1" + forgotten},
+		"default bridge":   {"bridge", compose("False"), `null`, ``, ""},
+		"by hand":          {"edge", nil, `null`, ``, ""},
+		"known names":      {"edge", compose("False"), `{"Aliases":["shop-web-1","web","www"],"IPAMConfig":null}`, `["shop-web-1","web","www"]`, ", where others find it as shop-web-1 or web or www"},
+		"known address":    {"edge", compose("False"), `{"Aliases":null,"IPAMConfig":{"IPv4Address":"192.0.2.10","IPv6Address":"2001:db8::d"}}`, `["shop-web-1","web"]`, ", where others find it as shop-web-1 or web. It had asked for the fixed address 192.0.2.10 and 2001:db8::d" + moved},
+		"by hand, address": {"edge", nil, `{"Aliases":["www"],"IPAMConfig":{"IPv4Address":"192.0.2.10"}}`, ``, ". It had asked for the fixed address 192.0.2.10" + moved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent := ""
+			settings := "commands: {containers: [shop-web-1], docker: true, networks: [" + tc.network + "]}"
+			h := engineHost(t, settings, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/containers/shop-web-1/json":
+					labels, _ := json.Marshal(tc.labels)
+					networks := "{}"
+					if tc.before != "null" {
+						networks = fmt.Sprintf(`{%q:%s}`, tc.network, tc.before)
+					}
+					fmt.Fprintf(w, `{"Id":%q,"Image":%q,"Name":"/shop-web-1","Config":{"Labels":%s},"NetworkSettings":{"Networks":%s}}`, cid, image, labels, networks)
+				case "/networks/" + tc.network:
+					fmt.Fprintf(w, `{"Id":%q,"Name":%q}`, nid, tc.network)
+				case "/networks/" + nid + "/connect":
+					b, _ := io.ReadAll(r.Body)
+					sent = string(b)
+				default:
+					t.Error("unexpected request", r.URL.Path)
+				}
+			})
+			ctx, call := commandCall(t, h, "docker_network_connect", map[string]any{"container": "shop-web-1", "containerId": cid, "image": image, "network": tc.network, "expected": "connected"})
+			got, err := h.run(ctx, call, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `{"Container":"` + cid + `"`
+			if tc.names != "" {
+				want += `,"EndpointConfig":{"Aliases":` + tc.names + `}`
+			}
+			if sent != want+"}" {
+				t.Errorf("sent %s", sent)
+			}
+			if got != "Connected shop-web-1 to "+tc.network+tc.want {
+				t.Errorf("said %q", got)
+			}
+		})
+	}
+}
+
+// Set FIRSTLINE_TEST_COMPOSE to a name for the disposable project that this starts and removes.
+func TestAComposeServiceIsFoundAfterReconnecting(t *testing.T) {
+	project := os.Getenv("FIRSTLINE_TEST_COMPOSE")
+	if project == "" {
+		t.Skip("needs Docker Compose and a name for a disposable project")
+	}
+	const file = `services:
+  web: &app
+    image: alpine:3
+    command: sleep 600
+    init: true
+    mem_limit: 64m
+    networks: [edge, back]
+  neighbour:
+    <<: *app
+    networks: [edge]
+networks:
+  edge:
+  back:
+`
+	dir := t.TempDir()
+	put(t, filepath.Join(dir, "compose.yaml"), file)
+	docker := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(context.WithoutCancel(t.Context()), "docker", args...).CombinedOutput()
+		return string(out), err
+	}
+	compose := func(args ...string) {
+		t.Helper()
+		if out, err := docker(append([]string{"compose", "--project-name", project, "--project-directory", dir}, args...)...); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	t.Cleanup(func() { compose("down", "--timeout", "1") })
+	compose("up", "--detach")
+	web, neighbour, network := project+"-web-1", project+"-neighbour-1", project+"_edge"
+	found := func(name string) bool {
+		_, err := docker("exec", neighbour, "ping", "-c1", "-W5", name)
+		return err == nil
+	}
+	if !found("web") {
+		t.Fatal("the neighbour never found it")
+	}
+	if out, err := docker("network", "disconnect", network, web); err != nil || found("web") {
+		t.Fatalf("still connected: %v %s", err, out)
+	}
+
+	h := testHost(t, "containers: ["+web+"]\ncommands: {containers: ["+web+"], docker: true, networks: ["+network+"]}")
+	h.socket = "/var/run/docker.sock"
+	data, err := h.engineJSON(t.Context(), "/containers/"+web+"/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ ID, Image string }
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	ctx, call := commandCall(t, h, "docker_network_connect", map[string]any{"container": web, "containerId": v.ID, "image": v.Image, "network": network, "expected": "connected"})
+	said, err := h.run(ctx, call, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(said)
+	for _, name := range []string{"web", web} {
+		if !found(name) {
+			t.Errorf("the neighbour doesn't find it as %s", name)
+		}
 	}
 }
 
