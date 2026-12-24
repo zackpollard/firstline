@@ -7,7 +7,9 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,9 +82,18 @@ func (w Channel) render(m channels.Message) string {
 
 // declares is for Safari, once this browser has reported something. The service worker of an older
 // Firstline can't read this form, and doesn't report either.
-func (w Channel) declares(m channels.Message) bool {
+func (w Channel) declares(m channels.Message) bool { return m.Reports && w.at("push.apple.com") }
+
+// browser is whether the address is at the push service of a browser's maker. Those answer 404 for an
+// address that's gone. Anywhere else that's what a proxy says while a relay or somebody's own push
+// server is away, and a phone may not lose its pages over that.
+func (w Channel) browser() bool {
+	return w.at("googleapis.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com")
+}
+
+func (w Channel) at(services ...string) bool {
 	u, err := url.Parse(w.Subscription.Endpoint)
-	return err == nil && m.Reports && strings.HasSuffix(u.Hostname(), ".push.apple.com")
+	return err == nil && slices.ContainsFunc(services, func(s string) bool { return strings.HasSuffix(u.Hostname(), "."+s) })
 }
 
 type Channel struct {
@@ -103,7 +114,7 @@ func (w Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	}
 	defer res.Body.Close()
 	switch {
-	case res.StatusCode == 404 || res.StatusCode == 410:
+	case res.StatusCode == http.StatusGone || res.StatusCode == http.StatusNotFound && w.browser():
 		return channels.Result{}, channels.Expired(channels.PushExpired)
 	case res.StatusCode < 200 || res.StatusCode >= 300:
 		return channels.Result{}, channels.ResponseError(res)

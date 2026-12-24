@@ -173,7 +173,7 @@ func TestWebPush(t *testing.T) {
 				}
 				db, err := f.db.Channel(f.ctx, ch.ID)
 				must(t, err)
-				if db.Enabled != (code != 404 && code != 410) || strings.Contains(db.LastError, "supersecret") || !db.Enabled && !strings.Contains(db.LastError, "expired") {
+				if db.Enabled != (code != 410) || strings.Contains(db.LastError, "supersecret") || !db.Enabled && !strings.Contains(db.LastError, "expired") {
 					t.Fatal(code, db.LastError)
 				}
 			})

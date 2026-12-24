@@ -1,4 +1,4 @@
-// Command firstline is the server, the host runner, the watchdog and their tools.
+// Command firstline is the server, the host runner, the watchdog, the relay and their tools.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
+	"github.com/zackpollard/firstline/internal/relay"
 	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/version"
@@ -32,10 +33,11 @@ Usage: firstline <command>
   runner           run on a host, so the responder can look at it and act on it
   responder        off, on or status for the command-line switch
   watchdog         watch a Firstline server from another machine
+  relay            pass pages on to the iPhone app; only its developer runs one
   apply            apply config files now; --dry-run shows what would change
   reset-password   set a new password for an account: reset-password <email>
   claude           run the installed Claude Code; "claude login" signs it in
-  healthcheck      exit 0 when the server, runner or watchdog here is healthy
+  healthcheck      exit 0 when the server, runner, watchdog or relay here is healthy
   version          print the version
 
 Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
@@ -78,6 +80,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return untilStopped(runner.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT"))))
 	case "watchdog":
 		return untilStopped(watchdog.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT"))))
+	case "relay":
+		return untilStopped(relay.Main(ctx, args, os.LookupEnv, logger(os.Getenv("FIRSTLINE_LOG_LEVEL"), os.Getenv("FIRSTLINE_LOG_FORMAT"))))
 	case "apply", "reset-password":
 		cfg, log, err := load()
 		if err != nil {
@@ -146,6 +150,9 @@ func healthcheck(ctx context.Context) error {
 	target := "http://127.0.0.1:" + port + "/readyz"
 	if set("FIRSTLINE_WATCHDOG_CORE") || set("FIRSTLINE_WATCHDOG_CONFIG") {
 		target, err = watchdog.HealthURL(os.LookupEnv)
+	}
+	if set("FIRSTLINE_RELAY_URL") {
+		target, err = relay.HealthURL(os.LookupEnv)
 	}
 	if err != nil {
 		return err

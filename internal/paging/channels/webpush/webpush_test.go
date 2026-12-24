@@ -2,6 +2,7 @@ package webpush
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -123,4 +124,41 @@ func TestDeclaredMessage(t *testing.T) {
 	if got, _ := send(t, apple, test); !strings.Contains(got, `"navigate":"https://firstline.example.com/app/"`) {
 		t.Error("Safari drops a message that leads nowhere", got)
 	}
+}
+
+// What's switched off here gets no more pages, so it takes the word of whoever knows.
+func TestAddressThatIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		status   int
+		gone     bool
+	}{
+		{"https://fcm.googleapis.com/fcm/send/x", 404, true},
+		{"https://updates.push.services.mozilla.com/wpush/v2/x", 404, true},
+		{"https://web.push.apple.com/x", 410, true},
+		{"https://push.example.com/p/x", 410, true},
+		{"https://push.example.com/p/x", 404, false}, // a proxy, while the relay behind it restarts
+		{"https://push.example.com/p/x", 403, false},
+		{"https://fcm.googleapis.com/fcm/send/x", 403, false},
+	} {
+		sub, err := subscription(pushtest.New().Subscription(tc.endpoint))
+		if err != nil {
+			t.Fatal(err)
+		}
+		private, public, err := push.GenerateVAPIDKeys()
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{Transport: answers(tc.status)}
+		_, err = Channel{Client: client, Subscription: sub, Subscriber: "https://firstline.example.com", Private: private, Public: public}.Send(t.Context(), message)
+		if errors.Is(err, channels.ErrExpired) != tc.gone || !channels.Refused(err) {
+			t.Errorf("%d from %s: %v", tc.status, tc.endpoint, err)
+		}
+	}
+}
+
+type answers int
+
+func (a answers) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: int(a), Body: http.NoBody}, nil
 }

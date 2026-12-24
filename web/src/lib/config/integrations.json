@@ -141,7 +141,7 @@
     {
       "kind": "webpush",
       "name": "Web Push",
-      "description": "Send to this browser's push subscription.",
+      "description": "Send to this browser's push subscription, or to the app on a phone.",
       "capabilities": ["subscription"],
       "fields": [
         {
