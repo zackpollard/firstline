@@ -146,6 +146,9 @@ func Client(o Options) *http.Client {
 		DisableKeepAlives:     o.Once,
 		MaxIdleConnsPerHost:   2,
 		IdleConnTimeout:       30 * time.Second,
+		// Go takes 10 MB, and short headers need thirty times their size in memory. A few such answers
+		// would end a server with 512 MB. No app sends more than some kilobytes.
+		MaxResponseHeaderBytes: 128 << 10,
 	}
 	return &http.Client{
 		Timeout:   o.Timeout,
