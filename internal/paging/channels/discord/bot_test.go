@@ -551,6 +551,116 @@ func TestAnOldCardDoesNotHoldUpAnApproval(t *testing.T) {
 	})
 }
 
+// gone cuts the line without a word, has Sam press each of the labels while nothing gets through, and
+// waits until it's back. Discord says after three seconds that a press failed.
+func gone(w *chattest.World, s *service, post string, labels ...string) {
+	s.with(func() {
+		s.deaf, s.resumed = true, 0
+		for _, v := range s.sessions {
+			v.line = nil
+		}
+	})
+	for _, label := range labels {
+		s.with(func() {
+			m, b := s.button(post, label)
+			s.interact(sam, m, 3, "", dict{"custom_id": b.ID})
+		})
+		time.Sleep(4 * time.Second)
+	}
+	for back := false; !back; s.with(func() { back = s.resumed > 0; s.deaf = !back }) {
+		time.Sleep(time.Second / 4)
+		w.Keep()
+	}
+	w.Settle()
+}
+
+// Discord brings a press again once the line is back, also one that it called failed long ago. What
+// the person did after that is what counts.
+func TestAPressThatFailedDoesNotCountLater(t *testing.T) {
+	night(t, map[string]string{"approve": "true", "everyIncident": "true"}, func(w *chattest.World, s *service) {
+		var next time.Time
+		// The line is back 42 seconds after the heartbeat that nobody answers, and yes counts for a minute.
+		s.with(func() {
+			for _, v := range s.sessions {
+				if v.line != nil {
+					next = v.line.beat.Add(2 * beats)
+				}
+			}
+		})
+		time.Sleep(time.Until(next) - 13*time.Second)
+		w.Press(w.Account, "Approve", "Restart photos")
+		began := time.Now()
+		gone(w, s, w.Post("Yes, run it").ID, "Yes, run it", "Back")
+		if back := time.Since(began); back > time.Minute {
+			w.Fatalf("this shows nothing after %v", back)
+		}
+		w.Pass()
+		if w.Run > 0 {
+			w.Error("it ran, although Discord said that the yes had failed, and Sam pressed Back")
+		}
+
+		q := w.Asks(w.Open("Films is down"), "Which disk may I wipe?", "sda", "sdb")
+		w.Pass()
+		post := w.Post("Which disk may I wipe?", "sda").ID
+		gone(w, s, post, "sda", "sdb")
+		if got, err := w.DB.Question(w.Context(), q.ID); err != nil || got.Answer != "" {
+			w.Errorf("the answer is %q, and Discord called both presses failed: %v", got.Answer, err)
+		}
+		w.Press(w.Account, "sdb", "Which disk may I wipe?")
+		if got, err := w.DB.Question(w.Context(), q.ID); err != nil || got.Answer != "sdb" {
+			w.Errorf("then the answer is %q: %v", got.Answer, err)
+		}
+	})
+}
+
+// A line that's back within those three seconds loses no press.
+func TestAPressWhileTheLineComesBack(t *testing.T) {
+	inBubble(t, group, func(t *testing.T, s *service, b bot) {
+		conn := connect(t, b)
+		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
+		for wait, want := range map[time.Duration]int{time.Second: 1, 4 * time.Second: 0} {
+			conn.Close()
+			s.Press("@"+sam, card, "Take over", "")
+			time.Sleep(wait)
+			conn = connect(t, b)
+			if got := hears(t, conn); len(got) != want {
+				t.Errorf("%v later it heard %+v", wait, got)
+			}
+		}
+	})
+}
+
+// A line can be slow too, and Discord counts from the press.
+func TestAPressThatTookLong(t *testing.T) {
+	inBubble(t, group, func(t *testing.T, s *service, b bot) {
+		conn := connect(t, b)
+		card := write(t, b, channels.ChatPost{Kind: "card", Title: "Photos is down", Buttons: []channels.Button{{Label: "Take over", Value: "b_1"}}})
+		for _, took := range []time.Duration{time.Second, 2500 * time.Millisecond, 4 * time.Second} {
+			s.with(func() {
+				line := s.sessions[0].line
+				s.sessions[0].line = nil
+				m, button := s.button(card, "Take over")
+				s.interact(sam, m, 3, "", dict{"custom_id": button.ID})
+				s.sessions[0].line = line
+			})
+			time.Sleep(took)
+			s.with(s.last)
+			got, want := hears(t, conn), 1
+			if took > 3*time.Second {
+				want = 0
+			}
+			if len(got) != want {
+				t.Errorf("%v after the press it heard %+v", took, got)
+			}
+			for _, u := range got {
+				if left := time.Until(u.AnswerBy); u.AnswerBy.IsZero() == (took < 2*time.Second) {
+					t.Errorf("%v after the press %v is left to confirm it", took, left)
+				}
+			}
+		}
+	})
+}
+
 // Discord limits new threads by themselves. What's asked, also about another incident, doesn't wait.
 func TestALimitOnThreads(t *testing.T) {
 	night(t, map[string]string{"approve": "true", "everyIncident": "true", "topics": "true"}, func(w *chattest.World, s *service) {

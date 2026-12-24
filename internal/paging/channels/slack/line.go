@@ -139,6 +139,7 @@ func (l *line) confirm(ctx context.Context, envelope string) error {
 // Slack would send it again or show an error.
 func (l *line) unwrap(e envelope) (u channels.Incoming, ok bool) {
 	var waits bool // for a form to open
+	at := l.Now()
 	h := handle{Envelope: e.ID}
 	switch e.Type {
 	case "events_api":
@@ -172,6 +173,14 @@ func (l *line) unwrap(e envelope) (u channels.Incoming, ok bool) {
 			}
 			if i.Type == "view_submission" {
 				h.Channel = i.about().Channel
+			} else if ok {
+				at = l.when(i.Actions[0].At)
+			}
+			// Slack may have told whoever pressed that it failed, because a line can stop for a while and
+			// then bring what it held up. They may have pressed something else since.
+			if l.Now().Sub(at) > deadline {
+				ok, u.Handle = false, h.pack()
+				l.beside.Go(func() { l.sayTooLate(u) })
 			}
 		}
 	}
@@ -181,7 +190,7 @@ func (l *line) unwrap(e envelope) (u channels.Incoming, ok bool) {
 		}
 		return u, false
 	}
-	u.Handle, u.AnswerBy = h.pack(), l.Now().Add(deadline-margin)
+	u.Handle, u.AnswerBy = h.pack(), at.Add(deadline-margin)
 	return u, true
 }
 
@@ -325,6 +334,26 @@ func (l *line) pressed(i interaction) (u channels.Incoming, asks, ok bool) {
 		return u, does == ask && a.Value != "", does == press && a.Value != ""
 	}
 	return u, false, false
+}
+
+// when is the time of a press that was by our clock, as Slack tells it, or else now.
+func (l *line) when(pressed string) time.Time {
+	now := l.Now()
+	seconds, err := strconv.ParseFloat(pressed, 64)
+	if ahead := l.ahead.Load(); err == nil && ahead != nil {
+		if at := time.UnixMilli(int64(seconds * 1000)).Add(-*ahead); at.Before(now) {
+			return at
+		}
+	}
+	return now
+}
+
+func (l *line) sayTooLate(u channels.Incoming) {
+	ctx, cancel := context.WithTimeout(l.alive, deadline)
+	defer cancel()
+	if l.Tell(ctx, u, channels.Answer{Text: "That took too long to get to Firstline, so it didn’t count. Press it again."}) != nil {
+		l.Log(integration.Refused) // Slack has shown them that it failed
+	}
 }
 
 // field is the name of the only one in a form.

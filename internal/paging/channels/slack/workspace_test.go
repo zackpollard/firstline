@@ -103,6 +103,8 @@ type workspace struct {
 	// strict refuses a post under a message that's gone. Slack's documentation doesn't say what
 	// happens then. Otherwise the post ends up in the channel.
 	strict bool
+	// ahead is how far its clock is ahead of ours.
+	ahead time.Duration
 }
 
 type trigger struct {
@@ -151,7 +153,7 @@ func (s *workspace) id(kind string) string {
 
 // stamp is an ID for a message, which is also when it was sent.
 func (s *workspace) stamp() string {
-	s.last = max(s.last+1, time.Now().UnixMicro())
+	s.last = max(s.last+1, time.Now().Add(s.ahead).UnixMicro())
 	return fmt.Sprintf("%d.%06d", s.last/1e6, s.last%1e6)
 }
 
@@ -233,6 +235,7 @@ func (s *workspace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.requests++
 	s.called = append(s.called, method)
+	w.Header().Set("Date", time.Now().Add(s.ahead).UTC().Format(http.TimeFormat))
 	answer := func(v object) { _ = json.NewEncoder(w).Encode(v) }
 	refuse := func(why string) { answer(object{"ok": false, "error": why, "token": r.Header.Get("Authorization")}) }
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")

@@ -28,6 +28,7 @@ const (
 	unknownChannel   = 10003
 	unknownMessage   = 10008
 	tooManyEdits     = 30046 // of messages that are older than an hour
+	confirmedBefore  = 40060
 	missingAccess    = 50001
 	noPrivateChat    = 50007
 	missingRight     = 50013

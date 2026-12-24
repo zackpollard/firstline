@@ -65,6 +65,10 @@ func (b bot) request(ctx context.Context, method string, in, out any) error {
 		return channels.Unreachable(err)
 	}
 	defer res.Body.Close()
+	if at, err := http.ParseTime(res.Header.Get("Date")); err == nil {
+		ahead := at.Add(time.Second).Sub(b.Now()) // the header leaves out the part of a second
+		b.ahead.Store(&ahead)
+	}
 	if res.StatusCode != http.StatusOK {
 		return channels.ResponseError(res)
 	}

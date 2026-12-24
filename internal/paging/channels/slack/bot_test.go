@@ -358,6 +358,38 @@ func TestALongActionAsksToBeOpened(t *testing.T) {
 	})
 }
 
+// A line can stop for a moment and then bring what it held up. Slack has told whoever pressed that it
+// failed by then, so they may have pressed something else since. Only Slack's clock says when it was.
+func TestAPressThatTookLong(t *testing.T) {
+	for _, ahead := range []time.Duration{0, 10 * time.Minute, -10 * time.Minute} {
+		in(t, func(t *testing.T, s *workspace) {
+			s.ahead = ahead
+			b := talk(t, s, nil)
+			conn := must[channels.Connection](t)(b.Connect(t.Context()))
+			defer conn.Close()
+			id := must[string](t)(b.Write(t.Context(), approval()))
+			for _, took := range []time.Duration{0, 1500 * time.Millisecond, 4500 * time.Millisecond} {
+				before := time.Now()
+				s.Press(sam, id, "Approve", "")
+				time.Sleep(took)
+				list := must[[]channels.Incoming](t)(conn.Read(t.Context(), 0))
+				synctest.Wait()
+				if late := took > 3*time.Second; late != (len(list) == 0) || late != (len(s.Told(sam)) > 0) {
+					t.Errorf("%v after the press, with a clock that's %v ahead, it heard %v and told them %q", took, ahead, list, s.Told(sam))
+				}
+				for _, u := range list {
+					if by := u.AnswerBy.Sub(before); by <= 0 || by > 2*time.Second {
+						t.Errorf("Slack would hear about it %v after the press", by)
+					}
+					if err := conn.Received(t.Context(), u); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		})
+	}
+}
+
 // Some workspaces don't let old messages be changed. A card then stays as it is, because a new one
 // for each change would bury the chat. What somebody waits for comes as a new message.
 func TestAWorkspaceThatForbidsEdits(t *testing.T) {

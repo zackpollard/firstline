@@ -52,7 +52,7 @@ Use `/status` for health and maintenance, `/incidents` for open work, `/oncall` 
 The channel’s page in Firstline says what Discord refused and what to do about it.
 
 - **The bot never answers.** Turn on **Message Content Intent** under **Bot** in the app’s settings, and save it there.
-- **A button says that the interaction failed.** Firstline wasn’t connected just then. Press it again. What you wrote meanwhile isn’t lost.
+- **A button says that the interaction failed.** Firstline wasn’t connected just then, or too slowly. That press doesn’t count, also not later, so press again. What you wrote meanwhile isn’t lost.
 - **The bot is missing a permission.** Allow it in the channel’s settings, or press **Find a chat** in **Add a channel** and add the bot to the server again.
 - **The bot can’t write to you.** Share a server with it, and allow direct messages from that server in its privacy settings.
 - **A card is out of date.** Discord limits how often a message that’s older than an hour can change. New questions and approvals still arrive, and the card follows later.

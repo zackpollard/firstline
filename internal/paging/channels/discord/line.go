@@ -95,8 +95,11 @@ type event struct {
 	Seq  int64           `json:"s"`
 	Type string          `json:"t"`
 	at   time.Time
-	// placed is the thread that is at where, or nowhere if nobody could find out. That doesn't come from
-	// Discord.
+	// again means that Discord sent it before, or tried to, and brings what this line missed.
+	again bool
+	// ready is a press that Discord still waits for, and placed the thread that is at where, or
+	// nowhere if nobody could find out. Neither comes from Discord.
+	ready  *channels.Incoming
 	placed string
 	where  place
 }
@@ -255,7 +258,8 @@ func (l *line) listen(ctx context.Context, every time.Duration) {
 		defer cancel()
 		return l.socket.Send(send, object{"op": heartbeat, "d": last}) == nil
 	}
-	in := sync.OnceFunc(func() { close(l.in) })
+	again := true
+	in := sync.OnceFunc(func() { close(l.in); again = false })
 	l.why = channels.ErrClosed
 	for {
 		if !time.Now().Before(next) && !beat() {
@@ -291,7 +295,7 @@ func (l *line) listen(ctx context.Context, every time.Duration) {
 			}
 			return
 		case dispatch:
-			last = &e.Seq
+			last, e.again = &e.Seq, again
 			switch e.Type {
 			case "READY":
 				var ready struct {
@@ -408,6 +412,8 @@ func (l *line) incoming(e event) (list []channels.Incoming) {
 		return one(l.read(m, at.room(m), at))
 	}
 	switch {
+	case e.ready != nil:
+		return one(*e.ready)
 	case e.placed != "":
 		for _, waited := range l.waiting[e.placed] {
 			list = append(list, text(waited.Data, e.where)...)
@@ -432,7 +438,20 @@ func (l *line) incoming(e event) (list []channels.Incoming) {
 		if json.Unmarshal(e.Data, &i) != nil {
 			return nil
 		}
-		return one(l.press(i, e.at))
+		u := l.press(i, e.at)
+		if u.Event == "" || !e.again && e.at.Before(u.AnswerBy) {
+			return one(u)
+		}
+		// Whoever pressed may have been told already that it failed, and may have pressed something else
+		// since. So it only counts if Discord still takes the confirmation.
+		l.beside.Go(func() {
+			ctx, cancel := context.WithTimeout(l.alive, deadline)
+			defer cancel()
+			if err := l.Received(ctx, u); err == nil || code(err) == confirmedBefore {
+				u.AnswerBy = time.Time{}
+				l.hand(event{ready: &u})
+			}
+		})
 	}
 	return list
 }
@@ -626,6 +645,9 @@ const (
 func (l *line) press(i interaction, at time.Time) channels.Incoming {
 	h := handle{ID: i.ID, App: i.App, Token: i.Token, Command: i.Type == aCommand}
 	who := cmp.Or(i.Member.User.ID, i.User.ID)
+	if pressed := when(i.ID); pressed.Before(at) { // our clock can be behind Discord's
+		at = pressed
+	}
 	u := channels.Incoming{Event: i.ID, Account: "@" + who, AnswerBy: at.Add(deadline - margin), Handle: h.pack()}
 	switch {
 	case who == "" || i.Token == "":
@@ -711,6 +733,12 @@ const discordsFirstDay = 1420070400000
 // after is the ID that a message from that time would have.
 func after(at time.Time) string {
 	return strconv.FormatInt(max(0, at.UnixMilli()-discordsFirstDay)<<22, 10)
+}
+
+// when is the time that's in an ID.
+func when(id string) time.Time {
+	n, _ := strconv.ParseInt(id, 10, 64)
+	return time.UnixMilli(n>>22 + discordsFirstDay)
 }
 
 // Missed looks up what people wrote while nobody listened. Presses are lost, and whoever pressed was

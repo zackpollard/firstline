@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/paging/channels"
@@ -82,7 +83,7 @@ func Definition() channels.Definition {
 			if cfg["url"] != "" {
 				return Channel{Client: s.HTTP(), URL: cfg["url"]}
 			}
-			return bot{Runtime: s, pacer: s.Pacer, appToken: cfg["appToken"], token: cfg["botToken"], address: cfg["channel"], flat: cfg["topics"] == "false", approve: cfg["approve"] == "true", every: cfg["everyIncident"] == "true", off: new(atomic.Bool)}
+			return bot{Runtime: s, pacer: s.Pacer, appToken: cfg["appToken"], token: cfg["botToken"], address: cfg["channel"], flat: cfg["topics"] == "false", approve: cfg["approve"] == "true", every: cfg["everyIncident"] == "true", off: new(atomic.Bool), ahead: new(atomic.Pointer[time.Duration])}
 		},
 		Check: check,
 		// JSON can need six bytes for a character, and Slack counts characters.

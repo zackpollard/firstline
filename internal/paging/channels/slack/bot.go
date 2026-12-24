@@ -30,6 +30,8 @@ type bot struct {
 	flat, approve, every bool
 	urgency              channels.Priority // of what it sends right now
 	off                  *atomic.Bool      // Slack said that Socket Mode is off
+	// ahead is how far Slack's clock is ahead of ours, once it said.
+	ahead *atomic.Pointer[time.Duration]
 }
 
 var (

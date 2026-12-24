@@ -48,7 +48,7 @@ Use `/firstline status` for health and maintenance, `/firstline incidents` for o
 The channel’s page in Firstline says what Slack refused and what to do about it.
 
 - **The bot never answers.** Turn on **Socket Mode** in the app’s settings, and check that both tokens are from the same app.
-- **A button shows an error.** Firstline wasn’t connected just then. Press it again. What you wrote meanwhile isn’t lost.
+- **A button shows an error.** Firstline wasn’t connected just then, or too slowly. That press doesn’t count, also not later, so press again. What you wrote meanwhile isn’t lost.
 - **The bot isn’t in the channel.** Send `/invite @Firstline` there. If you renamed the app, use its new name.
 - **The app is missing a permission.** Copy the manifest from **Add a channel** into **App Manifest** in the app’s settings, then install the app again.
 - **A card is out of date.** Your workspace doesn’t let older messages be changed. An owner can allow it under [Workspace settings → Permissions → Message editing](https://slack.com/help/articles/115004868646-Manage-permissions-for-message-editing-and-deletion). Until then, approvals go on in new messages.
