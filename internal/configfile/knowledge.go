@@ -137,7 +137,7 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 func usable(section any, stored json.RawMessage) (bool, error) {
 	switch v := section.(type) {
 	case *domain.ResponderSettings:
-		return available.Engine(v.Engine), nil
+		return slices.Contains(available.Engines(), v.Engine), nil
 	case *domain.PublishSettings:
 		var old domain.PublishSettings
 		if stored != nil {
@@ -147,7 +147,7 @@ func usable(section any, stored json.RawMessage) (bool, error) {
 		}
 		targets := []domain.PublishTarget{}
 		for _, t := range v.Targets {
-			if available.Target(t.Kind) {
+			if slices.Contains(available.Targets(), t.Kind) {
 				targets = append(targets, t)
 			} else if i := slices.IndexFunc(old.Targets, func(o domain.PublishTarget) bool { return o.ID == t.ID }); i >= 0 {
 				targets = append(targets, old.Targets[i])

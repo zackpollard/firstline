@@ -73,7 +73,7 @@
 				/>
 			</Field>
 		{:else}
-			<ProviderFields fields={provider.fields} bind:values={it.values} />
+			<ProviderFields {provider} fields={provider.fields} bind:values={it.values} />
 		{/if}
 	</Form>
 </div>

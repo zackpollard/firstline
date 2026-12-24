@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -83,19 +85,20 @@ func SettingsSection(section string, body json.RawMessage, has Kinds) (value any
 	return target, s.Unknown(has), nil
 }
 
-// Kinds reports whether there's an integration of a kind right now. What there is changes with the
-// plugins, and the packages that know it import this one.
-type Kinds struct{ Engine, Target func(kind string) bool }
+// Kinds lists the integrations that there are right now. That changes with the plugins, and the
+// packages that know it import this one.
+type Kinds struct{ Engines, Targets func() []string }
 
 // Unknown lists the integrations in the settings that there aren't.
 func (s Settings) Unknown(has Kinds) []*UnknownKindError {
 	var out []*UnknownKindError
-	if !has.Engine(s.Responder.Engine) {
-		out = append(out, &UnknownKindError{Field: "engine", What: "responder engine", Kind: s.Responder.Engine})
+	if there := has.Engines(); !slices.Contains(there, s.Responder.Engine) {
+		out = append(out, &UnknownKindError{Field: "engine", What: "responder engine", Kind: s.Responder.Engine, There: strings.Join(there, ", ")})
 	}
+	there := has.Targets()
 	for _, t := range s.Publish.Targets {
-		if !has.Target(t.Kind) {
-			out = append(out, &UnknownKindError{Field: "targets", What: "publish target", Kind: t.Kind, ID: t.ID})
+		if !slices.Contains(there, t.Kind) {
+			out = append(out, &UnknownKindError{Field: "targets", What: "publish target", Kind: t.Kind, ID: t.ID, There: strings.Join(there, ", ")})
 		}
 	}
 	return out

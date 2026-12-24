@@ -314,7 +314,7 @@ settings: {publish: {targets: [{id: copy, kind: KIND}]}}
 
 		leave()
 		what := func(family string) string {
-			return `no plugin here has the ` + family + ` "` + kind + `". Check that the plugin "` + plugin + `" is installed and switched on`
+			return `no plugin here has the ` + family + ` "` + kind + `"`
 		}
 		wants := []string{`firstline.yaml:3: publish: ` + what("publish target"), `firstline.yaml:2: Source "Door": ` + what("alert source")}
 		f.refuse(text, wants...)

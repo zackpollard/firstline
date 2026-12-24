@@ -77,7 +77,7 @@ func (f *files) lacks(pos position, what string, err error) {
 }
 
 // available asks the registries each time, because plugins come and go.
-var available = domain.Kinds{Engine: engines.Providers.Known, Target: targets.Providers.Known}
+var available = domain.Kinds{Engines: engines.Providers.Kinds, Targets: targets.Providers.Kinds}
 
 func unknown(err error) bool {
 	_, ok := errors.AsType[*domain.UnknownKindError](err)

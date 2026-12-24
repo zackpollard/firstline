@@ -16,39 +16,38 @@
 	let { row, save }: Props = $props();
 
 	const initial = untrack(() => row);
-	const start = (kind: string) => startValues(providerOf('stores', kind)!);
-	const first = initial?.kind ?? providers('stores')[0]!.kind;
+	/** The kind as it was when it was chosen. If its plugin goes meanwhile, the server says so when this is saved. */
+	let provider = $state.raw(untrack(() => providerOf('stores', initial?.kind ?? providers('stores')[0]!.kind)!));
 	const draft = form(
-		{
+		untrack(() => ({
 			name: initial?.name ?? '',
-			kind: first,
-			config: { ...start(first), ...initial?.config },
+			config: { ...startValues(provider), ...initial?.config },
 			askForKeys: initial?.askForKeys ?? false
-		},
-		({ config, ...store }) => save({ ...store, config: channelConfig(providerOf('stores', store.kind)!, config) })
+		})),
+		({ config, ...store }) => save({ ...store, kind: provider.kind, config: channelConfig(provider, config) })
 	);
-	const provider = $derived(providerOf('stores', draft.values.kind)!);
+	function choose(kind: string) {
+		provider = providerOf('stores', kind)!;
+		draft.values.config = startValues(provider);
+	}
 	const guide = $derived(initial ? undefined : provider.display.guide);
 </script>
 
 <Form of={draft} submit="Save store">
 	{#if !initial}
 		<Field group label="Kind">
-			<Choice
-				bind:value={() => draft.values.kind, (kind) => ((draft.values.kind = kind!), (draft.values.config = start(kind!)))}
-				options={choices('stores')}
-			/>
+			<Choice bind:value={() => provider.kind, (kind) => choose(kind!)} options={choices('stores')} />
 		</Field>
 	{/if}
 	{#if guide}<section aria-label="Steps"><Steps steps={guide.steps} /></section>{/if}
 	<Field name="name" label="Name" help="What secrets refer to it by, such as keys.">
 		<Input bind:value={draft.values.name} />
 	</Field>
-	<ProviderFields fields={provider.fields} bind:values={draft.values.config} />
+	<ProviderFields {provider} fields={provider.fields} bind:values={draft.values.config} />
 	{#if guide}
 		<Markdown text={guide.test.say} />
 		{#each guide.notes ?? [] as note, i (i)}<Markdown text={note.say} />{/each}
-	{:else if provider.fields.some((f) => f.type === 'secret')}
+	{:else if initial && provider.fields.some((f) => f.type === 'secret')}
 		<p class="text-ink-2">Leave the login blank to keep it. A new address needs it again.</p>
 	{/if}
 	<Switch

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
@@ -108,8 +109,8 @@ func withServices(t *testing.T, c console, db *store.Store, clk *clock.Fake) {
 	c.Channels = paging.New(paging.Deps{Store: db, Box: box, Clock: clk, Publisher: c.Publisher}).Channels()
 }
 
-// No list says which kinds there are, because plugins add some, so each place has to say what's
-// wrong with one that isn't there.
+// The API's description can't say which kinds there are, because plugins add some. So each place has
+// to say what's wrong with one that isn't there, and what there is instead.
 func TestAKindThatIsNotThereIsNamed(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		c := newConsole(db, clk)
@@ -117,26 +118,28 @@ func TestAKindThatIsNotThereIsNamed(t *testing.T) {
 		c.Requests = &requests.Service{DB: db}
 		must(t, db.PutUser(t.Context(), &domain.User{ID: "ada", Name: "Ada", Email: "ada@example.org", Role: domain.RoleAdmin}))
 		tag := c.requestVersion(t, domain.RoleAdmin, "GET", "/requests", "", "", 200, nil)
-		for _, place := range []struct{ what, method, path, body, version string }{
-			{"alert source", "POST", "/sources", `{"name":"New","kind":"KIND"}`, ""},
-			{"paging channel", "POST", "/users/ada/channels", `{"name":"New","kind":"KIND","config":{}}`, ""},
-			{"paging channel", "POST", "/channels/link", `{"kind":"KIND"}`, ""},
-			{"importer", "POST", "/monitor-imports/KIND", `{"settings":{}}`, ""},
-			{"responder engine", "PUT", "/settings/responder", `{"enabled":true,"engine":"KIND"}`, ""},
-			{"publish target", "PUT", "/settings/publish", `{"targets":[{"id":"copy","kind":"KIND"}]}`, ""},
-			{"secret store", "PUT", "/requests", `{"secretStores":[{"name":"keys","kind":"KIND","config":{}}],"secrets":[],"requests":[]}`, tag},
+		for _, place := range []struct{ what, method, path, body, version, there string }{
+			{"alert source", "POST", "/sources", `{"name":"New","kind":"KIND"}`, "", "alertmanager"},
+			{"paging channel", "POST", "/users/ada/channels", `{"name":"New","kind":"KIND","config":{}}`, "", "pushover"},
+			{"paging channel", "POST", "/channels/link", `{"kind":"KIND"}`, "", "telegram"},
+			{"importer", "POST", "/monitor-imports/KIND", `{"settings":{}}`, "", "kuma"},
+			{"responder engine", "PUT", "/settings/responder", `{"enabled":true,"engine":"KIND"}`, "", "anthropic"},
+			{"publish target", "PUT", "/settings/publish", `{"targets":[{"id":"copy","kind":"KIND"}]}`, "", "github"},
+			{"secret store", "PUT", "/requests", `{"secretStores":[{"name":"keys","kind":"KIND","config":{}}],"secrets":[],"requests":[]}`, tag, "infisical"},
 		} {
 			for kind, want := range map[string]string{
 				"gone":      "this version of Firstline has no " + place.what + ` called "gone"`,
-				"acme.bell": "no plugin here has the " + place.what + ` "acme.bell". Check that the plugin "acme" is installed and switched on`,
+				"acme.bell": "no plugin here has the " + place.what + ` "acme.bell"`,
 			} {
 				var problem struct {
 					Detail string
 					Errors []struct{ Message, Location string }
 				}
 				c.requestVersion(t, domain.RoleAdmin, place.method, strings.Replace(place.path, "KIND", kind, 1), place.version, strings.Replace(place.body, "KIND", kind, 1), 422, &problem)
-				if !strings.Contains(problem.Detail, want) || len(problem.Errors) != 1 || !strings.Contains(problem.Errors[0].Message, want) {
+				if !strings.Contains(problem.Detail, want) || len(problem.Errors) != 1 || !strings.Contains(problem.Errors[0].Message, want+". Choose one of these: ") {
 					t.Errorf("%s %s: %+v", place.method, place.path, problem)
+				} else if _, list, _ := strings.Cut(problem.Errors[0].Message, "these: "); !slices.Contains(strings.Split(list, ", "), place.there) {
+					t.Errorf("%s %s has no %s: %s", place.method, place.path, place.there, list)
 				}
 			}
 		}
@@ -180,10 +183,33 @@ func TestPluginKindsComeAndGo(t *testing.T) {
 			t.Error(o.ProviderProblem)
 		}
 
+		mine := func() (kinds []string) {
+			t.Helper()
+			var all map[string][]integration.Provider
+			c.request(t, "", "GET", "/integrations", "", 401, nil)
+			c.request(t, domain.RoleViewer, "GET", "/integrations", "", 200, &all)
+			for _, family := range slices.Sorted(maps.Keys(all)) {
+				for _, p := range all[family] {
+					if p.Plugin == nil {
+						t.Error("the console has this already:", family, p.Kind)
+					} else if p.Plugin.ID == plugin {
+						kinds = append(kinds, family+" "+p.Name+" by "+p.Plugin.By)
+					}
+				}
+			}
+			return kinds
+		}
+		if got := mine(); !slices.Equal(got, []string{"channels Acme bell by Acme", "sources Acme bell by Acme", "targets Acme bell by Acme"}) {
+			t.Error(got)
+		}
+
 		leave()
+		if got := mine(); got != nil {
+			t.Error("still there:", got)
+		}
 		c.request(t, domain.RoleAdmin, "GET", "/overview", "", 200, &o)
 		if lines := strings.Split(o.ProviderProblem, "\n"); len(lines) != 3 ||
-			lines[0] != `Source "Door": no plugin here has the alert source "`+kind+`". Check that the plugin "`+plugin+`" is installed and switched on` ||
+			lines[0] != `Source "Door": no plugin here has the alert source "`+kind+`"` ||
 			!strings.HasPrefix(lines[1], `Channel "Phone" of Ada: no plugin here has the paging channel `) ||
 			!strings.HasPrefix(lines[2], "Publishing: no plugin here has the publish target ") {
 			t.Error(o.ProviderProblem)

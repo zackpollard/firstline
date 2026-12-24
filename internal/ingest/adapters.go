@@ -45,10 +45,6 @@ func parse(ctx context.Context, d sources.Definition, body []byte, h http.Header
 	return nil, domain.Invalid("body", "this kind of source couldn't read the message")
 }
 
-func unknownKind(src domain.Source) error {
-	return domain.UnknownKind("alert source", string(src.Kind))
-}
-
 func decodeRequest(ctx context.Context, body []byte, h http.Header, src domain.Source) ([]domain.Signal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -58,7 +54,7 @@ func decodeRequest(ctx context.Context, body []byte, h http.Header, src domain.S
 	}
 	e, ok := sources.Providers.Lookup(string(src.Kind))
 	if !ok {
-		return nil, unknownKind(src)
+		return nil, domain.UnknownKind("alert source", string(src.Kind), nil)
 	}
 	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
 		return nil, domain.Invalid("body", "must be UTF-8 text without null bytes")

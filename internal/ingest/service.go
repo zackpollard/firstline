@@ -54,7 +54,7 @@ func validateSource(src domain.Source) error {
 	}
 	e, ok := sources.Providers.Lookup(string(src.Kind))
 	if !ok {
-		return unknownKind(src)
+		return domain.UnknownKind("alert source", string(src.Kind), sources.Providers.Kinds())
 	}
 	if e.Provider.Validate != nil {
 		return e.Provider.Validate(src.Config)

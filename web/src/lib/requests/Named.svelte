@@ -12,7 +12,7 @@
 		type SecretStore,
 		type Versioned
 	} from '#lib/api/index.ts';
-	import { missing, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import { byline, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { resource } from '#lib/data/index.ts';
 	import { Button, Dialog, Section, Loadable, confirm, toast } from '#lib/ui/index.ts';
 	import Glyph from '#lib/ui/Glyph.svelte';
@@ -77,10 +77,12 @@
 		testing = true;
 	}
 	/** What tells a store apart, in the order its kind asks for it. */
-	const details = (s: SecretStore) =>
-		[nameOf('stores', s.kind), ...(providerOf('stores', s.kind)?.fields.map((f) => s.config[f.name]) ?? [])]
+	function details(s: SecretStore) {
+		const provider = providerOf('stores', s.kind);
+		return [nameOf('stores', s.kind), byline(provider), ...(provider?.fields.map((f) => s.config[f.name]) ?? [])]
 			.filter(Boolean)
 			.join(' · ');
+	}
 	/** What the store that a secret is in calls a key. */
 	const keyIn = (stores: readonly SecretStore[], name: string | undefined) =>
 		providerOf('stores', stores.find((s) => s.name === name)?.kind ?? '')?.display.key;
@@ -103,6 +105,7 @@
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secretStores')}>Connect a store</Button>{/snippet}
 				{#each list.secretStores as s, i}
 					{const gone = $derived(missing('stores', s.kind))}
+					{const loading = $derived(providerOf('stores', s.kind) ? undefined : 'Still loading what it asks for')}
 					<div class="row">
 						<div class="min-w-0 grow basis-64 break-words">
 							<strong>{s.name}</strong>
@@ -115,14 +118,14 @@
 							{#if gone}
 								<p class="flex gap-1.5 text-sm font-medium text-bad-text">
 									<Glyph shape="cross" class="mt-[0.2em] text-bad" /><span>
-										{gone} No request can use its secrets until a version that has it runs.
+										{gone} No request can use its secrets until Firstline has it.
 									</span>
 								</p>
 							{/if}
 						</div>
 						<div class="flex flex-wrap gap-2">
 							<Button size="small" blocked={gone} onclick={() => test(s.name)}>Test login</Button>
-							{@render controls('secretStores', i, !!list.managed?.['store/' + s.name], gone)}
+							{@render controls('secretStores', i, !!list.managed?.['store/' + s.name], gone ?? loading)}
 						</div>
 					</div>
 				{/each}

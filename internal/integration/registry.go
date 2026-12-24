@@ -142,7 +142,8 @@ func (r *Registry[T]) Replace(plugin string, entries []Entry[T]) error {
 	}
 }
 
-func (r *Registry[T]) added() []Entry[T] {
+// Added is what plugins have, by plugin.
+func (r *Registry[T]) Added() []Entry[T] {
 	if list := r.plugins.Load(); list != nil {
 		return *list
 	}
@@ -153,7 +154,7 @@ func (r *Registry[T]) Lookup(kind string) (Entry[T], bool) {
 	if e, ok := r.entries[kind]; ok {
 		return e, true
 	}
-	for _, e := range r.added() {
+	for _, e := range r.Added() {
 		if e.Kind == kind {
 			return e, true
 		}
@@ -174,7 +175,16 @@ func (r *Registry[T]) List() []Entry[T] {
 		out = append(out, r.entries[k])
 	}
 	slices.SortStableFunc(out, func(a, b Entry[T]) int { return cmp.Compare(a.Order, b.Order) })
-	return append(out, r.added()...)
+	return append(out, r.Added()...)
+}
+
+// Kinds returns the kinds of List.
+func (r *Registry[T]) Kinds() []string {
+	var out []string
+	for _, e := range r.List() {
+		out = append(out, e.Kind)
+	}
+	return out
 }
 
 // With returns the kinds that have a capability.
@@ -185,7 +195,7 @@ func (r *Registry[T]) With(capability string) []string {
 			out = append(out, k)
 		}
 	}
-	for _, e := range r.added() {
+	for _, e := range r.Added() {
 		if e.Has(capability) {
 			out = append(out, e.Kind)
 		}

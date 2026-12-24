@@ -18,7 +18,7 @@ import (
 )
 
 // kinds asks the registries each time, because plugins come and go.
-var kinds = domain.Kinds{Engine: engines.Providers.Known, Target: targets.Providers.Known}
+var kinds = domain.Kinds{Engines: engines.Providers.Kinds, Targets: targets.Providers.Kinds}
 
 // providerProblem names what's switched on and needs an integration that this version of
 // Firstline doesn't have, for example after a downgrade, or one from a plugin that isn't there.

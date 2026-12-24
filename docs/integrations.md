@@ -142,6 +142,15 @@ Set `Display.SignIn` when it needs a key. Engines that name the same secret shar
 - A file can be up to 4 GB. If there's a command that makes a small copy, put it first in the guide as `Code`. Firstline repeats it when a file is too large.
 - Return `integration.Invalid` with the setting or `file`, and say in fixed words what's wrong with it.
 
+## Providers of a plugin
+
+Nothing installs plugins yet, but the registries are ready for them. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program.
+
+- The kind starts with the plugin's ID and a dot, such as `acme.bell`. No kind that's built in has a dot.
+- They come after those that are built in, in every list, and can't have the name of one.
+- Ask the registry each time instead of keeping a list of kinds. `domain` can't import it, so it's given the function to ask.
+- The console has those that are built in in its own files, and gets the others from `GET /api/v1/integrations`. It says who wrote them wherever people choose or trust one, and shows invisible characters, because everything a plugin says about itself is text from outside.
+
 ## When a provider is gone
 
 After a downgrade, or when somebody removes a provider or its plugin, the database and config files still name it. Firstline starts and works without it:
@@ -156,7 +165,7 @@ After a downgrade, or when somebody removes a provider or its plugin, the databa
 - The server applies the rest of its config files, leaves alone what a file says about the provider, and names the file and line. If a secret store isn't here yet, or still has another kind, that goes for its secrets too, and for the requests that use them. `firstline apply` refuses instead, so that a typo doesn't go unnoticed.
 - The watchdog skips the channel and logs that. It refuses to start when it has no other.
 
-Nobody can choose it again meanwhile. The API's description names the kinds that are built in, as examples, because plugins add others. So whoever sends one that isn't there gets a 422 that names it.
+Nobody can choose it again meanwhile. The API's description names the kinds that are built in, as examples, because plugins add others. So whoever sends one that isn't there gets a 422 that names it, and those that there are.
 
 ## What stays outside
 

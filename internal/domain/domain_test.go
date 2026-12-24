@@ -3,8 +3,8 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -204,9 +204,13 @@ func TestHiddenCharactersInAScript(t *testing.T) {
 }
 
 // builtIn is what there is without any plugin.
-var builtIn = Kinds{
-	Engine: func(kind string) bool { return slices.Contains(EngineKinds(), any(kind)) },
-	Target: func(kind string) bool { return slices.Contains(TargetKinds(), any(kind)) },
+var builtIn = Kinds{Engines: func() []string { return names(EngineKinds()) }, Targets: func() []string { return names(TargetKinds()) }}
+
+func names(kinds []any) (out []string) {
+	for _, k := range kinds {
+		out = append(out, fmt.Sprint(k))
+	}
+	return out
 }
 
 func TestSettingsSectionStartsFromDefaults(t *testing.T) {
@@ -218,6 +222,27 @@ func TestSettingsSectionStartsFromDefaults(t *testing.T) {
 	want := PublishSettings{Targets: []PublishTarget{{ID: "new", Kind: "directory", Path: "site"}}}
 	if err != nil || !reflect.DeepEqual(*value.(*PublishSettings), want) {
 		t.Fatal(value, err)
+	}
+}
+
+// Whoever writes to the API or into a file has no list to pick from, so the message is one.
+func TestUnknownKindSaysWhatThereIs(t *testing.T) {
+	there := []string{"ntfy", "acme.pager"}
+	for _, c := range []struct {
+		kind  string
+		there []string
+		want  string
+	}{
+		{"", there, "is required. Choose one of these: ntfy, acme.pager"},
+		{"", nil, "is required"},
+		{"pager", there, `this version of Firstline has no channel called "pager". Choose one of these: ntfy, acme.pager`},
+		{"other.pager", there, `no plugin here has the channel "other.pager". Choose one of these: ntfy, acme.pager`},
+		{"pager", nil, `this version of Firstline has no channel called "pager"`},
+	} {
+		var invalid *InvalidError
+		if err := UnknownKind("channel", c.kind, c.there); !errors.As(err, &invalid) || invalid.Field != "kind" || invalid.Message != c.want {
+			t.Errorf("%q: %v", c.kind, invalid)
+		}
 	}
 }
 

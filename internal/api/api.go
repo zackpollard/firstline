@@ -106,6 +106,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerPolicy()
 	a.registerResponder()
 	a.registerRepositories()
+	a.registerIntegrations()
 	a.registerRequests()
 	a.registerKnowledge()
 	a.registerAdmin()

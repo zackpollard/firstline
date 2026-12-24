@@ -42,6 +42,8 @@ type UnknownKindError struct {
 	Field, What, Kind string
 	// ID is the item that names it, when the setting is a list.
 	ID string
+	// There has the kinds that there are, for whoever is choosing one.
+	There string
 }
 
 func (e *UnknownKindError) Error() string {
@@ -49,21 +51,32 @@ func (e *UnknownKindError) Error() string {
 		return "this version of Firstline has no " + e.What
 	}
 	// Only what a plugin brings has a dot in its kind, so another version wouldn't help.
-	if plugin, _, ok := strings.Cut(e.Kind, "."); ok {
-		return fmt.Sprintf("no plugin here has the %s %q. Check that the plugin %q is installed and switched on", e.What, e.Kind, plugin)
+	if strings.Contains(e.Kind, ".") {
+		return fmt.Sprintf("no plugin here has the %s %q", e.What, e.Kind)
 	}
 	return fmt.Sprintf("this version of Firstline has no %s called %q", e.What, e.Kind)
 }
 
 // Unwrap makes it a mistake wherever somebody enters it.
-func (e *UnknownKindError) Unwrap() error { return &InvalidError{Field: e.Field, Message: e.Error()} }
+func (e *UnknownKindError) Unwrap() error {
+	return &InvalidError{Field: e.Field, Message: e.Error() + choose(e.There)}
+}
 
 // UnknownKind says that there's no integration of the kind somebody named, or that they named none.
-func UnknownKind(what, kind string) error {
+// there has the kinds to choose from.
+func UnknownKind(what, kind string, there []string) error {
+	list := strings.Join(there, ", ")
 	if kind == "" {
-		return Invalid("kind", "is required")
+		return Invalid("kind", "is required%s", choose(list))
 	}
-	return &UnknownKindError{Field: "kind", What: what, Kind: kind}
+	return &UnknownKindError{Field: "kind", What: what, Kind: kind, There: list}
+}
+
+func choose(there string) string {
+	if there == "" {
+		return ""
+	}
+	return ". Choose one of these: " + there
 }
 
 // Conflict reports that the state of something doesn't allow a change, and why.

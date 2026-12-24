@@ -1,7 +1,9 @@
 /**
  * Everything the console knows about one provider: its name, its fields and what to tell people about it.
- * The server's registry generates the data, so a new provider needs nothing here.
+ * The server's registry generates the data, so a new provider needs nothing here. What plugins add comes from the
+ * server while the console runs. So call these where Svelte tracks them, and never once for the whole module.
  */
+import { shared } from '#lib/data/shared.svelte.ts';
 import data from './integrations.json' with { type: 'json' };
 
 export type Family = keyof typeof data;
@@ -59,15 +61,36 @@ export interface Provider {
 	capabilities: string[];
 	fields: ProviderField[];
 	display: Display;
+	/** Where it comes from. One that's built in has none. */
+	plugin?: Plugin;
 }
 
-const catalog: Record<Family, Provider[]> = data;
+export interface Plugin {
+	id: string;
+	name: string;
+	by: string;
+	version: string;
+}
+
+const builtIn: Record<Family, Provider[]> = data;
+
+/** Undefined until the server has said what there is. No plugin can be an engine. */
+function added(family: Family): readonly Provider[] | undefined {
+	if (family === 'engines') return [];
+	const all: Record<typeof family, readonly object[]> | undefined = shared.integrations.data;
+	return all?.[family] as readonly Provider[] | undefined;
+}
 
 /** In the order people choose from. */
-export const providers = (family: Family): readonly Provider[] => catalog[family];
+export const providers = (family: Family): readonly Provider[] => [...builtIn[family], ...(added(family) ?? [])];
 
-/** Undefined for one that this version doesn't have, for example because a newer one stored it. */
-export const providerOf = (family: Family, kind: string): Provider | undefined => catalog[family].find((p) => p.kind === kind);
+/** Undefined for one that isn't here, for example because a newer version stored it or its plugin is gone. */
+export const providerOf = (family: Family, kind: string): Provider | undefined =>
+	builtIn[family].find((p) => p.kind === kind) ?? added(family)?.find((p) => p.kind === kind);
+
+/** Who wrote it, unless it's built in. It goes wherever people choose it or trust it, because a plugin picks its own name. */
+export const byline = (provider: Provider | undefined): string | undefined =>
+	provider?.plugin && `Plugin by ${provider.plugin.by}`;
 
 export const can = (provider: Provider | undefined, capability: string): boolean =>
 	provider?.capabilities.includes(capability) ?? false;
@@ -82,8 +105,11 @@ export function nameOf(family: Family, kind: string): string {
 export const spoken = (engine: string): string => providerOf('engines', engine)?.display.spoken ?? nameOf('engines', engine);
 
 /** Options for a `Choice`. */
-export const choices = <K extends string>(family: Family): { value: K; label: string; help: string }[] =>
-	catalog[family].map((p) => ({ value: p.kind as K, label: p.name, help: p.description }));
+export const choices = (family: Family): { value: string; label: string; help: string }[] =>
+	providers(family).map((p) => ({
+		...{ value: p.kind, label: p.name },
+		help: p.plugin ? `${byline(p)}. ${p.description}` : p.description
+	}));
 
 const what: Record<Family, string> = {
 	channels: 'kind of channel',
@@ -94,6 +120,10 @@ const what: Record<Family, string> = {
 	targets: 'kind of place to publish to'
 };
 
-/** What to say about one that this version doesn't have, or undefined when it does. */
-export const missing = (family: Family, kind: string): string | undefined =>
-	providerOf(family, kind) ? undefined : `This version of Firstline has no ${what[family]} called “${kind}”.`;
+/** What to say about one that isn't here, or undefined when it is, or when nobody knows yet. */
+export function missing(family: Family, kind: string): string | undefined {
+	if (providerOf(family, kind)) return undefined;
+	// Only what a plugin brings has a dot in its kind.
+	if (!kind.includes('.')) return `This version of Firstline has no ${what[family]} called “${kind}”.`;
+	return added(family) && `No plugin here has the ${what[family]} “${kind}”.`;
+}

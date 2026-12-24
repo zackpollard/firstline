@@ -23,7 +23,7 @@ const storeTime = 10 * time.Second
 func kindOf(name string) (secretstores.Definition, error) {
 	e, ok := secretstores.Providers.Lookup(name)
 	if !ok {
-		return secretstores.Definition{}, domain.UnknownKind("secret store", name)
+		return secretstores.Definition{}, domain.UnknownKind("secret store", name, secretstores.Providers.Kinds())
 	}
 	return e.Provider, nil
 }

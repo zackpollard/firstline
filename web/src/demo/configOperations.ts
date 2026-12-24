@@ -59,6 +59,7 @@ type Mine =
 	| 'completeMaintenance'
 	| 'cancelMaintenance'
 	| 'postMaintenanceUpdate'
+	| 'listIntegrations'
 	| 'listRunbooks'
 	| 'createRunbook'
 	| 'updateRunbook'
@@ -813,6 +814,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return say(window, body.body, me(user));
 		},
 
+		// The demo has no plugins.
+		listIntegrations: () => ({ sources: [], channels: [], stores: [], targets: [], importers: [] }),
 		listRunbooks: () => world.db.runbooks.toSorted((a, b) => a.title.localeCompare(b.title)),
 		createRunbook: ({ body, user }) => {
 			const made = {

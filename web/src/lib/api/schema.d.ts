@@ -1005,6 +1005,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The integrations that plugins add. What they say about themselves is text from outside
+         * @description Needs the viewer role.
+         */
+        get: operations["listIntegrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/maintenance": {
         parameters: {
             query?: never;
@@ -3545,6 +3565,13 @@ export interface components {
             /** @description First public update */
             update?: string;
         };
+        Integrations: {
+            channels: components["schemas"]["Provider"][];
+            importers: components["schemas"]["Provider"][];
+            sources: components["schemas"]["Provider"][];
+            stores: components["schemas"]["Provider"][];
+            targets: components["schemas"]["Provider"][];
+        };
         InvokeInputBody: {
             args: unknown;
         };
@@ -4191,6 +4218,12 @@ export interface components {
             /** @description One that jobs use already. Left out, it's a new one */
             key?: string;
         };
+        PluginRef: {
+            by: string;
+            id: string;
+            name: string;
+            version: string;
+        };
         PolicyAnswer: {
             effect: string;
             ruleId: string;
@@ -4263,6 +4296,29 @@ export interface components {
             /** @description Why it can't come in */
             refused?: string;
             theirName: string;
+        };
+        Provider: {
+            capabilities: string[];
+            description: string;
+            /** @description What the console shows besides, such as an icon and the steps to set it up. Later versions can have more in it */
+            display: unknown;
+            fields: components["schemas"]["ProviderField"][];
+            kind: string;
+            name: string;
+            /** @description Left out for one that's built in */
+            plugin?: components["schemas"]["PluginRef"];
+        };
+        ProviderField: {
+            default?: string;
+            help?: string;
+            label: string;
+            name: string;
+            options?: string[];
+            required: boolean;
+            /** @enum {string} */
+            type: "text" | "secret" | "url" | "email" | "phone" | "number" | "boolean" | "select";
+            /** @description short or medium for a value that needs little room */
+            width?: string;
         };
         PublishSettings: {
             targets: components["schemas"]["PublishTarget"][];
@@ -5120,6 +5176,7 @@ export type IncidentComponent = components['schemas']['IncidentComponent'];
 export type IncidentDetail = components['schemas']['IncidentDetail'];
 export type IncidentEdit = components['schemas']['IncidentEdit'];
 export type IncidentOpen = components['schemas']['IncidentOpen'];
+export type Integrations = components['schemas']['Integrations'];
 export type InvokeInputBody = components['schemas']['InvokeInputBody'];
 export type LineEdit = components['schemas']['LineEdit'];
 export type LoginInputBody = components['schemas']['LoginInputBody'];
@@ -5169,12 +5226,15 @@ export type PagingSettings = components['schemas']['PagingSettings'];
 export type PasswordChange = components['schemas']['PasswordChange'];
 export type PingKey = components['schemas']['PingKey'];
 export type PingKeyBody = components['schemas']['PingKeyBody'];
+export type PluginRef = components['schemas']['PluginRef'];
 export type PolicyAnswer = components['schemas']['PolicyAnswer'];
 export type PolicyRule = components['schemas']['PolicyRule'];
 export type PolicyTest = components['schemas']['PolicyTest'];
 export type PostmortemBody = components['schemas']['PostmortemBody'];
 export type ProfileEdit = components['schemas']['ProfileEdit'];
 export type Proposal = components['schemas']['Proposal'];
+export type Provider = components['schemas']['Provider'];
+export type ProviderField = components['schemas']['ProviderField'];
 export type PublishSettings = components['schemas']['PublishSettings'];
 export type PublishTarget = components['schemas']['PublishTarget'];
 export type PublishTargetStatus = components['schemas']['PublishTargetStatus'];
@@ -7245,6 +7305,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Update"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listIntegrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Integrations"];
                 };
             };
             /** @description Error */

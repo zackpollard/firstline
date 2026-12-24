@@ -26,7 +26,7 @@ vi.mock('./integrations.json', () => {
 });
 const { choices, missing, nameOf, spoken } = await import('./catalog.ts');
 const { setupFor, usualName } = await import('./setup.ts');
-const { credentialOf, credentialSecret, destination, engineSecrets, secretUses, targetBody, targetFields, targetKinds } =
+const { credentialOf, credentialSecret, destination, engineSecrets, secretUses, targetBody, targetFields } =
 	await import('#lib/people/publishing.ts');
 
 describe('providers that the console was not written for', () => {
@@ -34,7 +34,7 @@ describe('providers that the console was not written for', () => {
 		expect(choices('channels')).toEqual([{ value: 'siren', label: 'siren', help: '' }]);
 		expect(setupFor('bell', 'https://firstline.example/ingest/fli_abc').steps[0]!.code!.text).toContain('fli_abc');
 		expect([usualName('bell'), usualName('any'), spoken('two')]).toEqual(['bell', '', 'two']);
-		expect(targetKinds.map((k) => k.value)).toEqual(['shelf', 'vault']);
+		expect(choices('targets').map((k) => k.value)).toEqual(['shelf', 'vault']);
 		const shelf = { id: 'a', kind: 'shelf' as never, enabled: true, bucket: 'left over' };
 		expect([targetFields('shelf'), credentialOf('shelf'), destination(shelf)]).toEqual([[], undefined, '']);
 		expect(targetBody(shelf).bucket).toBe('');

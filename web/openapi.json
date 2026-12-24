@@ -2768,6 +2768,49 @@
         ],
         "type": "object"
       },
+      "Integrations": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "importers": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "stores": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "channels",
+          "stores",
+          "targets",
+          "importers"
+        ],
+        "type": "object"
+      },
       "InvokeInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -4906,6 +4949,30 @@
         },
         "type": "object"
       },
+      "PluginRef": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "by",
+          "version"
+        ],
+        "type": "object"
+      },
       "PolicyAnswer": {
         "additionalProperties": false,
         "properties": {
@@ -5152,6 +5219,98 @@
           "check",
           "muted",
           "changed"
+        ],
+        "type": "object"
+      },
+      "Provider": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "display": {
+            "description": "What the console shows besides, such as an icon and the steps to set it up. Later versions can have more in it"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderField"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/PluginRef",
+            "description": "Left out for one that's built in"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "description",
+          "capabilities",
+          "fields",
+          "display"
+        ],
+        "type": "object"
+      },
+      "ProviderField": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "secret",
+              "url",
+              "email",
+              "phone",
+              "number",
+              "boolean",
+              "select"
+            ],
+            "type": "string"
+          },
+          "width": {
+            "description": "short or medium for a value that needs little room",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type",
+          "required"
         ],
         "type": "object"
       },
@@ -11164,6 +11323,46 @@
         "summary": "Post a public update",
         "tags": [
           "Incidents"
+        ]
+      }
+    },
+    "/api/v1/integrations": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listIntegrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "The integrations that plugins add. What they say about themselves is text from outside",
+        "tags": [
+          "Administration"
         ]
       }
     },

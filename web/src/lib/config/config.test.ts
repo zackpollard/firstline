@@ -46,7 +46,8 @@ import {
 	timeRange,
 	usualStart
 } from './schedule.ts';
-import { heartbeatSetup, setupFor, shellQuoted, sourceKinds, usualName } from './setup.ts';
+import { choices } from './catalog.ts';
+import { heartbeatSetup, setupFor, shellQuoted, usualName } from './setup.ts';
 import { barDate, dayText, notableDay, percentText, uptimeSummary } from './uptime.ts';
 import { exampleMessage, mappingConfig, mappingOf, readMessage, usualMapping } from './webhook.ts';
 
@@ -532,7 +533,7 @@ describe('setup instructions', () => {
 	const address = 'https://firstline.example/ingest/fli_abc';
 
 	it('have the exact address for every tool', () => {
-		for (const { value } of sourceKinds) {
+		for (const { value } of choices('sources')) {
 			const setup = setupFor(value, address);
 			const everything = JSON.stringify(setup);
 			expect(everything, value).toContain(address);

@@ -43,7 +43,7 @@ const (
 func importerOf(kind string) (importers.Definition, error) {
 	e, ok := importers.Providers.Lookup(kind)
 	if !ok {
-		return importers.Definition{}, domain.UnknownKind("importer", kind)
+		return importers.Definition{}, domain.UnknownKind("importer", kind, importers.Providers.Kinds())
 	}
 	return e.Provider, nil
 }
