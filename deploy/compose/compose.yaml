@@ -3,7 +3,7 @@
 name: firstline
 services:
   firstline:
-    image: ghcr.io/zackpollard/firstline:0.13.0
+    image: ghcr.io/zackpollard/firstline:0.14.0
     restart: unless-stopped
     # Only this host can connect, such as a reverse proxy on it.
     ports: ["127.0.0.1:8080:8080"]
