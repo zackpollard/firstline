@@ -3,7 +3,7 @@ import { hoursAt, minutesOf } from '../lib/people/hours.ts';
 import { turnAt } from '../lib/people/schedule.ts';
 import { withApproval } from './approval.ts';
 import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
-import { channelKinds, fieldsAsked } from './people-channels.ts';
+import { channelKinds, chatApp, fieldsAsked } from './people-channels.ts';
 import { free, pause, refuse, secret, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
 import { proposalTool, platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
@@ -182,6 +182,8 @@ export function people(world: World): Pick<Handlers, Operations> {
 			.map((f) => [f.name, given[f.name] ?? f.default ?? 'false']);
 		return options.length ? { chatOptions: Object.fromEntries(options) as Record<string, string> } : {};
 	}
+	/** When whoever opened the link to a bot has done there what it asks for. */
+	let linkedAt = 0;
 	const summaryOf = (kind: string) => channelKinds.find((k) => k.kind === kind)?.name ?? kind;
 
 	// The responder -----------------------------------------------------------
@@ -292,8 +294,17 @@ export function people(world: World): Pick<Handlers, Operations> {
 			changed(user, 'escalation.delete', 'escalation', path.id);
 		},
 
-		linkChat: ({ body }) => ({ link: 'https://example.invalid/start', text: '', code: 'demo', account: body.code ? '143' : '' }),
-		findChatRooms: () => ({ rooms: [{ id: '-100143', name: 'On call' }], add: '' }),
+		linkChat: ({ body }) => {
+			const chat = chatApp(body.kind);
+			if (body.code) return { link: '', text: '', code: '', account: Date.now() > linkedAt ? chat.account : '' };
+			linkedAt = Date.now() + (chat.sends ? 5_000 : 0); // so there's time to see what to send
+			const code = secret('link').replace('_', '');
+			return { link: 'https://example.invalid/start', text: chat.sends ? code : '', code, account: '' };
+		},
+		findChatRooms: ({ body }) => {
+			const { rooms, add } = chatApp(body.kind);
+			return { rooms: [...rooms], add };
+		},
 		listChannelKinds: () => channelKinds,
 		getWebPushKey: () => ({ key: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' }),
 		listChannels: ({ path, user }) => {

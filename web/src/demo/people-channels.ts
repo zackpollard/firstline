@@ -20,3 +20,27 @@ export function fieldsAsked(kind: string, given: Record<string, string>): readon
 	const way = display.ways.find((w) => Object.keys(given).every((name) => !given[name] || w.fields.includes(name)));
 	return way && fields.filter((field) => way.fields.includes(field.name));
 }
+
+/** What a chat app knows: somebody's account, the chats that its bot is in, and whether people send the code themselves. */
+const chatApps = {
+	telegram: { account: '143', sends: false, rooms: [], add: '' },
+	slack: {
+		account: 'U0EXAMPLE01',
+		sends: true,
+		rooms: [
+			{ id: 'C0EXAMPLE01', name: '#on-call' },
+			{ id: 'C0EXAMPLE02', name: '#incidents' }
+		],
+		add: ''
+	},
+	discord: {
+		account: '@200000000000000001',
+		sends: true,
+		rooms: [
+			{ id: '100000000000000001', name: '#on-call in Harbour Lane' },
+			{ id: '100000000000000002', name: '#incidents in Harbour Lane' }
+		],
+		add: 'https://example.invalid/invite'
+	}
+};
+export const chatApp = (kind: string) => chatApps[kind as keyof typeof chatApps] ?? chatApps.telegram;
