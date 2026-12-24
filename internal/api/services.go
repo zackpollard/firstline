@@ -98,6 +98,8 @@ type ChannelService interface {
 	// Test sends a test message and reports the provider's answer.
 	Test(ctx context.Context, channelID string) error
 	WebPushKey(ctx context.Context) (string, error)
+	// StartPairing returns a code that makes an app a channel of this person.
+	StartPairing(ctx context.Context, userID string) (*core.Pairing, error)
 }
 
 // OnCallService is paging.Service.

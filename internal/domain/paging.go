@@ -28,8 +28,19 @@ type Channel struct {
 	Unlinked     bool              `json:"unlinked,omitempty" doc:"A chat that nobody is linked to yet, so only Acknowledge works there"`
 	TestedAt     *time.Time        `json:"testedAt"`
 	LastError    string            `json:"lastError"`
+	Device       *Device           `json:"device,omitempty" doc:"What the browser or app behind a \"This device\" channel says about itself"`
 	CreatedAt    time.Time         `json:"createdAt"`
 	UpdatedAt    time.Time         `json:"updatedAt"`
+}
+
+// Device is the browser or app behind a channel that pushes to it.
+type Device struct {
+	ChannelID string     `json:"-"`
+	KeyHash   *string    `json:"-"`
+	Platform  string     `json:"platform" enum:",android,ios" doc:"Empty for a browser"`
+	Version   string     `json:"version" doc:"The app's version"`
+	Speaks    int        `json:"-"`
+	ArrivedAt *time.Time `json:"arrivedAt" doc:"When it last said that a page or a test arrived. Null if it never has."`
 }
 
 // Rota shares on-call between members in turn, ShiftDays at a time from StartsAt.
@@ -174,5 +185,8 @@ type PageDelivery struct {
 	Error          string         `json:"error"`
 	CreatedAt      time.Time      `json:"createdAt"`
 	SentAt         *time.Time     `json:"sentAt"`
-	AckedAt        *time.Time     `json:"ackedAt"`
+	// ArriveBy is only set for a device that has said before when something arrived.
+	ArriveBy  *time.Time `json:"-"`
+	ArrivedAt *time.Time `json:"arrivedAt" doc:"When the phone or browser said that it showed the page"`
+	AckedAt   *time.Time `json:"ackedAt"`
 }

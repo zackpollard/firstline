@@ -1,4 +1,5 @@
-// Package webpush sends pages to a browser that subscribed to them.
+// Package webpush sends pages to a browser or an app that subscribed to them. docs/apps.md says
+// what both sides of that can count on.
 package webpush
 
 import (
@@ -6,7 +7,9 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"strings"
+	"time"
 
 	push "github.com/SherClockHolmes/webpush-go"
 
@@ -14,9 +17,73 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
-// longestPush is what's left of the 4,096 bytes a push service has to accept once
-// the message is encrypted.
-const longestPush = 3993
+const (
+	// Sealed is the size of every message once it's encrypted, so that its length says nothing. A
+	// push service takes 4,096 bytes, but Apple takes no more with everything a relay adds.
+	Sealed = 2800
+	// longest is what's left of that for the message: 86 bytes go in front, and 17 behind.
+	longest = Sealed - 103
+	// Version is that of docs/apps.md.
+	Version = 1
+)
+
+// page is the message in docs/apps.md. Apps and service workers of any age read it, so it only
+// ever gains fields.
+type page struct {
+	V          int    `json:"v"`
+	Title      string `json:"title,omitempty"`
+	Body       string `json:"body,omitempty"`
+	URL        string `json:"url"`
+	AckURL     string `json:"ackUrl,omitempty"`
+	ArrivedURL string `json:"arrivedUrl,omitempty"`
+	SentAt     string `json:"sentAt,omitempty"`
+	Urgent     bool   `json:"urgent"`
+	Loud       bool   `json:"loud"`
+	Final      bool   `json:"final"`
+}
+
+// declared is a page that Safari can show without our service worker. The worker still runs first,
+// and what it shows counts.
+type declared struct {
+	WebPush      int  `json:"web_push"`
+	Mutable      bool `json:"mutable"`
+	Notification struct {
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		Navigate string `json:"navigate"`
+		Data     page   `json:"data"`
+	} `json:"notification"`
+}
+
+// loud is whether a phone plays it through silent mode, and gets it at once while it saves its battery.
+func loud(m channels.Message) bool { return m.Urgent || !m.Final }
+
+func (w Channel) render(m channels.Message) string {
+	p := page{V: Version, Title: m.Title, Body: m.Body, URL: m.URL, AckURL: m.AckURL, ArrivedURL: m.ArrivedURL, Urgent: m.Urgent, Loud: loud(m), Final: m.Final}
+	if !m.SentAt.IsZero() {
+		p.SentAt = m.SentAt.UTC().Format(time.RFC3339)
+	}
+	var out any = p
+	if w.declares(m) {
+		d := declared{WebPush: 8030, Mutable: true}
+		d.Notification.Title, d.Notification.Body, d.Notification.Navigate = m.Title, m.Body, m.URL
+		if m.URL == "" {
+			d.Notification.Navigate = w.Subscriber + "/app/" // it has to be a whole address
+		}
+		p.Title, p.Body = "", ""
+		d.Notification.Data = p
+		out = d
+	}
+	b, _ := json.Marshal(out) // strings, numbers and booleans always encode
+	return string(b)
+}
+
+// declares is for Safari, once this browser has reported something. The service worker of an older
+// Firstline can't read this form, and doesn't report either.
+func (w Channel) declares(m channels.Message) bool {
+	u, err := url.Parse(w.Subscription.Endpoint)
+	return err == nil && m.Reports && strings.HasSuffix(u.Hostname(), ".push.apple.com")
+}
 
 type Channel struct {
 	Client                      integration.HTTP
@@ -25,13 +92,9 @@ type Channel struct {
 }
 
 func (w Channel) Send(ctx context.Context, m channels.Message) (channels.Result, error) {
-	payload := m.Fit(longestPush, channels.Octets, func(m channels.Message) string {
-		b, _ := json.Marshal(m) // strings and booleans always encode
-		return string(b)
-	})
-	opts := push.Options{HTTPClient: w.Client, Subscriber: w.Subscriber, TTL: 3600, VAPIDPublicKey: w.Public, VAPIDPrivateKey: w.Private}
-	// A phone saving its battery may sit on anything less until it's next used.
-	if m.Urgent || !m.Final {
+	payload := m.Fit(longest, channels.Octets, w.render)
+	opts := push.Options{HTTPClient: w.Client, Subscriber: w.Subscriber, TTL: 3600, RecordSize: Sealed, VAPIDPublicKey: w.Public, VAPIDPrivateKey: w.Private}
+	if loud(m) {
 		opts.Urgency = push.UrgencyHigh
 	}
 	res, err := push.SendNotificationWithContext(ctx, []byte(payload), &w.Subscription, &opts)
@@ -41,7 +104,7 @@ func (w Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	defer res.Body.Close()
 	switch {
 	case res.StatusCode == 404 || res.StatusCode == 410:
-		return channels.Result{}, channels.Expired("the browser push subscription expired")
+		return channels.Result{}, channels.Expired(channels.PushExpired)
 	case res.StatusCode < 200 || res.StatusCode >= 300:
 		return channels.Result{}, channels.ResponseError(res)
 	}
@@ -80,7 +143,7 @@ func subscription(raw json.RawMessage) (push.Subscription, error) {
 func Definition() channels.Definition {
 	return channels.Definition{
 		Info: integration.Info{
-			Kind: "webpush", Name: "Web Push", Description: "Send to this browser's push subscription.", Docs: "docs/integrations.md#channels",
+			Kind: "webpush", Name: "Web Push", Description: "Send to this browser's push subscription, or to the app on a phone.", Docs: "docs/integrations.md#channels",
 			Fields: []integration.Field{
 				integration.Required("endpoint", "Subscription endpoint", "url"),
 				integration.Required("keys.auth", "Authentication key", "secret"),
@@ -100,6 +163,6 @@ func Definition() channels.Definition {
 				return Channel{Client: s.HTTP(), Subscription: sub, Private: s.Private, Public: s.Public, Subscriber: s.Subscriber}
 			}, nil
 		},
-		Longest: 4096,
+		Longest: Sealed,
 	}
 }

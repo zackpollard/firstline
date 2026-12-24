@@ -153,6 +153,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/pairing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pair the app on your phone
+         * @description Needs the viewer role.
+         */
+        post: operations["startPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/rooms": {
         parameters: {
             query?: never;
@@ -2864,6 +2884,8 @@ export interface components {
             };
             /** Format: date-time */
             createdAt: string;
+            /** @description What the browser or app behind a "This device" channel says about itself */
+            device?: components["schemas"]["Device"];
             enabled: boolean;
             /** @description Lowercase hexadecimal SHA-256 of the browser push endpoint in UTF-8 */
             endpointHash?: string;
@@ -3225,6 +3247,20 @@ export interface components {
             grant?: {
                 [key: string]: string;
             };
+        };
+        Device: {
+            /**
+             * Format: date-time
+             * @description When it last said that a page or a test arrived. Null if it never has.
+             */
+            arrivedAt: string | null;
+            /**
+             * @description Empty for a browser
+             * @enum {string}
+             */
+            platform: "" | "android" | "ios";
+            /** @description The app's version */
+            version: string;
         };
         EngineStatus: {
             installLog?: string;
@@ -4094,6 +4130,11 @@ export interface components {
         PageDelivery: {
             /** Format: date-time */
             ackedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the phone or browser said that it showed the page
+             */
+            arrivedAt: string | null;
             /** Format: int64 */
             attempts: number;
             channelId: string | null;
@@ -4141,6 +4182,12 @@ export interface components {
             remindMinutes: number;
             /** Format: int64 */
             unresolvedMinutes: number;
+        };
+        Pairing: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description For the app, as a QR code or opened on the phone itself. Treat it like a password until it's used. */
+            link: string;
         };
         PasswordChange: {
             current: string;
@@ -5037,6 +5084,7 @@ export type CreatedToken = components['schemas']['CreatedToken'];
 export type CreatedWebhook = components['schemas']['CreatedWebhook'];
 export type DayUptime = components['schemas']['DayUptime'];
 export type DecisionBody = components['schemas']['DecisionBody'];
+export type Device = components['schemas']['Device'];
 export type EngineStatus = components['schemas']['EngineStatus'];
 export type EngineTest = components['schemas']['EngineTest'];
 export type ErrorDetail = components['schemas']['ErrorDetail'];
@@ -5111,6 +5159,7 @@ export type PageDelivery = components['schemas']['PageDelivery'];
 export type PageReason = components['schemas']['PageReason'];
 export type PageTarget = components['schemas']['PageTarget'];
 export type PagingSettings = components['schemas']['PagingSettings'];
+export type Pairing = components['schemas']['Pairing'];
 export type PasswordChange = components['schemas']['PasswordChange'];
 export type PingKey = components['schemas']['PingKey'];
 export type PingKeyBody = components['schemas']['PingKeyBody'];
@@ -5451,6 +5500,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatLinkResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    startPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pairing"];
                 };
             };
             /** @description Error */

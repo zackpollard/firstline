@@ -115,6 +115,12 @@ type ChatRoom struct {
 	Name string `json:"name"`
 }
 
+// Pairing is a code that makes an app a channel of whoever shows it.
+type Pairing struct {
+	Link      string    `json:"link" doc:"For the app, as a QR code or opened on the phone itself. Treat it like a password until it's used."`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
 type OnCallNow struct {
 	PolicyID string       `json:"policyId"`
 	Steps    []OnCallStep `json:"steps"`

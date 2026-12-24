@@ -94,6 +94,13 @@ func (a *API) registerPaging() {
 		key, err := a.Channels.WebPushKey(ctx)
 		return WebPushKey{Key: key}, err
 	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/pairing", "startPairing", "Pair the app on your phone", func(ctx context.Context, _ *None) (*core.Pairing, error) {
+		u, err := person(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Channels.StartPairing(ctx, u.ID)
+	})
 	handle(a, domain.RoleViewer, tagPaging, http.MethodGet, "/users/{id}/channels", "listChannels", "How to reach someone", func(ctx context.Context, in *ByID) ([]domain.Channel, error) {
 		if err := a.mine(ctx, in.ID); err != nil {
 			return nil, err

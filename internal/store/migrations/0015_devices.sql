@@ -1,0 +1,20 @@
+-- The browser or the app behind a "This device" channel. The channel itself has the push address.
+CREATE TABLE devices (
+    channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+    key_hash   TEXT UNIQUE,               -- what an app looks after its own channel with; a browser has none
+    platform   TEXT NOT NULL DEFAULT '',  -- android or ios
+    version    TEXT NOT NULL DEFAULT '',  -- of the app
+    speaks     INTEGER NOT NULL DEFAULT 0, -- the version of docs/apps.md that the app knows
+    arrived_at BIGINT                     -- when it last said that something arrived; empty if it never has
+);
+
+-- Codes that somebody has on their screen, for an app to scan.
+CREATE TABLE pairings (
+    code_hash TEXT PRIMARY KEY,
+    user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires   BIGINT NOT NULL
+);
+
+-- When a phone that usually says so should have said that the page arrived, and when it did.
+ALTER TABLE page_deliveries ADD COLUMN arrive_by BIGINT;
+ALTER TABLE page_deliveries ADD COLUMN arrived_at BIGINT;

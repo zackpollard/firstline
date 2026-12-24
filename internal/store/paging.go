@@ -271,11 +271,11 @@ func (s *Store) LivePages(ctx context.Context) ([]domain.Page, error) {
 	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE status IN ('held', 'active') ORDER BY created_at, id`)
 }
 
-const deliveryCols = `id, page_id, user_id, channel_id, channel_kind, step, round, status, attempts, next_attempt_at, provider_ref, cancel_token_enc, ack_hash, error, created_at, sent_at, acked_at`
+const deliveryCols = `id, page_id, user_id, channel_id, channel_kind, step, round, status, attempts, next_attempt_at, provider_ref, cancel_token_enc, ack_hash, error, created_at, sent_at, arrive_by, arrived_at, acked_at`
 
 func scanDelivery(r scanner) (d domain.PageDelivery, err error) {
 	err = r.Scan(&d.ID, &d.PageID, &d.UserID, &d.ChannelID, &d.ChannelKind, &d.Step, &d.Round, &d.Status, &d.Attempts, timePtrCol{&d.NextAttemptAt},
-		&d.ProviderRef, &d.CancelTokenEnc, &d.AckHash, &d.Error, timeCol{&d.CreatedAt}, timePtrCol{&d.SentAt}, timePtrCol{&d.AckedAt})
+		&d.ProviderRef, &d.CancelTokenEnc, &d.AckHash, &d.Error, timeCol{&d.CreatedAt}, timePtrCol{&d.SentAt}, timePtrCol{&d.ArriveBy}, timePtrCol{&d.ArrivedAt}, timePtrCol{&d.AckedAt})
 	return d, err
 }
 

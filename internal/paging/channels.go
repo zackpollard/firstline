@@ -30,6 +30,9 @@ func (c *Channels) clean(ctx context.Context, ch domain.Channel) domain.Channel 
 		if c.s.d.Box.OpenJSON("channel/"+ch.ID, ch.ConfigEnc, &sub) == nil && sub.Endpoint != "" {
 			ch.EndpointHash = id.Hash(sub.Endpoint)
 		}
+		if d, err := c.s.d.Store.Device(ctx, ch.ID); err == nil {
+			ch.Device = &d
+		}
 	}
 	c.chatOptions(&ch)
 	ch.Unlinked = c.unlinked(ctx, ch)
@@ -99,6 +102,11 @@ func (c *Channels) put(ctx context.Context, by domain.Actor, ch domain.Channel, 
 					return err
 				}
 			}
+			if saved.ConfigEnc != previous { // whoever had this channel so far doesn't any more
+				if err := c.s.d.Store.ForgetDevice(ctx, saved.ID); err != nil {
+					return err
+				}
+			}
 			saved.Summary, saved.LastError, saved.TestedAt = summary, "", nil
 		}
 		if err := c.s.d.Store.PutChannel(ctx, &saved); err != nil {
@@ -138,7 +146,9 @@ func (c *Channels) Test(ctx context.Context, channelID string) error {
 	}
 	provider, err := c.s.provider(ctx, ch, "")
 	if err == nil {
-		_, err = provider.Send(ctx, channels.Message{Title: "Firstline test", Body: "This channel can receive pages.", Final: true})
+		m := channels.Message{Title: "Firstline test", Body: "This channel can receive pages.", Final: true}
+		c.s.addressed(ctx, ch, c.s.testToken(ch.ID), &m)
+		_, err = provider.Send(ctx, m)
 	}
 	now := c.s.d.Clock.Now()
 	if e := c.s.d.Store.PagingChannelResult(ctx, ch, problem(err), &now, errors.Is(err, channels.ErrExpired)); e != nil {

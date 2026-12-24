@@ -1,0 +1,126 @@
+package webpush
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	push "github.com/SherClockHolmes/webpush-go"
+
+	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/paging/channels/webpush/pushtest"
+)
+
+type to struct{ *url.URL }
+
+func (to to) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = to.Scheme, to.Host
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// send returns what the phone gets, and the request that brought it.
+func send(t *testing.T, endpoint string, m channels.Message) (message string, sent *http.Request) {
+	t.Helper()
+	phone := pushtest.New()
+	var body []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		sent = r
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	address, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, public, err := push.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := subscription(phone.Subscription(endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := Channel{Client: &http.Client{Transport: to{address}}, Subscription: sub, Subscriber: "https://firstline.example.com", Private: private, Public: public}
+	if _, err := ch.Send(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != Sealed {
+		t.Errorf("its length says something: %d", len(body))
+	}
+	plain, err := phone.Open(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(plain), sent
+}
+
+var message = channels.Message{
+	Title: "Photos is down", Body: "A person is needed.", URL: "https://firstline.example.com/app/incidents/9",
+	AckURL: "https://firstline.example.com/ack/abc", ArrivedURL: "https://firstline.example.com/ack/abc/arrived",
+	SentAt: time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC), Urgent: true,
+}
+
+func TestMessage(t *testing.T) {
+	const want = `{"v":1,"title":"Photos is down","body":"A person is needed.","url":"https://firstline.example.com/app/incidents/9","ackUrl":"https://firstline.example.com/ack/abc","arrivedUrl":"https://firstline.example.com/ack/abc/arrived","sentAt":"2026-12-24T03:00:00Z","urgent":true,"loud":true,"final":false}`
+	got, r := send(t, "https://push.example.com/sub", message)
+	if got != want || r.Header.Get("Urgency") != "high" || r.Header.Get("TTL") != "3600" {
+		t.Error(got, r.Header)
+	}
+	page := message
+	page.Urgent = false
+	if got, r := send(t, "https://push.example.com/sub", page); !strings.Contains(got, `"urgent":false,"loud":true`) || r.Header.Get("Urgency") != "high" {
+		t.Error("a page has to be heard whether it's urgent or not", got)
+	}
+	if got, _ := send(t, "https://push.example.com/sub", channels.Message{Title: "Firstline test", Final: true}); got != `{"v":1,"title":"Firstline test","url":"","urgent":false,"loud":false,"final":true}` {
+		t.Error(got)
+	}
+}
+
+// What doesn't fit is cut from the body. The links and the marks always arrive.
+func TestLongMessage(t *testing.T) {
+	for _, endpoint := range []string{"https://push.example.com/sub", "https://web.push.apple.com/sub"} {
+		m := message
+		m.Reports = true
+		m.Title, m.Body = strings.Repeat("é🙂 ", 200), strings.Repeat("rm -rf \"/tmp/🙂\" && ", 1000)
+		got, _ := send(t, endpoint, m)
+		var v struct {
+			page
+			Notification struct{ Data page }
+		}
+		if err := json.Unmarshal([]byte(got), &v); err != nil {
+			t.Fatal(err)
+		}
+		if v.AckURL+v.Notification.Data.AckURL != m.AckURL || !v.Loud && !v.Notification.Data.Loud {
+			t.Error(got)
+		}
+	}
+}
+
+// Safari on an iPhone shows this form itself when the service worker doesn't.
+func TestDeclaredMessage(t *testing.T) {
+	const apple = "https://web.push.apple.com/abc"
+	known := message
+	known.Reports = true
+	const want = `{"web_push":8030,"mutable":true,"notification":{"title":"Photos is down","body":"A person is needed.","navigate":"https://firstline.example.com/app/incidents/9","data":{"v":1,"url":"https://firstline.example.com/app/incidents/9","ackUrl":"https://firstline.example.com/ack/abc","arrivedUrl":"https://firstline.example.com/ack/abc/arrived","sentAt":"2026-12-24T03:00:00Z","urgent":true,"loud":true,"final":false}}}`
+	if got, _ := send(t, apple, known); got != want {
+		t.Error(got)
+	}
+	// The worker of an older Firstline would show that something happened and not what.
+	if got, _ := send(t, apple, message); strings.Contains(got, "web_push") || !strings.Contains(got, `"title":"Photos is down"`) {
+		t.Error("nobody knows that this browser can read it", got)
+	}
+	if got, _ := send(t, "https://push.apple.com.example.com/abc", known); strings.Contains(got, "web_push") {
+		t.Error("that isn't Safari", got)
+	}
+	test := channels.Message{Title: "Firstline test", Final: true, Reports: true}
+	if got, _ := send(t, apple, test); !strings.Contains(got, `"navigate":"https://firstline.example.com/app/"`) {
+		t.Error("Safari drops a message that leads nowhere", got)
+	}
+}

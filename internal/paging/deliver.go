@@ -211,7 +211,12 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if err == nil {
 		send, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		s.addressed(ctx, ch, token, &message)
 		result, err = provider.Send(send, message)
+		if err == nil && message.Reports {
+			by := s.d.Clock.Now().Add(arrival)
+			d.ArriveBy = &by
+		}
 		// The owner may remove the channel between acknowledgement and cancellation.
 		if e, _ := channels.Providers.Lookup(string(ch.Kind)); e.Has("repeat") && result.Ref != "" {
 			d.CancelTokenEnc = s.d.Box.Seal("cancel/"+d.ID, result.CancelToken)

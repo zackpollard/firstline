@@ -48,8 +48,8 @@ func (s *Store) ClaimPageDelivery(ctx context.Context, d domain.PageDelivery, no
 }
 
 func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) error {
-	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,cancel_token_enc=?,error=?,sent_at=?,acked_at=?
- WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.CancelTokenEnc, d.Error, msPtr(d.SentAt), msPtr(d.AckedAt), d.ID, d.Attempts)
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,cancel_token_enc=?,error=?,sent_at=?,arrive_by=?,acked_at=?
+ WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.CancelTokenEnc, d.Error, msPtr(d.SentAt), msPtr(d.ArriveBy), msPtr(d.AckedAt), d.ID, d.Attempts)
 	return err
 }
 

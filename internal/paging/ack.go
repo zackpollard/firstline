@@ -119,6 +119,7 @@ func (s *Service) AckHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ack/{token}", s.ackPage)
 	mux.HandleFunc("POST /ack/{token}", s.ackPage)
+	mux.HandleFunc("POST /ack/{token}/arrived", s.arrivedHandler)
 	return mux
 }
 
@@ -126,55 +127,62 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
-	ctx := r.Context()
-	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(r.PathValue("token")))
+	p, room, name, err := s.followLink(r)
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		s.ackAnswer(w, p, room, name, err)
+		return
+	}
 	if err != nil {
 		ackError(w, err)
 		return
-	}
-	p, err := s.d.Store.PageState(ctx, d.PageID)
-	if err != nil {
-		ackError(w, err)
-		return
-	}
-	i, err := s.d.Store.Incident(ctx, p.IncidentID)
-	if err != nil {
-		ackError(w, err)
-		return
-	}
-	last, err := s.d.Store.LatestPage(ctx, i.ID)
-	if err != nil {
-		ackError(w, err)
-		return
-	}
-	if last.ID != p.ID || p.Status == domain.PageCancelled || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
-		ackError(w, domain.ErrConflict)
-		return
-	}
-	if r.Method == http.MethodPost {
-		updated, err := s.Ack(ctx, d.PageID, d.UserID, "the signed link")
-		if err != nil {
-			ackError(w, err)
-			return
-		}
-		p = *updated
-	}
-	name := "a former user"
-	if p.AckedBy != nil {
-		u, err := s.d.Store.User(ctx, *p.AckedBy)
-		if err != nil {
-			ackError(w, err)
-			return
-		}
-		name = nameOf(u)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ackTemplate.Execute(w, struct {
 		Title, Body, Name, URL string
 		Acked                  bool
-	}{p.Title, p.Body, name, s.room(i.Number), p.Status == domain.PageAcked}); err != nil {
+	}{p.Title, p.Body, name, room, p.Status == domain.PageAcked}); err != nil {
 		s.d.Log.Warn("Could not display the acknowledgement page")
 	}
+}
+
+// followLink finds the page of a link, and acknowledges it if that's what was asked. It returns the
+// address of its incident room too, and who acknowledged it.
+func (s *Service) followLink(r *http.Request) (p domain.Page, room, name string, err error) {
+	ctx := r.Context()
+	d, err := s.d.Store.DeliveryByAckHash(ctx, id.Hash(r.PathValue("token")))
+	if err != nil {
+		return p, "", "", err
+	}
+	if p, err = s.d.Store.PageState(ctx, d.PageID); err != nil {
+		return p, "", "", err
+	}
+	i, err := s.d.Store.Incident(ctx, p.IncidentID)
+	if err != nil {
+		return p, "", "", err
+	}
+	last, err := s.d.Store.LatestPage(ctx, i.ID)
+	if err != nil {
+		return p, "", "", err
+	}
+	if last.ID != p.ID || p.Status == domain.PageCancelled || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+		return p, "", "", domain.ErrConflict
+	}
+	if r.Method == http.MethodPost {
+		updated, err := s.Ack(ctx, d.PageID, d.UserID, "the signed link")
+		if err != nil {
+			return p, "", "", err
+		}
+		p = *updated
+	}
+	name = "a former user"
+	if p.AckedBy != nil {
+		u, err := s.d.Store.User(ctx, *p.AckedBy)
+		if err != nil {
+			return p, "", "", err
+		}
+		name = nameOf(u)
+	}
+	return p, s.room(i.Number), name, nil
 }
 
 func ackError(w http.ResponseWriter, err error) {
