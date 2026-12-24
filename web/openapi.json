@@ -6561,7 +6561,8 @@
           },
           "kind": {
             "examples": [
-              "infisical"
+              "infisical",
+              "onepassword"
             ],
             "type": "string"
           },

@@ -9,7 +9,7 @@ func ChannelKinds() []any {
 }
 func TargetKinds() []any      { return []any{"directory", "s3", "github"} }
 func EngineKinds() []any      { return []any{"claude-code", "anthropic"} }
-func SecretStoreKinds() []any { return []any{"infisical"} }
+func SecretStoreKinds() []any { return []any{"infisical", "onepassword"} }
 
 const defaultEngine = "claude-code"
 

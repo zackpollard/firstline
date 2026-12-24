@@ -264,7 +264,7 @@ FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m .
 
 ## Ask an app a question
 
-Use **Settings → Secrets** to store a read-only key or connect a store you have already, such as [Infisical](#secrets-in-infisical). The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
+Use **Settings → Secrets** to store a read-only key or connect a store you have already: [Infisical](#secrets-in-infisical) or [1Password](#secrets-in-1password). The form shows what to do there. Keep only the keys Firstline needs in one place, and give it a login that can read nothing else. Changing the store's address requires the login again.
 
 Use **Test login** to check which keys the login sees. Firstline shows the list once. Check in the store itself what else the login may do. Under **Secret access**, choose the source, name the key and enter each allowed host, with its port if present. Keep descriptions free of credentials. The responder reads them.
 
@@ -289,6 +289,32 @@ The three have separate accounts, and each refuses a login of the others like a 
 Put the keys in a project of their own and give Firstline's machine identity the role **Viewer** there. That works with every plan. A role for a single folder is a custom role, which needs a paid plan or a license for your own server.
 
 Firstline was tried with Infisical 0.146, 0.154 and 0.167. For servers before 0.150 it uses Infisical's older API by itself. After three wrong logins, newer versions lock the identity, by default for five minutes. Then it refuses the right client secret too. **Test login** says so.
+
+### Secrets in 1Password
+
+Firstline reads 1Password through a [Connect server](https://www.1password.dev/connect/get-started), which you run yourself. Enter the address you gave it, such as `http://connect.example.com:8080`, and an access token that can read one vault only. A Connect server can't read your Personal, Private, Employee or Shared vault, so the keys need a vault of their own anyway. [Certificates from your own authority](configuration.md#certificates-from-your-own-authority), plain HTTP and `localhost` in a container are the same as for Infisical.
+
+A secret goes by the same reference that 1Password uses:
+
+```
+Firstline/Queue/password
+Firstline/Queue/Read only/API token
+op://Firstline/Queue/password
+```
+
+That's the vault, the item, the section if you want to name it, and the field. What 1Password copies as a secret reference works as it is. Upper and lower case don't matter. Every part can also be an ID, and has to be one when the name has a slash, a question mark or a quote in it. If two things share a name, Firstline refuses the key instead of guessing. It does the same when a key fits the name of one field and the ID of another. That can happen because built-in fields have IDs that read like names: in a database, the field `server` has the ID `hostname`.
+
+Without a section, the item's built-in fields come first, then one that somebody added outside of all sections, and then one in a section, if only one has that name. 1Password keeps what's added outside of all sections in a hidden section, `add more`. To use such a field when a built-in one has the same name, write `Firstline/Queue/add more/password`. The references that 1Password copies have that section too.
+
+**Test login** lists the items the token sees, with an ID where the name wouldn't work. It reads none of them, so add the name of the field yourself.
+
+Some things can't be used, and the request says why:
+
+- One-time passwords. The field holds what every code is made from, and a code would undo what the second factor is for.
+- Files. Put the key in a field.
+- Items that are archived or deleted. An archived one with the same title doesn't get in the way of the one in use.
+
+A **service account** doesn't work, only a Connect server. 1Password has no documented API for its token. Its library for Go opens its own connections and leaves no way to hold them to Firstline's rules about addresses.
 
 ## Work an incident in chat
 

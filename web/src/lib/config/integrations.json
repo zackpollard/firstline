@@ -832,6 +832,64 @@
           "required": true
         }
       }
+    },
+    {
+      "kind": "onepassword",
+      "name": "1Password",
+      "description": "The vaults you choose, through your own 1Password Connect server.",
+      "capabilities": [],
+      "fields": [
+        {
+          "name": "address",
+          "label": "Address",
+          "help": "Your Connect server's, such as http://connect.example.com:8080.",
+          "type": "url",
+          "required": true
+        },
+        {
+          "name": "token",
+          "label": "Access token",
+          "type": "secret",
+          "required": true
+        }
+      ],
+      "display": {
+        "guide": {
+          "steps": [
+            {
+              "say": "In 1Password, make a vault that holds only what Firstline needs. A Connect server can't read your Personal, Private, Employee or Shared vault."
+            },
+            {
+              "say": "If you have no Connect server yet, create one under **Developer** on 1Password.com and [run it](https://www.1password.dev/connect/get-started) where Firstline can reach it. If you have one, give it access to the vault."
+            },
+            {
+              "say": "Create an access token for Firstline that can read this vault and nothing else. You can do that on the server's page on 1Password.com, or with 1Password's command.",
+              "code": {
+                "label": "Create the token",
+                "text": "op connect token create Firstline --server 'My server' --vault Firstline,r"
+              }
+            },
+            {
+              "say": "Enter the server's address and the token here."
+            }
+          ],
+          "test": {
+            "say": "Save it and press **Test login**. That lists the items the token sees. To use one, add the name of a field, such as password."
+          },
+          "notes": [
+            {
+              "say": "A service account doesn't work here. 1Password's library for it makes its own connections, and Firstline couldn't hold those to its rules about addresses."
+            }
+          ]
+        },
+        "key": {
+          "name": "key",
+          "label": "Secret reference",
+          "help": "Vault, item and field, such as Firstline/Queue/password. A section can go before the field. What 1Password copies as a secret reference works too. Use an ID for a name that has a slash, a question mark or a quote in it, and for one that two things share.",
+          "type": "text",
+          "required": true
+        }
+      }
     }
   ],
   "targets": [

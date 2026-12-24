@@ -207,6 +207,34 @@ it('connects a store from what its kind asks for, and says whose keys it lists',
 	expect(document.getElementById('key-help')!.textContent).toContain('QUEUE_READ');
 });
 
+it('asks for what the chosen kind of store needs, and explains its keys', async () => {
+	demo = await signInToDemo();
+	render(Named, { secrets: true });
+	await press('Connect a store');
+	await fireEvent.click(await screen.findByRole('radio', { name: /1Password/ }));
+	expect((await screen.findByRole('region', { name: 'Steps' })).textContent).toContain('op connect token create');
+	expect(screen.queryByLabelText('Project ID')).toBeNull();
+	expect(screen.getByLabelText<HTMLInputElement>('Address').value).toBe('');
+	for (const [label, value] of Object.entries({
+		Name: 'vault',
+		Address: 'http://connect.example:8080',
+		'Access token': 'typed-login'
+	}))
+		await fireEvent.input(screen.getByLabelText(label), { target: { value } });
+	await press('Save store');
+	await closed('Save store');
+	expect(catalog().secretStores.at(-1)).toEqual({
+		name: 'vault',
+		kind: 'onepassword',
+		config: { address: 'http://connect.example:8080' }
+	});
+	await screen.findByText('1Password · http://connect.example:8080');
+	await press('Allow a secret');
+	await pick(/^Source/, 'vault');
+	await screen.findByLabelText('Secret reference in the store');
+	expect(document.getElementById('key-help')!.textContent).toContain('Firstline/Queue/password');
+});
+
 it("shows what's wrong with a store beside the field, and keeps the login of one that changes", async () => {
 	demo = await signInToDemo();
 	const config = { address: 'https://keys.example', projectId: 'jobs', environment: 'prod', folder: '/' };

@@ -34,6 +34,7 @@ import (
 	"github.com/zackpollard/firstline/internal/publish/targets/s3"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
 	"github.com/zackpollard/firstline/internal/requests/secretstores/infisical"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/onepassword"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/responder/engines/anthropic"
 	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
@@ -68,6 +69,7 @@ func init() {
 	codehost.Register(codegithub.Definition())
 
 	secretstores.Register(infisical.Definition())
+	secretstores.Register(onepassword.Definition())
 
 	importers.Register(importkuma.Definition())
 	importers.Register(importhealthchecks.Definition())

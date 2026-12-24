@@ -304,6 +304,22 @@ requests:
       limit: 10
 ```
 
+[1Password](responder.md#secrets-in-1password) needs the address of your Connect server and a token for it. A key is a secret reference: vault, item, section if you like, and field.
+
+```yaml
+secretStores:
+  - name: vault
+    kind: onepassword
+    config:
+      address: https://connect.example.com
+      token: ${OP_CONNECT_TOKEN}
+secrets:
+  - name: photos_read
+    hosts: [photos.example]
+    store: vault
+    key: op://Firstline/Photos/password
+```
+
 Use a lowercase slug for a request. The tool here is `request_queue-length`. Each argument takes either a list of strings or a `pattern` that must match the whole string. Put an argument in one whole path segment, one query value or a string in the JSON `body`. Write the body as YAML, or as a string of JSON text to keep every character. Secret names go in header values and JSON strings only. Hosts match the address exactly, including any written port. An empty list allows no requests. The optional `runners` list has the exact names of the runners that may receive the secret, for scripts and for requests sent from them. An omitted or empty list allows none. For Basic authentication, store the full `user:password` pair and use `Authorization: "Basic {{secret.login}}"`. Firstline encodes the pair before sending it.
 
 Paths use dots between keys. Use `workers.0.state` for the first worker and `workers.*.state` for all of them. The default limit is 20 items per path and the maximum is 100. Selecting an object includes its contents, so prefer individual fields. Use `answer: {text: true}` for up to 4 KiB of text. Omit the answer for just the status and duration.

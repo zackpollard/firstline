@@ -4615,7 +4615,10 @@ export interface components {
             config: {
                 [key: string]: string;
             };
-            /** @example infisical */
+            /**
+             * @example infisical
+             * @example onepassword
+             */
             kind: string;
             name: string;
         };
