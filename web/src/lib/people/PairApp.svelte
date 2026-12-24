@@ -3,7 +3,7 @@
 	import Moon from '@lucide/svelte/icons/moon';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import { api, call, type Channel } from '#lib/api/index.ts';
-	import { Button, Glyph } from '#lib/ui/index.ts';
+	import { Button, CopyButton, Glyph } from '#lib/ui/index.ts';
 
 	interface Props {
 		/** The person's channels. The list is loaded again when a phone was paired. */
@@ -16,6 +16,8 @@
 	let shown = $state.raw<{ link: string; qr: string; until: number; before: ReadonlySet<string> }>();
 	let left = $state(0);
 	let expired = $state(false);
+
+	const typed = $derived(shown && new URL(shown.link).searchParams);
 
 	/** The phone that came with this code. One that was paired before has a new key, and says so itself. */
 	const paired = $derived(shown && channels.find((c) => c.device?.platform && !shown!.before.has(c.id)));
@@ -64,6 +66,19 @@
 			<p class="text-ink-2" role="timer">
 				It works once, for another {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}.
 			</p>
+			<details class="text-ink-2">
+				<summary class="min-h-11 py-2.5">Can't scan it?</summary>
+				<p class="max-w-prose">
+					Type both of these into the app, with the same capital letters. Or copy the whole link and paste it there.
+				</p>
+				<dl class="my-2 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1">
+					<dt>Address</dt>
+					<dd class="font-mono break-all text-ink">{typed?.get('server')}</dd>
+					<dt>Code</dt>
+					<dd class="font-mono break-all text-ink">{typed?.get('code')}</dd>
+				</dl>
+				<CopyButton text={shown.link} label="Copy the link" />
+			</details>
 		</div>
 		<Button onclick={() => (shown = undefined)}>Cancel</Button>
 	{:else}

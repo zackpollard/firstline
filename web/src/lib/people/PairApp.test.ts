@@ -47,6 +47,13 @@ it('shows a code until the phone is there', async () => {
 	expect(onnight).toHaveBeenCalledWith(expect.objectContaining({ id: 'chn_3' }));
 });
 
+it('shows what to type for a phone that cannot scan', async () => {
+	await open([]);
+	expect(screen.getByText('https://firstline.example.com')).toBeTruthy();
+	expect(screen.getByText('once')).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Copy the link' })).toBeTruthy();
+});
+
 it('takes a code away that no longer works', async () => {
 	await open([]);
 	await vi.advanceTimersByTimeAsync(600_000);

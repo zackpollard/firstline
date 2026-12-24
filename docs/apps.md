@@ -55,7 +55,7 @@ Firstline talks to a phone by [Web Push](https://www.rfc-editor.org/rfc/rfc8030)
 
 ## Pairing
 
-The console shows a QR code under **Pair a phone**, on people's profile and under **On call**. The app scans it with a scanner of its own. On the phone itself, the same link can be opened with a tap, and an app takes it as pasted text too, for a phone whose camera can't be used. It says:
+The console shows a QR code under **Pair a phone**, on people's profile and under **On call**. The app scans it with a scanner of its own. On the phone itself, the same link can be opened with a tap, and an app takes it as pasted text too, for a phone whose camera can't be used. **Can't scan it?** shows the server and the code as text, for an app that lets people type them. It says:
 
 ```
 firstline://pair?code=pair_Zm9yLXRoZS1kb2NzLW9ubHktbm90LWEtcmVhbC1vbmU&server=https%3A%2F%2Ffirstline.example.com&v=1
