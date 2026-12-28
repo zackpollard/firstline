@@ -152,7 +152,7 @@ settings:
     neverSay: [Private Product]
   correlation: {graceSeconds: 60}
   paging: {alwaysSeverity: critical}
-  responder: {enabled: false, mode: observe}
+  responder: {enabled: false, mode: observe, web: true}  # Set web to false to disable public pages and searches.
   retention: {alertDays: 90}
   publish:
     targets:

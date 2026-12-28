@@ -42,6 +42,8 @@ func TestAReviewLooksBeforeItAsks(t *testing.T) {
 		"it was before it opened":      {answer: answer("Recreated container photos-web last week", ""), asks: "photos-web started", options: 1},
 		"a person said it before that": {answer: answer("I put the network back myself", ""), asks: "photos-web started", options: 1},
 		"it's in what was approved":    {answer: answer("Restart the container photos-web", ""), asks: "photos-web started", options: 1},
+		"a page says it":               {answer: answer("photos restarted after a web update", ""), asks: "photos-web started", options: 1},
+		"a search says it":             {answer: answer("photos restarted after a web search", ""), asks: "photos-web started", options: 1},
 		"it was refused before it ran": {answer: answer("the policy doesn't allow reading this", ""), asks: "photos-web started", options: 1},
 		"too short to say anything":    {answer: answer("photos", ""), asks: "photos-web started", options: 1},
 		"it doesn't say":               {answer: `{"summary":"It came back."}`, asks: "photos-web started", options: 1},
@@ -75,6 +77,8 @@ func TestAReviewLooksBeforeItAsks(t *testing.T) {
 				must(t, h.store.InsertChange(h.ctx, &domain.Change{Title: "photos: attach the backend network", OccurredAt: started, Components: []string{"photos"}}))
 				h.clock.Advance(time.Minute)
 				calls(i, "docker_logs", `{"container":"deployer","tail":900}`, domain.CallSucceeded, log.String())
+				calls(i, domain.ReadWebPage, "{}", domain.CallSucceeded, "photos restarted after a web update")
+				calls(i, domain.SearchWeb, "{}", domain.CallSucceeded, "photos restarted after a web search")
 				calls(i, "docker_logs", `{"container":"db"}`, domain.CallDenied, "the policy doesn't allow reading this")
 				calls(i, "docker_inspect", `{"container":"photos-web"}`, domain.CallSucceeded, `{"Name":"photos-web","State":{"StartedAt":"`+started.Format(time.RFC3339Nano)+`"}}`)
 				calls(i, "docker_logs", `{"container":"photos-web"}`, domain.CallSucceeded, strings.Repeat("GET /health 200\n", 500)+planted)
@@ -88,7 +92,7 @@ func TestAReviewLooksBeforeItAsks(t *testing.T) {
 				read := h.engine.said()
 				outside, inside := split(read[len(read)-1])
 				wantContains(t, inside, deployed, "[...]", "GET /health 200", planted, "photos-web started")
-				if strings.Contains(outside, planted) || strings.Contains(inside, "last week") || strings.Count(inside, "GET /health 200") != 1 {
+				if strings.Contains(outside, planted) || strings.Contains(inside, "photos restarted after a web") || strings.Contains(inside, "last week") || strings.Count(inside, "GET /health 200") != 1 {
 					t.Errorf("the review read:\n%s", read[len(read)-1])
 				}
 				after, err := h.store.IncidentQuestions(h.ctx, i.ID)

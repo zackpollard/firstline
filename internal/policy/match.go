@@ -131,6 +131,9 @@ func limitTarget(req core.PolicyRequest, target string) string {
 	if req.Tool.Name == "run_command" {
 		return domain.Script(target)
 	}
+	if req.Tool.Name == domain.ReadWebPage {
+		return domain.PageForRules(target)
+	}
 	if req.Tool.Name == "kube_delete_pod" && req.RunnerID != "" {
 		return podWorkload(target)
 	}

@@ -361,6 +361,9 @@ func TestReviewFactsSayWhatHadToBeAskedFor(t *testing.T) {
 			t.Errorf("nothing was asked for since: %s", text)
 		}
 
+		for _, name := range []string{domain.ReadWebPage, domain.SearchWeb} {
+			tool(name, `{}`, domain.EffectAsk, "Web access.", domain.CallSucceeded, func(c *domain.ToolCall) { c.RunnerID = nil })
+		}
 		tool("docker_list", `{}`, domain.EffectAllow, "", domain.CallSucceeded)
 		tool("docker_logs", `{"container":"web"}`, domain.EffectAllow, "", domain.CallFailed, func(c *domain.ToolCall) { c.Output = "Docker didn't answer." })
 		tool("docker_restart", `{"container":"db"}`, domain.EffectDeny, "Not by a person.", domain.CallDenied, func(c *domain.ToolCall) { c.Actor = domain.UserActor(h.user.ID) })

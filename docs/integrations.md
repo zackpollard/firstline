@@ -117,6 +117,8 @@ Firstline does the approval, reads the files, keeps the token and checks the res
 
 Set `Display.SignIn` when it needs a key. Engines that name the same secret share it. With `install`, implement `Installer`; the API then has a route to install it.
 
+With `search`, implement `Searcher`, which looks something up on the web. Return only addresses that the search itself gave you, never one that just a model wrote. Search once, keep to `limitUSD`, and say what it cost, also when it fails.
+
 ## Secret stores
 
 `Build` makes a store from checked settings and calls nobody. `Check` signs in, `List` says what there is to choose from without any value, and `Fetch` returns one value. Firstline opens a store for one test or for all the secrets of one request, and drops it afterwards. Sign in once and keep the token in it. Each secret and each test gets 10 seconds, however many calls that takes. Firstline seals the login, keeps no value it read, and does the audit log and the masking.

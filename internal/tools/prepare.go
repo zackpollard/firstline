@@ -78,7 +78,7 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	if err != nil {
 		return prepared{}, err
 	}
-	t, err := s.find(ctx, name)
+	t, err := s.find(ctx, name, caller.RunID)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -129,6 +129,11 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	}
 	if override {
 		args["duringDeployment"] = true
+	}
+	if domain.IsWebTool(name) {
+		if _, err := s.checkWeb(ctx, name, args); err != nil {
+			return prepared{}, err
+		}
 	}
 	switch name {
 	case "recall", "remember", "update_my_runbook", "update_memory", "record_change":

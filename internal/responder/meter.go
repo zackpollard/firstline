@@ -27,12 +27,16 @@ type usage struct {
 }
 
 // record saves what the turn has used since the last time that worked. The tick, which
-// only knows the time, passes the zero result. So does an engine that panicked.
+// only knows the time, passes the zero result. So does an engine that panicked. A total can be
+// lower than the one before, because an engine may start with an estimate.
 func (u *usage) record(now time.Time, total engines.TurnResult, save func(store.TurnUsage) error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now = u.worked(now)
-	input, output, cost := max(total.InputTokens, u.input), max(total.OutputTokens, u.output), max(total.CostUSD, u.cost)
+	input, output, cost := total.InputTokens, total.OutputTokens, total.CostUSD
+	if total.InputTokens == 0 && total.OutputTokens == 0 && total.CostUSD == 0 {
+		input, output, cost = u.input, u.output, u.cost
+	}
 	err := save(store.TurnUsage{Active: now.Sub(u.since), InputTokens: input - u.input, OutputTokens: output - u.output, CostUSD: cost - u.cost})
 	if err != nil {
 		return err

@@ -17,9 +17,9 @@ const module = "github.com/zackpollard/firstline/internal/"
 // it can only get less. A new provider doesn't belong here.
 var also = map[string][]string{
 	// It runs tools for the model itself, and stores the conversation.
-	"responder/engines/anthropic": {"clock", "core", "domain", "id", "redact", "responder/engines/internal/models", "store"},
+	"responder/engines/anthropic": {"clock", "core", "domain", "id", "redact", "responder/engines/internal/models", "responder/engines/internal/websearch", "store"},
 	// It starts a program with Firstline's settings, and serves it the tools.
-	"responder/engines/claudecode": {"clock", "config", "core", "domain", "redact", "responder/engines/internal/models", "runnerproto"},
+	"responder/engines/claudecode": {"clock", "config", "core", "domain", "redact", "responder/engines/internal/models", "responder/engines/internal/websearch", "runnerproto"},
 }
 
 // A provider that needs only its family's package and integration can be written without

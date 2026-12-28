@@ -1782,6 +1782,7 @@ export function seed(now: number): Db {
 				mode: 'assist',
 				minSeverity: 'minor',
 				maxConcurrent: 3,
+				web: true,
 				maxMinutes: 60,
 				maxActions: 20,
 				maxCostUsd: 5,

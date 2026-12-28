@@ -38,7 +38,7 @@ func ownWords(kind domain.TimelineKind) bool {
 // command is one too, because many of them only look. If it helped is on record elsewhere.
 func lookups(i domain.Incident, calls []domain.ToolCall) []domain.ToolCall {
 	return slices.DeleteFunc(slices.Clone(calls), func(c domain.ToolCall) bool {
-		return c.Class != domain.ClassRead && c.Tool != "run_command" || c.Ran != domain.RanYes || c.RequestedAt.Before(i.ActiveSince) || strings.TrimSpace(c.Output) == ""
+		return domain.IsWebTool(c.Tool) || c.Class != domain.ClassRead && c.Tool != "run_command" || c.Ran != domain.RanYes || c.RequestedAt.Before(i.ActiveSince) || strings.TrimSpace(c.Output) == ""
 	})
 }
 

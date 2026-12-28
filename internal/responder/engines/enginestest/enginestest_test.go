@@ -49,15 +49,35 @@ type installer struct{ engine }
 
 func (installer) Install(context.Context) error { return nil }
 
+type searcher struct{ engine }
+
+func (s searcher) Search(ctx context.Context, _, _ string, _ float64) (engines.Found, error) {
+	switch s.broken {
+	case "search error":
+		key, _ := s.Secrets.Secret(ctx, "test_key")
+		return engines.Found{}, errors.New("refused " + key)
+	case "search deadline":
+		select {}
+	}
+	return engines.Found{}, ctx.Err()
+}
+
 func definition(broken string) engines.Definition {
+	var able []integration.Capability
+	if strings.HasPrefix(broken, "search ") {
+		able = append(able, integration.Capability{Name: "search"})
+	}
 	return engines.Definition{
 		Info: integration.Info{
-			Kind: "good", Name: "Good", Description: "A test.", Docs: "docs/integrations.md",
+			Kind: "good", Name: "Good", Description: "A test.", Docs: "docs/integrations.md", Capabilities: able,
 			Display: integration.Display{SignIn: &integration.SignIn{Help: "It needs a key.", Key: integration.Key{Secret: "test_key", Label: "Key", Help: "Make one."}}},
 		},
 		New: func(s engines.Setup) engines.Engine {
 			if broken == "install" {
 				return installer{engine{s, broken}}
+			}
+			if strings.HasPrefix(broken, "search") {
+				return searcher{engine{s, broken}}
 			}
 			return engine{s, broken}
 		},
@@ -65,18 +85,23 @@ func definition(broken string) engines.Definition {
 }
 
 func TestProblems(t *testing.T) {
-	if got := Problems(definition(""), t.TempDir()); len(got) > 0 {
-		t.Fatal("a good engine:", got)
+	for _, good := range []string{"", "search well"} {
+		if got := Problems(definition(good), t.TempDir()); len(got) > 0 {
+			t.Fatal("a good engine:", got)
+		}
 	}
 	for broken, want := range map[string]string{
-		"install":   "it declares install",
-		"name":      `its status is about "other"`,
-		"status":    "its key is in its status",
-		"signed in": "it says it's signed in without a key",
-		"models":    "it works and has no models",
-		"log":       "it logs its key",
-		"error":     "its key is in its error",
-		"deadline":  "a turn goes on after its time is up",
+		"install":         "it declares install",
+		"search":          "it declares search",
+		"name":            `its status is about "other"`,
+		"status":          "its key is in its status",
+		"signed in":       "it says it's signed in without a key",
+		"models":          "it works and has no models",
+		"log":             "it logs its key",
+		"error":           "its key is in its error",
+		"deadline":        "a turn goes on after its time is up",
+		"search error":    "its key is in the error of a search",
+		"search deadline": "a search goes on after its time is up",
 	} {
 		t.Run(broken, func(t *testing.T) {
 			if got := strings.Join(Problems(definition(broken), t.TempDir()), "\n"); !strings.Contains(got, want) {

@@ -248,6 +248,8 @@ func TestSuggestionsThatAreRefused(t *testing.T) {
 			{`{"tools":["docker_*"]}`, "name each tool"},
 			{`{"tools":["shell"]}`, "Only an admin"},
 			{`{"tools":["find_key"]}`, "Only an admin"},
+			{`{"tools":["read_web_page","repo_read"]}`, "Only an admin"},
+			{`{"tools":["search_web"]}`, "Only an admin"},
 			{`{"tools":["add_note"]}`, "Firstline's own"},
 			{`{"tools":["suggest_rule"]}`, "Firstline's own"},
 			{`{"tools":["docker_rm"]}`, "doesn't exist"},

@@ -27,6 +27,7 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/runner"
+	"github.com/zackpollard/firstline/internal/web"
 )
 
 const password = "correct horse battery"
@@ -55,6 +56,7 @@ func TestMain(m *testing.M) {
 
 // world is one installation and everything around it.
 type world struct {
+	pages *web.Reader
 	// knownFix is the command a person said had worked, which the model may ask to run.
 	knownFix string
 	// mayLook allows it to ask for a command that only looks, where nothing says what the cause is.
@@ -78,6 +80,7 @@ type server struct {
 }
 
 type options struct {
+	pages    *web.Reader
 	play     string
 	agent    string // a real Claude Code to use instead of the stand-in
 	database string
@@ -86,7 +89,7 @@ type options struct {
 
 func newWorld(t *testing.T, o options) *world {
 	t.Helper()
-	w := &world{t: t, claude: t.TempDir(), phone: newPhone(t), docker: newDocker(t)}
+	w := &world{pages: o.pages, t: t, claude: t.TempDir(), phone: newPhone(t), docker: newDocker(t)}
 	w.logs.t = t
 	if o.play == "" {
 		o.play = `{"rules": []}`
@@ -178,7 +181,10 @@ func (w *world) startServer() *server {
 		w.t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(&w.logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	a, err := app.New(context.Background(), cfg, log)
+	if w.pages == nil {
+		w.pages = web.New(web.Options{})
+	}
+	a, err := app.NewWithReader(context.Background(), cfg, log, w.pages)
 	if err != nil {
 		w.t.Fatal(err)
 	}

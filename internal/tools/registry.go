@@ -42,7 +42,7 @@ type tool struct {
 
 // all merges the platform's tools, those of connected runners and those of connected
 // servers. A name belongs to the first of these that has it.
-func (s *Service) all(ctx context.Context) ([]tool, error) {
+func (s *Service) all(ctx context.Context, runID string) ([]tool, error) {
 	found := make([]tool, 0, len(s.platform))
 	for i := range s.platform {
 		found = append(found, tool{spec: s.platform[i].spec, platform: &s.platform[i]})
@@ -63,6 +63,11 @@ func (s *Service) all(ctx context.Context) ([]tool, error) {
 		return nil, err
 	}
 	rest = append(rest, repos...)
+	pages, err := s.webTools(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	rest = append(rest, pages...)
 	named, err := s.requestTools(ctx)
 	if err != nil {
 		return nil, err
@@ -79,14 +84,20 @@ func (s *Service) all(ctx context.Context) ([]tool, error) {
 }
 
 // find looks one tool up, asking only where a tool of that name can come from.
-func (s *Service) find(ctx context.Context, name string) (tool, error) {
+func (s *Service) find(ctx context.Context, name, runID string) (tool, error) {
 	for i := range s.platform {
 		if s.platform[i].spec.Name == name {
 			return tool{spec: s.platform[i].spec, platform: &s.platform[i]}, nil
 		}
 	}
 	var candidates []tool
-	if isRequest(name) {
+	if domain.IsWebTool(name) {
+		var err error
+		candidates, err = s.webTools(ctx, runID)
+		if err != nil {
+			return tool{}, err
+		}
+	} else if isRequest(name) {
 		var err error
 		candidates, err = s.requestTools(ctx)
 		if err != nil {
@@ -138,7 +149,7 @@ func (s *Service) runnerTools(ctx context.Context) ([]tool, error) {
 	at := map[string]int{}
 	for _, r := range runners {
 		for _, spec := range r.Tools {
-			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) || spec.Name == findKey {
+			if !spec.Class.Valid() || spec.Class == domain.ClassPlatform || s.isPlatform(spec.Name) || isRequest(spec.Name) || isRepository(spec.Name) || isExternal(spec.Name) || domain.IsWebTool(spec.Name) || spec.Name == findKey {
 				continue
 			}
 			i, known := at[spec.Name]

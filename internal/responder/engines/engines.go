@@ -33,6 +33,25 @@ type Installer interface {
 	Install(ctx context.Context) error
 }
 
+// Searcher is an engine that can search the web.
+type Searcher interface {
+	// Search looks for query once, with a cheap model if the engine has one, and otherwise with
+	// model, the responder's own. limitUSD is what it may cost, and 0 means no limit. The engine
+	// has a small limit of its own either way. Found says what a failed search used too.
+	Search(ctx context.Context, query, model string, limitUSD float64) (Found, error)
+}
+
+// Found is what a search brought back, the best first. No results and no error means that there's
+// nothing to find. All of it comes from outside.
+type Found struct {
+	Results []Result
+	Used    TurnResult // tokens and cost
+}
+
+// Result is a page that the search itself returned, never an address that only a model wrote.
+// Says is a sentence about it, written by a model, and may be empty.
+type Result struct{ Title, URL, Says string }
+
 // Session is what an engine needs for one turn. Without a MCPURL the agent gets no
 // tools and the conversation isn't kept.
 type Session struct {
@@ -116,9 +135,10 @@ type Setup struct {
 	Log              *slog.Logger
 }
 
-// Definition is one kind of engine. Its capability is:
+// Definition is one kind of engine. Its capabilities are:
 //
 //	install  the engine is an Installer
+//	search   the engine is a Searcher
 type Definition struct {
 	integration.Info
 	// New calls nobody. A missing program or key is for Status to report.

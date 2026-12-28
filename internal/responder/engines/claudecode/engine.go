@@ -50,6 +50,7 @@ type Engine struct {
 var (
 	_ engines.Engine    = (*Engine)(nil)
 	_ engines.Installer = (*Engine)(nil)
+	_ engines.Searcher  = (*Engine)(nil)
 )
 
 func New(c Config) *Engine {
@@ -63,7 +64,7 @@ func Definition() engines.Definition {
 	return engines.Definition{
 		Info: integration.Info{
 			Kind: name, Name: title, Description: "Anthropic's own program, run inside Firstline. Works with an API key or a Claude account.", Docs: "docs/design.md#ai-responder",
-			Capabilities: []integration.Capability{{Name: "install"}},
+			Capabilities: []integration.Capability{{Name: "install"}, {Name: "search"}},
 			Display: integration.Display{
 				Install: &integration.Install{
 					Before: "Firstline runs Anthropic's own installer and keeps the program with its data. By installing it you accept [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).",

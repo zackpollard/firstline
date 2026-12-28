@@ -4519,6 +4519,8 @@ export interface components {
             /** @enum {string} */
             mode: "observe" | "assist" | "autonomous";
             model: string;
+            /** @description Read public pages and search the web */
+            web: boolean;
         };
         ResponderStatus: {
             engines: components["schemas"]["EngineStatus"][];

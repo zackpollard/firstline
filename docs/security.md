@@ -4,7 +4,7 @@ Firstline gives a language model tools on production machines while attackers ca
 
 ## What the agent can do
 
-The agent has no shell, no files and no network of its own. Claude Code runs with its built-in tools switched off, so the only thing it can do is call Firstline's tools, and every call goes through one place that:
+The agent has no shell, no files and no network of its own. Claude Code's incident session has its built-in tools switched off, so the only thing it can do is call Firstline's tools, and every call goes through one place that:
 
 1. checks the arguments against the tool's schema;
 2. asks the policy, which answers allow, ask or deny;
@@ -52,6 +52,16 @@ Everything from outside is marked as data before the model sees it, and the mode
 Credentials are masked on the host before output leaves it, and again before it's stored. The masking knows common shapes (keys, tokens, `password=`, private keys). It can't recognise a secret that looks like ordinary text, so don't let runners read files that hold them.
 
 What the agent reads is sent to Anthropic under your own account and terms.
+
+### Public pages and searches
+
+Web access is on by default. Sites see the requested address and the server's IP. Search terms go to the engine and its search provider. Even ordinary error messages and file paths can reveal details. [Turn off web access or restrict it by rule](responder.md#reading-documentation) if these must stay inside.
+
+Firstline checks addresses and searches for recognizable credentials, stored secret values, private addresses and runner names. It checks URL escapes and base64 too. These checks can't recognize every way of sharing sensitive information. Addresses are limited to 1,000 bytes, including up to 200 bytes after the question mark.
+
+The server sends a GET without cookies, login details or headers from the caller. It checks the destination IP when connecting, including after redirects. It refuses a move from HTTPS to HTTP. For an internal service use `http_check` or a command on a runner.
+
+Pages and search results are masked and marked as untrusted. They can't approve a command, prove that an action failed or explain a recovery in a review. Only an admin can write rules for these tools.
 
 ### Repositories
 

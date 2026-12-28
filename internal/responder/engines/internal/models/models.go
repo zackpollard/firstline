@@ -74,6 +74,9 @@ func familyOf(model string) family {
 	return unknown
 }
 
+// searchUSD is what Anthropic charges for one search of the web, beside the tokens.
+const searchUSD = 0.01
+
 // Cost is what one request cost in dollars.
 func Cost(model string, u sdk.BetaUsage) float64 {
 	f := familyOf(ID(model))
@@ -87,7 +90,7 @@ func Cost(model string, u sdk.BetaUsage) float64 {
 	if f.longAbove > 0 && u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens > f.longAbove {
 		total *= f.longTimes
 	}
-	return total / 1e6
+	return total/1e6 + float64(u.ServerToolUse.WebSearchRequests)*searchUSD
 }
 
 func AskForUpdates(model string) bool { return familyOf(model).askForUpdates }

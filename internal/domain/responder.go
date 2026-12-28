@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -430,3 +431,14 @@ type MCPServer struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
+
+const (
+	ReadWebPage = "read_web_page"
+	SearchWeb   = "search_web"
+)
+
+func IsWebTool(name string) bool { return name == ReadWebPage || name == SearchWeb }
+
+// PageForRules is how rules and limits see the address of a page, given its normal form. Many sites
+// take an escaped slash for a plain one, so it mustn't get around a rule.
+func PageForRules(address string) string { return strings.ReplaceAll(address, "%2F", "/") }

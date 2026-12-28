@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,16 +74,32 @@ func (e *Engine) Turn(ctx context.Context, s engines.Session, inbox <-chan domai
 		t.written = nil
 		err = t.run(ctx)
 	}
-	for _, estimate := range t.estimates {
-		t.res.InputTokens += estimate.InputTokens
-		t.res.OutputTokens += estimate.OutputTokens
-		t.res.CostUSD += estimate.CostUSD
-	}
+	t.addEstimates()
 	t.res.SessionID = t.s.SessionID
 	if ctx.Err() == nil {
 		e.status.refusal.Learn(err, e.clock.Now(), t.troubles.resetsAt)
 	}
 	return t.res, err
+}
+
+// addEstimates counts what the tool never reported, because it was stopped.
+func (t *turn) addEstimates() {
+	for _, estimate := range t.estimates {
+		t.res.InputTokens += estimate.InputTokens
+		t.res.OutputTokens += estimate.OutputTokens
+		t.res.CostUSD += estimate.CostUSD
+	}
+}
+
+// report says what the turn has used so far, with estimates for what the tool hasn't reported yet.
+func (t *turn) report(ctx context.Context) error {
+	meter, ok := t.sink.(engines.Meter)
+	if !ok {
+		return nil
+	}
+	so := turn{res: t.res, estimates: t.estimates}
+	so.addEstimates()
+	return meter.Used(ctx, so.res)
 }
 
 func (p paths) hasSession(id string) bool {
@@ -99,6 +116,7 @@ type turn struct {
 	inbox  <-chan domain.Message
 	sink   engines.Sink
 	resume bool
+	hits   *hits // only for a search of the web
 
 	unsent    []domain.Message // taken from the inbox
 	written   []batch          // and those the agent hasn't read yet
@@ -213,7 +231,12 @@ func (t *turn) args(dir string) []string {
 	} else {
 		args = append(args, "--session-id", t.s.SessionID)
 	}
-	args = append(args, "--tools", "", "--strict-mcp-config")
+	if t.hits != nil {
+		args = append(args, "--tools", "WebSearch", "--allowedTools", "WebSearch")
+	} else {
+		args = append(args, "--tools", "")
+	}
+	args = append(args, "--strict-mcp-config")
 	if t.s.MCPURL != "" {
 		args = append(args, "--mcp-config", filepath.Join(dir, "mcp.json"), "--allowedTools", "mcp__"+server+"__*")
 	} else {
@@ -409,6 +432,9 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 		if ev.IsReplay {
 			t.read(ev.UUID)
 		}
+		if t.hits != nil {
+			t.hits.hear(ev)
+		}
 		t.inTools = max(0, t.inTools-ev.Message.Content.count("tool_result"))
 	case "assistant":
 		t.estimate(ev)
@@ -424,6 +450,9 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 				}
 			}
 		}
+		if ev.Message.Content.count("tool_use") > 0 {
+			return false, t.report(ctx) // a tool may spend from the same limit
+		}
 	case "rate_limit_event":
 		if t.troubles.limited = ev.RateLimit.Status == "rejected"; t.troubles.limited && ev.RateLimit.ResetsAt > 0 {
 			t.troubles.resetsAt = time.Unix(ev.RateLimit.ResetsAt, 0).UTC()
@@ -431,15 +460,16 @@ func (t *turn) handle(ctx context.Context, ev event) (idle bool, err error) {
 	case "result":
 		clear(t.estimates)
 		t.count(ev)
-		if meter, ok := t.sink.(engines.Meter); ok {
-			if err := meter.Used(ctx, t.res); err != nil {
-				return false, err
-			}
+		if err := t.report(ctx); err != nil {
+			return false, err
 		}
 		if ev.StartupFailureReason == "resume_target_not_found" {
 			return false, errNoSession
 		}
 		if ev.IsError {
+			if t.hits != nil && (ev.APIErrorStatus == http.StatusNotFound || ev.APIErrorStatus == http.StatusForbidden) {
+				return false, engines.Failed(engines.FailureModel, "Claude Code can't use this model for search.")
+			}
 			t.troubles.plan = t.e.plan(t.key)
 			return false, explain(ev, t.troubles)
 		}

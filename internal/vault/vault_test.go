@@ -47,6 +47,19 @@ func TestVault(t *testing.T) {
 		if err := v.Put(ctx, domain.System, "from_env", "mine"); err == nil {
 			t.Fatal("replaced a secret the environment sets")
 		}
+		for _, test := range []struct {
+			saved map[string]bool
+			want  bool
+		}{
+			{map[string]bool{"enabled": true}, true}, {map[string]bool{"web": false}, false},
+		} {
+			if err := s.PutSetting(ctx, "responder", test.saved, false); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := v.Settings(ctx); err != nil || got.Responder.Web != test.want {
+				t.Fatalf("web: %+v, %v", got.Responder, err)
+			}
+		}
 		// A partly stored section keeps defaults for the rest.
 		if err := s.PutSetting(ctx, "correlation", map[string]int{"graceSeconds": 5}, false); err != nil {
 			t.Fatal(err)

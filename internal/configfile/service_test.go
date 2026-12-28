@@ -215,6 +215,20 @@ settings:
 	})
 }
 
+func TestWebSetting(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		dir := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(dir, "settings.yaml"), []byte("settings:\n  responder: {web: false}\n"), 0600))
+		_, err := New(fixture(db, clk)).Apply(t.Context(), dir, false)
+		must(t, err)
+		raw, managed, err := db.Setting(t.Context(), "responder")
+		must(t, err)
+		if !managed || !strings.Contains(string(raw), `"web":false`) {
+			t.Errorf("web setting: %s", raw)
+		}
+	})
+}
+
 func TestManagedUpdates(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

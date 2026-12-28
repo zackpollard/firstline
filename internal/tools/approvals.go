@@ -343,9 +343,9 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 			return refused("the runner " + r.Name + " was revoked")
 		}
 	}
-	t, err := s.find(ctx, call.Tool)
+	t, err := s.find(ctx, call.Tool, deref(call.RunID))
 	var invalid *domain.InvalidError
-	if errors.As(err, &invalid) || err == nil && (t.platform != nil || t.repository) && call.RunnerID != nil {
+	if errors.As(err, &invalid) || err == nil && (t.platform != nil || t.repository || domain.IsWebTool(call.Tool)) && call.RunnerID != nil {
 		return refused(call.Tool + " isn't available any more")
 	}
 	if err != nil {
@@ -355,7 +355,7 @@ func (s *Service) recallLocal(ctx context.Context, call domain.ToolCall, p *prep
 	if t.repository {
 		return s.sameRepository(ctx, call)
 	}
-	if t.platform != nil || t.request != nil {
+	if t.platform != nil || t.request != nil || domain.IsWebTool(call.Tool) {
 		return nil
 	}
 	if t.keys {

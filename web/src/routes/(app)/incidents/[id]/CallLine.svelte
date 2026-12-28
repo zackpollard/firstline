@@ -27,6 +27,7 @@
 	const acts = $derived(call.class !== 'read' && call.class !== 'platform');
 	const args = $derived(argumentsOf(call.args, record));
 	const summary = $derived(visible(argumentLine(call.args, record)).replaceAll('\n', ' '));
+	const address = $derived(call.tool === 'read_web_page' ? args.find((arg) => arg.name === 'url')?.value : undefined);
 	const running = $derived(call.status === 'running');
 	/** "Ada ran it" would be wrong beside "Didn't run". */
 	const did = $derived(running || call.ran === 'yes' ? 'ran' : 'tried to run');
@@ -56,6 +57,9 @@
 			<p class="text-sm text-ink-2">{call.actor.kind === 'user' ? 'Why' : 'Its reason, in its own words'}</p>
 			<p class="whitespace-pre-line">{visible(call.reason)}</p>
 		</div>
+	{/if}
+	{#if typeof address === 'string' && /^https?:\/\//.test(address)}
+		<a class="break-all underline" href={address} target="_blank" rel="noreferrer">{address}</a>
 	{/if}
 	{#if args.length}
 		<CodeBlock

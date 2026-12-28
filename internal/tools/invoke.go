@@ -380,6 +380,15 @@ func (s *Service) currentDecision(ctx context.Context, actor domain.Actor, runID
 	if err != nil {
 		return core.PolicyDecision{}, err
 	}
+	if runID != "" && p.spec.Name == domain.SearchWeb && set.Responder.MaxCostUSD > 0 {
+		busy, err := s.Store.Searching(ctx, runID, p.callID)
+		if err != nil {
+			return core.PolicyDecision{}, err
+		}
+		if busy {
+			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "Wait for the current web search to finish."}, nil
+		}
+	}
 	if runID != "" && p.spec.Class.Acts() {
 		n, err := s.Store.ReservedRunActions(ctx, runID)
 		if err != nil {

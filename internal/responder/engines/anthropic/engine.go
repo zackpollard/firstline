@@ -37,7 +37,10 @@ type Engine struct {
 	key     string // the one the refusal is about
 }
 
-var _ engines.Engine = (*Engine)(nil)
+var (
+	_ engines.Engine   = (*Engine)(nil)
+	_ engines.Searcher = (*Engine)(nil)
+)
 
 func New(c Config) *Engine { return &Engine{c: c, clock: clock.System} }
 
@@ -47,6 +50,7 @@ func Definition() engines.Definition {
 	return engines.Definition{
 		Info: integration.Info{
 			Kind: name, Name: "Anthropic API", Description: "Firstline talks to the API itself. Nothing to install, and it needs an API key.", Docs: "docs/design.md#ai-responder",
+			Capabilities: []integration.Capability{{Name: "search"}},
 			Display: integration.Display{
 				Spoken: "the Anthropic API",
 				SignIn: &integration.SignIn{Help: "It needs an API key from the Anthropic Console.", Key: models.Key},

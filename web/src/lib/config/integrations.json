@@ -459,7 +459,7 @@
       "kind": "claude-code",
       "name": "Claude Code",
       "description": "Anthropic's own program, run inside Firstline. Works with an API key or a Claude account.",
-      "capabilities": ["install"],
+      "capabilities": ["install", "search"],
       "fields": [],
       "display": {
         "install": {
@@ -485,7 +485,7 @@
       "kind": "anthropic",
       "name": "Anthropic API",
       "description": "Firstline talks to the API itself. Nothing to install, and it needs an API key.",
-      "capabilities": [],
+      "capabilities": ["search"],
       "fields": [],
       "display": {
         "spoken": "the Anthropic API",

@@ -14,12 +14,19 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/githubapp"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/responder/engines"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/web"
 )
 
 type Deps struct {
+	Pages           *web.Reader
+	SecretSpellings func(context.Context) (redact.Exact, error)
+	Searchers       map[string]engines.Searcher
+
 	Requests     *requests.Service
 	Box          *secretbox.Box
 	PublicURL    *url.URL
@@ -59,7 +66,7 @@ func New(d Deps) *Service {
 // List returns the tools a caller may see, in an order that doesn't change between
 // calls, so a model's prompt cache stays useful.
 func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.ToolSpec, error) {
-	found, err := s.all(ctx)
+	found, err := s.all(ctx, caller.RunID)
 	if err != nil {
 		return nil, err
 	}

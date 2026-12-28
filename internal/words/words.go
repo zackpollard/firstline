@@ -5,6 +5,7 @@ package words
 import (
 	_ "embed"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -84,7 +85,14 @@ func target(c domain.ToolCall) string {
 	if name := runnerproto.Builtins[c.Tool].TargetArg; name != "" {
 		return shorten(args[name])
 	}
-	if c.Tool == "find_key" {
+	switch c.Tool {
+	case domain.ReadWebPage:
+		if u, err := url.Parse(args["url"]); err == nil {
+			return shorten(u.Host)
+		}
+	case domain.SearchWeb:
+		return shorten(args["query"])
+	case "find_key":
 		return shorten(args["store"])
 	}
 	if on := args["repository"]; on != "" || !strings.HasPrefix(c.Tool, "repo_") {
