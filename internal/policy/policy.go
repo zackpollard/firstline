@@ -4,6 +4,7 @@ package policy
 import (
 	"context"
 	"log/slog"
+	"maps"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
@@ -85,6 +86,10 @@ func (e *Engine) Evaluate(ctx context.Context, req core.PolicyRequest) (core.Pol
 // Judge is the part of Evaluate that depends on nothing but the rules and the call: the first rule that
 // matches, and whether it can stand in for a person where the call needs one.
 func Judge(rules []domain.PolicyRule, req core.PolicyRequest) (d core.PolicyDecision, rule *domain.PolicyRule, broken error) {
+	if address, ok := req.Args["url"].(string); ok && req.Tool.Name == domain.ReadWebPage {
+		req.Args = maps.Clone(req.Args)
+		req.Args["url"] = domain.PageForRules(address)
+	}
 	d, rule, broken = byRule(rules, req)
 	if d.Effect == domain.EffectAllow && req.MustAsk != "" {
 		if d.Pinned = rule != nil && Pins(*rule, req.Tool, req.RunnerID != ""); d.Pinned {

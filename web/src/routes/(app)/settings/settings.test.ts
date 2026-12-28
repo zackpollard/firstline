@@ -40,7 +40,15 @@ const unusual = {
 	correlation: { graceSeconds: 90, groupSeconds: 120, reopenSeconds: 1200, resolveSeconds: 180, unmapped: 'ignore' },
 	paging: { onOpenSeverity: 'minor', alwaysSeverity: 'major', unresolvedMinutes: 45, remindMinutes: 15 },
 	responder: {
-		...{ enabled: true, engine: 'anthropic', model: 'haiku', mode: 'autonomous', minSeverity: 'major', maxConcurrent: 5 },
+		...{
+			enabled: true,
+			web: true,
+			engine: 'anthropic',
+			model: 'haiku',
+			mode: 'autonomous',
+			minSeverity: 'major',
+			maxConcurrent: 5
+		},
 		...{ maxMinutes: 25, maxActions: 7, maxCostUsd: 2.5, instructions: 'Leave the films alone.' }
 	},
 	publish: {
@@ -126,6 +134,14 @@ const changes: {
 		...{ section: 'responder', what: 'the engine', page: ResponderPage },
 		...{ expected: { engine: 'claude-code' }, theirs: { model: 'opus' } },
 		act: async () => (screen.getByRole('radio', { name: /^Claude Code/ }) as HTMLInputElement).click()
+	},
+	{
+		...{ section: 'responder', what: 'web access', page: ResponderPage },
+		...{ expected: { web: false }, theirs: { maxMinutes: 40 } },
+		act: async () => {
+			await fireEvent.click(screen.getByLabelText('Read public pages and search the web'));
+			press('Save');
+		}
 	},
 	{
 		...{ section: 'responder', what: 'a limit', page: ResponderPage },

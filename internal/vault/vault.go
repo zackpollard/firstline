@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -127,4 +129,28 @@ func (v *Vault) editable(name string) error {
 		return domain.Invalid("name", "is set in the environment, so change it there")
 	}
 	return nil
+}
+
+// SecretSpellings includes generated secrets and values overridden by the environment.
+func (v *Vault) SecretSpellings(ctx context.Context) (redact.Exact, error) {
+	names, err := v.store.SecretNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	values := slices.Collect(maps.Values(v.fixed))
+	for _, name := range names {
+		sealed, err := v.store.SealedSecret(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if sealed == "" {
+			continue
+		}
+		value, err := v.box.Open(sealContext(name), sealed)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return redact.Spellings(values...), nil
 }

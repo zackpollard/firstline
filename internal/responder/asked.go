@@ -62,7 +62,7 @@ func (s *Service) askedFor(ctx context.Context, i domain.Incident, calls []domai
 		if c.RequestedAt.Before(i.ActiveSince) {
 			break
 		}
-		if c.Actor.Kind == domain.ActorUser || c.Tool == domain.SuggestRule {
+		if c.Actor.Kind == domain.ActorUser || c.Tool == domain.SuggestRule || domain.IsWebTool(c.Tool) {
 			continue
 		}
 		answer := ""

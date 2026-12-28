@@ -346,6 +346,8 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	systemd_failed: ['List the failed services', 'Listing the failed services'],
 	systemd_restart: ['Restart the service {}', 'Restarting the service {}'],
 	journal: ['Read the system log of {}', 'Reading the system log of {}'],
+	read_web_page: ['Read a page on {}', 'Reading a page on {}'],
+	search_web: ['Search the web for {}', 'Searching the web for {}'],
 	http_check: ['Try the address {}', 'Trying the address {}'],
 	tcp_check: ['Try to connect to {}', 'Trying to connect to {}'],
 	host_info: ['Look at the load and memory', 'Looking at the load and memory'],

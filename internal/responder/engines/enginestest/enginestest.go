@@ -26,6 +26,9 @@ func Problems(d engines.Definition, dir string) []string {
 	if _, installs := open(slog.New(slog.DiscardHandler)).(engines.Installer); installs != d.Has("install") {
 		out.Add("it declares install but isn't an Installer, or the other way round")
 	}
+	if _, searches := open(slog.New(slog.DiscardHandler)).(engines.Searcher); searches != d.Has("search") {
+		out.Add("it declares search but isn't a Searcher, or the other way round")
+	}
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, signedIn := range []bool{false, true} {
@@ -63,6 +66,17 @@ func Problems(d engines.Definition, dir string) []string {
 			out.Add("a turn goes on after its time is up")
 		} else if err != nil && integrationtest.Holds(err.Error()) {
 			out.Add("its key is in its error")
+		}
+		searcher, ok := open(slog.New(slog.DiscardHandler)).(engines.Searcher)
+		if !ok {
+			continue
+		}
+		if !integrationtest.Notices(func(context.Context, *integrationtest.Server) {
+			_, err = searcher.Search(ended, "restart a program", "test", 0)
+		}) {
+			out.Add("a search goes on after its time is up")
+		} else if err != nil && integrationtest.Holds(err.Error()) {
+			out.Add("its key is in the error of a search")
 		}
 	}
 	return out

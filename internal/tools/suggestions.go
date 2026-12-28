@@ -470,7 +470,7 @@ func (s *Service) toolsOf(ctx context.Context, rule *domain.PolicyRule, known []
 			list = append(list, known[i])
 			continue
 		}
-		t, err := s.find(ctx, name)
+		t, err := s.find(ctx, name, "")
 		if err != nil {
 			return nil, err
 		}

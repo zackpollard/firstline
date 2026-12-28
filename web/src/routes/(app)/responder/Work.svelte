@@ -3,13 +3,13 @@
 	import { untrack } from 'svelte';
 	import type { EngineStatus, ResponderSettings } from '#lib/api/index.ts';
 	import { cantSave, saveSettings } from '#lib/people/settings.ts';
-	import { Field, Form, form, Input, Section, Select, Textarea, toast } from '#lib/ui/index.ts';
+	import { Checkbox, Field, Form, form, Input, Section, Select, Textarea, toast } from '#lib/ui/index.ts';
 	import { options } from '#lib/words.ts';
 
 	let { settings, engine }: { settings: ResponderSettings; engine: EngineStatus | undefined } = $props();
 
-	const workOf = ({ model, minSeverity, maxConcurrent }: ResponderSettings) => ({
-		...{ model, minSeverity, maxConcurrent: maxConcurrent as number | null }
+	const workOf = ({ model, minSeverity, web, maxConcurrent }: ResponderSettings) => ({
+		...{ model, minSeverity, web, maxConcurrent: maxConcurrent as number | null }
 	});
 	const work = form(
 		untrack(() => workOf(settings)),
@@ -72,6 +72,11 @@
 			<Field name="maxConcurrent" label="Incidents at the same time" help="More than this wait their turn.">
 				<Input type="number" min="1" max="20" bind:value={work.values.maxConcurrent} class="figures w-24!" />
 			</Field>
+			<Checkbox
+				bind:checked={work.values.web}
+				label="Read public pages and search the web"
+				help="Sites see the addresses it visits. The engine sees search terms. Searches count towards the cost limit."
+			/>
 		</Form>
 	</Section>
 

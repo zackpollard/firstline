@@ -667,6 +667,18 @@ describe('the incident room', () => {
 		expect(demo.world.incident('142').status).not.toBe('monitoring');
 	});
 
+	it('links to the page the responder read', async () => {
+		demo = await signInToDemo();
+		const url = 'https://docs.example.com/photos';
+		const call = demo.world.db.toolCalls.find((c) => c.incidentId === demo.world.incident('142').id && c.tool === 'docker_logs')!;
+		demo.world.setCall(call.id, { tool: 'read_web_page', runnerId: null, args: { url } });
+		render(RoomTest, { number: '142' });
+		(await button(/read_web_page/)).click();
+		const link = await screen.findByRole('link', { name: url });
+		expect(link.getAttribute('href')).toBe(url);
+		expect(link.getAttribute('rel')).toBe('noreferrer');
+	});
+
 	it('loads the rest of a long output when someone opens it', async () => {
 		await enter();
 		const story = screen.getByRole('log');

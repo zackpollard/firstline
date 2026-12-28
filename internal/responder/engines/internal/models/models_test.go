@@ -27,4 +27,8 @@ func TestCost(t *testing.T) {
 	if got := Cost("claude-haiku-5-5", short); math.Abs(got-0.01) > 1e-9 {
 		t.Errorf("a short prompt costs %v, want 0.01", got)
 	}
+	short.ServerToolUse.WebSearchRequests = 2
+	if got := Cost("claude-haiku-5-5", short); math.Abs(got-0.03) > 1e-9 {
+		t.Errorf("with two searches it costs %v, want 0.03", got)
+	}
 }

@@ -29,9 +29,10 @@ type event struct {
 		Model   string         `json:"model"`
 		Usage   *sdk.BetaUsage `json:"usage"`
 	} `json:"message"`
-	IsReplay        bool    `json:"isReplay"`
-	ParentToolUseID *string `json:"parent_tool_use_id"`
-	Error           string  `json:"error"`
+	IsReplay        bool            `json:"isReplay"`
+	ParentToolUseID *string         `json:"parent_tool_use_id"`
+	Error           string          `json:"error"`
+	ToolUseResult   json.RawMessage `json:"tool_use_result"` // what one of its own tools returned, as data
 
 	// type rate_limit_event
 	RateLimit struct {
@@ -60,8 +61,9 @@ type usage struct {
 }
 
 type block struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Content json.RawMessage `json:"content,omitempty"`
+	Type    string          `json:"type"`
+	Text    string          `json:"text"`
 }
 
 // content is a message's blocks. The tool sometimes prints plain text instead.

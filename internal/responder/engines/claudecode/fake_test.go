@@ -36,13 +36,14 @@ func TestMain(m *testing.M) {
 
 // script says what the fake does. It lives in the fake's directory.
 type script struct {
-	SignedIn   bool
-	AuthMethod string
-	First      string // the recording to play for a new session
-	Resumed    string // and for a resumed one
-	Hang       bool   // print the recording, then nothing, and don't exit
-	Escape     bool   // the child it starts when it hangs leaves the process group
-	Exit       int
+	SignedIn     bool
+	AuthMethod   string
+	HaikuRefusal string
+	First        string // the recording to play for a new session
+	Resumed      string // and for a resumed one
+	Hang         bool   // print the recording, then nothing, and don't exit
+	Escape       bool   // the child it starts when it hangs leaves the process group
+	Exit         int
 }
 
 // call is one time the fake was started.
@@ -91,6 +92,9 @@ func fakeClaude(dir string, args []string) {
 		c.Files[e.Name()] = file{Mode: info.Mode().Perm().String(), Text: string(text)}
 	}
 	recording := s.First
+	if s.HaikuRefusal != "" && after(args, "--model") == "claude-haiku-5-5" {
+		recording = s.HaikuRefusal
+	}
 	session := after(args, "--session-id")
 	if id := after(args, "--resume"); id != "" {
 		recording, session = s.Resumed, id

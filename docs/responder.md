@@ -20,6 +20,24 @@ Start in observe. After a few incidents you'll know whether you'd have approved 
 
 When you take an incident yourself, the agent asks before every action, whatever the mode, until you give it back. [Commands](#approving-a-command) are refused until then.
 
+## Reading documentation
+
+The responder can read public pages and search for documentation. Before changing a service someone else runs or using an unfamiliar command, it should check the provider's own instructions and cite the page in its reason. You can point it to a guide in the incident room.
+
+**Read public pages and search the web** is on by default under **Responder**, including after an upgrade. Turn it off there or set `web: false` under `settings.responder` in [your config file](config-files.md). This removes both tools, including over MCP.
+
+- `read_web_page` takes a public HTTP or HTTPS `url`. Use `find` for passages containing a phrase, ignoring case. For long pages, pass the `offset` it gives you to continue. Firstline reads up to 5 MiB in 30 seconds and returns up to 48 KiB at a time. It can't run scripts or read PDFs.
+- `search_web` takes a `query` of up to 200 characters. It returns up to eight links through the run's engine. Only engines with search offer it. Searches count towards the run's cost limit.
+
+Both are reads. You can allow, ask or deny each one. For example, to allow just one documentation site, put these rules above the general rule for reads.
+
+| Tools | Argument | Pattern | Effect |
+| --- | --- | --- | --- |
+| `read_web_page` | `url` | `https://docs\.example\.com/.*` | Allow |
+| `read_web_page` | | | Deny |
+
+Tool names accept globs such as `read_web_*`. Argument patterns are regular expressions for the whole value. Here `\.` means a literal dot and `.*` includes slashes, so the guide at `/hosting/photos/restart` matches. Firstline lowercases the scheme and host, drops a trailing host dot, default port and fragment, and normalizes path escapes and dot segments. Rules see an escaped slash (`%2F`) as a plain one. Paths keep their case. A redirect also needs permission for its destination. Use a separate rule for searches.
+
 ## Policy
 
 **Responder > Policy** is an ordered list of rules. The first one that matches decides: allow, ask or deny. A rule can match tools, kinds of tool, hosts, components and arguments. **What would happen** tells you how a call would be judged, and why.
@@ -390,7 +408,7 @@ The client can use `recall`, `remember` and `update_memory`, and record deploys 
 
 ## Engines
 
-**Claude Code** is the default. Firstline installs it unmodified from Anthropic, switches off its built-in tools, and gives it only Firstline's own. **Anthropic API** talks to the API directly, for installations that would rather not run another program. It needs an API key.
+**Claude Code** is the default. Firstline installs it unmodified from Anthropic and gives the incident session only Firstline's tools. A web search runs separately with only WebSearch enabled. **Anthropic API** talks to the API directly, for installations that would rather not run another program. It needs an API key.
 
 ## Check it for yourself
 

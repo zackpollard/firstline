@@ -165,6 +165,11 @@ func (s *Store) PendingReads(ctx context.Context, incidentID string) (int64, err
 	return one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls WHERE incident_id=? AND class='read' AND status='pending_approval'`, incidentID)
 }
 
+// Searching is checked under LockToolCalls so two searches can't spend the same budget.
+func (s *Store) Searching(ctx context.Context, runID, except string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE run_id=? AND tool='search_web' AND status IN ('approved','running') AND id<>?)`, runID, except)
+}
+
 // CommandOutstanding is checked under LockToolCalls, after looking for an identical proposal.
 func (s *Store) CommandOutstanding(ctx context.Context, incidentID string) (bool, error) {
 	n, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls

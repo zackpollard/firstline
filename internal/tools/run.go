@@ -42,7 +42,7 @@ func timeLimit(spec domain.ToolSpec) time.Duration {
 		return 30 * time.Minute
 	case class == domain.ClassPlatform:
 		return platformLimit
-	case isExternal(name):
+	case name == domain.SearchWeb, isExternal(name):
 		return externalLimit
 	case strings.HasPrefix(name, scriptPrefix):
 		ms := spec.ScriptTimeoutMS
@@ -125,10 +125,12 @@ func (s *Service) reach(ctx context.Context, limit time.Duration, call domain.To
 	}()
 	var out core.RunnerResult
 	var err error
-	if t.external || t.repository || t.request != nil || t.keys {
+	if domain.IsWebTool(call.Tool) || t.external || t.repository || t.request != nil || t.keys {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
-		if t.request != nil {
+		if domain.IsWebTool(call.Tool) {
+			return s.useWeb(ctx, call, t)
+		} else if t.request != nil {
 			out, err = s.Requests.Call(ctx, call, func(ctx context.Context) error {
 				// The transaction keeps the responder's switch as it is until all of this is checked.
 				return s.Store.Tx(ctx, func(ctx context.Context) error { _, err := s.stillAllowed(ctx, call); return err })

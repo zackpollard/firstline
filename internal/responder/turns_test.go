@@ -520,6 +520,8 @@ func TestUsageIsRecordedOnceEvenWhenSavingFails(t *testing.T) {
 	}
 	must(t, u.record(at.Add(3*time.Minute), engines.TurnResult{}, save)) // the tick
 	must(t, u.record(at.Add(4*time.Minute), engines.TurnResult{CostUSD: 3, InputTokens: 30}, save))
+	must(t, u.record(at.Add(4*time.Minute), engines.TurnResult{CostUSD: 7, InputTokens: 70}, save)) // an estimate that was too high
+	must(t, u.record(at.Add(4*time.Minute), engines.TurnResult{CostUSD: 3, InputTokens: 30}, save))
 	must(t, u.record(at.Add(5*time.Minute), engines.TurnResult{}, save)) // a panic
 	if want := (store.TurnUsage{Active: 5 * time.Minute, CostUSD: 3, InputTokens: 30}); saved != want {
 		t.Errorf("recorded %+v, want %+v", saved, want)

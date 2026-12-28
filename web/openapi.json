@@ -5859,9 +5859,14 @@
           },
           "model": {
             "type": "string"
+          },
+          "web": {
+            "description": "Read public pages and search the web",
+            "type": "boolean"
           }
         },
         "required": [
+          "web",
           "enabled",
           "engine",
           "model",

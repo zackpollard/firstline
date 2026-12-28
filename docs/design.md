@@ -101,7 +101,7 @@ The core manages the incident and routes every tool call through one policy and 
   - **Claude Code (default).** The core starts the Claude Code CLI headless for each incident:
     - It uses `--print` with stream-json input and output, so the core reads every step and can inject new alerts and human messages into the running session.
     - It starts with `--session-id` and uses `--resume` when the session is available on this host.
-    - Built-in tools are switched off with `--tools ""` and `--strict-mcp-config`. Its only tools are the core's MCP server: platform tools, runner tools, and MCP servers the operator connects. Every action therefore goes through the core's policy and audit path.
+    - In the incident session, built-in tools are switched off with `--tools ""` and `--strict-mcp-config`. Its only tools are the core's MCP server: platform tools, runner tools, and MCP servers the operator connects. Every action therefore goes through the core's policy and audit path.
     - `--permission-mode dontAsk` suppresses interactive prompts. The core explicitly allows its own MCP tools with `--allowedTools`.
     - `--system-prompt-file` loads the generated prompt. The incident brief arrives through the input stream.
   - **Anthropic API.** The core runs the tool-use loop itself through the official Go SDK, with the same tools and policy. This is for installs that don't want a CLI in the container, and the basis for other providers later.
@@ -125,6 +125,7 @@ The core manages the incident and routes every tool call through one policy and 
   - `post_update`, `set_component_status`, `set_severity`.
   - `ask_human`, `propose_fix`, `page_human`, `suggest_rule`.
   - `resolve_incident`, `write_postmortem`, `schedule_followup`, `mark_practice`.
+- **Web tools** run on the server. They read public pages and search for documentation through the engine. Claude Code searches in a separate process with only WebSearch enabled and no saved session. Both tools follow the same policy as other reads. An operator can [turn them off](responder.md#reading-documentation).
 - **Infrastructure tools,** run on runners:
   - `docker_list`, `docker_logs`, `docker_inspect`, `docker_restart`, `compose_up`, `http_check`.
   - `read_file` in allowed paths, `journal`, `zfs_status`.

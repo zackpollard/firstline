@@ -522,3 +522,46 @@ func TestInterruptedTurnPaysForUnreportedMessages(t *testing.T) {
 		})
 	}
 }
+
+type metered struct {
+	*fixture
+	totals []float64
+	most   float64
+}
+
+func (m *metered) Used(_ context.Context, total engines.TurnResult) error {
+	m.totals = append(m.totals, total.CostUSD)
+	if m.most > 0 && total.CostUSD > m.most {
+		return errors.New("over the limit")
+	}
+	return nil
+}
+
+// A search of the web spends from the same limit in the middle of a turn.
+func TestATurnSaysWhatItUsedBeforeATool(t *testing.T) {
+	recording := filepath.Join(t.TempDir(), "r.jsonl")
+	must(t, os.WriteFile(recording, []byte(`{"type":"system","subtype":"init","tools":["mcp__firstline__search_web"]}
+{"type":"user","isReplay":true,"uuid":"x"}
+{"type":"assistant","message":{"id":"one","model":"claude-haiku-5-5","usage":{"input_tokens":20000},"content":[{"type":"text","text":"Let me look."}]}}
+{"type":"assistant","message":{"id":"one","model":"claude-haiku-5-5","usage":{"input_tokens":20000},"content":[{"type":"tool_use","id":"t1","name":"mcp__firstline__search_web"}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"type":"result","subtype":"success","total_cost_usd":0.0021}
+{"type":"system","subtype":"session_state_changed","state":"idle"}
+`), 0o600))
+	for _, most := range []float64{0, 0.001} {
+		f := newFixture(t, script{First: recording})
+		f.send("msg_1", "hello")
+		m := &metered{fixture: f, most: most}
+		used, err := f.engine.Turn(t.Context(), f.session, f.inbox, m)
+		want := []float64{0.002, 0.0021}
+		if most > 0 {
+			want = want[:1]
+		}
+		if len(m.totals) != len(want) || math.Abs(m.totals[0]-0.002) > 1e-9 || (err != nil) != (most > 0) {
+			t.Errorf("reported %v, want %v, %v", m.totals, want, err)
+		}
+		if most == 0 && math.Abs(used.CostUSD-0.0021) > 1e-9 {
+			t.Errorf("used %v", used.CostUSD)
+		}
+	}
+}

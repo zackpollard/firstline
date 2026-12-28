@@ -102,6 +102,7 @@ type PagingSettings struct {
 }
 
 type ResponderSettings struct {
+	Web           bool     `json:"web" doc:"Read public pages and search the web"`
 	Enabled       bool     `json:"enabled"`
 	Engine        string   `json:"engine"`
 	Model         string   `json:"model"`
@@ -148,7 +149,7 @@ func DefaultSettings() Settings {
 		Correlation: CorrelationSettings{GraceSeconds: 60, GroupSeconds: 300, ReopenSeconds: 900, ResolveSeconds: 300, Unmapped: "incident"},
 		Paging:      PagingSettings{OnOpenSeverity: "auto", AlwaysSeverity: "critical", UnresolvedMinutes: 60, RemindMinutes: 30},
 		Responder: ResponderSettings{
-			Engine: defaultEngine, Model: "sonnet", Mode: ModeObserve, MinSeverity: SeverityMinor,
+			Web: true, Engine: defaultEngine, Model: "sonnet", Mode: ModeObserve, MinSeverity: SeverityMinor,
 			MaxConcurrent: 3, MaxMinutes: 60, MaxActions: 20,
 		},
 		Publish:   PublishSettings{Targets: []PublishTarget{}},

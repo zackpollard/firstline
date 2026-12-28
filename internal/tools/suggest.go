@@ -196,10 +196,10 @@ func (s *Service) ruleOf(ctx context.Context, a suggestArgs) (rule domain.Policy
 		if hasGlob(name) {
 			return rule, nil, domain.Invalid("tools", "name each tool. Only an admin can write a rule with a wildcard in it")
 		}
-		if name == findKey || name == "shell" {
+		if domain.IsWebTool(name) || name == findKey || name == "shell" {
 			return rule, nil, domain.Invalid("tools", "%s can't be in a suggested rule. Only an admin can write one for it", quoted(name))
 		}
-		t, err := s.find(ctx, name)
+		t, err := s.find(ctx, name, "")
 		if err != nil {
 			return rule, nil, err
 		}

@@ -1,7 +1,6 @@
 package configfile
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,15 +110,13 @@ func (a *apply) sectionsAndSettings(ctx context.Context) error {
 			} else if !use {
 				continue
 			}
-			raw, err := json.Marshal(value)
-			if err != nil {
-				return err
-			}
 			name := key
 			if current == nil {
 				name = ""
 			}
-			if a.change(label, name, managed, !bytes.Equal(current, raw)) {
+			// Compare with today's defaults, including fields that older versions never wrote.
+			previous, _, err := domain.SettingsSection(key, current)
+			if a.change(label, name, managed, err != nil || !reflect.DeepEqual(previous, value)) {
 				err = a.Store.PutSetting(ctx, key, value, true)
 				if err != nil {
 					return err

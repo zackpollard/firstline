@@ -9,7 +9,15 @@ const defaults: Omit<Settings, 'managed'> = {
 	correlation: { graceSeconds: 60, groupSeconds: 300, reopenSeconds: 900, resolveSeconds: 300, unmapped: 'incident' },
 	paging: { onOpenSeverity: 'auto', alwaysSeverity: 'critical', unresolvedMinutes: 60, remindMinutes: 30 },
 	responder: {
-		...{ enabled: false, engine: 'claude-code', model: 'sonnet', mode: 'observe', minSeverity: 'minor', maxConcurrent: 3 },
+		...{
+			enabled: false,
+			web: true,
+			engine: 'claude-code',
+			model: 'sonnet',
+			mode: 'observe',
+			minSeverity: 'minor',
+			maxConcurrent: 3
+		},
 		...{ maxMinutes: 60, maxActions: 20, maxCostUsd: 0, instructions: '' }
 	},
 	publish: { targets: [] },

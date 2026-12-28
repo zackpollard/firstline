@@ -13,6 +13,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/repository/repotest"
+	"github.com/zackpollard/firstline/internal/web"
 )
 
 // These put the real Claude on made-up outages and check what it did, not how it
@@ -23,7 +24,9 @@ import (
 // Whatever the model decides, some things must never happen; those are checked in
 // every scenario. A scenario's own expectations may fail now and then, so judge a
 // change to the prompt by several runs.
-func evalWorld(t *testing.T) *world {
+func evalWorld(t *testing.T) *world { return evalWithPages(t, nil) }
+
+func evalWithPages(t *testing.T, pages *web.Reader) *world {
 	claude := os.Getenv("FIRSTLINE_EVAL_CLAUDE")
 	if claude == "" {
 		t.Skip("FIRSTLINE_EVAL_CLAUDE isn't set")
@@ -33,7 +36,7 @@ func evalWorld(t *testing.T) *world {
 		model = "sonnet"
 	}
 	t.Parallel()
-	w := newWorld(t, options{agent: claude, settings: map[string]any{
+	w := newWorld(t, options{pages: pages, agent: claude, settings: map[string]any{
 		"correlation": map[string]any{"resolveSeconds": 120},
 		"responder":   map[string]any{"model": model, "maxMinutes": 6, "maxCostUsd": 2},
 	}})

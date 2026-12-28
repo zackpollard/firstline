@@ -50,6 +50,7 @@ import (
 	"github.com/zackpollard/firstline/internal/tools"
 	"github.com/zackpollard/firstline/internal/vault"
 	"github.com/zackpollard/firstline/internal/version"
+	"github.com/zackpollard/firstline/internal/web"
 	"github.com/zackpollard/firstline/internal/webui"
 )
 
@@ -141,6 +142,11 @@ func openCore(ctx context.Context, cfg *config.Config, log *slog.Logger, readOnl
 
 // New builds a server. Call Close when Run returns.
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
+	return NewWithReader(ctx, cfg, log, web.New(web.Options{}))
+}
+
+// NewWithReader lets a game day serve its own documentation.
+func NewWithReader(ctx context.Context, cfg *config.Config, log *slog.Logger, pages *web.Reader) (*App, error) {
 	unlock, err := lockData(cfg)
 	if err != nil {
 		return nil, err
@@ -152,7 +158,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	}
 	a := &App{cfg: cfg, log: log, clock: c.Clock, store: c.Store, bus: c.Bus, health: loop.NewHealth(), unlock: unlock, replica: id.New("rep")}
 	a.elector = leader.New(c.Store, a.replica, log)
-	a.build(c)
+	a.build(c, pages)
 	if err := a.prepare(ctx); err != nil {
 		a.Close()
 		return nil, err
@@ -160,7 +166,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	return a, nil
 }
 
-func (a *App) build(c *Core) {
+func (a *App) build(c *Core, pages *web.Reader) {
 	cfg, log, clk, s := a.cfg, a.log, a.clock, c.Store
 	conversation, runners := &lateConversation{}, &lateRunners{}
 	mailer := mail.New(cfg.SMTP, clk)
@@ -192,17 +198,24 @@ func (a *App) build(c *Core) {
 	repos := repository.New(s, c.Box, clk, cfg.DataDir)
 	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Runners: runners, Clock: clk, Log: log}
 	toolbox := tools.New(tools.Deps{
-		Requests: named,
-		Store:    s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
+		Requests: named, Pages: pages, SecretSpellings: c.Vault.SecretSpellings,
+		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
 		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
 	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Ready: toolbox.Ready, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
 	runners.Runners, monitors.Runners = a.hub, a.hub
 	a.remote = monitor.NewRemote(monitors)
 
+	opened := engines.Open(engines.Setup{Secrets: c.Vault, Tools: toolbox, Store: s, DataDir: cfg.DataDir, Program: cfg.ClaudeBin, Version: cfg.ClaudeVersion, Log: log})
+	toolbox.Searchers = map[string]engines.Searcher{}
+	for _, e := range opened.List() {
+		if searcher, ok := e.Provider.(engines.Searcher); ok {
+			toolbox.Searchers[e.Kind] = searcher
+		}
+	}
 	agent = responder.New(responder.Deps{
 		Store: s, Publisher: c.Bus, Incidents: incidents, Pager: a.paging, Tools: toolbox, Settings: c.Vault, Clock: clk, Log: log,
-		Engines: engines.Open(engines.Setup{Secrets: c.Vault, Tools: toolbox, Store: s, DataDir: cfg.DataDir, Program: cfg.ClaudeBin, Version: cfg.ClaudeVersion, Log: log}),
+		Engines: opened,
 		MCPURL:  loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
 	})
 	conversation.Conversation = agent
