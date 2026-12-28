@@ -51,14 +51,18 @@ func (h host) execute(ctx context.Context, call runnerproto.Call, now time.Time)
 }
 
 // check compares a call with what this host allows, before anything happens.
-func (h host) check(call runnerproto.Call) (c config, t runnerproto.Tool, a runnerproto.Arguments, err error) {
+func (h host) check(ctx context.Context, call runnerproto.Call) (c config, t runnerproto.Tool, a runnerproto.Arguments, err error) {
 	if len(call.Values) > 0 && call.Tool != "run_command" {
 		return c, t, nil, errors.New("unexpected secret values")
 	}
 	if c, err = loadConfig(h.configFile); err != nil {
 		return c, t, nil, errors.New("this host's runner configuration is invalid, and the runner's log says why")
 	}
-	if !h.available(c, call.Tool) {
+	offers := c
+	if c.asks = c.AskForTheRest && ctx.Value(askSession{}) == true; c.asks {
+		offers = c.open()
+	}
+	if !h.available(offers, call.Tool) {
 		if c.enabled(call.Tool) && runnerproto.Builtins[call.Tool].Class.Acts() {
 			if strings.HasPrefix(call.Tool, "docker_") && len(c.Containers) == 0 && len(c.ReadOnly.Containers) > 0 {
 				return c, t, nil, fmt.Errorf("%w: only read_only.containers is configured", errDenied)
@@ -86,12 +90,37 @@ func (h host) check(call runnerproto.Call) (c config, t runnerproto.Tool, a runn
 	if call.Class != t.Class {
 		return c, t, nil, errors.New("tool class changed on this host")
 	}
-	a, err = t.Arguments(call.Args)
+	if a, err = t.Arguments(call.Args); err != nil {
+		return c, t, a, err
+	}
+	_, builtin := runnerproto.Builtins[call.Tool]
+	if builtin && call.Revision != "" && !domain.IsCommand(call.Tool) {
+		// Somebody approved it as this file was then, so it doesn't matter what the file says by now.
+		if err = checkSession(ctx, c, call); err != nil {
+			return c, t, a, errors.New(runnerproto.NotRun(err.Error()))
+		}
+	}
+	if !c.asks {
+		return c, t, a, nil
+	}
+	// The core judged this the same way before it sent the call, and asked somebody if it had to. That
+	// shows in the proof, which is only good for this connection and this file.
+	switch j := runnerproto.Judge(c.list(), call.Tool, a.String); {
+	case j.Never():
+		return c, t, a, fmt.Errorf("%w: the runner configuration rules it out", errDenied)
+	case j.Asks():
+		if err = checkSession(ctx, c, call); err != nil {
+			return c, t, a, errors.New(runnerproto.NotRun(err.Error()))
+		}
+		c = c.including(call.Tool, a)
+	case domain.IsCommand(call.Tool):
+		c = c.including(call.Tool, a) // prepare insists on the proof
+	}
 	return c, t, a, err
 }
 
 func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (string, error) {
-	c, t, a, err := h.check(call)
+	c, t, a, err := h.check(ctx, call)
 	if domain.IsCommand(call.Tool) {
 		var start func() (string, error)
 		if err == nil {
@@ -128,7 +157,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return h.boots(ctx)
 	}
 	if call.Tool == "journal" && unit == "kernel" {
-		if !c.Kernel {
+		if !on(c.Kernel) {
 			return "", errors.New("kernel messages need kernel: true in the runner configuration")
 		}
 	} else if unit != "" {
@@ -198,7 +227,11 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		}
 		var filtered []string
 		for line := range strings.SplitSeq(out, "\n") {
-			if fields := strings.Fields(line); len(fields) > 0 && c.allowsUnit(fields[0]) {
+			fields := strings.Fields(line)
+			if len(fields) > 3 && c.asks && !c.allowsUnit(fields[0]) {
+				filtered = append(filtered, strings.Join(fields[:4], " ")+" ("+askFirst+")")
+			}
+			if len(fields) > 0 && c.allowsUnit(fields[0]) {
 				names := []string{fields[0]}
 				if len(c.ReadOnly.Units) > 0 {
 					// Without an answer only this name counts, and a restart would be refused anyway.
@@ -219,7 +252,7 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return command(ctx, "", "zpool", "status")
 	case "smart_status":
 		device := a.String("device")
-		if !slices.ContainsFunc(c.Paths, func(dir string) bool { return beneath(dir, device) }) {
+		if !runnerproto.Beneath(c.Paths, device) {
 			return "", denied("paths", c.Paths)
 		}
 		out, err := command(ctx, "", "smartctl", "-a", device)
@@ -229,8 +262,15 @@ func (h host) run(ctx context.Context, call runnerproto.Call, now time.Time) (st
 		return out, err
 	case "compose_up":
 		dir := a.String("project")
-		if !slices.Contains(c.Projects, dir) {
+		switch {
+		case slices.Contains(c.Projects, dir):
+		case dir == "" || dir != c.approved.project:
 			return "", denied("projects", c.Projects)
+		case !filepath.IsAbs(dir) || filepath.Clean(dir) != dir:
+			return "", errors.New("give a clean absolute path")
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir && dir == c.approved.project {
+			return "", linked(dir, real) // it would lead somewhere that nobody was shown
 		}
 		return h.composeUp(ctx, dir)
 	case "shell":
@@ -272,15 +312,15 @@ func unitNames(ctx context.Context, unit string) (string, []string, error) {
 }
 
 func (c config) allowsUnit(unit string) bool {
-	return unitMatches(c.Units, unit) || c.readOnlyUnit(unit)
+	return runnerproto.UnitMatches(c.Units, unit) || c.readOnlyUnit(unit)
 }
 
-func (c config) readOnlyUnit(unit string) bool { return unitMatches(c.ReadOnly.Units, unit) }
-
-func unitMatches(list []string, unit string) bool {
-	short, service := strings.CutSuffix(unit, ".service")
-	return matches(list, unit) || service && runnerproto.UnitName(short) == unit && matches(list, short)
+func (c config) readOnlyUnit(unit string) bool {
+	return runnerproto.UnitMatches(c.ReadOnly.Units, unit)
 }
+
+// askFirst marks what a list only names, because this host lets people approve the rest.
+const askFirst = "not listed, ask first"
 
 var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
 

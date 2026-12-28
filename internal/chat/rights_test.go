@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
@@ -98,6 +100,24 @@ func TestConfirmationSurvivesARefresh(t *testing.T) {
 	})
 }
 
+// linked makes this the account of a channel's owner in a group, as saving the channel with a code does.
+func linked(t *testing.T, db *store.Store, r room, account string) {
+	t.Helper()
+	code := id.New("link")
+	check(t, db.StartLink(t.Context(), store.ChatLink{Digest: code, User: r.UserID, Bot: "bot", Kind: string(r.Kind)}))
+	_, err := db.FinishLink(t.Context(), "bot", code, account)
+	check(t, err)
+	check(t, db.LinkGroup(t.Context(), r.Channel, r.rev, "bot", code))
+}
+
+// group is a room that several people can share, with its owner linked.
+func group(t *testing.T, db *store.Store, r room) room {
+	t.Helper()
+	r.account = ""
+	linked(t, db, r, r.member)
+	return r
+}
+
 // second adds somebody else who gets pages in the same group.
 func second(t *testing.T, db *store.Store, r room) room {
 	t.Helper()
@@ -106,13 +126,14 @@ func second(t *testing.T, db *store.Store, r room) room {
 	ch := domain.Channel{UserID: u.ID, Kind: "example", Name: "Phone", Enabled: true, ConfigEnc: "second"}
 	check(t, db.PutChannel(t.Context(), &ch))
 	r.Channel, r.member = ch, "13"
+	linked(t, db, r, r.member)
 	return r
 }
 
 func TestSharedGroup(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, app := fixture(t, db, clk, true)
-		r.account = ""
+		r = group(t, db, r)
 		q := domain.Question{IncidentID: i.ID, Body: "Can uploads wait?", Options: []string{"Yes"}}
 		check(t, db.InsertQuestion(t.Context(), &q))
 		check(t, s.syncRoom(t.Context(), r))
@@ -206,9 +227,10 @@ func TestRelinkReplacesApprovalButtons(t *testing.T) {
 		s, r, i, app := fixture(t, db, clk, true)
 		s.Tools = &decisions{db: db}
 		restart(t, db, i)
-		r.account = "" // a group
+		r = group(t, db, r)
 		check(t, s.syncRoom(t.Context(), r))
 		before := len(app.sent())
+		linked(t, db, r, "13")
 		r.member = "13"
 		check(t, s.syncRoom(t.Context(), r))
 		if len(app.sent()) != before+1 {
@@ -218,6 +240,46 @@ func TestRelinkReplacesApprovalButtons(t *testing.T) {
 		if pressed(app.last(), "Yes, run it") == "" {
 			t.Fatal(app.said())
 		}
+	})
+}
+
+// Linking a group to another account leaves the channel's settings as they are, so the reader can still have
+// the one from before.
+func TestAnAccountThatIsNotLinkedAnyMore(t *testing.T) {
+	const stranger = "You aren’t linked to this chat."
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		pager(t, s, db, clk)
+		tool := &decisions{db: db}
+		s.Tools = tool
+		r = group(t, db, r)
+		c := restart(t, db, i)
+		check(t, s.syncRoom(t.Context(), r))
+		take(t, s, []room{r}, press(1, 4, pressed(app.last(), "Approve"), "12"))
+		linked(t, db, r, "13")
+		app.answers = nil
+		take(t, s, []room{r}, press(2, 4, pressed(app.last(), "Yes, run it"), "12"))
+		if now, err := db.ToolCall(t.Context(), c.ID); err != nil || now.DecidedBy != "" || app.said() != stranger {
+			t.Fatal(now.DecidedBy, err, app.said())
+		}
+		take(t, s, []room{r}, press(3, 77, s.Paging.PageButton("delivery"), "12"))
+		if page, err := db.PageState(t.Context(), "page"); err != nil || page.Status == domain.PageAcked {
+			t.Fatal("they answered a page", err, app.said())
+		}
+		take(t, s, []room{r}, press(4, 77, s.Paging.PageButton("delivery"), "13"))
+		if page, err := db.PageState(t.Context(), "page"); err != nil || page.Status != domain.PageAcked {
+			t.Fatal("whoever is linked now can't", err, app.said())
+		}
+	})
+	eachRule(t, func(t *testing.T, b *bench) {
+		b.r = group(t, b.db, b.r)
+		b.suggests(pool)
+		b.sync()
+		b.press("Approve", "12")
+		linked(t, b.db, b.r, "13")
+		b.press("Yes, add the rule", "12")
+		b.heard(stranger)
+		b.added(false)
 	})
 }
 
@@ -268,6 +330,55 @@ func TestConfirmationLosesItsButton(t *testing.T) {
 		check(t, s.syncRoom(t.Context(), r))
 		if len(app.sent()) != sent {
 			t.Fatal("it was edited twice")
+		}
+	})
+}
+
+// The others who share a chat may have changed since the reader started, just like whoever pressed.
+func TestWhoElseIsInTheChatNow(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, _, _ := fixture(t, db, clk, true)
+		private := r
+		r = group(t, db, r)
+		other := second(t, db, r)
+		rooms := []room{r, other}
+		introduce(rooms)
+		others := func() (members []string) {
+			t.Helper()
+			from, err := s.identify(t.Context(), rooms, press(1, 1, "x", "12"))
+			check(t, err)
+			if from.twice || len(from.rooms) == 0 || from.rooms[0].member != "12" {
+				t.Fatalf("%+v", from)
+			}
+			for _, with := range from.rooms[0].with {
+				members = append(members, with.member)
+			}
+			return members
+		}
+		if got := others(); !slices.Equal(got, []string{"13"}) {
+			t.Error(got)
+		}
+		linked(t, db, other, "14")
+		if got := others(); !slices.Equal(got, []string{"14"}) {
+			t.Error(got)
+		}
+
+		// Linked to an account that somebody else uses in private, it's no longer clear whose that is.
+		linked(t, db, other, "12")
+		private.account, private.member, private.address = "12", "12", "elsewhere"
+		there := press(2, 1, "x", "12")
+		there.Recipient = private.address
+		from, err := s.identify(t.Context(), []room{private, other}, there)
+		if check(t, err); !from.twice {
+			t.Errorf("%+v", from)
+		}
+		linked(t, db, other, "13")
+
+		ch := other.Channel
+		ch.Enabled = false
+		check(t, db.PutChannel(t.Context(), &ch))
+		if got := others(); len(got) != 0 {
+			t.Error("a channel that's off still counts", got)
 		}
 	})
 }

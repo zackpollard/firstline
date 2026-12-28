@@ -3,7 +3,7 @@ import { approvalAction, argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
-import { proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts';
+import { asksForTheRest, proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -1390,9 +1390,15 @@ export function seed(now: number): Db {
 		}),
 		rule('read', 3, 'Reading is fine', 'allow', { classes: ['platform', 'read'] }),
 		rule('restart', 4, 'Restarts, a few times', 'allow', { classes: ['operate'], maxPerIncident: 3 }),
-		rule('write', 5, 'Changes need a person', 'ask', { classes: ['write'] }),
-		rule('script', 6, 'Scripts on atlas need a person', 'ask', { tools: ['run_command'], runners: ['atlas'] }),
-		rule('dangerous', 7, 'Nothing dangerous', 'deny', { classes: ['dangerous'] })
+		rule('edge', 5, 'Back onto the edge network', 'allow', {
+			tools: ['docker_network_connect'],
+			runners: ['atlas'],
+			args: { container: '[A-Za-z0-9_][A-Za-z0-9_.:@+-]*', network: 'edge' },
+			maxPerIncident: 2
+		}),
+		rule('write', 6, 'Changes need a person', 'ask', { classes: ['write'] }),
+		rule('script', 7, 'Scripts on atlas need a person', 'ask', { tools: ['run_command'], runners: ['atlas'] }),
+		rule('dangerous', 8, 'Nothing dangerous', 'deny', { classes: ['dangerous'] })
 	];
 	const runner = (name: string, online: boolean, seen: number, extra = {}) => ({
 		id: `run_${name}`,
@@ -1411,7 +1417,18 @@ export function seed(now: number): Db {
 	});
 	const runners: Db['runners'] = [
 		runner('atlas', true, 8_000, {
-			tools: [...runnerTools, runbackup, sendsTo('http://photos:2283', 'http://photos-worker:9100')]
+			tools: [
+				...runnerTools,
+				runbackup,
+				sendsTo('http://photos:2283', 'http://photos-worker:9100'),
+				asksForTheRest({
+					containers: ['photos-*', 'files', 'films', 'music'],
+					units: ['backup', 'nginx'],
+					paths: ['/srv', '/var/log'],
+					network: ['photos-web:3001', '*.harbourlane.example:443'],
+					tools: ['docker_restart']
+				})
+			]
 		}),
 		runner('juno', true, 3_000, { tools: [...runnerTools.filter((t) => t.name !== 'zfs_status'), sendsTo()] }),
 		runner('vega', false, 2 * DAY + 3 * HOUR, {
@@ -1582,7 +1599,7 @@ export function seed(now: number): Db {
 				createdBy: 'usr_priya',
 				createdAt: at(20 * DAY),
 				expiresAt: soon(10 * DAY),
-				lastUsedAt: null
+				lastUsedAt: at(12 * DAY - 40 * MIN)
 			},
 			{
 				id: 'tok_wall',
@@ -1612,6 +1629,7 @@ export function seed(now: number): Db {
 		toolCalls,
 		proposals,
 		questions,
+		suggestions: [],
 		runs,
 		pages,
 		grants: [],

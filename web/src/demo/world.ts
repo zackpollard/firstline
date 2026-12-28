@@ -9,6 +9,7 @@ import { nameOf, withNames } from './names.ts';
 import { withPeople } from './people-seed.ts';
 import { withRooms } from './room-seed.ts';
 import { seed } from './seed.ts';
+import { withSuggestions } from './suggestions-seed.ts';
 import { tool } from './tools.ts';
 
 /** An error the API would answer with. `field` puts it on a form field. */
@@ -44,7 +45,7 @@ export function reckon(part: Part, changes: Partial<Pick<Part, 'checkImpact' | '
 	};
 }
 
-const makeDb = (now: number) => withNames(withRooms(withPeople(seed(now), now), now));
+const makeDb = (now: number) => withNames(withRooms(withSuggestions(withPeople(seed(now), now), now), now));
 
 /** The demo's data and the few rules that keep it consistent. Every change goes through here and publishes events, like the server. */
 export class World {

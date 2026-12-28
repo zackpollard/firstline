@@ -33,6 +33,9 @@
 	const Icon = $derived(icons[entry.kind] ?? Info);
 	const to = $derived(reference(entry, 'to'));
 
+	/** The suggested rule that this is about. */
+	const suggestion = $derived(room.room.suggestions.find((it) => it.id === reference(entry, 'toolCallId')));
+
 	const said = $derived(
 		wordsOf(
 			entry,
@@ -75,6 +78,11 @@
 			value={to as keyof typeof words.severity}
 		/>{/if}{#if said.by === 'source'}<span class="text-ink-2">
 			, according to <By actor={entry.actor} />
-		</span>{:else if said.by === 'last'}{' '}<span class="text-ink-2">by <By actor={entry.actor} /></span>{/if}
+		</span>{:else if said.by === 'last'}{' '}<span class="text-ink-2">
+			by <By actor={entry.actor} client={suggestion?.client} />
+		</span>{/if}
 	{#if body && short}<span class="block text-ink-2">{body}</span>{/if}
 </Line>
+{#if suggestion?.state === 'open'}<p class="mt-0.5 pl-[1.6rem]">
+		<a href="#later" class="link">Look at it when you have time</a>
+	</p>{/if}

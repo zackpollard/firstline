@@ -1,5 +1,6 @@
-# Applies an edit that an admin approved in Firstline. Copy it to .github/workflows/apply.yml, set BRANCH and
-# ALLOWED, and put your own checks where it says `make check`. What it has to do for Firstline is in
+# Applies an edit that an admin approved in Firstline, or that one of their rules allows. Copy it to
+# .github/workflows/apply.yml, set BRANCH and ALLOWED, and put your own checks where it says `make check`.
+# What it has to do for Firstline is in
 # https://github.com/zackpollard/firstline/blob/main/docs/responder.md#what-the-repositorys-workflow-must-do
 #
 # If somebody breaks into Firstline, this file is all that stands between them and the branch. It limits which

@@ -27,7 +27,11 @@ type prepared struct {
 	args   json.RawMessage
 	texts  map[string]any
 	target string
-	reason string
+	// limits is what the host's own file says about the call, and session the revision of the file
+	// and connection that a call outside it is bound to.
+	limits  runnerproto.Judgement
+	session string
+	reason  string
 	// incidentID is empty when the caller named none.
 	incidentID string
 }
@@ -39,6 +43,25 @@ func (p prepared) runnerID() string {
 	return p.runner.ID
 }
 
+// mustAsk says why a person has to approve this call, unless a rule pins it. It's empty when
+// nobody has to.
+func (p prepared) mustAsk() string {
+	switch {
+	case domain.IsCommand(p.spec.Name):
+		return "A person must approve each command."
+	case p.spec.Name == propose:
+		return "A signed-in admin must approve this exact change."
+	case p.limits.Asks():
+		return p.unlisted()
+	}
+	return ""
+}
+
+// takesSecrets reports whether a script gets a secret or a key by its name.
+func (p prepared) takesSecrets() bool {
+	return p.spec.Name == "run_command" && (p.texts["secrets"] != nil || p.texts["keys"] != nil)
+}
+
 func (p prepared) runnerName() string {
 	if p.runner == nil {
 		return ""
@@ -48,7 +71,7 @@ func (p prepared) runnerName() string {
 
 // prepare finds the tool, takes out the arguments the registry added, and validates the rest.
 func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (prepared, error) {
-	if name == "record_change" && !canRecordChange(caller) || name == findKey && !searchesKeys(caller) {
+	if name == "record_change" && !canRecordChange(caller) || name == findKey && !searchesKeys(caller) || name == domain.SuggestRule && !suggestsRules(caller) {
 		return prepared{}, noSuchTool(name) // “Forbidden” would tell a run that it's over
 	}
 	args, err := parseArgs(raw)
@@ -71,7 +94,7 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	}
 	// The listing asks for a reason when any runner's version of the tool acts, so one
 	// is accepted here even if the chosen runner's version only reads.
-	if t.spec.Class.Acts() {
+	if t.spec.Class.Acts() || t.asks() {
 		if p.reason, err = takeReason(args, extraName(own, argReason), name); err != nil {
 			return prepared{}, err
 		}
@@ -110,6 +133,10 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 	switch name {
 	case "recall", "remember", "update_my_runbook", "update_memory", "record_change":
 		maskTexts(args)
+	case domain.SuggestRule:
+		if err := s.makeRule(ctx, args); err != nil {
+			return prepared{}, err
+		}
 	}
 	if n := t.request; n != nil {
 		fields := map[string]string{}
@@ -162,10 +189,19 @@ func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name stri
 		delete(args, "_version")
 	}
 	delete(args, domain.ArgOneTimeKeys)
+	if name == domain.SuggestRule {
+		delete(args, domain.ArgMade)
+	}
 	if p.texts, err = argTexts(args); err != nil {
 		return prepared{}, err
 	}
+	if name == propose {
+		if p.texts["files"], err = s.changeFiles(ctx, p.args); err != nil {
+			return prepared{}, err
+		}
+	}
 	p.target = p.targetText()
+	p.judge()
 	return p, nil
 }
 
@@ -189,6 +225,10 @@ func normalizeTarget(tool string, args map[string]any) {
 	case tool == "read_file", tool == "list_dir":
 		if name, ok := args["path"].(string); ok && name != "" {
 			args["path"] = path.Clean(name)
+		}
+	case tool == "compose_up":
+		if dir, ok := args["project"].(string); ok && dir != "" {
+			args["project"] = path.Clean(dir)
 		}
 	}
 }

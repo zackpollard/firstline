@@ -75,7 +75,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	}
 	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefSuggestions, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
@@ -366,6 +366,15 @@ func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) 
 	}
 	return "## Similar incidents before\nThey share checks or components with this one. A matching symptom doesn't prove the same cause.\n" +
 		quoteList("past incidents", lines), nil
+}
+
+// briefSuggestions says which rules nobody has to hear about again.
+func (s *Service) briefSuggestions(ctx context.Context, _ briefing) (string, error) {
+	list, err := s.suggestedBefore(ctx)
+	if err != nil || len(list) == 0 {
+		return "", err
+	}
+	return "## Rules suggested before\nNone of them counts. Don't suggest the same or nearly the same again.\n" + quoteList("suggested rules", list), nil
 }
 
 // briefOnCall says who a page would reach now, when paging can tell.

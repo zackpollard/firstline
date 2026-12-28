@@ -26,12 +26,26 @@ func (c ToolCall) CommandLost() bool {
 	return IsCommand(c.Tool) && c.Status == CallFailed && c.Ran == RanUnknown
 }
 
+// Cleared reports whether somebody said yes to a call that needs it: a person, or a rule that an
+// admin wrote for exactly such calls. What a rule can't give is a secret.
+func (c ToolCall) Cleared() bool {
+	if c.Decision == EffectAsk {
+		return c.DecidedBy != "" && c.DecidedAt != nil
+	}
+	return c.Decision == EffectAllow && c.RuleID != ""
+}
+
 // RunnerVersion binds one command to the words shown and the runner session.
 // Fixed scripts already have their own revision.
 func (c ToolCall) RunnerVersion(revision string) string {
 	if !IsCommand(c.Tool) || revision == "" {
 		return revision
 	}
+	return c.Bound(revision)
+}
+
+// Bound is what RunnerVersion is for a command, for any call that needs the runner's session as proof.
+func (c ToolCall) Bound(revision string) string {
 	bound := []any{revision, c.ID, c.RunnerID, c.IncidentID, c.RunID, c.Actor, c.Tool, c.Class, string(c.Args), c.Reason}
 	if c.NeedsAdmin() {
 		// A version from before that doesn't know who may approve it. It gets another hash and refuses.
@@ -174,6 +188,9 @@ func (c ToolCall) ActionName(runner string) string {
 
 // ArgumentLines keeps the stored JSON spelling, including numbers too large for a float.
 func (c ToolCall) ArgumentLines() string {
+	if c.Tool == SuggestRule {
+		c.Args, _ = SplitMade(c.Args)
+	}
 	var args map[string]json.RawMessage
 	if len(c.Args) > 0 && json.Unmarshal(c.Args, &args) != nil {
 		return "Arguments: " + Visible(string(c.Args))

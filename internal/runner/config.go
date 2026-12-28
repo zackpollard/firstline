@@ -3,6 +3,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -38,14 +38,16 @@ type script struct {
 type config struct {
 	Commands struct {
 		Containers []string `yaml:"containers"`
-		Host       bool     `yaml:"host"`
-		Docker     bool     `yaml:"docker"`
+		Host       *bool    `yaml:"host"`
+		Docker     *bool    `yaml:"docker"`
 		Networks   []string `yaml:"networks"`
 	} `yaml:"commands"`
-	revision string
-	Kernel   bool `yaml:"kernel"`
-	Monitors bool `yaml:"monitors"`
-	ReadOnly struct {
+	// AskForTheRest lets a person approve what this file doesn't list. What it says no to stays so.
+	AskForTheRest bool `yaml:"ask_for_the_rest"`
+	revision      string
+	Kernel        *bool `yaml:"kernel"`
+	Monitors      bool  `yaml:"monitors"`
+	ReadOnly      struct {
 		Containers []string `yaml:"containers"`
 		Units      []string `yaml:"units"`
 	} `yaml:"read_only"`
@@ -65,6 +67,9 @@ type config struct {
 		Allow []string `yaml:"allow"`
 	} `yaml:"shell"`
 	commands []*regexp.Regexp
+
+	asks     bool // it was agreed with this core
+	approved struct{ path, address, project string }
 }
 
 func loadConfig(file string) (config, error) {
@@ -100,7 +105,7 @@ func (c *config) check() error {
 		"read_only.units": c.ReadOnly.Units, "read_only.containers": c.ReadOnly.Containers,
 	} {
 		for _, p := range list {
-			if !validPattern(p) {
+			if !runnerproto.ValidPattern(p) {
 				return fmt.Errorf("%s: %q isn't a valid pattern", setting, p)
 			}
 		}
@@ -113,8 +118,13 @@ func (c *config) check() error {
 	for _, target := range c.Network {
 		host, port, err := net.SplitHostPort(target)
 		n, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || portErr != nil || n == 0 || !validPattern(host) {
+		if err != nil || portErr != nil || n == 0 || !runnerproto.ValidPattern(host) {
 			return fmt.Errorf("network: %q must be a host and a port number, such as db.internal:5432", target)
+		}
+	}
+	if c.AskForTheRest {
+		if err := runnerproto.CheckHostList(c.list()); err != nil {
+			return fmt.Errorf("ask_for_the_rest: %w", err)
 		}
 	}
 	if len(c.Requests) > runnerproto.MaxRequests {
@@ -182,40 +192,92 @@ func (c *config) check() error {
 
 // requests are the addresses that named requests may go to.
 func (c config) requests() []string {
-	if matches(c.Tools.Disable, runnerproto.RequestTool) {
+	if runnerproto.Matches(c.Tools.Disable, runnerproto.RequestTool) {
 		return nil
 	}
 	return c.Requests
 }
 
-func validPattern(p string) bool {
-	_, err := path.Match(p, "")
-	return err == nil && p != ""
+func on(setting *bool) bool { return setting != nil && *setting }
+
+// list is what runs without anybody's approval, as far as this file is concerned.
+func (c config) list() domain.HostList {
+	return domain.HostList{
+		Tools: c.Tools.Enable, Containers: c.Containers, Units: c.Units, Paths: c.Paths, Network: c.Network,
+		Projects: c.Projects, Namespaces: c.Namespaces, Kernel: c.Kernel,
+		ReadOnlyContainers: c.ReadOnly.Containers, ReadOnlyUnits: c.ReadOnly.Units, CommandContainers: c.Commands.Containers,
+	}
 }
 
-func matches(list []string, s string) bool {
-	return slices.ContainsFunc(list, func(pattern string) bool {
-		ok, _ := path.Match(pattern, s)
-		return ok
-	})
+// open is the host as it is with a person's approval: everything that the file doesn't rule out. It's
+// only for what to offer. A call runs with what including adds.
+func (c config) open() config {
+	yes, all := true, []string{"*"}
+	c.Containers, c.Units, c.Paths, c.Network, c.Projects, c.Namespaces = all, all, []string{"/"}, []string{"*:1"}, []string{"/"}, all
+	c.Commands.Containers, c.Commands.Networks = all, all
+	c.Commands.Host, c.Commands.Docker, c.Kernel = cmp.Or(c.Commands.Host, &yes), cmp.Or(c.Commands.Docker, &yes), cmp.Or(c.Kernel, &yes)
+	c.Tools.Enable = slices.Clone(c.Tools.Enable)
+	for name, t := range runnerproto.Builtins {
+		if t.Class.Acts() && name != "shell" {
+			c.Tools.Enable = append(c.Tools.Enable, name)
+		}
+	}
+	return c
+}
+
+// including also lists what one approved call names, and nothing else.
+func (c config) including(tool string, a runnerproto.Arguments) config {
+	yes := true
+	with := func(list []string, name string) []string { return append(slices.Clone(list), name) }
+	c.Tools.Enable = with(c.Tools.Enable, tool)
+	container, unit := a.String("container"), a.String("unit")
+	switch {
+	case strings.HasPrefix(tool, "kube_"):
+		c.Namespaces = []string{"*"} // the call says which one
+	case tool == "run_command" && container == "":
+		c.Commands.Host = cmp.Or(c.Commands.Host, &yes)
+	case domain.IsCommand(tool):
+		c.Commands.Containers = with(c.Commands.Containers, container)
+		c.Commands.Networks = with(c.Commands.Networks, a.String("network"))
+		c.Commands.Docker = cmp.Or(c.Commands.Docker, &yes)
+	case container != "":
+		c.Containers = with(c.Containers, container)
+	case tool == "journal" && unit == "kernel":
+		c.Kernel = cmp.Or(c.Kernel, &yes)
+	case unit != "":
+		c.Units = with(c.Units, runnerproto.UnitName(unit))
+	case tool == "smart_status":
+		c.Paths = with(c.Paths, a.String("device"))
+	case tool == "compose_up":
+		c.approved.project = a.String("project")
+	case tool == "tcp_check":
+		c.approved.address = a.String("address")
+	case tool == "http_check":
+		if u, err := url.Parse(a.String("url")); err == nil {
+			c.approved.address, _ = runnerproto.URLAddress(u)
+		}
+	default:
+		c.approved.path = a.String("path")
+	}
+	return c
 }
 
 func (c config) enabled(name string) bool {
-	if matches(c.Tools.Disable, name) {
+	if runnerproto.Matches(c.Tools.Disable, name) {
 		return false
 	}
 	if name == "docker_network_connect" {
-		return len(c.Commands.Containers) > 0 && c.Commands.Docker && len(c.Commands.Networks) > 0
+		return len(c.Commands.Containers) > 0 && on(c.Commands.Docker) && len(c.Commands.Networks) > 0
 	}
 	if name == "run_command" {
-		return c.Commands.Host || len(c.Commands.Containers) > 0
+		return on(c.Commands.Host) || len(c.Commands.Containers) > 0
 	}
 	if strings.HasPrefix(name, "script_") {
 		_, ok := c.Scripts[strings.TrimPrefix(name, "script_")]
 		return ok
 	}
 	t, ok := runnerproto.Builtins[name]
-	return ok && (t.Class == domain.ClassRead || matches(c.Tools.Enable, name))
+	return ok && (t.Class == domain.ClassRead || runnerproto.Matches(c.Tools.Enable, name))
 }
 
 type host struct {
@@ -275,7 +337,7 @@ func (h host) available(c config, name string) bool {
 	case "compose_up":
 		return installed("docker") && len(c.Projects) > 0
 	case "journal":
-		return installed("journalctl") && (c.Kernel || len(c.Units)+len(c.ReadOnly.Units) > 0)
+		return installed("journalctl") && (on(c.Kernel) || len(c.Units)+len(c.ReadOnly.Units) > 0)
 	case "systemd_restart", "systemd_failed", "systemd_status":
 		return installed("systemctl") && (len(c.Units) > 0 || read && len(c.ReadOnly.Units) > 0)
 	case "zfs_status":
@@ -284,7 +346,7 @@ func (h host) available(c config, name string) bool {
 	case "smart_status":
 		return installed("smartctl") && len(c.Paths) > 0
 	case "run_command":
-		return c.Commands.Host && installed("/bin/sh") || len(c.Commands.Containers) > 0 && isSocket(h.socket)
+		return on(c.Commands.Host) && installed("/bin/sh") || len(c.Commands.Containers) > 0 && isSocket(h.socket)
 	case "shell":
 		return installed("/bin/sh") && len(c.commands) > 0
 	case "host_info", "processes":

@@ -43,6 +43,23 @@ it('asks for a reason only where the schema does', () => {
 	expect(needsReason(logs)).toBe(false);
 });
 
+it('has room for a reason where the server added one to a tool that reads', () => {
+	const own = { path: { type: 'string' } };
+	const added = { runner: { enum: ['atlas'] }, reason: { type: 'string' }, incident: { type: 'integer' } };
+	const listed = spec({ ...own, ...added }, ['path', 'runner'], 'read_file');
+	for (const there of [listed, onHost(listed, spec(own, ['path'], 'read_file'))]) {
+		expect(addedArguments(there).reason).toBe('reason');
+		expect(needsReason(there)).toBe(false);
+		expect(fieldsOf(there).map((f) => f.name)).toEqual(['path']);
+	}
+	// Nobody can be asked for the rest with any of these, so it's their own.
+	for (const name of ['script_note', 'request_note', 'storage__note']) {
+		const its = spec({ reason: { type: 'string' }, incident: { type: 'integer' } }, ['reason'], name);
+		expect(addedArguments(its).reason).toBeUndefined();
+		expect(fieldsOf(its).map((f) => f.name)).toEqual(['reason']);
+	}
+});
+
 it('turns the Kubernetes tools into fields, with a checkbox for the previous logs', () => {
 	const pods = spec(
 		{

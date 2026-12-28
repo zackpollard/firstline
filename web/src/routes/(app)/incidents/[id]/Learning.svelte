@@ -2,11 +2,15 @@
 <script lang="ts">
 	import { api, call, explain, type Attempt } from '#lib/api/index.ts';
 	import Question from '#lib/needs/Question.svelte';
+	import SuggestedRules from '#lib/people/SuggestedRules.svelte';
+	import { open } from '#lib/people/suggestions.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { CodeBlock, Section, Select, Time } from '#lib/ui/index.ts';
 	import { useRoom } from './room.svelte.ts';
 
 	const room = useRoom();
+	/** Nothing waits for these, but somebody can still say something to them. */
+	const waits = $derived(room.wondering.length > 0 || open(room.room.suggestions).length > 0);
 	const outcomes = (['helped', "didn't help", 'unclear'] as const).map((value) => ({ value, label: value }));
 	let error = $state('');
 
@@ -54,7 +58,7 @@
 	<Section title="What it learned"><p class="wrap-anywhere whitespace-pre-line">{room.room.lesson}</p></Section>
 {/if}
 
-{#if room.wondering.length}
+{#if room.wondering.length || room.room.suggestions.length}
 	<!-- The router can reach the fragment before the room has loaded. -->
 	<div
 		id="later"
@@ -63,12 +67,23 @@
 			if (location.hash === '#later') node.scrollIntoView({ block: 'start' });
 		}}
 	>
-		<Section title="When you have time" help="Your answer helps the responder next time.">
-			<div class="space-y-6">
-				{#each room.wondering as question (question.id)}
-					<Question {question} onanswered={() => void room.refresh()} />
-				{/each}
-			</div>
+		<Section
+			title={waits ? 'When you have time' : 'Suggested rules'}
+			{...room.wondering.length && { help: 'Your answer helps the responder next time.' }}
+		>
+			{#if room.wondering.length}
+				<div class={['space-y-6', room.room.suggestions.length && 'mb-6']}>
+					{#each room.wondering as question (question.id)}
+						<Question {question} onanswered={() => void room.refresh()} />
+					{/each}
+				</div>
+			{/if}
+			<SuggestedRules
+				inIncident
+				list={room.room.suggestions}
+				heading={() => document.querySelector('h1')}
+				onanswered={() => room.refresh()}
+			/>
 		</Section>
 	</div>
 {/if}

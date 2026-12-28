@@ -203,6 +203,25 @@
         ],
         "type": "object"
       },
+      "ApproveRuleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/RuleBody",
+            "description": "The rule as you'd rather have it. It has to allow, and to name each of its tools."
+          },
+          "version": {
+            "description": "The suggestion's version. If anything that was shown has changed since, it's 409.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "Argument": {
         "additionalProperties": false,
         "properties": {
@@ -221,6 +240,90 @@
         },
         "required": [
           "description"
+        ],
+        "type": "object"
+      },
+      "AskedBefore": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "declined": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "examples": {
+            "description": "The latest three in 30 days",
+            "items": {
+              "$ref": "#/components/schemas/AskedCall"
+            },
+            "type": "array"
+          },
+          "needed": {
+            "description": "What its own incident had to ask for, latest first, three at most",
+            "items": {
+              "$ref": "#/components/schemas/AskedCall"
+            },
+            "type": "array"
+          },
+          "times": {
+            "description": "How often in 30 days",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unanswered": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "needed",
+          "examples",
+          "times",
+          "approved",
+          "declined",
+          "unanswered"
+        ],
+        "type": "object"
+      },
+      "AskedCall": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "enum": [
+              "approved",
+              "declined",
+              "unanswered",
+              "waiting"
+            ],
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "callId": {
+            "type": "string"
+          },
+          "incidentNumber": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "callId",
+          "incidentNumber",
+          "at",
+          "words",
+          "answer"
         ],
         "type": "object"
       },
@@ -1779,6 +1882,17 @@
         ],
         "type": "object"
       },
+      "DeclineRuleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "The responder reads it, and doesn't suggest the same rule for 90 days",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "EngineStatus": {
         "additionalProperties": false,
         "properties": {
@@ -2321,6 +2435,78 @@
           "slug",
           "name"
         ],
+        "type": "object"
+      },
+      "HostList": {
+        "additionalProperties": false,
+        "properties": {
+          "commandContainers": {
+            "description": "Containers for scripts, which docker_inspect shows too",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "containers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kernel": {
+            "description": "Whether the kernel's log is listed. False rules it out.",
+            "type": "boolean"
+          },
+          "namespaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "network": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "projects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "readOnlyContainers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "readOnlyUnits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "description": "Tools that act and are switched on",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "HoursWindow": {
@@ -5794,6 +5980,13 @@
             },
             "type": "array"
           },
+          "suggestions": {
+            "description": "Rules the responder suggested here",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedRule"
+            },
+            "type": "array"
+          },
           "toolCalls": {
             "items": {
               "$ref": "#/components/schemas/RoomToolCall"
@@ -5807,7 +6000,8 @@
           "questions",
           "runs",
           "pages",
-          "grants"
+          "grants",
+          "suggestions"
         ],
         "type": "object"
       },
@@ -6158,6 +6352,22 @@
         ],
         "type": "object"
       },
+      "RuleBlank": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "words"
+        ],
+        "type": "object"
+      },
       "RuleBody": {
         "additionalProperties": false,
         "properties": {
@@ -6231,6 +6441,78 @@
         "required": [
           "name",
           "effect"
+        ],
+        "type": "object"
+      },
+      "RuleClaims": {
+        "additionalProperties": false,
+        "properties": {
+          "also": {
+            "description": "What else the rule would allow",
+            "type": "string"
+          },
+          "needed": {
+            "description": "What it needed this time",
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RulePlace": {
+        "additionalProperties": false,
+        "properties": {
+          "above": {
+            "description": "The rules whose answer it changes, for exactly what it allows. It goes directly above the first. None means that nothing but the built-in answer changes.",
+            "items": {
+              "$ref": "#/components/schemas/RuleRef"
+            },
+            "type": "array"
+          },
+          "position": {
+            "description": "Its place in the list, from 0",
+            "format": "int64",
+            "type": "integer"
+          },
+          "problem": {
+            "description": "Why there's no place for it now",
+            "type": "string"
+          },
+          "staysAbove": {
+            "description": "Rules that go on deciding about a part of it first",
+            "items": {
+              "$ref": "#/components/schemas/RuleRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "position",
+          "above",
+          "staysAbove"
+        ],
+        "type": "object"
+      },
+      "RuleRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "position"
         ],
         "type": "object"
       },
@@ -7086,6 +7368,130 @@
         ],
         "type": "object"
       },
+      "SuggestedRule": {
+        "additionalProperties": false,
+        "properties": {
+          "asked": {
+            "$ref": "#/components/schemas/AskedBefore"
+          },
+          "blanks": {
+            "description": "The parts of it that can differ from call to call",
+            "items": {
+              "$ref": "#/components/schemas/RuleBlank"
+            },
+            "type": "array"
+          },
+          "claims": {
+            "$ref": "#/components/schemas/RuleClaims"
+          },
+          "client": {
+            "description": "The API client that suggested it, if it wasn't Firstline's own responder",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedVia": {
+            "type": "string"
+          },
+          "edited": {
+            "description": "An admin changed it before approving",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The call that suggested it",
+            "type": "string"
+          },
+          "incidentId": {
+            "type": "string"
+          },
+          "incidentNumber": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "managed": {
+            "description": "The rules come from files, so it has to be added there",
+            "type": "boolean"
+          },
+          "place": {
+            "$ref": "#/components/schemas/RulePlace",
+            "description": "Where it would go in the list. Only while it's open."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/PolicyRule",
+            "description": "What was suggested, or what was approved in the end"
+          },
+          "ruleId": {
+            "description": "The rule that came of it",
+            "type": "string"
+          },
+          "ruleNow": {
+            "description": "What became of the approved rule, if it isn't the same any more",
+            "enum": [
+              "changed",
+              "off",
+              "gone"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "approved",
+              "declined",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "suggestedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "until": {
+            "description": "When it ends if nobody answers",
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "description": "Send it when approving, so that what's approved is what was shown",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "why": {
+            "description": "Why it was declined",
+            "type": "string"
+          },
+          "words": {
+            "description": "What the rule allows, made from the rule alone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "incidentId",
+          "incidentNumber",
+          "state",
+          "rule",
+          "words",
+          "blanks",
+          "claims",
+          "asked",
+          "warnings",
+          "managed",
+          "suggestedAt",
+          "until"
+        ],
+        "type": "object"
+      },
       "TextBody": {
         "additionalProperties": false,
         "properties": {
@@ -7413,6 +7819,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "lists": {
+            "$ref": "#/components/schemas/HostList",
+            "description": "What this runner's file lists. Anything else needs a person's approval."
           },
           "name": {
             "type": "string"
@@ -7748,12 +8158,20 @@
               "$ref": "#/components/schemas/Question"
             },
             "type": "array"
+          },
+          "suggestions": {
+            "description": "Open suggestions for a rule. An admin can answer them any time.",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedRule"
+            },
+            "type": "array"
           }
         },
         "required": [
           "approvals",
           "questions",
-          "pages"
+          "pages",
+          "suggestions"
         ],
         "type": "object"
       },
@@ -15671,6 +16089,232 @@
         "summary": "Remove a subscriber or webhook",
         "tags": [
           "Administration"
+        ]
+      }
+    },
+    "/api/v1/suggested-rules": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listSuggestedRules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SuggestedRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Rules the responder would like to have: open ones, those answered in 90 days, and any whose rule is still there",
+        "tags": [
+          "Policy"
+        ]
+      }
+    },
+    "/api/v1/suggested-rules/{id}/approve": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "approveSuggestedRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedRule"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add a suggested rule to the list",
+        "tags": [
+          "Policy"
+        ]
+      }
+    },
+    "/api/v1/suggested-rules/{id}/decline": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "declineSuggestedRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclineRuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedRule"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Say no to a suggested rule",
+        "tags": [
+          "Policy"
+        ]
+      }
+    },
+    "/api/v1/suggested-rules/{id}/preview": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "previewSuggestedRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedRule"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "See where a suggested rule would go with your changes, and what to look out for. Nothing is saved.",
+        "tags": [
+          "Policy"
         ]
       }
     },

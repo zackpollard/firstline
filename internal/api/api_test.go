@@ -111,7 +111,7 @@ func TestOverviewProblemAndApproval(t *testing.T) {
 		if err := db.InsertToolCall(ctx, &c); err != nil {
 			t.Fatal(err)
 		}
-		a := New(http.NewServeMux(), Deps{Clock: clk, Store: db, Settings: vault.New(db, nil, nil), Responder: overviewResponder{}, ConfigProblem: func() string { return "config.yaml:4: A name is required" }})
+		a := New(http.NewServeMux(), Deps{Clock: clk, Store: db, Settings: vault.New(db, nil, nil), Tools: realTools(db, clk), Responder: overviewResponder{}, ConfigProblem: func() string { return "config.yaml:4: A name is required" }})
 		for _, role := range []domain.Role{domain.RoleViewer, domain.RoleResponder, domain.RoleAdmin} {
 			p := &auth.Principal{User: &domain.User{Role: role}}
 			o, err := a.overview(auth.WithPrincipal(ctx, p), nil)

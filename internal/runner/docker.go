@@ -56,7 +56,7 @@ func (h host) container(ctx context.Context, c config, name, wanted string) (fou
 	visible, refused := c.visible, func() error { return deniedTarget("containers", c.Containers, c.ReadOnly.Containers) }
 	switch {
 	case domain.IsCommand(name):
-		visible = func(s string) bool { return matches(c.Commands.Containers, s) }
+		visible = func(s string) bool { return runnerproto.Matches(c.Commands.Containers, s) }
 		refused = func() error { return denied("commands.containers", c.Commands.Containers) }
 	case name == "docker_inspect":
 		visible = c.inspectable
@@ -82,7 +82,7 @@ func (h host) container(ctx context.Context, c config, name, wanted string) (fou
 	if found.ID == "" || actual == "" || !visible(actual) {
 		return found, nil, refused()
 	}
-	if runnerproto.Builtins[name].Class.Acts() && (matches(c.ReadOnly.Containers, actual) || matches(c.ReadOnly.Containers, wanted)) {
+	if runnerproto.Builtins[name].Class.Acts() && (runnerproto.Matches(c.ReadOnly.Containers, actual) || runnerproto.Matches(c.ReadOnly.Containers, wanted)) {
 		return found, nil, fmt.Errorf("%w: check read_only.containers", errDenied)
 	}
 	if actual != wanted {
@@ -109,7 +109,7 @@ func (h host) docker(ctx context.Context, c config, name string, a runnerproto.A
 	endpoint := found.endpoint()
 	switch name {
 	case "docker_inspect":
-		return inspect(data, matches(c.ReadOnly.Containers, wanted))
+		return inspect(data, runnerproto.Matches(c.ReadOnly.Containers, wanted))
 	case "docker_stats":
 		data, err := h.engineJSON(ctx, endpoint+"stats?stream=false")
 		return string(data), err
@@ -264,11 +264,15 @@ func (c config) containers(data []byte) (string, error) {
 		}
 		for _, alias := range v.Names {
 			n := strings.TrimPrefix(alias, "/")
-			if !c.inspectable(n) {
+			l := line{name: n, state: []string{v.Image, v.Status}, details: details}
+			switch {
+			case c.inspectable(n):
+			case c.asks:
+				l = line{name: n, mark: "\t" + askFirst, state: []string{v.Status}}
+			default:
 				continue
 			}
-			l := line{name: n, state: []string{v.Image, v.Status}, details: details}
-			if matches(c.ReadOnly.Containers, n) {
+			if runnerproto.Matches(c.ReadOnly.Containers, n) {
 				l.mark = "\tread-only"
 			}
 			lines = append(lines, l)
@@ -385,9 +389,11 @@ func dockerLogs(r io.Reader, tty bool, grep string) (string, error) {
 	}
 }
 
-func (c config) inspectable(n string) bool { return c.visible(n) || matches(c.Commands.Containers, n) }
+func (c config) inspectable(n string) bool {
+	return c.visible(n) || runnerproto.Matches(c.Commands.Containers, n)
+}
 func (c config) visible(name string) bool {
-	return matches(c.Containers, name) || matches(c.ReadOnly.Containers, name)
+	return runnerproto.Matches(c.Containers, name) || runnerproto.Matches(c.ReadOnly.Containers, name)
 }
 
 type deploymentLabel struct{ key, name string }

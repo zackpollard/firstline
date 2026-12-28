@@ -47,7 +47,7 @@ func newConsole(db *store.Store, clk *clock.Fake) console {
 	d := incident.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log}
 	signals := ingest.New(ingest.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log})
 	mux := http.NewServeMux()
-	a := New(mux, Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log,
+	a := New(mux, Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log, Tools: realTools(db, clk),
 		Incidents: incident.New(d), Maintenance: incident.NewMaintenance(d), Responder: overviewResponder{},
 		Signals:  signals,
 		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}, DataDir: os.TempDir()}),

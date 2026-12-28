@@ -1,7 +1,9 @@
 package responder
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -111,6 +113,17 @@ func oneLine(text string) string { return strings.Join(strings.Fields(text), " "
 // because half of one no longer looks like one. They go again once the lines are joined:
 // that can complete the start of a private key, and masking it later would hide all that follows.
 func short(text string, n int) string { return cut(redact.Secrets(oneLine(redact.Secrets(text))), n) }
+
+// arguments are those of a call, short enough for a list of them. Some secrets only show by the name of
+// their field, and what can't be masked is left out.
+func arguments(raw json.RawMessage, n int) string {
+	masked, err := redact.JSON(raw)
+	var b bytes.Buffer
+	if err != nil || json.Compact(&b, []byte(masked)) != nil {
+		return "(arguments left out)"
+	}
+	return short(b.String(), n)
+}
 
 // cut shortens text to at most n bytes without splitting a character.
 func cut(text string, n int) string {

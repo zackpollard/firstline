@@ -4,7 +4,7 @@
 	import type { Runner, ToolSpec } from '#lib/api/index.ts';
 	import { plural, spokenDuration, visible } from '#lib/format.ts';
 	import RunnerState from '#lib/people/RunnerState.svelte';
-	import { addressesOf, toolsOf } from '#lib/requests/runners.ts';
+	import { addressesOf, asksForTheRest, onlyIfApproved, toolsOf } from '#lib/requests/runners.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { Empty, Facts, Status, Time } from '#lib/ui/index.ts';
 	import { words } from '#lib/words.ts';
@@ -58,8 +58,14 @@
 	]}
 />
 <h3 class="mt-8 text-lg">What the responder can do here</h3>
+{#if asksForTheRest(runner)}
+	<p class="mt-2">
+		This host lets the responder ask for everything that isn’t listed. A person approves it each time, unless they allowed it for
+		the rest of the incident or one of your rules allows exactly that.
+	</p>
+{/if}
 <p class="mt-2 text-sm text-ink-2 wrap-anywhere">
-	{#if permissions}{permissions}. Each action needs separate approval.
+	{#if permissions}{permissions}. Each one needs a person, unless a rule allows exactly that.
 	{:else}This runner doesn’t offer responder-written scripts.{/if}
 </p>
 {#if groups.length}
@@ -72,6 +78,7 @@
 						<dt class="font-mono text-sm font-semibold">{visible(tool.name)}</dt>
 						<dd class="text-sm text-ink-2">
 							{visible(tool.description)}
+							{#if onlyIfApproved(runner, tool)}Its file doesn’t switch this on, so it counts as not listed.{/if}
 							{#if tool.name.startsWith('script_')}
 								{#each fieldsOf(tool) as field (field.name)}
 									<p class="wrap-anywhere">

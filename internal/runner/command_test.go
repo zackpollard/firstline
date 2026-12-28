@@ -285,7 +285,7 @@ func TestCommandLimits(t *testing.T) {
 func TestCommandNegotiationAndReplay(t *testing.T) {
 	e := enrolledClient(t)
 	put(t, e.host.configFile, "commands: {host: true}")
-	caps, err := e.host.capabilities()
+	caps, err := e.host.capabilities(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +305,9 @@ func TestCommandNegotiationAndReplay(t *testing.T) {
 	}
 	forged := call
 	forged.Reason = "changed"
-	e.start(ctx, forged)
-	e.start(ctx, call)
-	e.start(ctx, call)
+	e.start(ctx, forged, nil)
+	e.start(ctx, call, nil)
+	e.start(ctx, call, nil)
 	e.workers.Wait()
 	if e.runs() != 1 {
 		t.Fatalf("ran %d times", e.runs())
@@ -391,7 +391,7 @@ func TestSecretCommandState(t *testing.T) {
 			if name == "panic" {
 				ctx = panicContext{ctx}
 			}
-			e.start(ctx, call)
+			e.start(ctx, call, nil)
 			e.workers.Wait()
 			result := e.state.Pending[name]
 			want := "[redacted]"
@@ -582,7 +582,7 @@ func TestStopOnABusyServer(t *testing.T) {
 	ctx, call := commandCall(t, h, "run_command", map[string]any{"container": "web", "containerId": id, "image": image, "user": "worker", "command": "sleep 60", "expected": "done", "seconds": 60})
 	call.ID, call.Deadline = "busy", e.clk.Now().Add(time.Minute)
 	call.Sign(e.core, e.state.ID)
-	e.start(ctx, call)
+	e.start(ctx, call, nil)
 	<-started
 	time.Sleep(slow) // until the runner has read the process ID
 	stop, _ := e.commands.Load("busy")

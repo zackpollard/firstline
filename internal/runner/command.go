@@ -25,6 +25,9 @@ import (
 type commandSession struct{}
 type secureSession struct{}
 
+// askSession marks a core that asks a person about what the file doesn't list.
+type askSession struct{}
+
 // These are complete messages for the incident, before any script output.
 type commandFailure string
 
@@ -70,7 +73,7 @@ func killed(why string) error {
 func checkSession(ctx context.Context, c config, call runnerproto.Call) error {
 	nonce, _ := ctx.Value(commandSession{}).(string)
 	if nonce == "" || call.Revision != id.Hash(nonce+c.revision) || call.Reason == "" {
-		return errors.New("the command has no matching approval for this runner session")
+		return errors.New("it has no matching approval for this runner session")
 	}
 	return nil
 }
@@ -95,7 +98,7 @@ func (h host) prepare(ctx context.Context, c config, call runnerproto.Call, a ru
 			}
 		}
 		if a.String("container") == "" {
-			if !c.Commands.Host || a.String("uid") != strconv.Itoa(os.Geteuid()) {
+			if !on(c.Commands.Host) || a.String("uid") != strconv.Itoa(os.Geteuid()) {
 				return nil, errors.New("the runner user changed")
 			}
 			return func() (string, error) { return runApproved(ctx, a, call.Values) }, nil

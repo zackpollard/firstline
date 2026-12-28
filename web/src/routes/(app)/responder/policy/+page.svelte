@@ -5,10 +5,15 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { api, ApiError, call, versioned, type PolicyRule } from '#lib/api/index.ts';
-	import { ListChanged, resource, ruleList, shared } from '#lib/data/index.ts';
+	import { resolve } from '$app/paths';
+	import { api, ApiError, call, versioned, type PolicyRule, type SuggestedRule } from '#lib/api/index.ts';
+	import { ListChanged, names, resource, ruleList, shared } from '#lib/data/index.ts';
+	import { visible } from '#lib/format.ts';
 	import { moved, neverReached, plain, ruleBody, ruleSentence, toDraft, type RuleDraft } from '#lib/people/rules.ts';
+	import RuleForm from '#lib/people/RuleForm.svelte';
 	import RuleText from '#lib/people/RuleText.svelte';
+	import SuggestedRules from '#lib/people/SuggestedRules.svelte';
+	import { day, open } from '#lib/people/suggestions.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -21,16 +26,24 @@
 		Managed,
 		Menu,
 		PageTitle,
+		Problem,
 		Section,
 		Status,
 		Switch,
 		toast
 	} from '#lib/ui/index.ts';
-	import RuleForm from './RuleForm.svelte';
 	import Tester from './Tester.svelte';
 
 	const rules = resource((signal) => versioned(api.GET('/api/v1/policy/rules', { signal })), { on: ['settings.changed'] });
 	const tools = resource((signal) => call(api.GET('/api/v1/tools', { signal })), { on: ['settings.changed', 'runner.changed'] });
+	const suggested = resource((signal) => call(api.GET('/api/v1/suggested-rules', { signal })), {
+		on: ['toolcall.changed', 'settings.changed'],
+		every: 2_000
+	});
+	/** Then the button that matters most is one of theirs. */
+	const waiting = $derived(open(suggested.data ?? []).length > 0);
+	/** Where a rule came from, if it was suggested. */
+	const origins = $derived(new Map((suggested.data ?? []).flatMap((it) => (it.ruleId ? [[it.ruleId, it] as const] : []))));
 
 	const admin = $derived(session.can('admin'));
 	let decided = $state<string>();
@@ -164,99 +177,131 @@
 	}
 </script>
 
+{#snippet origin(from: SuggestedRule)}
+	<p class="mt-1 text-sm text-ink-2">
+		Suggested {#if from.client}by “{visible(from.client)}”{' '}{/if}in
+		<a href={resolve(`incidents/${from.incidentNumber}`)} class="link figures">#{from.incidentNumber}</a>,
+		{from.edited ? 'changed and approved' : 'approved'} by {names.user(from.decidedBy ?? '')}{from.decidedAt
+			? ` on ${day(from.decidedAt)}`
+			: ''}{from.ruleNow === 'changed' ? ', and changed since' : ''}.
+	</p>
+{/snippet}
+
 <PageTitle title="Policy · Responder" />
 <div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem]">
-	<Section
-		title="Rules"
-		help="For every action it wants to take, the first rule that fits decides. So the order matters: put exceptions above."
-	>
-		{#snippet actions()}
-			{#if admin && rules.data && !rules.data.list.some((r) => r.managed)}
-				<Button look="primary" icon={Plus} onclick={() => edit(undefined)}>Add a rule</Button>
-			{/if}
-		{/snippet}
-		<Loadable from={rules}>
-			{#snippet children({ list: all })}
-				{const managed = $derived(all.some((r) => r.managed))}
-				{const editable = $derived(admin && !managed)}
-				{#if managed}<div class="mb-4"><Managed look="notice" /></div>{/if}
-				{#if all.length}
-					<ol class="border-t border-line">
-						{#each all as rule, i (rule.id)}
-							<li
-								class={[
-									'grid grid-cols-[2.25rem_1fr] gap-x-3 border-b border-line py-4 transition-colors sm:grid-cols-[2.75rem_1fr_auto]',
-									decided === rule.id && '-mx-3 bg-surface px-3'
-								]}
-							>
-								<span class={['sign figures text-3xl leading-none', rule.enabled ? 'text-ink' : 'text-ink-3']}>{i + 1}</span>
-								<div class={['min-w-0', !rule.enabled && 'text-ink-3']}>
-									<p class="flex flex-wrap items-center gap-x-3 gap-y-1">
-										<Status group="effect" value={rule.effect} />
-										<span class="font-semibold">{rule.name}</span>
-										{#if !rule.enabled}<span class="rounded-sm bg-sunken px-1.5 py-0.5 text-sm text-ink-2">Off</span>{/if}
-										{#if decided === rule.id}<span class="text-sm font-semibold">This one decides</span>{/if}
-									</p>
-									<p class="mt-1 max-w-prose"><RuleText {rule} /></p>
-									{#if rule.reason}<p class="mt-1 max-w-prose text-sm text-ink-2">Why: {rule.reason}</p>{/if}
-									{#if tools.data && neverReached(all, i, tools.data)}
-										<p class="mt-1.5 flex max-w-prose gap-1.5 text-sm text-warn-text">
-											<Glyph shape="warn" class="mt-[0.2em] text-warn" />
-											Nothing gets this far now: a rule above decides first about every tool this is for. Move it up to use it.
-										</p>
-									{/if}
-								</div>
-								{#if editable}
-									<div class="flex items-center gap-0.5 max-sm:col-start-2 max-sm:mt-2 max-sm:-ml-2.5 sm:self-start">
-										<IconButton icon={ArrowUp} label="Move “{rule.name}” up" disabled={i === 0} onclick={() => move(rule, -1)} />
-										<IconButton
-											icon={ArrowDown}
-											label="Move “{rule.name}” down"
-											disabled={i === all.length - 1}
-											onclick={() => move(rule, 1)}
-										/>
-										<Menu
-											label="More for “{rule.name}”"
-											items={[
-												{ label: 'Edit', icon: Pencil, run: () => edit(rule) },
-												{
-													label: 'Copy to a new rule',
-													icon: CopyPlus,
-													run: () => {
-														const { id: _, ...copy } = rule;
-														edit({ ...copy, name: `${rule.name} (copy)` }, rule.id);
-													}
-												},
-												'line',
-												{ label: 'Delete', icon: Trash2, danger: true, run: () => remove(rule) }
-											]}
-										/>
-										<Switch bare class="ml-2" label="Use “{rule.name}”" checked={rule.enabled} onchange={(on) => use(rule, on)} />
-									</div>
-								{/if}
-							</li>
-						{/each}
-						<li class="grid grid-cols-[2.25rem_1fr] gap-x-3 py-4 text-ink-2 sm:grid-cols-[2.75rem_1fr]">
-							<Glyph shape="dash" class="mt-1.5" />
-							<p class="max-w-prose">If no rule fits, it may look at things and keep records, and asks before anything else.</p>
-						</li>
-					</ol>
-				{:else}
-					<Empty title="No rules">
-						Without rules it may look at things and keep records, and it asks a person before anything else. Add a rule to let it
-						do more by itself, or to forbid something.
-					</Empty>
+	<div class="min-w-0 space-y-10">
+		{#if suggested.error && !suggested.data}<Problem error={suggested.error} retry={() => suggested.refresh()} />{/if}
+		<SuggestedRules
+			title="Suggested rules"
+			help="What could run without asking next time."
+			list={suggested.data ?? []}
+			heading={() => document.querySelector('h1')}
+			onanswered={() => Promise.all([suggested.refresh(), rules.refresh(), shared.waiting.refresh()])}
+		/>
+		<Section
+			title="Rules"
+			help="For every action it wants to take, the first rule that fits decides. So the order matters: put exceptions above."
+		>
+			{#snippet actions()}
+				{#if admin && rules.data && !rules.data.list.some((r) => r.managed)}
+					<Button look={waiting ? 'plain' : 'primary'} icon={Plus} onclick={() => edit(undefined)}>Add a rule</Button>
 				{/if}
-				<Dialog
-					bind:open={() => !!editor, (open) => !open && (editor = undefined)}
-					title={editor?.rule?.id ? `Edit “${editor.rule.name}”` : 'Add a rule'}
-					size="wide"
-				>
-					<RuleForm rule={editor?.rule} tools={tools.data ?? []} {save} oncancel={() => (editor = undefined)} />
-				</Dialog>
 			{/snippet}
-		</Loadable>
-	</Section>
+			<Loadable from={rules}>
+				{#snippet children({ list: all })}
+					{const managed = $derived(all.some((r) => r.managed))}
+					{const editable = $derived(admin && !managed)}
+					{#if managed}<div class="mb-4"><Managed look="notice" /></div>{/if}
+					{#if all.length}
+						<ol class="border-t border-line">
+							{#each all as rule, i (rule.id)}
+								<li
+									class={[
+										'grid grid-cols-[2.25rem_1fr] gap-x-3 border-b border-line py-4 transition-colors sm:grid-cols-[2.75rem_1fr_auto]',
+										decided === rule.id && '-mx-3 bg-surface px-3'
+									]}
+								>
+									<span class={['sign figures text-3xl leading-none', rule.enabled ? 'text-ink' : 'text-ink-3']}>{i + 1}</span>
+									<div class={['min-w-0', !rule.enabled && 'text-ink-3']}>
+										<p class="flex flex-wrap items-center gap-x-3 gap-y-1">
+											<Status group="effect" value={rule.effect} />
+											<span class="font-semibold">{rule.name}</span>
+											{#if !rule.enabled}<span class="rounded-sm bg-sunken px-1.5 py-0.5 text-sm text-ink-2">Off</span>{/if}
+											{#if decided === rule.id}<span class="text-sm font-semibold">This one decides</span>{/if}
+										</p>
+										<p class="mt-1 max-w-prose"><RuleText {rule} /></p>
+										{#if rule.reason}<p class="mt-1 max-w-prose text-sm text-ink-2">Why: {rule.reason}</p>{/if}
+										{#if origins.has(rule.id)}{@render origin(origins.get(rule.id)!)}{/if}
+										{#if tools.data && neverReached(all, i, tools.data)}
+											<p class="mt-1.5 flex max-w-prose gap-1.5 text-sm text-warn-text">
+												<Glyph shape="warn" class="mt-[0.2em] text-warn" />
+												Nothing gets this far now: a rule above decides first about every tool this is for. Move it up to use it.
+											</p>
+										{/if}
+									</div>
+									{#if editable}
+										<div class="flex items-center gap-0.5 max-sm:col-start-2 max-sm:mt-2 max-sm:-ml-2.5 sm:self-start">
+											<IconButton
+												icon={ArrowUp}
+												label="Move “{rule.name}” up"
+												disabled={i === 0}
+												onclick={() => move(rule, -1)}
+											/>
+											<IconButton
+												icon={ArrowDown}
+												label="Move “{rule.name}” down"
+												disabled={i === all.length - 1}
+												onclick={() => move(rule, 1)}
+											/>
+											<Menu
+												label="More for “{rule.name}”"
+												items={[
+													{ label: 'Edit', icon: Pencil, run: () => edit(rule) },
+													{
+														label: 'Copy to a new rule',
+														icon: CopyPlus,
+														run: () => {
+															const { id: _, ...copy } = rule;
+															edit({ ...copy, name: `${rule.name} (copy)` }, rule.id);
+														}
+													},
+													'line',
+													{ label: 'Delete', icon: Trash2, danger: true, run: () => remove(rule) }
+												]}
+											/>
+											<Switch
+												bare
+												class="ml-2"
+												label="Use “{rule.name}”"
+												checked={rule.enabled}
+												onchange={(on) => use(rule, on)}
+											/>
+										</div>
+									{/if}
+								</li>
+							{/each}
+							<li class="grid grid-cols-[2.25rem_1fr] gap-x-3 py-4 text-ink-2 sm:grid-cols-[2.75rem_1fr]">
+								<Glyph shape="dash" class="mt-1.5" />
+								<p class="max-w-prose">If no rule fits, it may look at things and keep records, and asks before anything else.</p>
+							</li>
+						</ol>
+					{:else}
+						<Empty title="No rules">
+							Without rules it may look at things and keep records, and it asks a person before anything else. Add a rule to let
+							it do more by itself, or to forbid something.
+						</Empty>
+					{/if}
+					<Dialog
+						bind:open={() => !!editor, (open) => !open && (editor = undefined)}
+						title={editor?.rule?.id ? `Edit “${editor.rule.name}”` : 'Add a rule'}
+						size="wide"
+					>
+						<RuleForm rule={editor?.rule} tools={tools.data ?? []} {save} oncancel={() => (editor = undefined)} />
+					</Dialog>
+				{/snippet}
+			</Loadable>
+		</Section>
+	</div>
 
 	<div class="lg:sticky lg:top-6 lg:self-start">
 		<Loadable from={tools} rows={3}>

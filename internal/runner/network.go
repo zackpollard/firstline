@@ -4,46 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
-	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-var errDenied = errors.New("that is not allowed on this host")
+var errDenied = errors.New(runnerproto.NotAllowed)
 
 func (c config) allowsNetwork(address string) bool {
-	host, port, err := net.SplitHostPort(address)
-	n, numErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || numErr != nil || n == 0 || host == "" || strings.ContainsAny(host, "/%@\\") {
-		return false
-	}
-	for _, target := range c.Network {
-		h, p, err := net.SplitHostPort(target)
-		if err == nil && p == port && (strings.EqualFold(h, host) || domain.Glob(h, host)) {
-			return true
-		}
-	}
-	return false
+	return c.approved.address != "" && strings.EqualFold(address, c.approved.address) || runnerproto.AllowsNetwork(c.Network, address)
 }
 
 func (c config) checkURL(u *url.URL) error {
-	if u.User != nil || u.Opaque != "" || u.Scheme != "http" && u.Scheme != "https" {
-		return errors.New("only plain http and https URLs without credentials are allowed")
+	address, err := runnerproto.URLAddress(u)
+	if err != nil {
+		return err
 	}
-	port := u.Port()
-	if port == "" {
-		port = "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-	}
-	if !c.allowsNetwork(net.JoinHostPort(u.Hostname(), port)) {
+	if !c.allowsNetwork(address) {
 		return denied("network", c.Network)
 	}
 	return nil

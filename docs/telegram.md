@@ -28,6 +28,14 @@ Read the exact action and its risk before pressing **Approve**. **Why it asks** 
 
 **Take over**, **Hand back** and **Resolve** ask once more. That message loses its button when you press it, or after a minute. Taking over or resolving stops [a command](responder.md#approving-a-command) that was approved and hasn’t ended, and the message says so if there is one. While you have the incident, the responder can’t run its own scripts or connect networks.
 
+## Suggested rules
+
+When the responder [suggests a rule](responder.md#suggested-rules), a message about it comes to the incident’s topic, or to the chat if there are no topics. It makes no sound, and it also comes when the incident is over. It says what the rule would allow, for which tool, its exact pattern, what the incident had to ask for, how often people were asked for such things in the last 30 days, and where the rule goes in the list. What the responder says about it is quoted.
+
+An admin who turned on **Approve from this chat** can answer there, for 14 days. Press **Approve** and confirm with **Yes, add the rule** within one minute, or choose **Back**. If your rules changed since you saw the message, it shows how it is now, and you decide again. **Decline** takes one press. To say why, or to change the rule first, open it in the console. If you aren’t an admin, the buttons only tell you that.
+
+There’s no **Approve** on a rule that’s too long for a message, has something masked in it, or has to go into [your config files](config-files.md#policy-rules). Afterwards the message says who added or declined it.
+
 ## After an incident
 
 The card changes without a sound. **When you have time** lists the questions that could wait. Press an answer, or reply to the card if there’s only one. With several, press the button with the question’s number first. An answer from the console or another chat shows up here too.

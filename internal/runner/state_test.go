@@ -145,13 +145,13 @@ func TestOnlyValidCallsReachHost(t *testing.T) {
 	late.Deadline = clk.Now().Add(-time.Second)
 	late.Sign(sk, "host")
 	for _, msg := range []runnerproto.Call{forged, late, call, call} {
-		c.start(t.Context(), msg)
+		c.start(t.Context(), msg, nil)
 	}
 	c.workers.Wait()
 	c.state.dir.Close()
 	fresh := open()
 	defer fresh.state.dir.Close()
-	fresh.start(t.Context(), call)
+	fresh.start(t.Context(), call, nil)
 	fresh.workers.Wait()
 	b, err := os.ReadFile(count)
 	if err != nil || string(b) != "ran\n" {

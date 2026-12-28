@@ -11,7 +11,7 @@ import { session } from '#lib/session.svelte.ts';
 import { confirm, toast } from '#lib/ui/index.ts';
 import { buildStory } from './story.ts';
 
-const nothing: Room = { messages: [], toolCalls: [], questions: [], runs: [], pages: [], grants: [] };
+const nothing: Room = { messages: [], toolCalls: [], questions: [], runs: [], pages: [], grants: [], suggestions: [] };
 export const TAKING_STOPS = "An approved command hasn't ended yet. This stops it, even halfway.";
 const TIMELINE_PAGE = 1000;
 const MESSAGE_PAGE = 1000;
@@ -224,6 +224,7 @@ export function named(tool: string, runnerId: string | null): string {
 async function loadRoom(id: string, signal: AbortSignal): Promise<Room> {
 	const params = { path: { id } };
 	const room = await call(api.GET('/api/v1/incidents/{id}/room', { params, signal }));
+	room.suggestions ??= []; // 0.14.0 and older don't send any, and one of those can answer during an upgrade
 	// The room has the first messages. A very long conversation needs the rest too.
 	let full = room.messages.length >= MESSAGE_PAGE;
 	while (full) {

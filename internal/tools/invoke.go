@@ -29,6 +29,9 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	if p.spec.Class.Acts() && p.reason == "" {
 		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argReason), "is required: say why this is the right thing to do now")
 	}
+	if p.limits.Asks() && p.reason == "" {
+		return core.ToolOutcome{}, p.reasonMissing()
+	}
 	if p.tool.needsIncident() && p.incidentID == "" {
 		return core.ToolOutcome{}, domain.Invalid(extraName(p.own, argIncident), "is required")
 	}
@@ -57,8 +60,11 @@ func (s *Service) Invoke(ctx context.Context, caller core.ToolCaller, name strin
 	switch call.Status {
 	case domain.CallDenied:
 		return core.ToolOutcome{CallID: call.ID, Status: call.Status, Ran: call.Ran, Output: "This was denied. " + call.DecisionWhy, IsError: true}, nil
-	case domain.CallPendingApproval:
+	case domain.CallPendingApproval, domain.CallApproved:
 		text := waitingText(call, held)
+		if call.Status == domain.CallApproved {
+			text = startingText(call)
+		}
 		if p.draft != nil && p.draft.change.Warning != "" {
 			text += " " + p.draft.change.Warning
 		}
@@ -125,7 +131,14 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if domain.IsCommand(p.spec.Name) && decision.Effect == domain.EffectAsk {
+		if decision.Effect == domain.EffectAsk && p.limits.Asks() && !p.spec.Class.Acts() {
+			if n, err := s.Store.PendingReads(ctx, p.incidentID); err != nil {
+				return err
+			} else if n >= mostReads {
+				return domain.Conflict("%d requests to read something wait for a person already. Wait for those first.", n)
+			}
+		}
+		if domain.IsCommand(p.spec.Name) && decision.Effect != domain.EffectDeny {
 			if waiting, err := s.Store.CommandOutstanding(ctx, p.incidentID); err != nil {
 				return err
 			} else if waiting {
@@ -145,6 +158,11 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
+		if p.limits.Asks() && call.Status != domain.CallDenied {
+			if err := s.Store.BindScript(ctx, call, call.Bound(p.session)); err != nil {
+				return err
+			}
+		}
 		if (call.Status == domain.CallPendingApproval || call.GrantID != "") && p.tool.external {
 			if err := s.Store.BindToolServer(ctx, call); err != nil {
 				return err
@@ -159,12 +177,12 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if p.tool.repository && (call.Status == domain.CallPendingApproval || call.GrantID != "") {
+		if p.tool.repository && (call.Status == domain.CallPendingApproval || call.Status == domain.CallApproved || call.GrantID != "") {
 			if err := s.Store.BindRepository(ctx, call); err != nil {
 				return err
 			}
 		}
-		if p.draft != nil && call.Status == domain.CallPendingApproval {
+		if p.draft != nil && call.Status != domain.CallDenied {
 			if err := s.saveChange(ctx, call, p.draft); err != nil {
 				return err
 			}
@@ -234,6 +252,10 @@ func (s *Service) newCall(caller core.ToolCaller, p prepared, d core.PolicyDecis
 	now := s.Clock.Now()
 	switch d.Effect {
 	case domain.EffectAllow:
+		if p.draft != nil {
+			call.Status = domain.CallApproved // the tick follows it from here, as if a person had decided
+			break
+		}
 		deadline := now.Add(timeLimit(p.spec))
 		call.Status, call.StartedAt, call.DeadlineAt = domain.CallRunning, &now, &deadline
 	case domain.EffectAsk:
@@ -255,6 +277,9 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 			return core.PolicyDecision{Effect: domain.EffectDeny, Why: "The responder was switched off from the command line."}, nil
 		}
 	}
+	if p.limits.Never() {
+		return core.PolicyDecision{Effect: domain.EffectDeny, Why: p.ruledOut()}, nil
+	}
 	machine := actor.Kind == domain.ActorAgent || actor.Kind == domain.ActorToken
 	open := incident != nil && incident.Status.Open()
 	if (machine || p.spec.Name == propose) && !open && p.spec.Class.Acts() {
@@ -270,9 +295,10 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 			return core.PolicyDecision{}, err
 		}
 	}
+	mustAsk := p.mustAsk()
 	d, err := s.Policy.Evaluate(ctx, core.PolicyRequest{
 		Tool: p.spec, Args: p.texts, Target: p.target, RunnerID: p.runnerID(), RunnerName: p.runnerName(),
-		Incident: incident, Components: components, Mode: mode, CallID: p.callID, JustFailed: failed,
+		Incident: incident, Components: components, Mode: mode, CallID: p.callID, JustFailed: failed, MustAsk: mustAsk,
 	})
 	if err == nil && domain.IsCommand(p.spec.Name) && d.Effect != domain.EffectDeny {
 		if !open {
@@ -281,11 +307,18 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		if incident.OwnerKind == domain.OwnerUser {
 			return core.PolicyDecision{Effect: domain.EffectDeny, Why: personLeads}, nil
 		}
-		why := "A person must approve each command."
 		if failed {
-			why = "This just ran and didn't help. " + why
+			mustAsk = "This just ran and didn't help. " + mustAsk
 		}
-		return core.PolicyDecision{Effect: domain.EffectAsk, Why: why}, nil
+		return onlyByRule(d, mustAsk, p.takesSecrets()), nil
+	}
+	if err == nil && p.spec.Name == domain.SuggestRule && d.Effect == domain.EffectAsk {
+		// Nobody is asked whether it may suggest something, because the suggestion asks them.
+		return core.PolicyDecision{Effect: domain.EffectAllow, RuleID: d.RuleID, Why: "A suggestion changes nothing until an admin approves it."}, nil
+	}
+	if err == nil && d.Effect == domain.EffectAllow && d.Counted && incident == nil && machine {
+		// Left out, the incident would take the limit with it.
+		return core.PolicyDecision{Effect: domain.EffectDeny, RuleID: d.RuleID, Why: "The rule that allows this counts how often in one incident, so name one."}, nil
 	}
 	if err == nil && p.tool.keys && d.Effect != domain.EffectDeny {
 		why, err := s.maySearch(ctx, p, incident)
@@ -303,7 +336,7 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		return core.PolicyDecision{Effect: domain.EffectAsk, Why: domain.RequestApproval}, nil
 	}
 	if err == nil && p.spec.Name == propose && d.Effect != domain.EffectDeny {
-		return core.PolicyDecision{Effect: domain.EffectAsk, Why: "A signed-in admin must approve this exact change."}, nil
+		return onlyByRule(d, mustAsk, false), nil
 	}
 	if err != nil || d.Effect != domain.EffectAsk {
 		return d, err
@@ -315,6 +348,15 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		d.Effect, d.Why = domain.EffectDeny, "This needs a person's approval. "+whyNoIncident(incident)
 	}
 	return d, nil
+}
+
+// onlyByRule is the decision on a tool that otherwise always asks. A rule can allow it that pins
+// what matters, and a standing approval can't. A secret always takes a person.
+func onlyByRule(d core.PolicyDecision, mustAsk string, secret bool) core.PolicyDecision {
+	if d.Pinned && d.GrantID == "" && !secret {
+		return d
+	}
+	return core.PolicyDecision{Effect: domain.EffectAsk, RuleID: d.RuleID, Why: mustAsk}
 }
 
 const personLeads = "A person leads this incident, so commands are off until they hand it back."

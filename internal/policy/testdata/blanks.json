@@ -1,0 +1,24 @@
+{
+  "blanks": [
+    {"name": "{name}", "pattern": "[A-Za-z0-9_][A-Za-z0-9_.:@+-]*"},
+    {"name": "{number}", "pattern": "[0-9]+"},
+    {"name": "{path}", "pattern": "(?:/[A-Za-z0-9_][A-Za-z0-9_.:@+-]*)+"}
+  ],
+  "patterns": [
+    {"pattern": "photos", "values": ["photos"]},
+    {"pattern": "app\\.lock", "values": ["app.lock"]},
+    {"pattern": "zpool status [A-Za-z0-9_][A-Za-z0-9_.:@+-]*", "values": ["zpool status {name}"]},
+    {"pattern": "tail -n [0-9]+ /var/log(?:/[A-Za-z0-9_][A-Za-z0-9_.:@+-]*)+", "values": ["tail -n {number} /var/log{path}"]},
+    {"pattern": "(?:photos-web|photos-worker)", "values": ["photos-web", "photos-worker"]},
+    {"pattern": "(?:a\\|b|/srv/[A-Za-z0-9_][A-Za-z0-9_.:@+-]*)", "values": ["a|b", "/srv/{name}"]},
+    {"pattern": "(?:/[A-Za-z0-9_][A-Za-z0-9_.:@+-]*)+", "values": ["{path}"]},
+    {"pattern": "echo \\$\\(date\\) \\| wc -l", "values": ["echo $(date) | wc -l"]},
+    {"pattern": "", "values": null},
+    {"pattern": ".*", "values": null},
+    {"pattern": "app-.*", "values": null},
+    {"pattern": "photos|mail", "values": null},
+    {"pattern": "(?:photos)", "values": null},
+    {"pattern": "rm app\\.(lock|pid)", "values": null},
+    {"pattern": "[a-z]+", "values": null}
+  ]
+}

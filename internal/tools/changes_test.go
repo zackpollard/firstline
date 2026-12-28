@@ -314,7 +314,7 @@ func TestChangeWorkflow(t *testing.T) {
 func TestStandingApprovalCannotPermitAChange(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		setupChange(t, e)
-		grant := domain.Grant{IncidentID: e.incident.ID, Tool: propose, CreatedBy: e.user.ID, Args: map[string]string{"repository": ".*", "title": ".*", "checks": ".*", "edits": ".*"}}
+		grant := domain.Grant{IncidentID: e.incident.ID, Tool: propose, CreatedBy: e.user.ID, Args: map[string]string{"repository": ".*", "title": ".*", "checks": ".*", "edits": ".*", "files": ".*"}}
 		must(t, e.s.InsertGrant(bg, &grant))
 		e.rules(domain.PolicyRule{Tools: []string{propose}, Effect: domain.EffectAsk})
 		id := e.call(e.agent(), propose, proposal, domain.CallPendingApproval).CallID
@@ -385,6 +385,17 @@ func TestADeniedChangeReadsNoFiles(t *testing.T) {
 		e.rules(domain.PolicyRule{Tools: []string{propose}, Args: map[string]string{"title": "Restore probe", "edits": ".*app.yaml.*"}, Effect: domain.EffectDeny, Reason: "Not here"})
 		denied(e.agent(), proposal, "Not here")
 		denied(e.agent(), strings.Replace(proposal, "/bad", "missing", 1), "Not here")
+		// An undo is judged by the files of the change it takes back.
+		e.rules()
+		merged := e.call(e.agent(), propose, proposal, domain.CallPendingApproval).CallID
+		e.exec(`UPDATE repository_changes SET state = 'merged' WHERE id = ?`, merged)
+		e.exec(`UPDATE tool_calls SET status = 'succeeded' WHERE id = ?`, merged)
+		files.reads = 0
+		e.rules(domain.PolicyRule{Tools: []string{propose}, Args: map[string]string{"files": "app.*"}, Effect: domain.EffectDeny, Reason: "Not here"})
+		undo := e.call(e.agent(), propose, fmt.Sprintf(`{"title":"Revert","reason":"x","checks":"x","undo":%q}`, merged), domain.CallDenied)
+		if got := string(e.row(undo.CallID).Args); !strings.Contains(got, `"files":["app.yaml"]`) {
+			t.Error(got)
+		}
 		e.rules()
 		none := 0
 		e.settings.maxActions = &none

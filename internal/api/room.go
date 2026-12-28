@@ -72,6 +72,8 @@ type Room struct {
 	Runs      []domain.Run              `json:"runs"`
 	Pages     []domain.Page             `json:"pages"`
 	Grants    []domain.Grant            `json:"grants"`
+	// Suggestions aren't something the incident waits for.
+	Suggestions []core.SuggestedRule `json:"suggestions" doc:"Rules the responder suggested here"`
 }
 
 // Waiting is everything that needs a person, across incidents.
@@ -79,6 +81,8 @@ type Waiting struct {
 	Approvals []domain.ToolCall `json:"approvals"`
 	Questions []domain.Question `json:"questions"`
 	Pages     []domain.Page     `json:"pages" doc:"Held, active or exhausted pages still awaiting an answer on open incidents, with deliveries from the current round"`
+	// Nothing waits for these, so they don't count as needing a person.
+	Suggestions []core.SuggestedRule `json:"suggestions" doc:"Open suggestions for a rule. An admin can answer them any time."`
 }
 
 type Overview struct {
@@ -144,6 +148,9 @@ func (a *API) registerRoom() {
 			return r, err
 		}
 		if r.Grants, err = a.Store.Grants(ctx, in.ID); err != nil {
+			return r, err
+		}
+		if r.Suggestions, err = a.Tools.Suggestions(ctx, core.SuggestionQuery{IncidentID: in.ID}); err != nil {
 			return r, err
 		}
 		r.Pages, err = a.Store.IncidentPages(ctx, in.ID)
@@ -225,6 +232,9 @@ func (a *API) waiting(ctx context.Context) (w Waiting, err error) {
 		return w, err
 	}
 	if w.Questions, err = a.Store.OpenQuestions(ctx); err != nil {
+		return w, err
+	}
+	if w.Suggestions, err = a.Tools.Suggestions(ctx, core.SuggestionQuery{Open: true}); err != nil {
 		return w, err
 	}
 	w.Pages, err = a.Store.WaitingPagesWithDeliveries(ctx)

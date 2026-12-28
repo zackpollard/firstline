@@ -113,7 +113,10 @@ func (s *Service) restartNote(ctx context.Context, run domain.Run) (domain.Messa
 				continue
 			}
 			c.ShowRequest()
-			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, short(string(c.Args), 300))
+			if c.Tool == domain.SuggestRule { // its sentences are long, and would leave no room for the rule
+				c.Args = without(c.Args, "needed", "also", "why")
+			}
+			line := fmt.Sprintf("- %s: %s %s", stamp(c.RequestedAt), c.Tool, arguments(c.Args, 300))
 			if c.RunnerID != nil {
 				if i := slices.IndexFunc(runners, func(r domain.Runner) bool { return r.ID == *c.RunnerID }); i >= 0 {
 					line += " on " + runners[i].Name

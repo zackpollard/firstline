@@ -341,6 +341,12 @@ func (t tool) extras(own map[string]any, caller core.ToolCaller) []extraArg {
 			"description": "Why this is the right thing to do now, in a sentence or two. It goes on the timeline, and a person reads it if approval is needed.",
 		}})
 	}
+	if !t.spec.Class.Acts() && t.asks() {
+		extras = append(extras, extraArg{name: extraName(own, argReason), schema: map[string]any{
+			"type": "string", "minLength": 1, "maxLength": reasonLimit(t.spec.Name),
+			"description": "Only for something that isn't on the host's list: why you need it. A person has to approve that first, so use what's listed if you can.",
+		}})
+	}
 	if caller.RunID == "" {
 		required := t.spec.Class.Acts() || t.needsIncident()
 		extras = append(extras, extraArg{name: extraName(own, argIncident), required: required, schema: map[string]any{

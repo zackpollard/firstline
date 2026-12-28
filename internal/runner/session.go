@@ -24,10 +24,15 @@ import (
 
 var errConfigChanged = errors.New("runner configuration changed")
 
-func (h host) capabilities() (*runnerproto.Capabilities, error) {
+// capabilities is what a core may use here. One that asks people gets all that they could approve too.
+func (h host) capabilities(asks bool) (*runnerproto.Capabilities, error) {
 	c, err := loadConfig(h.configFile)
 	if err != nil {
 		return nil, err
+	}
+	list := c.list()
+	if asks = asks && c.AskForTheRest; asks {
+		c = c.open()
 	}
 	v := &runnerproto.Capabilities{OS: runtime.GOOS, Arch: runtime.GOARCH, Version: version.Version, Scripts: map[string]domain.ToolClass{}}
 	for name := range runnerproto.Builtins {
@@ -50,6 +55,9 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 			}
 		}
 	}
+	if asks {
+		v.Asks, v.CommandRevision = &list, c.revision
+	}
 	if slices.ContainsFunc(v.Tools, domain.IsCommand) {
 		v.CommandRevision = c.revision
 		if isSocket(h.socket) {
@@ -58,7 +66,7 @@ func (h host) capabilities() (*runnerproto.Capabilities, error) {
 		if slices.Contains(v.Tools, "docker_network_connect") {
 			v.CommandNetworks = c.Commands.Networks
 		}
-		if slices.Contains(v.Tools, "run_command") && c.Commands.Host && installed("/bin/sh") {
+		if slices.Contains(v.Tools, "run_command") && on(c.Commands.Host) && installed("/bin/sh") {
 			v.CommandUID = strconv.Itoa(os.Geteuid())
 		}
 	}
@@ -95,7 +103,7 @@ func (c *client) authenticate(ctx context.Context, conn *websocket.Conn, host *r
 }
 
 func (c *client) session(parent context.Context) (connected bool, err error) {
-	host, err := c.host.capabilities()
+	host, err := c.host.capabilities(false)
 	if err != nil {
 		return false, err
 	}
@@ -111,6 +119,12 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		_ = conn.CloseNow()
 	}()
 	conn.SetReadLimit(runnerproto.MaxFrame)
+	asks := response.Header.Get("Firstline-Asks") == "1"
+	if asks {
+		if host, err = c.host.capabilities(true); err != nil {
+			return false, err
+		}
+	}
 	ctx, advertised := commandOffer(ctx, host, response.Header.Get("Firstline-Commands") == "1")
 	if response.Header.Get("Firstline-Requests") != "1" {
 		advertised.Requests = nil // an older core turns away a runner that says more than it knows
@@ -127,6 +141,11 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		if advertised.CommandUID == "" {
 			advertised.Tools = slices.DeleteFunc(slices.Clone(advertised.Tools), domain.IsCommand)
 		}
+	}
+	if advertised.Asks != nil {
+		// The proof on an approved call is good for this session's file, also when it finishes later.
+		ctx = context.WithValue(ctx, askSession{}, true)
+		parent = context.WithValue(context.WithValue(parent, askSession{}, true), commandSession{}, ctx.Value(commandSession{}))
 	}
 	if response.Header.Get("Firstline-Script-Revisions") != "1" {
 		advertised.ScriptDetails = maps.Clone(host.ScriptDetails)
@@ -178,9 +197,9 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 		case <-ctx.Done():
 			return true, context.Cause(ctx)
 		case <-reload.C:
-			next, err := c.host.capabilities()
+			next, err := c.host.capabilities(asks)
 			if err != nil || next.CommandRevision != host.CommandRevision || !slices.Equal(next.Tools, host.Tools) || !slices.Equal(next.Requests, host.Requests) || !reflect.DeepEqual(next.ScriptDetails, host.ScriptDetails) || !maps.Equal(next.Scripts, host.Scripts) || !maps.Equal(next.ScriptTimeoutsMS, host.ScriptTimeoutsMS) {
-				if c.unfinished() {
+				if c.unfinished(asks) {
 					continue // connecting again would kill it
 				}
 				return true, errConfigChanged
@@ -199,9 +218,9 @@ func (c *client) session(parent context.Context) (connected bool, err error) {
 				}
 			case m.Type == "call" && m.Call != nil:
 				if domain.IsCommand(m.Call.Tool) {
-					c.start(ctx, *m.Call)
+					c.start(ctx, *m.Call, nil)
 				} else {
-					c.start(parent, *m.Call)
+					c.start(parent, *m.Call, ctx.Done())
 				}
 			case m.Type == runnerproto.TypeProbe && m.Call != nil:
 				c.probe(ctx, conn, *m.Call)
@@ -224,15 +243,18 @@ func (c config) allows(v activeCommand) bool {
 	case !c.enabled(v.tool):
 		return false
 	case v.container == "":
-		return c.Commands.Host
+		return on(c.Commands.Host)
 	}
-	return matches(c.Commands.Containers, v.container) && !matches(c.ReadOnly.Containers, v.container)
+	return runnerproto.Matches(c.Commands.Containers, v.container) && !runnerproto.Matches(c.ReadOnly.Containers, v.container)
 }
 
 // unfinished reports whether a command is running that may go on under the changed settings. It
 // stops those that may not.
-func (c *client) unfinished() bool {
+func (c *client) unfinished(asks bool) bool {
 	cfg, err := loadConfig(c.host.configFile)
+	if asks && cfg.AskForTheRest {
+		cfg = cfg.open()
+	}
 	left := false
 	c.commands.Range(func(_, value any) bool {
 		if v := value.(activeCommand); err == nil && cfg.allows(v) {
@@ -245,8 +267,12 @@ func (c *client) unfinished() bool {
 	return left
 }
 
-// Commands belong to their socket. Other calls can finish after reconnecting.
-func (c *client) start(parent context.Context, call runnerproto.Call) {
+// Commands belong to their socket. Other calls can finish after reconnecting. One that somebody approved
+// has to start before its connection ended, because that's what the approval was for.
+func (c *client) start(parent context.Context, call runnerproto.Call, ended <-chan struct{}) {
+	if _, builtin := runnerproto.Builtins[call.Tool]; !builtin || call.Revision == "" {
+		ended = nil
+	}
 	claimed, err := c.state.claim(call, c.clock.Now())
 	if err != nil {
 		c.log.Error("Refused a call", "call", call.ID, "error", err)
@@ -271,12 +297,23 @@ func (c *client) start(parent context.Context, call runnerproto.Call) {
 		defer cancel()
 		result := runnerproto.Result{ID: call.ID, IsError: true, Output: runnerproto.NotRun("the host was busy with other calls until the deadline")}
 		executed := false
+		over := func() bool {
+			select {
+			case <-ended:
+				result.Output = runnerproto.NotRun("the runner connected again while it waited, so it needs a new approval")
+				return true
+			default:
+				return false
+			}
+		}
 		select {
 		case c.slots <- struct{}{}:
 			defer func() { <-c.slots }()
-			if ctx.Err() == nil && call.Deadline.After(c.clock.Now()) {
+			if !over() && ctx.Err() == nil && call.Deadline.After(c.clock.Now()) {
 				result, executed = c.execute(ctx, call), true
 			}
+		case <-ended:
+			over()
 		case <-ctx.Done():
 		}
 		if !executed && stop != nil && errors.Is(ctx.Err(), context.Canceled) {
@@ -336,7 +373,7 @@ func commandOffer(ctx context.Context, host *runnerproto.Capabilities, supported
 	advertised := *host
 	if !supported {
 		advertised.Tools = slices.DeleteFunc(slices.Clone(host.Tools), domain.IsCommand)
-		advertised.CommandRevision = ""
+		advertised.CommandRevision, advertised.Asks = "", nil
 		advertised.CommandUID = ""
 		advertised.CommandContainers = nil
 		advertised.CommandNetworks = nil

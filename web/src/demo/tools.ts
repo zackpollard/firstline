@@ -65,6 +65,16 @@ export const sendsTo = (...requests: string[]): ToolSpec => ({
 	requests
 });
 
+/** What a runner says when its file lets the responder ask for whatever isn't listed in it. */
+export const asksForTheRest = (lists: NonNullable<ToolSpec['lists']>): ToolSpec => ({
+	name: 'ask_for_the_rest',
+	class: 'platform',
+	description: "Ask a person about anything this host doesn't list.",
+	schema: { type: 'object' },
+	lists,
+	scriptRevision: '5d'.repeat(32)
+});
+
 export const runnerTools: ToolSpec[] = [
 	{
 		name: 'run_command',

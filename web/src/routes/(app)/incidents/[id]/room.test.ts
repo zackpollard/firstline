@@ -332,6 +332,36 @@ describe('the incident room', () => {
 		expect(dialog.getByLabelText<HTMLInputElement>(/^container/).value).toBe('photos');
 	});
 
+	it('takes a reason for reading what a host doesn’t list', async () => {
+		await enter();
+		(await button('Run a tool')).click();
+		const dialog = within(await screen.findByRole('dialog', { name: 'Run a tool' }));
+		(await dialog.findByLabelText('Tool')).click();
+		await fireEvent.pointerUp(await screen.findByRole('option', { name: /^read_file/ }));
+		await fireEvent.change(await dialog.findByLabelText('On which host'), { target: { value: 'atlas' } });
+		const add = vi.spyOn(demo.world, 'addCall');
+		const read = async (path: string) => {
+			await fireEvent.input(dialog.getByLabelText(/^path/), { target: { value: path } });
+			const run = await dialog.findByRole('button', { name: 'Run read_file' });
+			run.click();
+			await waitFor(() => expect(run.getAttribute('aria-busy')).toBe('true'));
+			await waitFor(() => expect(run.getAttribute('aria-busy')).toBe('false'), { timeout: 3_000 });
+		};
+		await read('/srv/photos/compose.yaml');
+		expect(add).toHaveBeenCalledOnce();
+		await read('/etc/exports');
+		await dialog.findByText(/^This is required, because \/etc\/exports isn't on this host's list\./);
+		const why = dialog.getByLabelText<HTMLInputElement>('Why (optional)');
+		expect(why.getAttribute('aria-invalid')).toBe('true');
+		await fireEvent.input(why, { target: { value: 'To see what it shares.' } });
+		await read('/etc/exports');
+		expect(add).toHaveBeenCalledTimes(2);
+		expect(add.mock.calls[1]!.slice(4)).toEqual([
+			{ path: '/etc/exports' },
+			expect.objectContaining({ reason: 'To see what it shares.' })
+		]);
+	});
+
 	it('warns that a tool may have run when the server fails after it was asked to', async () => {
 		await enter();
 		const answer = globalThis.fetch;

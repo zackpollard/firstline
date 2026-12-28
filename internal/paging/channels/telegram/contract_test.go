@@ -291,3 +291,7 @@ func TestContract(t *testing.T) {
 func TestIncident(t *testing.T) {
 	chattest.Night(t, telegram.Definition(), map[string]string{"botToken": "1:private-value", "chatId": "-42", "approve": "true"}, newPhone)
 }
+
+func TestSuggestedRule(t *testing.T) {
+	chattest.Rule(t, telegram.Definition(), map[string]string{"botToken": "1:private-value", "chatId": "-42", "approve": "true"}, newPhone)
+}

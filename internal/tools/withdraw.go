@@ -47,7 +47,7 @@ func (s *Service) changedTool(ctx context.Context, call domain.ToolCall) error {
 	}
 	for _, spec := range r.Tools {
 		if spec.Name == call.Tool {
-			if err := s.sameScript(ctx, call, spec, r.Name); err != nil {
+			if err := s.sameScript(ctx, call, spec, r); err != nil {
 				return err
 			}
 			if spec.Class != call.Class {
@@ -131,9 +131,9 @@ func (s *Service) endGrant(ctx context.Context, g store.ToolGrant, why string) e
 	return err
 }
 
-func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec, runner string) error {
+func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec domain.ToolSpec, runner domain.Runner) error {
 	if !domain.IsCommand(call.Tool) && !strings.HasPrefix(call.Tool, scriptPrefix) {
-		return nil
+		return s.sameList(ctx, call, runner)
 	}
 	v, err := s.Store.CallServerVersion(ctx, call.ID)
 	if err != nil {
@@ -161,5 +161,5 @@ func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec dom
 	if s.Requests == nil || !spec.CommandSecrets {
 		return refused("the runner doesn't take secrets any more")
 	}
-	return asRefused(s.Requests.CommandUnchanged(ctx, runner, a))
+	return asRefused(s.Requests.CommandUnchanged(ctx, runner.Name, a))
 }

@@ -609,6 +609,21 @@ func TestActionsOnTwoRunners(t *testing.T) {
 	})
 }
 
+// What an attempt did is told with its arguments, and one of them can hold a key that only its name gives away.
+func TestAnAttemptKeepsNamedSecrets(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		o := newOutages(t, s, clk)
+		inc, _ := o.start(o.app)
+		o.call(inc, "storage__grow_volume", `{"volume":"photos","headers":{"Authorization":"plantedopaquevalue"}}`, func(c *domain.ToolCall) { c.Class = domain.ClassWrite })
+		clk.Advance(11 * time.Minute)
+		list, err := s.Attempts(t.Context(), inc)
+		o.must(err)
+		if len(list) != 1 || list[0].Action != "storage__grow_volume headers: {\"Authorization\":\"[redacted]\"}\nvolume: \"photos\"" {
+			t.Errorf("%+v", list)
+		}
+	})
+}
+
 func TestWhatExactlyThisCallDidBefore(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
 		o := newOutages(t, s, clk)

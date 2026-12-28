@@ -319,6 +319,7 @@ type fakeIncidents struct {
 	fail   error
 
 	noteFail error
+	noting   func()
 }
 
 func (f *fakeIncidents) edit(ctx context.Context, id string, fn func(*domain.Incident)) (*domain.Incident, error) {
@@ -387,6 +388,9 @@ func (f *fakeIncidents) PostUpdate(ctx context.Context, by domain.Actor, id, bod
 func (f *fakeIncidents) Note(ctx context.Context, by domain.Actor, id string, n core.TimelineNote) (*domain.TimelineEntry, error) {
 	if f.noteFail != nil {
 		return nil, f.noteFail
+	}
+	if f.noting != nil {
+		f.noting()
 	}
 	raw, err := json.Marshal(n.Data)
 	if err != nil {

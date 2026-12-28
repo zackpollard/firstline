@@ -33,7 +33,7 @@ func clusterHost(t *testing.T, config string, handler http.HandlerFunc) host {
 
 func TestKubeAvailabilityAndScope(t *testing.T) {
 	h := clusterHost(t, "namespaces: [photos]", func(_ http.ResponseWriter, r *http.Request) { t.Error("unexpected Kubernetes call", r.URL) })
-	caps, err := h.capabilities()
+	caps, err := h.capabilities(false)
 	if err != nil || !slices.Contains(caps.Tools, "kube_get") || slices.Contains(caps.Tools, "kube_delete_pod") || slices.Contains(caps.Tools, "kube_rollout_restart") {
 		t.Fatal(caps, err)
 	}
@@ -64,7 +64,7 @@ func TestKubeAvailabilityAndScope(t *testing.T) {
 		if config != "" {
 			h.cluster = nil
 		}
-		caps, err := h.capabilities()
+		caps, err := h.capabilities(false)
 		if err != nil || slices.Contains(caps.Tools, "kube_get") {
 			t.Fatal(caps, err)
 		}

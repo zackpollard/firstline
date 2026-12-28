@@ -13,7 +13,8 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
+// matches reports whether a rule that has this effect is about a call.
+func matches(r domain.PolicyRule, effect domain.Effect, req core.PolicyRequest) bool {
 	if len(r.Tools) > 0 && !anyGlob(r.Tools, req.Tool.Name) {
 		return false
 	}
@@ -29,6 +30,18 @@ func matches(r domain.PolicyRule, req core.PolicyRequest) bool {
 	}
 	for name, pattern := range r.Args {
 		value, given := req.Args[name]
+		if !given && pattern == "" {
+			continue // an empty pattern says that it isn't given
+		}
+		if files, ok := value.([]string); ok {
+			// One file is enough to stop a change. To let it through, a rule has to mean them all.
+			fits := func(file string) bool { return wholeMatch(pattern, file) }
+			strays := func(file string) bool { return !fits(file) }
+			if !slices.ContainsFunc(files, fits) || effect == domain.EffectAllow && slices.ContainsFunc(files, strays) {
+				return false
+			}
+			continue
+		}
 		if !given || !ruleMatches(req.Tool.Name, name, pattern, text(value)) {
 			return false
 		}

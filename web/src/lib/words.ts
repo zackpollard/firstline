@@ -14,6 +14,7 @@ import type {
 	Question,
 	RepositoryChange,
 	Run,
+	SuggestedRule,
 	TimelineEntry,
 	ToolCall,
 	User
@@ -146,6 +147,18 @@ export const words = {
 		ask: { label: 'Ask', tone: 'warn', shape: 'flag', means: 'A person has to approve it first.' },
 		deny: { label: 'Deny', tone: 'bad', shape: 'stop', means: 'Never runs.' }
 	} satisfies Record<PolicyRule['effect'], Word>,
+
+	suggestionState: {
+		open: {
+			label: 'Waits for an admin',
+			tone: 'idle',
+			shape: 'hold',
+			means: 'Until an admin approves it, everything asks as before.'
+		},
+		approved: { label: 'Approved', tone: 'ok', shape: 'ok', means: 'An admin added it to the rules.' },
+		declined: { label: 'Declined', tone: 'idle', shape: 'cross', means: 'An admin said no, so everything asks as before.' },
+		expired: { label: 'Ended', tone: 'idle', shape: 'dash', means: 'Nobody answered in time, so everything asks as before.' }
+	} satisfies Record<SuggestedRule['state'], Word>,
 
 	mode: {
 		observe: { label: 'Observe', tone: 'idle', shape: 'bars1', means: 'Looks and suggests. Every action asks first.' },
@@ -306,6 +319,7 @@ export const labels = {
 
 export const toolLabels: Record<string, string> = {
 	propose_change: 'Propose a repository change',
+	suggest_rule: 'Suggest a rule',
 	repo_log: 'View commit history',
 	repo_show: 'Show changes',
 	repo_read: 'Read a file',
@@ -349,6 +363,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	kube_rollout_restart: ['Restart {}', 'Restarting {}'],
 	kube_delete_pod: ['Delete the pod {}', 'Deleting the pod {}'],
 	find_key: ['Look for a key in the store {}', 'Looking for a key in the store {}'],
+	suggest_rule: ['Suggest a rule', 'Suggesting a rule'],
 	propose_change: ['Change files in {}', 'Proposing a change to files in {}'],
 	repo_log: ['Look at the latest commits in {}', 'Looking at the latest commits in {}'],
 	repo_show: ['Look at a change in {}', 'Looking at a change in {}'],

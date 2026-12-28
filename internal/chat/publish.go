@@ -28,9 +28,9 @@ const (
 func action(label, value string) button {
 	b := button{Label: label, Value: value}
 	switch label {
-	case "Approve", "Yes, run it":
+	case "Approve", "Yes, run it", "Yes, add the rule":
 		b.Style = "success"
-	case "Resolve", "Deny":
+	case "Resolve", "Deny", "Decline":
 		b.Style = "danger"
 	case "Take over", "Hand back":
 		b.Style = "primary"
@@ -60,10 +60,10 @@ func (s *Service) confirms(fingerprint string) bool {
 	return s.Clock.Now().UnixMilli() < n
 }
 
-// turn lets one writer at a time change an approval or a confirmation in a room. The reader edits
+// turn lets one writer at a time change an approval, a suggested rule or a confirmation in a room. The reader edits
 // those while a refresh may still be sending what it saw before. Other posts have one writer.
 func (s *Service) turn(r room, item string) (done func()) {
-	if !strings.HasPrefix(item, "call:") && !strings.HasPrefix(item, "confirm:") {
+	if !strings.HasPrefix(item, "call:") && !strings.HasPrefix(item, "rule:") && !strings.HasPrefix(item, "confirm:") {
 		return func() {}
 	}
 	lock, _ := s.approvals.LoadOrStore(r.ID, new(sync.Mutex))

@@ -6,6 +6,7 @@
 	import type { RoomToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { duration, visible } from '#lib/format.ts';
+	import { ruleThatAllowed } from '#lib/people/suggestions.ts';
 	import { aftermath, ending, spoke } from '#lib/room/calls.ts';
 	import { CodeBlock, Elapsed, Glyph, Status, Time, Who } from '#lib/ui/index.ts';
 	import { toneMark, toneText } from '#lib/ui/tones.ts';
@@ -31,6 +32,8 @@
 	const did = $derived(running || call.ran === 'yes' ? 'ran' : 'tried to run');
 	const status = $derived(ending(call));
 	const after = $derived(asked ? undefined : aftermath(call));
+	/** Otherwise a person would have had to approve it, so the line says who did instead. */
+	const rule = $derived(ruleThatAllowed(call));
 	const took = $derived(call.startedAt && call.finishedAt ? Date.parse(call.finishedAt) - Date.parse(call.startedAt) : undefined);
 	// A call that was approved keeps that as the answer to the question, however the run went.
 	const decision = $derived(
@@ -89,6 +92,7 @@
 			>
 				{duration(took)}
 			</span>{/if}{/if}
+	{#if rule && !asked}<span class="block text-ink-2">Allowed by the rule “{visible(rule)}”</span>{/if}
 	{#if summary}<span class="line-clamp-1 font-mono text-[0.8125rem] break-all text-ink-2">{summary}</span>{/if}
 	{#if after}<span class="block text-ink-2">{visible(after)}</span>{/if}
 </Line>

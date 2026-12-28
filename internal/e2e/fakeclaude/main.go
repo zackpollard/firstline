@@ -165,6 +165,9 @@ type client struct {
 }
 
 func connect(path string) *client {
+	if path == "" {
+		return nil // a review has no tools
+	}
 	data, err := os.ReadFile(path) //nolint:gosec // The test supplies the config file.
 	if err != nil {
 		data = []byte(path) // the flag also takes JSON itself
@@ -183,6 +186,9 @@ func connect(path string) *client {
 }
 
 func (c *client) tools() []string {
+	if c == nil {
+		return []string{}
+	}
 	var list struct{ Tools []struct{ Name string } }
 	check(json.Unmarshal(c.request("tools/list", map[string]any{}), &list))
 	names := []string{}

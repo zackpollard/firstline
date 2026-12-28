@@ -1,0 +1,18 @@
+[
+  {"tool": "run_command", "stands": true, "rule": {"tools": ["run_command"], "runners": ["nas"], "args": {"command": "zpool status .*", "container": ""}}},
+  {"tool": "run_command", "stands": true, "rule": {"tools": ["run_command", "docker_logs"], "runners": ["*"], "args": {"command": "true", "container": ".*"}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "runners": ["nas"], "args": {"command": "true"}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "runners": ["nas"], "args": {"container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "runners": [], "args": {"command": "true", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "runners": ["nas"], "args": {"command": ".*", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "runners": ["nas"], "args": {"command": "[^@]+", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_*"], "runners": ["nas"], "args": {"command": "true", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command", "docker_*"], "runners": ["nas"], "args": {"command": "true", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": [], "runners": ["nas"], "args": {"command": "true", "container": ""}}},
+  {"tool": "run_command", "stands": false, "rule": {"tools": ["run_command"], "classes": ["dangerous"], "runners": ["nas"], "args": {"command": "true", "container": ""}}},
+  {"tool": "docker_network_connect", "stands": true, "rule": {"tools": ["docker_network_connect"], "runners": ["*"], "args": {"container": "web", "network": "edge"}}},
+  {"tool": "docker_network_connect", "stands": false, "rule": {"tools": ["docker_network_connect"], "runners": ["*"], "args": {"container": "web"}}},
+  {"tool": "propose_change", "stands": true, "rule": {"tools": ["propose_change"], "runners": [], "args": {"repository": "deploy", "files": "probes/.*"}}},
+  {"tool": "propose_change", "stands": false, "rule": {"tools": ["propose_change"], "runners": [], "args": {"repository": "deploy", "files": ".*"}}},
+  {"tool": "propose_change", "stands": false, "rule": {"tools": ["propose_change"], "runners": [], "args": {"files": "probes/.*"}}}
+]

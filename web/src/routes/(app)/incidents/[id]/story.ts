@@ -55,7 +55,11 @@ export function buildStory({ timeline, messages, toolCalls, questions, pages, up
 		const told =
 			(entry.kind === 'message' && known.message.has(reference(entry, 'messageId'))) ||
 			(entry.kind === 'tool' && call !== undefined) ||
-			(entry.kind === 'approval' && call !== undefined && entry.actor.kind !== 'user' && together(at, call.requestedAt)) ||
+			(entry.kind === 'approval' &&
+				call !== undefined &&
+				!suggests(call) &&
+				entry.actor.kind !== 'user' &&
+				together(at, call.requestedAt)) ||
 			(entry.kind === 'page' && (call !== undefined || tellsOfSending(entry, known.page) || tellsOfQuestion(entry, known))) ||
 			(entry.kind === 'question' && question !== undefined) ||
 			(entry.kind === 'answer' && !!question?.answeredAt) ||
@@ -86,6 +90,7 @@ export function buildStory({ timeline, messages, toolCalls, questions, pages, up
 	}
 
 	for (const call of toolCalls) {
+		if (suggests(call)) continue; // The entry about it says what the rule would allow.
 		const asked = call.decision === 'ask';
 		const record = records.get(call.id) ?? '';
 		if (asked) items.push({ kind: 'asked', id: call.id, at: call.requestedAt, call, record });
@@ -194,6 +199,10 @@ export function argumentLine(args: unknown, record?: string): string {
 		.map(({ name, value, json }) => `${name}: ${typeof value === 'string' ? value : json}`)
 		.join(', ');
 }
+
+/** Whether a call suggested a rule. One that was refused did nothing, and is told like any other call. */
+export const suggests = (call: Pick<RoomToolCall, 'tool' | 'status'>) =>
+	call.tool === 'suggest_rule' && call.status === 'succeeded';
 
 const byId = <T extends { id: string }>(list: readonly T[]) => new Map(list.map((item) => [item.id, item]));
 

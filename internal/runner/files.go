@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,16 +18,14 @@ import (
 	"github.com/zackpollard/firstline/internal/runnerproto"
 )
 
-func beneath(dir, name string) bool {
-	rel, err := filepath.Rel(dir, name)
-	return err == nil && filepath.IsLocal(rel) && filepath.Clean(name) == name
-}
-
 // Open the allowed directory first. All subsequent resolution, including
 // links and concurrent renames, stays inside that directory.
 func (h host) openAllowed(c config, name string) (*os.File, error) {
+	if c.approved.path != "" {
+		return h.openApproved(name)
+	}
 	for _, dir := range c.Paths {
-		if !beneath(dir, name) {
+		if !runnerproto.Beneath([]string{dir}, name) {
 			continue
 		}
 		root, err := os.OpenRoot(h.root)
@@ -53,6 +52,87 @@ func (h host) openAllowed(c config, name string) (*os.File, error) {
 		return allowed.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	}
 	return nil, denied("paths", c.Paths)
+}
+
+// openApproved opens exactly the path that a person approved. A link would lead somewhere they didn't
+// see, so it's named instead. What was opened is compared in the end, because names can change.
+func (h host) openApproved(name string) (*os.File, error) {
+	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
+		return nil, errors.New("give a clean absolute path")
+	}
+	if real := h.resolve(name); real != name {
+		return nil, linked(name, real)
+	}
+	root, err := os.OpenRoot(h.root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	rel := filepath.Join(".", strings.TrimPrefix(name, "/"))
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return nil, errors.New("expected a regular file or a directory")
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	base, err := root.Open(".")
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	defer func() { _ = base.Close() }()
+	top, topErr := openedAs(base)
+	opened, err := openedAs(f)
+	if topErr != nil || err != nil || opened != filepath.Join(top, name) {
+		_ = f.Close()
+		return nil, errors.New("another file was opened than the approved one, so it wasn't read. Ask again")
+	}
+	return f, nil
+}
+
+func linked(name, real string) error {
+	return fmt.Errorf("%s is a link to %s. Ask for that instead", oneLine(name), oneLine(real))
+}
+
+// openedAs is what the kernel calls a file that's open, with every link followed.
+func openedAs(f *os.File) (string, error) {
+	return os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
+}
+
+// resolve follows the links in a path as the host would, below its root. It only finds the words for
+// a refusal, so a path that can't be followed stays as far as it got.
+func (h host) resolve(name string) string {
+	done, rest := "/", strings.Split(strings.Trim(name, "/"), "/")
+	for links := 0; len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			done = filepath.Dir(done)
+			continue
+		}
+		next := filepath.Join(done, part)
+		target, err := os.Readlink(filepath.Join(h.root, next))
+		if err != nil {
+			done = next // no link, or nothing there
+			continue
+		}
+		if links++; links > 40 {
+			return next
+		}
+		if filepath.IsAbs(target) {
+			done = "/"
+		}
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return done
 }
 
 func (h host) files(c config, tool string, a runnerproto.Arguments) (string, error) {

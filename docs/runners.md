@@ -2,7 +2,7 @@
 
 A runner is a small program on each host the responder should reach. It connects out to Firstline, so it needs no open port, and Firstline needs no SSH key for the host.
 
-Two things decide what can happen on a host. Firstline's [policy](responder.md#policy) says what the responder may ask for. The runner's own file, on the host, says what's possible there at all. The runner checks its file whatever Firstline says, so even a Firstline that has been broken into can't go beyond it. It can use all that the file allows, though, and with [`monitors: true`](#monitors) it can find out more than you may expect.
+Two things decide what can happen on a host. Firstline's [policy](responder.md#policy) says what the responder may ask for. The runner's own file, on the host, says what's possible there at all. The runner checks its file whatever Firstline says, so even a Firstline that has been broken into can't go beyond it. It can use all that the file allows, though. With [`monitors: true`](#monitors) it can find out more than you may expect. With [`ask_for_the_rest: true`](#ask-for-what-isnt-listed) it can go beyond the lists too, and the file only keeps out what it says no to.
 
 ## Add a host
 
@@ -62,6 +62,57 @@ The executable must be installed where the runner runs, inside its container if 
 Each script gets five minutes by default. Set `timeout` to a duration such as `90s` or `8m30s`, in whole milliseconds from `1ms` to `15m`. The runner advertises this limit to Firstline, which allows that much execution time plus ten seconds for the result to arrive. The runner stops at the earlier of the signed deadline and its local limit. Built-in tools keep their own limits. Upgrade the server before using custom timeouts on runners.
 
 There's also a `shell` tool for running any command. It's off unless the file enables it, runs only commands that match a pattern you list, and the default policy refuses it as well.
+
+## Ask for what isn't listed
+
+The runner refuses what its file doesn't list, and nobody can approve it from Firstline. If you'd rather be asked, add one key:
+
+```yaml
+ask_for_the_rest: true
+
+# Free to use, as far as your rules allow.
+paths: [/var/log]
+containers: ["photos-*"]
+
+# Still refused, also with an approval.
+read_only:
+  containers: ["photos-db"]
+tools:
+  disable: [docker_stop]
+commands:
+  host: false
+```
+
+**With this key, the list no longer protects the host from the server.** Whoever has the server's signing key can use everything the list kept out, without asking anybody. Read [what that means](security.md#hosts-that-ask-for-the-rest) first. The key is off unless you write it.
+
+What the file lists works as before. For anything else, the responder has to give a reason, and [a person has to approve it](responder.md#asking-for-what-a-host-doesnt-list), unless you allowed it already: another file, container, unit, address, disk, Compose project or namespace, the kernel's log, a tool that acts and isn't under `tools.enable`, or a command on the host, in any container or for any network. The default rules still refuse commands, and [Commands](#commands) says which rule to add.
+
+**Before you add the key, look at what you allowed already.** Two things stand in for the person:
+
+- **A rule** that [says exactly what it allows](responder.md#rules-that-stand-in-for-a-person). If one of yours allows `read_file` on `*` with the pattern `/etc/.*` for `path`, nobody is asked about a file in `/etc` on this host. Until now the runner refused it.
+- **An approval for the rest of an incident.** Every call there that fits it goes through, listed or not.
+
+Neither ends when the runner connects again or its file changes. So look through your rules under **Responder > Policy**, and in each open incident at what's **Allowed without asking, until this is resolved**. Change or take back what's too wide.
+
+**What stays refused.** Nobody can approve these from Firstline:
+
+- every tool under `tools.disable`;
+- acting on what's under `read_only`. Reading it needs nobody;
+- a script on the host with `commands.host: false`, connecting networks with `commands.docker: false`, and the kernel's log with `kernel: false`. You have to write `false`. Without the line, these can be asked for.
+
+**What can't be asked for.** The `shell` tool still runs only what its own patterns allow. Named requests and monitors still go only to addresses under `requests` and `network`.
+
+`docker_list` and `systemd_failed` then also name what you didn't list, marked `not listed, ask first`, because the responder couldn't ask for it otherwise. For a container that's its name and status, and for a failed unit its state. Everybody who sees the incident can read these names, and they're sent to the model.
+
+What goes through is exactly what was asked for:
+
+- A path that leads through a link isn't read. The answer says where it leads, so that the responder can ask for that.
+- `http_check` doesn't follow a redirect to another host or port, unless that's listed.
+- A request that waits, or was approved and hasn't started, ends when the runner connects again or its file changes, as for a command. The responder then has to ask again.
+
+The runner still works as its own user, so it can't open a file that this user can't read. Output is masked as always.
+
+**The order for an upgrade.** The server and the runner both need a version after 0.14.0. Upgrade every replica of the server first, then the runner. Look through your rules and approvals, and add the key last. An older runner refuses the whole file and stays away until the key is gone. A new runner with an older server refuses what isn't listed, as before.
 
 ## Monitors
 
@@ -142,9 +193,9 @@ It can list and describe workloads and read their logs, in the namespaces under 
 
 Choose **Cut off** on the runner in the console. Its connection is cut at once and its key never works again. Monitors that it checked become unknown, and don't move to another place by themselves. Other hosts aren't affected: each has its own key, and what one runner says about its tools applies only to itself.
 
-## Commands that need approval every time
+## Commands
 
-Upgrade the server and runner first. Both features are off by default. Even enabling every tool under `tools.enable` leaves them off. Enable only the part you need.
+Upgrade the server and runner first. Both features are off by default. Even enabling every tool under `tools.enable` leaves them off. Enable only the part you need. With [`ask_for_the_rest: true`](#ask-for-what-isnt-listed) both can be asked for without this section.
 
 ```yaml
 containers: [app-web]
@@ -157,7 +208,7 @@ commands:
 
 This allows scripts inside containers matching `app-*` and allows `docker_network_connect` to connect them to `edge`. Leave out `docker` or `networks` to allow scripts alone.
 
-The runner's file isn't enough. Your approval rules have a say too, and the default rule "Arbitrary commands" denies every `run_command`, in a container as well as on the host. To use it, add a rule for the tool `run_command` with the effect "Ask first", or `ask` in a file, and place it above "Arbitrary commands". A person must approve each script, even if a rule would allow it. `docker_network_connect` asks by default.
+The runner's file isn't enough. Your approval rules have a say too, and the default rule "Arbitrary commands" denies every `run_command`, in a container as well as on the host. To use it, add a rule for the tool `run_command` with the effect "Ask first", or `ask` in a file, and place it above "Arbitrary commands". A person then approves each script. `docker_network_connect` asks by default. A rule can only let either of them run without a person if it [says exactly what it means](responder.md#rules-that-stand-in-for-a-person).
 
 The top-level `containers` list grants neither permission. A match under `read_only.containers` always wins. Use narrow patterns and exclude Firstline and the runner. The runner refuses itself when its hostname is the start of its Docker ID or the ID appears in a Docker mount in `/proc/self/mountinfo`. With a custom hostname and no identifying mount it cannot tell. Protect it explicitly.
 
@@ -178,7 +229,7 @@ Firstline keeps what came of each command, as it does for a restart. [What happe
 
 ### Secrets for scripts
 
-In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Hosts are for [named requests](#sending-a-named-request), and one sent from a runner needs both. A runner allowed for a request can also be given the secret for a script that a person approves. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
+In Settings, under Secret access, list each runner by its exact name. This permits delivery both to the runner user and inside any container allowed for scripts there. Hosts are for [named requests](#sending-a-named-request), and one sent from a runner needs both. A runner allowed for a request can also be given the secret for a script that a person approves. No rule can approve a script with a secret. Both ends must support delivery and the runner’s server address must use HTTPS or loopback. Allowing plain HTTP for enrollment does not override this check.
 
 Use `secrets: "TOKEN=metrics-key, FIRSTLINE_SECRET_OTHER=other-key"`. Give up to five different variables. Use `TOKEN`, `PASSWORD`, `API_KEY`, `SECRET` or `FIRSTLINE_SECRET_` followed by uppercase letters, digits or underscores, up to 64 characters in total. Each value needs at least eight non-padding characters and must be valid UTF-8 text without NUL, up to 8192 bytes. Standard input stays closed. Prefer programs that read their own environment. Expanding a variable into another program’s arguments may expose it in a process listing.
 

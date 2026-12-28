@@ -215,6 +215,13 @@ type Tools interface {
 	// call is run by the tools ticker. ErrConflict means it's no longer pending, or
 	// policy now denies it.
 	Decide(ctx context.Context, userID, callID string, decision ApprovalDecision) (*domain.ToolCall, error)
+	// Suggestions returns suggested rules, latest first. If the query picks none it's all that are
+	// open, were answered lately, or became a rule that's still there.
+	Suggestions(ctx context.Context, q SuggestionQuery) ([]SuggestedRule, error)
+	// AnswerSuggestion approves or declines a suggested rule. ErrConflict means that somebody was
+	// faster, or that it's no longer what was shown.
+	PreviewSuggestion(ctx context.Context, callID string, rule domain.PolicyRule) (*SuggestedRule, error)
+	AnswerSuggestion(ctx context.Context, userID, callID string, answer SuggestionAnswer) (*SuggestedRule, error)
 }
 
 // PolicyRequest is one tool call to judge.
@@ -229,6 +236,7 @@ type PolicyRequest struct {
 	Mode       domain.Mode
 	CallID     string // set for a call that's recorded already, so that it isn't counted against itself
 	JustFailed bool   // exactly this was the last thing tried, and it didn't help
+	MustAsk    string // why a person has to approve this, unless a rule pins it. Empty when nobody has to
 }
 
 type PolicyDecision struct {
@@ -236,6 +244,8 @@ type PolicyDecision struct {
 	Why     string
 	RuleID  string
 	GrantID string
+	Pinned  bool // the rule says enough to stand in for a person, even if it asks now
+	Counted bool // a rule allows it only so many times in one incident
 }
 
 type Policy interface {

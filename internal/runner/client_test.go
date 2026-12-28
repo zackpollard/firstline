@@ -93,7 +93,7 @@ func TestFullDiskIsReported(t *testing.T) {
 	if err := os.RemoveAll(e.state.dir.Name()); err != nil {
 		t.Fatal(err)
 	}
-	e.start(t.Context(), e.call("one", time.Minute))
+	e.start(t.Context(), e.call("one", time.Minute), nil)
 	e.workers.Wait()
 	if e.runs() != 0 {
 		t.Fatal("ran a call it could not remember")
@@ -113,14 +113,14 @@ func TestLateCallIsAnsweredOnce(t *testing.T) {
 	e := enrolledClient(t)
 	late := e.call("late", -time.Second)
 	for range 2 {
-		e.start(t.Context(), late)
+		e.start(t.Context(), late, nil)
 	}
 	results := e.state.pending()
 	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Output, "It didn't run, because") || !strings.Contains(results[0].Output, "clock") {
 		t.Fatal(results)
 	}
 	done := e.call("done", time.Minute)
-	e.start(t.Context(), done)
+	e.start(t.Context(), done, nil)
 	e.workers.Wait()
 	for _, r := range e.state.pending() {
 		if err := e.state.ack(r.ID); err != nil {
@@ -128,9 +128,44 @@ func TestLateCallIsAnsweredOnce(t *testing.T) {
 		}
 	}
 	e.clk.Advance(time.Hour)
-	e.start(t.Context(), done)
+	e.start(t.Context(), done, nil)
 	if p := e.state.pending(); len(p) != 0 || e.runs() != 1 {
 		t.Fatal("answered for a call that had run", p)
+	}
+}
+
+// An approval is for the connection it was given on. A call that anybody could make can start later.
+func TestAnApprovedCallDoesNotOutliveItsConnection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		revision string
+		waits    bool // for a slot, when the connection ends
+		runs     bool
+	}{
+		"approved, and it waits": {"r", true, false}, "approved, just too late": {"r", false, false}, "listed": {"", true, true},
+	} {
+		e := enrolledClient(t)
+		put(t, e.host.configFile, "paths: ["+e.host.root+"]")
+		put(t, filepath.Join(e.host.root, "note"), "hello")
+		call := runnerproto.Call{ID: "one", Tool: "read_file", Class: domain.ClassRead, Args: []byte(`{"path":"` + filepath.Join(e.host.root, "note") + `"}`), Deadline: e.clk.Now().Add(time.Minute), Reason: "why", Revision: tc.revision}
+		e.host.root = "/"
+		call.Sign(e.core, "host")
+		ended := make(chan struct{})
+		if tc.waits {
+			e.slots <- struct{}{} // the only one
+			e.start(t.Context(), call, ended)
+			close(ended)
+			if tc.runs {
+				<-e.slots
+			}
+		} else {
+			close(ended)
+			e.start(t.Context(), call, ended)
+		}
+		e.workers.Wait()
+		p := e.state.pending()
+		if len(p) != 1 || p[0].IsError == tc.runs || !tc.runs && !strings.Contains(p[0].Output, "the runner connected again while it waited") {
+			t.Errorf("%s: %+v", name, p)
+		}
 	}
 }
 
@@ -138,7 +173,7 @@ func TestForgedCallIsLogged(t *testing.T) {
 	e := enrolledClient(t)
 	forged := e.call("one", time.Minute)
 	forged.ID = "two"
-	e.start(t.Context(), forged)
+	e.start(t.Context(), forged, nil)
 	if len(e.state.pending()) != 0 || e.runs() != 0 || !strings.Contains(e.log.String(), "not signed") {
 		t.Fatal(e.log.String())
 	}
@@ -148,7 +183,7 @@ func TestInterruptedCallSaysItMayHaveRun(t *testing.T) {
 	e := enrolledClient(t)
 	put(t, e.host.configFile, "scripts: {fixed: {class: operate, command: [/bin/sleep, '30']}}")
 	ctx, cancel := context.WithCancel(t.Context())
-	e.start(ctx, e.call("one", time.Minute))
+	e.start(ctx, e.call("one", time.Minute), nil)
 	time.AfterFunc(50*time.Millisecond, cancel)
 	e.workers.Wait()
 	if p := e.state.pending(); len(p) != 1 || !strings.Contains(p[0].Output, "runner was shut down") {
@@ -234,7 +269,7 @@ func TestHungToolGivesBackItsSlot(t *testing.T) {
 	})
 	hung := runnerproto.Call{ID: "hung", Tool: "host_info", Class: domain.ClassRead, Args: []byte("{}"), Deadline: e.clk.Now().Add(100 * time.Millisecond)}
 	hung.Sign(e.core, "host")
-	e.start(t.Context(), hung)
+	e.start(t.Context(), hung, nil)
 	finished := make(chan struct{})
 	go func() { e.workers.Wait(); close(finished) }()
 	select {
@@ -245,13 +280,13 @@ func TestHungToolGivesBackItsSlot(t *testing.T) {
 	if p := e.state.pending(); len(p) != 1 || !strings.Contains(p[0].Output, "took too long") {
 		t.Fatal(p)
 	}
-	e.start(t.Context(), e.call("next", time.Minute))
+	e.start(t.Context(), e.call("next", time.Minute), nil)
 	e.workers.Wait()
 	if e.runs() != 1 {
 		t.Fatal("the hung tool still holds the only slot")
 	}
 	e.hung.Store(maxHung)
-	e.start(t.Context(), e.call("refused", time.Minute))
+	e.start(t.Context(), e.call("refused", time.Minute), nil)
 	e.workers.Wait()
 	if e.runs() != 1 || !strings.Contains(e.state.Pending["refused"].Output, "It didn't run, because") {
 		t.Fatal("kept piling up hung tools", e.state.Pending)

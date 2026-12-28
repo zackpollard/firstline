@@ -173,6 +173,16 @@ settings:
 - `certWarnDays: 0` switches off the warning about a certificate.
 - `ignoreUnfinished: true` keeps a heartbeat from firing for a run that starts and doesn't finish in time. Those made with 0.10.0 or older have it already, and keep it until you write `false`.
 
+## Policy rules
+
+`policyRules` is the list under **Responder > Policy**, in the order you write it. [The responder's page](responder.md#policy) says what rules do.
+
+- Each entry in `args` is a regular expression that has to match the whole value. An empty one means that the argument isn't given, or is empty: `container: ''` is for scripts outside a container. Use single quotes, so that YAML leaves backslashes alone.
+- A rule can let a command, a network connection or a repository change run without a person, if it [says exactly what it means](responder.md#rules-that-stand-in-for-a-person). That page has an example of each. For any host, write `runners: ["*"]`. Without `runners`, such a rule still asks.
+- Firstline 0.14.0 and older asked for those three every time. If your files already have a rule that allows one and says all it has to, it starts to count when you upgrade. Check them first.
+
+While any rule comes from files, the console can't change the list, so nobody can approve a [suggested rule](responder.md#suggested-rules) there. The suggestion shows the rule to add to your file and which rule it belongs above. Once it's in the file, the suggestion says that the rule allows this already. Decline it then, or leave it to end after its 14 days.
+
 ## Repository credentials
 
 Give each repository a unique lowercase name with single dashes between words. Use the [GitHub App](#github-app) or a token or deploy key that can only read that repository. For HTTPS, set `DEPLOY_READ_TOKEN` in the example above. The username defaults to `git`. For SSH use these fields instead, with a private key without a passphrase and the server’s known_hosts lines from a trusted source.

@@ -63,7 +63,7 @@ func lookedUp(calls []domain.ToolCall, concerns *regexp.Regexp) []string {
 			if text == "" {
 				continue
 			}
-			texts[n] = fmt.Sprintf("%s %s %s\n%s", clockTime(c.RequestedAt), c.Tool, short(string(c.Args), nameLimit), text)
+			texts[n] = fmt.Sprintf("%s %s %s\n%s", clockTime(c.RequestedAt), c.Tool, arguments(c.Args, nameLimit), text)
 			room -= len(texts[n])
 		}
 	}

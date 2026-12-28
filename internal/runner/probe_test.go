@@ -82,7 +82,7 @@ func TestMonitorsStayWithinTheNetworkList(t *testing.T) {
 
 func TestMonitorsAreOffUnlessAllowed(t *testing.T) {
 	for yaml, want := range map[string]bool{"network: ['nas:80']": false, "monitors: false": false, "monitors: true": true} {
-		v, err := testHost(t, yaml).capabilities()
+		v, err := testHost(t, yaml).capabilities(false)
 		if err != nil || slices.Contains(v.Tools, runnerproto.Monitors) != want {
 			t.Error(yaml, v, err)
 		}

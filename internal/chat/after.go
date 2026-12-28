@@ -40,7 +40,7 @@ func (p *pass) after(ctx context.Context, v *post) error {
 // learned adds what the review of the incident saved, and returns where the console has it.
 func (p *pass) learned(ctx context.Context, v *post) (at string, err error) {
 	n := slices.IndexFunc(p.calls, func(c domain.ToolCall) bool {
-		return c.Actor.ID == domain.ReviewActor(p.incident.ID).ID && c.Status == domain.CallSucceeded && !c.RequestedAt.Before(p.incident.ActiveSince)
+		return c.Actor.ID == domain.ReviewActor(p.incident.ID).ID && c.Status == domain.CallSucceeded && c.Tool != domain.SuggestRule && !c.RequestedAt.Before(p.incident.ActiveSince)
 	})
 	if n < 0 {
 		return "", nil

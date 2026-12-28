@@ -25,10 +25,12 @@ func TestContract(t *testing.T) {
 	}
 }
 
-func TestIncident(t *testing.T) {
-	chattest.Night(t, slack.Definition(), group, func() channelstest.App {
-		s := newWorkspace()
-		s.stubborn = true
-		return s
-	})
+func stubborn() channelstest.App {
+	s := newWorkspace()
+	s.stubborn = true
+	return s
 }
+
+func TestIncident(t *testing.T) { chattest.Night(t, slack.Definition(), group, stubborn) }
+
+func TestSuggestedRule(t *testing.T) { chattest.Rule(t, slack.Definition(), group, stubborn) }

@@ -121,6 +121,7 @@ type response struct {
 	incident, item string
 	ttl            time.Duration
 	confirms       string // what a second press was for, in case it's refused
+	edits          bool   // the lock for edits is held, so the press may change the rules
 }
 
 // consume carries out one update. Its effects are in the database when this returns, together
@@ -164,7 +165,17 @@ func (s *Service) carryOut(ctx context.Context, bot string, rooms []room, u chan
 			return out, err
 		}
 	}
-	err := s.DB.Tx(ctx, func(ctx context.Context) error {
+	edits, err := s.editsRules(ctx, u)
+	if err != nil {
+		return out, err
+	}
+	err = s.DB.Tx(ctx, func(ctx context.Context) error {
+		if edits { // claiming takes a lock already
+			if err := s.DB.LockConfigApply(ctx); err != nil {
+				return err
+			}
+			out.edits = true
+		}
 		if ok, err := s.claim(ctx, bot, u); err != nil || !ok || !forUs {
 			return err
 		}
@@ -280,25 +291,33 @@ func (f sender) unknown() error {
 func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incoming) (sender, error) {
 	var from sender
 	for _, r := range rooms {
-		own := r.member != "" && r.member == u.Account
 		here := r.address == u.Recipient && (r.account == "" || r.account == u.Account)
-		if r.address == "" || !own && !here {
-			continue
+		if r.address == "" || !here && r.account != "" && r.member != u.Account {
+			continue // whose a group is can have changed, so that's looked up
 		}
-		ch, err := s.DB.Channel(ctx, r.ID)
-		if errors.Is(err, domain.ErrNotFound) {
-			continue
-		}
+		others := r.with
+		r, ok, err := s.asItIs(ctx, r)
 		if err != nil {
 			return from, err
 		}
-		if !ch.Enabled || ch.ConfigEnc != r.ConfigEnc {
+		own := r.member != "" && r.member == u.Account
+		if !ok || !own && !here {
 			continue
 		}
 		if own {
-			from.twice = from.twice || from.user.ID != "" && from.user.ID != ch.UserID
-			if from.user, err = s.DB.User(ctx, ch.UserID); err != nil {
+			from.twice = from.twice || from.user.ID != "" && from.user.ID != r.UserID
+			if from.user, err = s.DB.User(ctx, r.UserID); err != nil {
 				return from, err
+			}
+		}
+		r.with = nil
+		for _, other := range others { // what they may do here counts too
+			other, ok, err := s.asItIs(ctx, other)
+			if err != nil {
+				return from, err
+			}
+			if ok {
+				r.with = append(r.with, other)
 			}
 		}
 		if here && own {
@@ -308,6 +327,23 @@ func (s *Service) identify(ctx context.Context, rooms []room, u channels.Incomin
 		}
 	}
 	return from, nil
+}
+
+// asItIs brings a room up to date with its channel. ok is false if that's gone, off or set up in another way.
+// A group can be linked to another account since, with the same settings.
+func (s *Service) asItIs(ctx context.Context, r room) (now room, ok bool, err error) {
+	ch, err := s.DB.Channel(ctx, r.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return r, false, nil
+	}
+	if err != nil || !ch.Enabled || ch.ConfigEnc != r.ConfigEnc {
+		return r, false, err
+	}
+	r.UserID = ch.UserID
+	if r.account == "" {
+		r.member, err = s.DB.ChatMember(ctx, r.ID, r.rev)
+	}
+	return r, err == nil, err
 }
 
 // stranger answers somebody who isn't linked, in private. From a group that's once a day.
@@ -357,6 +393,9 @@ func (s *Service) decidedBefore(ctx context.Context, r room, u channels.Incoming
 	if u.CallbackID == "" || r.ID == "" || r.member != u.Account {
 		return ""
 	}
+	if v, ok := s.ruleOf(ctx, r.all(), u.MessageID); ok && v.State != core.SuggestionOpen {
+		return s.ruleDecision(ctx, v)
+	}
 	for _, r := range r.all() {
 		p, _ := s.DB.ChatPostOf(ctx, r.ID, r.rev, u.MessageID)
 		call, ok := strings.CutPrefix(p.Item, "call:")
@@ -396,7 +435,7 @@ func (s *Service) say(ctx context.Context, out response) error {
 	}
 	defer s.turn(out.room, out.item)()
 	err := s.publish(ctx, out.room, out.incident, out.item, out.post, store.ChatPost{}, out.ttl)
-	if err != nil && strings.HasPrefix(out.item, "call:") {
+	if err != nil && (strings.HasPrefix(out.item, "call:") || strings.HasPrefix(out.item, "rule:")) {
 		// The confirmation isn't there, so the next refresh may bring back the approval.
 		v := store.ChatPost{Channel: out.room.ID, Revision: out.room.rev, Incident: out.incident, Item: out.item, Message: out.post.Message, Thread: out.post.Thread}
 		err = errors.Join(err, s.keep(ctx, v, "", nil, 0))

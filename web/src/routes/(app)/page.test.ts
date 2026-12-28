@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { live, shared } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
@@ -57,6 +57,33 @@ describe('the overview', () => {
 		expect(screen.queryByText('What was it last month?')).toBeNull();
 		expect(screen.queryByText(/needs? you:/)).toBeNull();
 		expect(needs.count).toBe(0);
+	});
+
+	it('has suggested rules in one line for an admin, and counts them nowhere', async () => {
+		render(Overview);
+		const line = () => screen.queryByText(/^The responder suggests/);
+		await waitFor(() => expect(line()?.textContent).toMatch(/^\s*The responder suggests 2 rules\./));
+		expect(within(line()!).getByRole('link', { name: 'Look at them' }).getAttribute('href')).toBe('/app/responder/policy');
+		expect(needs.count).toBe(5);
+
+		demo.world.db.suggestions = demo.world.db.suggestions.filter((s) => s.id !== 'tcl_140_rule');
+		demo.world.publish('toolcall.changed');
+		await waitFor(() => expect(line()?.textContent).toContain('The responder suggests a rule: “Pool status”.'));
+		expect(needs.count).toBe(5);
+
+		demo.world.db.suggestions = demo.world.db.suggestions.map((s) => ({ ...s, client: 'Laptop agent' }));
+		demo.world.publish('toolcall.changed');
+		expect(await screen.findByText(/^“Laptop agent” suggests a rule: “Pool status”\./)).toBeTruthy();
+
+		cleanup();
+		live.stop();
+		clearShared();
+		demo.stop();
+		demo = await signInToDemo('usr_tom');
+		render(Overview);
+		await screen.findByRole('heading', { name: /^Open incidents/ });
+		await waitFor(() => expect(needs.sure).toBe(true));
+		expect(line()).toBeNull();
 	});
 
 	it('leaves the focus alone when someone went on to something else meanwhile', async () => {
