@@ -72,8 +72,12 @@ func TestASuggestedRuleNeedsNobodyNextTime(t *testing.T) {
 		})
 		return found
 	}
+	// A page goes out in the background, and never for what's already decided.
+	asked := 0
 	decide := func(c domain.ToolCall, yes bool) {
 		t.Helper()
+		asked++
+		w.eventually("it pages for "+c.Tool, func() bool { return len(w.phone.messages()) >= asked })
 		w.call("POST", "/toolcalls/"+c.ID+"/decide", map[string]any{"approve": yes}, nil)
 	}
 	open := func(name string) (found core.SuggestedRule) {
@@ -99,7 +103,6 @@ func TestASuggestedRuleNeedsNobodyNextTime(t *testing.T) {
 	decide(read, true)
 	decide(pending("run_command", "atlas"), true)
 	pools := open("Pools")
-	paged := len(w.phone.messages())
 	if pools.Words != "Run “echo pool …” on any host, up to 5 times per incident, without asking" || pools.Asked.Times != 1 || pools.Place.Above[0].Name != "Everything else" {
 		t.Errorf("%+v %+v", pools, pools.Place)
 	}
@@ -130,8 +133,8 @@ func TestASuggestedRuleNeedsNobodyNextTime(t *testing.T) {
 	send("photos-web", "up")
 	w.eventually("the incident is resolved", func() bool { return len(w.incidents("resolved")) == 1 })
 	files := open("Files in etc")
-	if n := len(w.phone.messages()); n != paged+1 { // for the second command
-		t.Errorf("a suggestion paged somebody: %q", w.phone.messages()[paged:])
+	if got := w.phone.messages(); len(got) != asked {
+		t.Errorf("a suggestion paged somebody: %q", got)
 	}
 	w.call("POST", "/suggested-rules/"+files.ID+"/approve", map[string]any{"version": files.Version}, nil)
 
