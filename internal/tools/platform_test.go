@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,72 @@ func TestComponentLookups(t *testing.T) {
 			t.Fatalf("%s %v", raw, v["history"])
 		}
 		e.fails("get_component", `{"component":"nope"}`, "there is no component with that slug", false)
+	})
+}
+
+// Maintenance is planned on a host. What fails is something that Firstline doesn't know to need it.
+func TestLookupsShowPlannedMaintenance(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		now := e.clk.Now()
+		add := func(slug string, needs ...string) *domain.Component {
+			c := &domain.Component{Slug: slug, Name: strings.ToUpper(slug), Public: true, DependsOn: needs}
+			must(t, e.s.PutComponent(bg, c))
+			return c
+		}
+		nas := add("nas")
+		share := add("share", nas.ID)
+		photos := add("photos")
+		e.affect(photos)
+		plan := func(title string, status domain.MaintenanceStatus, from, to time.Time, on string) {
+			m := &domain.Maintenance{Title: title, Description: "token=hunter2hunter2", Status: domain.MaintenanceScheduled, ComponentIDs: []string{on}, StartsAt: from, EndsAt: to}
+			must(t, e.s.PutMaintenance(bg, m))
+			if status != domain.MaintenanceScheduled {
+				must(t, e.s.MoveMaintenance(bg, m.ID, m.Status, domain.MaintenanceActive, from))
+			}
+			if status == domain.MaintenanceCompleted {
+				must(t, e.s.MoveMaintenance(bg, m.ID, domain.MaintenanceActive, status, to))
+			}
+		}
+		plan("Reboot the NAS", domain.MaintenanceActive, now.Add(-time.Minute), now.Add(time.Hour), nas.ID)
+		plan("New disk", domain.MaintenanceCompleted, now.Add(-5*time.Hour), now.Add(-4*time.Hour), nas.ID)
+		plan("Update photos", domain.MaintenanceScheduled, now.Add(3*time.Hour), now.Add(4*time.Hour), photos.ID)
+		plan("Long over", domain.MaintenanceCompleted, now.Add(-50*time.Hour), now.Add(-49*time.Hour), nas.ID)
+		plan("Next week", domain.MaintenanceScheduled, now.Add(150*time.Hour), now.Add(151*time.Hour), nas.ID)
+		must(t, e.s.InsertChange(bg, &domain.Change{Kind: "deploy", Title: "a deploy", OccurredAt: now.Add(-2 * time.Hour)}))
+
+		titles := func(list any) (found []string) {
+			for _, v := range list.([]any) {
+				found = append(found, fmt.Sprint(v.(object)["title"], " ", v.(object)["status"], " ", v.(object)["components"]))
+			}
+			return found
+		}
+		v := read[object](e, e.agent(), "get_incident", ``)
+		if got, want := titles(v["plannedMaintenance"]), []string{"Update photos scheduled [photos]", "Reboot the NAS active [nas]", "New disk completed [nas]"}; !slices.Equal(got, want) {
+			t.Errorf("the incident has %q", got)
+		}
+		for component, want := range map[string][]string{
+			share.Slug:  {"Reboot the NAS active [nas]", "New disk completed [nas]"},
+			photos.Slug: {"Update photos scheduled [photos]"},
+		} {
+			v := read[object](e, e.agent(), "get_component", `{"component":"`+component+`"}`)
+			if got := titles(v["plannedMaintenance"]); !slices.Equal(got, want) {
+				t.Errorf("%s has %q", component, got)
+			}
+		}
+		changes := read[[]object](e, e.agent(), "recent_changes", ``)
+		var got []string
+		for _, c := range changes {
+			got = append(got, fmt.Sprint(c["kind"], ": ", c["title"], " ", c["components"]))
+			if strings.Contains(fmt.Sprint(c), "hunter2") {
+				t.Error("it shows a secret", c)
+			}
+		}
+		if want := []string{"planned maintenance: Reboot the NAS [nas]", "deploy: a deploy <nil>", "planned maintenance: New disk [nas]"}; !slices.Equal(got, want) {
+			t.Errorf("%q", got)
+		}
+		if body := fmt.Sprint(changes[0]["body"]); !strings.HasPrefix(body, "Under way, planned until 2026-") || !strings.Contains(body, "Internal: never mention it in public text.") {
+			t.Error(body)
+		}
 	})
 }
 

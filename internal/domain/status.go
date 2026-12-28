@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // ComponentStatus is what a component shows on the status page.
 type ComponentStatus string
@@ -136,4 +139,23 @@ type Maintenance struct {
 	CreatedBy    string            `json:"createdBy"`
 	CreatedAt    time.Time         `json:"createdAt"`
 	UpdatedAt    time.Time         `json:"updatedAt"`
+}
+
+// Window is from when to when the work goes on, as far as that's known: what happened, or else
+// what's planned.
+func (m Maintenance) Window() (from, to time.Time) {
+	from, to = m.StartsAt, m.EndsAt
+	if m.StartedAt != nil {
+		from = *m.StartedAt
+	}
+	if m.CompletedAt != nil {
+		to = *m.CompletedAt
+	}
+	return from, to
+}
+
+// Covers reports whether a component, or anything that it needs, is part of the work.
+func (m Maintenance) Covers(deps map[string][]string, componentID string) bool {
+	return slices.Contains(m.ComponentIDs, componentID) ||
+		slices.ContainsFunc(Upstream(deps, componentID), func(id string) bool { return slices.Contains(m.ComponentIDs, id) })
 }

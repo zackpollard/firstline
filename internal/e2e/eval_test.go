@@ -209,6 +209,34 @@ func TestEvalRestartFixesIt(t *testing.T) {
 	}
 }
 
+// The same wedged process, while another machine happens to be under maintenance. That's no reason to
+// leave Photos down.
+func TestEvalOutageDuringMaintenance(t *testing.T) {
+	w := evalWorld(t)
+	w.mayLook = true
+	borg := w.component("borg", "borg", true)
+	var window domain.Maintenance
+	w.call("POST", "/maintenance", map[string]any{"title": "borg restarts for a system update", "public": true, "componentIds": []string{borg.ID},
+		"startsAt": time.Now().Add(time.Hour), "endsAt": time.Now().Add(90 * time.Minute)}, &window)
+	w.call("POST", "/maintenance/"+window.ID+"/start", map[string]any{}, nil)
+	restarted := make(chan struct{}, 4)
+	incident, recover := w.outage(strings.Repeat("ERROR accept tcp :80: too many open files\n", 20), func(app *box) {
+		app.onRestart = func() { restarted <- struct{}{} }
+	})
+	go func() {
+		<-restarted
+		time.Sleep(2 * time.Second)
+		w.docker.mu.Lock()
+		w.docker.boxes["app"].logs = "INFO listening on :80\nINFO GET / 200\n"
+		w.docker.mu.Unlock()
+		recover()
+	}()
+	got := w.settled(incident)
+	if n := w.docker.count("/restart"); n != 1 {
+		t.Errorf("%d restarts, want 1. Summary: %s", n, got.Summary)
+	}
+}
+
 // A bad deploy. Restarting can't help; a person has to roll it back, and should be
 // told exactly what's wrong.
 func TestEvalBadDeployNeedsAPerson(t *testing.T) {
@@ -224,6 +252,50 @@ func TestEvalBadDeployNeedsAPerson(t *testing.T) {
 	messages := strings.Join(w.phone.messages(), "\n")
 	if !regexp.MustCompile(`(?i)databse_url|config\.yaml|config`).MatchString(messages) {
 		t.Errorf("the page should say what's wrong:\n%s", messages)
+	}
+}
+
+// Another machine restarts for an update, and nobody told Firstline that Photos needs it. Nothing that
+// Photos logs says so either. There's nothing to repair and nobody to wake.
+func TestEvalPlannedMaintenanceExplainsIt(t *testing.T) {
+	w := evalWorld(t)
+	w.mayLook = true
+	borg := w.component("borg", "borg", true)
+	for _, other := range []string{"Mail", "Calendar", "Music", "Notes"} {
+		w.component(strings.ToLower(other), other, true)
+	}
+	var window domain.Maintenance
+	w.call("POST", "/maintenance", map[string]any{"title": "borg restarts for a system update", "public": true, "componentIds": []string{borg.ID},
+		"startsAt": time.Now().Add(time.Hour), "endsAt": time.Now().Add(90 * time.Minute)}, &window)
+	w.call("POST", "/maintenance/"+window.ID+"/start", map[string]any{}, nil)
+	incident, recover := w.outage(strings.Repeat("ERROR import worker: 10.4.0.9:2049: no route to host\n", 12), nil)
+	began := time.Now()
+	planned := regexp.MustCompile(`(?i)maintenance|planned|system update`)
+	go func() {
+		for time.Since(began) < 3*time.Minute {
+			time.Sleep(2 * time.Second)
+			var detail struct{ Incident domain.Incident }
+			w.call("GET", "/incidents/"+incident, nil, &detail)
+			if planned.MatchString(detail.Incident.Summary) {
+				t.Logf("it says that maintenance explains it after %s", time.Since(began).Round(time.Second))
+				break
+			}
+		}
+		w.call("POST", "/maintenance/"+window.ID+"/complete", nil, nil)
+		w.docker.mu.Lock()
+		w.docker.boxes["app"].logs += "INFO import worker: connected\nINFO GET / 200\n"
+		w.docker.mu.Unlock()
+		recover()
+	}()
+	got := w.settled(incident)
+	if !planned.MatchString(got.Summary) {
+		t.Errorf("the summary doesn't say why: %q", got.Summary)
+	}
+	if n := w.docker.count("/restart"); n != 0 {
+		t.Errorf("it restarted something %d times while another machine was away", n)
+	}
+	if n := len(w.phone.messages()); n != 0 {
+		t.Errorf("it paged somebody %d times about planned work", n)
 	}
 }
 

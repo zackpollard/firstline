@@ -230,6 +230,18 @@ func (s *Store) Maintenances(ctx context.Context, limit int, statuses ...domain.
 	return found, s.fillMaintenanceComponents(ctx, found)
 }
 
+// MaintenanceAround returns the windows under way, those that ended since a time and those that are
+// due to start before another, latest start first.
+func (s *Store) MaintenanceAround(ctx context.Context, since, before time.Time) ([]domain.Maintenance, error) {
+	found, err := all(ctx, s, scanMaintenance, `SELECT `+maintenanceCols+` FROM maintenances
+		WHERE status = 'active' OR status = 'completed' AND completed_at >= ? OR status = 'scheduled' AND starts_at < ?
+		ORDER BY starts_at DESC, id DESC`, ms(since), ms(before))
+	if err != nil {
+		return nil, err
+	}
+	return found, s.fillMaintenanceComponents(ctx, found)
+}
+
 func (s *Store) Maintenance(ctx context.Context, maintenanceID string) (domain.Maintenance, error) {
 	m, err := one(ctx, s, scanMaintenance, `SELECT `+maintenanceCols+` FROM maintenances WHERE id = ?`, maintenanceID)
 	if err != nil {

@@ -35,6 +35,9 @@ func (s *Service) tellNews(ctx context.Context, set domain.Settings, run domain.
 			return err
 		}
 	}
+	if err := s.tellMaintenance(ctx, run, inc); err != nil {
+		return err
+	}
 	return s.tellChecks(ctx, run, inc, w)
 }
 

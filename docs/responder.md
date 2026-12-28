@@ -254,6 +254,12 @@ curl -X POST https://firstline.example.com/api/v1/changes \
 
 Use an API token with the `changes` scope. It can't do anything else.
 
+### Planned maintenance
+
+What a maintenance window covers opens no incident while the work is under way. That's the components you name, and everything that depends on them. Often more relies on a machine than Firstline knows, and then an incident opens after all.
+
+So the brief lists each window that's under way, ended in the 24 hours before the incident or starts within 24 hours, whatever it covers. When one starts, ends or gets another end while the responder works, it hears that too. It checks first whether the work explains the incident. If so, it says that, leaves things alone, calls nobody and looks again once the work is over. If it can't tell for sure, it looks again after ten minutes before it calls anyone, and what has nothing to do with the work is an incident like any other. It also names the dependency that's missing, so you can add it to the component and the next window covers it.
+
 ## Check what was deployed
 
 A successful build can sit on a branch while a host still runs an older deployment. Check `deployedRevision` in `docker_inspect` against the deployment repository. The image may come from a different commit.

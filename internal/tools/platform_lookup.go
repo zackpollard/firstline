@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -24,19 +25,21 @@ const (
 	changesShown  = 50
 	historyShown  = 20
 	historyDays   = 7
+	windowsShown  = 20
+	noticePeriod  = 24 * time.Hour // around an incident, for planned maintenance
 )
 
 // lookupTools read Firstline's own records.
 func (s *Service) lookupTools() []platformTool {
 	return []platformTool{
 		onIncident("get_incident",
-			"The incident as it stands: status, severity, who owns it, affected components, public updates, questions and their answers, recent actions with their results, and the latest timeline entries. Call it first, and again when you need to know what changed or whether something you asked for was decided.",
+			"The incident as it stands: status, severity, who owns it, affected components, planned maintenance under way or near it on any component, public updates, questions and their answers, recent actions with their results, and the latest timeline entries. Call it first, and again when you need to know what changed or whether something you asked for was decided.",
 			noArgs, s.getIncident),
 		define("list_components",
 			"Every component Firstline knows, with its slug, status, and what it depends on. Use it to find slugs for other tools and to see what else is broken.",
 			noArgs, s.listComponents),
 		define("get_component",
-			"One component in detail: what it depends on and what depends on it, its checks, the open incidents it's in, how its status changed over the last 7 days, and your own runbook for it. Use it to judge whether the cause is upstream.",
+			"One component in detail: what it depends on and what depends on it, its checks, the open incidents it's in, planned maintenance on it or on what it needs, how its status changed over the last 7 days, and your own runbook for it. Use it to judge whether the cause is upstream.",
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
@@ -46,7 +49,7 @@ func (s *Service) lookupTools() []platformTool {
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
 			noArgs, s.listRunners),
 		define("recent_changes",
-			"Deploys and other changes people or pipelines recorded, newest first. A change shortly before the problem started is often the cause.",
+			"Deploys and other changes people or pipelines recorded, and planned maintenance in that time, latest start first. One shortly before the problem started is often the cause, on another component too.",
 			`{"type":"object","properties":{"hours":{"type":"integer","minimum":1,"maximum":720,"description":"How far back to look. 24 if left out."}},"additionalProperties":false}`,
 			s.recentChanges),
 		define("search_incidents",
@@ -116,6 +119,7 @@ type incidentView struct {
 	Now         time.Time       `json:"now"`
 	Summary     string          `json:"summary,omitempty"`
 	Components  []componentView `json:"components"`
+	Maintenance []windowView    `json:"plannedMaintenance"`
 	Updates     []entryView     `json:"publicUpdates"`
 	Questions   []questionView  `json:"questions"`
 	Calls       []callView      `json:"recentActions"`
@@ -140,6 +144,11 @@ func (s *Service) getIncident(ctx context.Context, c platformCall, _ none) (answ
 	if i.OwnerKind == domain.OwnerUser {
 		v.Owner = who.name(domain.UserActor(i.OwnerID))
 	}
+	windows, err := s.Store.MaintenanceAround(ctx, i.ActiveSince.Add(-noticePeriod), v.Now.Add(noticePeriod))
+	if err != nil {
+		return answer{}, err
+	}
+	v.Maintenance = windowViews(windows, byID)
 	updates, err := s.Store.IncidentUpdates(ctx, i.ID)
 	if err != nil {
 		return answer{}, err
@@ -173,6 +182,25 @@ func (s *Service) getIncident(ctx context.Context, c platformCall, _ none) (answ
 		v.Timeline = append(v.Timeline, entryView{At: e.CreatedAt, By: who.name(e.Actor), Kind: string(e.Kind), Title: e.Title, Body: short(e.Body, 500)})
 	}
 	return data(v)
+}
+
+type windowView struct {
+	Title       string    `json:"title"`
+	Description string    `json:"description,omitempty"`
+	Status      string    `json:"status"`
+	From        time.Time `json:"from"`
+	Until       time.Time `json:"until"`
+	Components  []string  `json:"components"`
+	Public      bool      `json:"public"`
+}
+
+func windowViews(windows []domain.Maintenance, byID map[string]domain.Component) []windowView {
+	views := []windowView{}
+	for _, m := range windows[:min(len(windows), windowsShown)] {
+		from, to := m.Window()
+		views = append(views, windowView{Title: short(m.Title, 300), Description: short(m.Description, 500), Status: string(m.Status), From: from, Until: to, Components: slugs(m.ComponentIDs, byID), Public: m.Public})
+	}
+	return views
 }
 
 func componentViews(i domain.Incident, byID map[string]domain.Component) []componentView {
@@ -277,6 +305,11 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 	if err != nil {
 		return answer{}, err
 	}
+	windows, err := s.Store.MaintenanceAround(ctx, now.Add(-noticePeriod), now.Add(noticePeriod))
+	if err != nil {
+		return answer{}, err
+	}
+	windows = slices.DeleteFunc(windows, func(m domain.Maintenance) bool { return !m.Covers(deps, c.ID) })
 	books, err := s.Store.Experience(ctx, c.ID, 1)
 	if err != nil {
 		return answer{}, err
@@ -304,12 +337,13 @@ func (s *Service) getComponent(ctx context.Context, _ platformCall, a componentA
 		Needs       []string       `json:"dependsOn"`
 		NeededBy    []string       `json:"neededBy"`
 		Incidents   []int64        `json:"openIncidents"`
+		Maintenance []windowView   `json:"plannedMaintenance"`
 		Checks      []checkView    `json:"checks"`
 		History     []intervalView `json:"history"`
 		Experience  string         `json:"yourRunbook,omitempty"`
 	}{
 		Slug: c.Slug, Name: c.Name, Description: c.Description, Status: string(c.Status), Since: c.StatusSince, Public: c.Public, Critical: c.Critical,
-		Needs: slugs(domain.Upstream(deps, c.ID), byID), NeededBy: slugs(downstream, byID), Incidents: []int64{}, Checks: []checkView{}, History: []intervalView{},
+		Needs: slugs(domain.Upstream(deps, c.ID), byID), NeededBy: slugs(downstream, byID), Incidents: []int64{}, Maintenance: windowViews(windows, byID), Checks: []checkView{}, History: []intervalView{},
 	}
 	for _, i := range open {
 		v.Incidents = append(v.Incidents, i.Number)
@@ -519,7 +553,16 @@ func (s *Service) recentChanges(ctx context.Context, _ platformCall, a changesAr
 		a.Hours = 24
 	}
 	now := s.Clock.Now()
-	changes, err := s.Store.Changes(ctx, now.Add(-time.Duration(a.Hours)*time.Hour), now.Add(time.Second), changesShown)
+	since := now.Add(-time.Duration(a.Hours) * time.Hour)
+	changes, err := s.Store.Changes(ctx, since, now.Add(time.Second), changesShown)
+	if err != nil {
+		return answer{}, err
+	}
+	windows, err := s.Store.MaintenanceAround(ctx, since, since)
+	if err != nil {
+		return answer{}, err
+	}
+	byID, err := s.componentsByID(ctx)
 	if err != nil {
 		return answer{}, err
 	}
@@ -536,6 +579,18 @@ func (s *Service) recentChanges(ctx context.Context, _ platformCall, a changesAr
 	for _, c := range changes {
 		views = append(views, view{At: c.OccurredAt, Kind: c.Kind, Title: c.Title, Body: short(c.Body, 500), Author: c.Author, Components: c.Components, URL: c.URL})
 	}
+	windows = slices.DeleteFunc(windows, func(m domain.Maintenance) bool { return m.Status == domain.MaintenanceScheduled })
+	for _, m := range windowViews(windows, byID) {
+		body := "Under way, planned until " + m.Until.UTC().Format(time.RFC3339) + "."
+		if m.Status == string(domain.MaintenanceCompleted) {
+			body = "Over since " + m.Until.UTC().Format(time.RFC3339) + "."
+		}
+		if !m.Public {
+			body += " Internal: never mention it in public text."
+		}
+		views = append(views, view{At: m.From, Kind: "planned maintenance", Title: m.Title, Body: strings.TrimSpace(body + " " + m.Description), Components: m.Components})
+	}
+	slices.SortStableFunc(views, func(a, b view) int { return b.At.Compare(a.At) })
 	return data(views)
 }
 
