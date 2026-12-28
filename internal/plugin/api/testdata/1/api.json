@@ -1,0 +1,925 @@
+{
+  "families": [
+    {
+      "Name": "secretStore",
+      "Since": "0.15",
+      "Doc": "Reads secrets from a place where people keep them.",
+      "Time": 10000000000,
+      "Code": 10000000000,
+      "Requests": true,
+      "State": true,
+      "Functions": [
+        {
+          "Name": "check",
+          "Since": "0.15",
+          "Doc": "For \"Test login\". It throws if the settings don't work. At least one of its requests has to get a 2xx.",
+          "In": null,
+          "Out": null
+        },
+        {
+          "Name": "list",
+          "Since": "0.15",
+          "Doc": "Returns what there is to choose from, without any value.",
+          "In": null,
+          "Out": {
+            "Type": "StoreKey[]",
+            "Doc": "An empty list is fine."
+          }
+        },
+        {
+          "Name": "fetch",
+          "Since": "0.15",
+          "Doc": "Returns the value of one secret.",
+          "In": {
+            "Type": "string",
+            "Doc": "The key, which matches the pattern in the plugin's file."
+          },
+          "Out": {
+            "Type": "string",
+            "Doc": "The value. \"\" means that the store has none or doesn't show it. For bytes that aren't text, throw a problem."
+          }
+        }
+      ],
+      "Tools": null
+    },
+    {
+      "Name": "source",
+      "Since": "0.15",
+      "Doc": "Reads the alerts that another tool sends. It can't send requests, and has no settings.",
+      "Time": 2000000000,
+      "Code": 2000000000,
+      "Requests": false,
+      "State": false,
+      "Functions": [
+        {
+          "Name": "parse",
+          "Since": "0.15",
+          "Doc": "Returns what one message says.",
+          "In": {
+            "Type": "Message",
+            "Doc": ""
+          },
+          "Out": {
+            "Type": "Signal[]",
+            "Doc": "An empty list means that nothing in the message is for Firstline."
+          }
+        }
+      ],
+      "Tools": null
+    },
+    {
+      "Name": "channel",
+      "Since": "0.15",
+      "Doc": "Sends pages.",
+      "Time": 30000000000,
+      "Code": 20000000000,
+      "Requests": true,
+      "State": true,
+      "Functions": [
+        {
+          "Name": "send",
+          "Since": "0.15",
+          "Doc": "Hands over one page. Exactly one of its requests says `delivers`.",
+          "In": {
+            "Type": "Page",
+            "Doc": ""
+          },
+          "Out": {
+            "Type": "Sent",
+            "Doc": "{} if there's nothing to say."
+          }
+        }
+      ],
+      "Tools": null
+    },
+    {
+      "Name": "tools",
+      "Since": "0.15",
+      "Doc": "Gives the responder tools.",
+      "Time": 120000000000,
+      "Code": 120000000000,
+      "Requests": true,
+      "State": true,
+      "Functions": [
+        {
+          "Name": "check",
+          "Since": "0.15",
+          "Doc": "For \"Test\". It throws if the settings don't work.",
+          "In": null,
+          "Out": null
+        }
+      ],
+      "Tools": {
+        "Name": "",
+        "Since": "0.15",
+        "Doc": "One tool from the plugin's file.",
+        "In": {
+          "Type": "any",
+          "Doc": "The arguments, which match the tool's schema."
+        },
+        "Out": {
+          "Type": "any",
+          "Doc": "Text, or anything that JSON has. The responder sees the first 48 KB."
+        }
+      }
+    }
+  ],
+  "format": 1,
+  "globals": [
+    {
+      "Name": "fetch",
+      "Since": "0.15",
+      "Type": "(url: string, options?: FetchOptions) =\u003e Response",
+      "Doc": "Sends a request to an address that the plugin's file lists under network, and waits for the answer. Up to 100 for each call, with 10 seconds each. It doesn't follow a redirect. If there's no answer it throws a problem. A mistake, such as an address that isn't listed or an unknown option, ends the call, and no catch sees that."
+    },
+    {
+      "Name": "problem",
+      "Since": "0.15",
+      "Type": "(text: string, options?: ProblemOptions) =\u003e Problem",
+      "Doc": "Something to say, to be thrown. Anything else that's thrown counts as a mistake in the code."
+    },
+    {
+      "Name": "Problem",
+      "Since": "0.15",
+      "Type": "class extends Error",
+      "Doc": "What problem() returns, and what fetch and expect throw."
+    },
+    {
+      "Name": "form",
+      "Since": "0.15",
+      "Type": "(fields: Record\u003cstring, string | number | boolean | (string | number | boolean)[] | undefined\u003e) =\u003e string",
+      "Doc": "The body of a form. A list gives its name several times, and undefined is left out."
+    },
+    {
+      "Name": "crypto.hash",
+      "Since": "0.15",
+      "Type": "(name: Hash, data: Bytes) =\u003e Uint8Array",
+      "Doc": ""
+    },
+    {
+      "Name": "crypto.hmac",
+      "Since": "0.15",
+      "Type": "(name: Hash, key: Bytes, data: Bytes) =\u003e Uint8Array",
+      "Doc": ""
+    },
+    {
+      "Name": "crypto.encrypt",
+      "Since": "0.15",
+      "Type": "(name: Cipher, key: Bytes, iv: Bytes, data: Bytes) =\u003e Uint8Array",
+      "Doc": "aes-gcm puts its tag at the end, and aes-cbc has the padding of PKCS 7."
+    },
+    {
+      "Name": "crypto.decrypt",
+      "Since": "0.15",
+      "Type": "(name: Cipher, key: Bytes, iv: Bytes, data: Bytes) =\u003e Uint8Array",
+      "Doc": ""
+    },
+    {
+      "Name": "crypto.sign",
+      "Since": "0.15",
+      "Type": "(name: Signature, pem: Bytes, data: Bytes) =\u003e Uint8Array",
+      "Doc": "A signature as a JWT has it. For ES256 that's r and s."
+    },
+    {
+      "Name": "crypto.random",
+      "Since": "0.15",
+      "Type": "(bytes: number) =\u003e Uint8Array",
+      "Doc": "Up to 65,536 of them."
+    },
+    {
+      "Name": "crypto.getRandomValues",
+      "Since": "0.15",
+      "Type": "(into: Uint8Array) =\u003e Uint8Array",
+      "Doc": ""
+    },
+    {
+      "Name": "btoa",
+      "Since": "0.15",
+      "Type": "(text: string) =\u003e string",
+      "Doc": "As in a browser."
+    },
+    {
+      "Name": "atob",
+      "Since": "0.15",
+      "Type": "(base64: string) =\u003e string",
+      "Doc": "As in a browser."
+    },
+    {
+      "Name": "TextEncoder",
+      "Since": "0.15",
+      "Type": "class",
+      "Doc": "As in a browser."
+    },
+    {
+      "Name": "TextDecoder",
+      "Since": "0.15",
+      "Type": "class",
+      "Doc": "As in a browser, for UTF-8 only."
+    },
+    {
+      "Name": "Uint8Array.fromHex",
+      "Since": "0.15",
+      "Type": "(hex: string) =\u003e Uint8Array",
+      "Doc": "As in the standard."
+    },
+    {
+      "Name": "Uint8Array.fromBase64",
+      "Since": "0.15",
+      "Type": "(base64: string, options?: { alphabet?: \"base64\" | \"base64url\" }) =\u003e Uint8Array",
+      "Doc": "As in the standard."
+    },
+    {
+      "Name": "console.log",
+      "Since": "0.15",
+      "Type": "(...values: unknown[]) =\u003e void",
+      "Doc": "Goes to the plugin's own page, up to 64 KB for each call."
+    }
+  ],
+  "limits": {
+    "answer": 2097152,
+    "answerHeaders": 65536,
+    "answers": 16777216,
+    "calculatingSeconds": 2,
+    "headers": 100,
+    "key": 1024,
+    "log": 65536,
+    "message": 1048576,
+    "requestBody": 2097152,
+    "requestHeaders": 65536,
+    "requestSeconds": 10,
+    "requests": 100,
+    "returns": 2097152,
+    "returnsEntries": 5000,
+    "state": 65536
+  },
+  "objects": [
+    {
+      "Name": "Context",
+      "Keys": [
+        {
+          "Name": "settings",
+          "Type": "Record\u003cstring, any\u003e",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What somebody entered: text, a number, or true and false, by the type of the field. An empty one is undefined. A name that no field has throws, and so does a secret without `read: true`. It can't be changed."
+        },
+        {
+          "Name": "state",
+          "Type": "Record\u003cstring, any\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What the code put into it earlier, for a sign-in token. It can be old or empty at any call. Change the object itself, as in `state.token = …`: another one in a variable of the same name is lost. Plain JSON, up to 64 KB. A source has none."
+        }
+      ]
+    },
+    {
+      "Name": "StoreKey",
+      "Keys": [
+        {
+          "Name": "key",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What somebody enters for the secret, or how the keys in a folder begin."
+        },
+        {
+          "Name": "name",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What people call it, if the key doesn't say that."
+        }
+      ]
+    },
+    {
+      "Name": "Message",
+      "Keys": [
+        {
+          "Name": "headers",
+          "Type": "Record\u003cstring, string\u003e",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The headers that the plugin's file asks for, in lower case."
+        },
+        {
+          "Name": "body",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Exactly as it arrived. Up to 1 MiB."
+        }
+      ]
+    },
+    {
+      "Name": "Signal",
+      "Keys": [
+        {
+          "Name": "key",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Which alert it is. The same key again is the same alert. Up to 1,024 bytes. Only a heartbeat needs none."
+        },
+        {
+          "Name": "state",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": [
+            "firing",
+            "ok",
+            "unknown"
+          ],
+          "Since": "0.15",
+          "Doc": "Only a heartbeat needs none."
+        },
+        {
+          "Name": "name",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What people call it. The key, if it's left out."
+        },
+        {
+          "Name": "summary",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What's wrong, in a sentence."
+        },
+        {
+          "Name": "url",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Where to see more."
+        },
+        {
+          "Name": "labels",
+          "Type": "Record\u003cstring, string | number | boolean\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Anything that check rules can go by."
+        },
+        {
+          "Name": "changedAt",
+          "Type": "string",
+          "Unit": "ISO 8601",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "When this change happened, not when the alert began. One that's older than the last is ignored."
+        },
+        {
+          "Name": "impact",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": [
+            "degraded",
+            "none"
+          ],
+          "Since": "0.15",
+          "Doc": "An outage, if it's left out."
+        },
+        {
+          "Name": "heartbeat",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "It says only that the sender works, and is no alert."
+        },
+        {
+          "Name": "payload",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The part of the message that belongs to this alert. All of it, if it's left out."
+        },
+        {
+          "Name": "secretKey",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The key opens something, so Firstline keeps only its hash."
+        }
+      ]
+    },
+    {
+      "Name": "Page",
+      "Keys": [
+        {
+          "Name": "id",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The same for each attempt at this delivery, and new for every other one. Good for a transaction ID."
+        },
+        {
+          "Name": "title",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "One line, up to 200 characters."
+        },
+        {
+          "Name": "body",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The details, as long as they are."
+        },
+        {
+          "Name": "text",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "All of it with its links. It always fits what the plugin's file says under longest."
+        },
+        {
+          "Name": "url",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The incident's room."
+        },
+        {
+          "Name": "ackUrl",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Opens a page that acknowledges. Left out when there's nothing to acknowledge."
+        },
+        {
+          "Name": "urgent",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Whether it should wake somebody."
+        },
+        {
+          "Name": "final",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Nobody has to respond, as with a test message."
+        },
+        {
+          "Name": "asks",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The action that waits for approval."
+        },
+        {
+          "Name": "severity",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "minor",
+            "major",
+            "critical",
+            ""
+          ],
+          "Since": "0.15",
+          "Doc": "\"\" for a test message."
+        },
+        {
+          "Name": "status",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "triggered",
+            "investigating",
+            "identified",
+            "monitoring",
+            "resolved",
+            ""
+          ],
+          "Since": "0.15",
+          "Doc": "\"\" for a test message."
+        },
+        {
+          "Name": "state",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The status as people read it."
+        },
+        {
+          "Name": "since",
+          "Type": "string",
+          "Unit": "ISO 8601",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "When the incident began. Left out for a test message."
+        }
+      ]
+    },
+    {
+      "Name": "Sent",
+      "Keys": [
+        {
+          "Name": "ref",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "What the service calls the message, for its log."
+        }
+      ]
+    },
+    {
+      "Name": "FetchOptions",
+      "Keys": [
+        {
+          "Name": "method",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "Since": "0.15",
+          "Doc": "POST with a body and GET without one, if it's left out."
+        },
+        {
+          "Name": "headers",
+          "Type": "Record\u003cstring, string\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Up to 100. Firstline adds the ones from the plugin's file."
+        },
+        {
+          "Name": "body",
+          "Type": "string | Uint8Array",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Up to 2 MB."
+        },
+        {
+          "Name": "delivers",
+          "Type": "\"status\" | { json: object }",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "This request hands the page over, and this is what a yes looks like: any 2xx, or a 2xx whose JSON holds these values."
+        }
+      ]
+    },
+    {
+      "Name": "ProblemOptions",
+      "Keys": [
+        {
+          "Name": "kind",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": [
+            "invalid",
+            "refused",
+            "expired",
+            "uncertain",
+            "status",
+            "no_thread",
+            "other"
+          ],
+          "Since": "0.15",
+          "Doc": "other, if it's left out."
+        },
+        {
+          "Name": "field",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The setting that's wrong. The kind invalid needs it, and no other has one."
+        },
+        {
+          "Name": "code",
+          "Type": "number",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The status of the answer. The kind status needs it, and no other has one."
+        },
+        {
+          "Name": "after",
+          "Type": "number",
+          "Unit": "seconds",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "For the kind status: how long to wait, up to a day."
+        }
+      ]
+    },
+    {
+      "Name": "Response",
+      "Keys": [
+        {
+          "Name": "status",
+          "Type": "number",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        },
+        {
+          "Name": "ok",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Whether the status is a 2xx."
+        },
+        {
+          "Name": "headers",
+          "Type": "{ get(name: string): string | null, has(name: string): boolean, getSetCookie(): string[] }",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "A name can be in any case. get joins what comes more than once, and getSetCookie has the cookies one by one."
+        },
+        {
+          "Name": "text",
+          "Type": "() =\u003e string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        },
+        {
+          "Name": "json",
+          "Type": "() =\u003e any",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Throws a problem of the kind uncertain if it isn't JSON."
+        },
+        {
+          "Name": "bytes",
+          "Type": "() =\u003e Uint8Array",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        },
+        {
+          "Name": "expect",
+          "Type": "(say?: Record\u003cstring, string\u003e) =\u003e Response",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "Throws a problem of the kind status for anything but a 2xx, with the text for that status: { 401: \"…\", other: \"…\" }."
+        }
+      ]
+    },
+    {
+      "Name": "Problem",
+      "Keys": [
+        {
+          "Name": "message",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "The text."
+        },
+        {
+          "Name": "kind",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "invalid",
+            "refused",
+            "expired",
+            "uncertain",
+            "status",
+            "no_thread",
+            "other",
+            "private",
+            "timeout",
+            "unreachable",
+            "too_large"
+          ],
+          "Since": "0.15",
+          "Doc": "Out of fetch come private (the address is in a network that this plugin can't reach), timeout, unreachable and too_large, and invalid with the field if a setting can't be sent."
+        },
+        {
+          "Name": "field",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "For invalid: the setting that's wrong."
+        },
+        {
+          "Name": "code",
+          "Type": "number",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "For status: the status of the answer."
+        },
+        {
+          "Name": "after",
+          "Type": "number",
+          "Unit": "seconds",
+          "Required": false,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "For status: how long the service wants to be left alone, if it said that."
+        }
+      ]
+    },
+    {
+      "Name": "TextEncoder",
+      "Keys": [
+        {
+          "Name": "encoding",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "utf-8"
+        },
+        {
+          "Name": "encode",
+          "Type": "(text?: string) =\u003e Uint8Array",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        }
+      ]
+    },
+    {
+      "Name": "TextDecoder",
+      "Keys": [
+        {
+          "Name": "constructor",
+          "Type": "(name?: string, options?: { fatal?: boolean })",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "With fatal it throws for bytes that aren't UTF-8. Otherwise they become a question mark in a diamond."
+        },
+        {
+          "Name": "encoding",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "utf-8"
+        },
+        {
+          "Name": "fatal",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        },
+        {
+          "Name": "decode",
+          "Type": "(data?: Uint8Array | ArrayBuffer) =\u003e string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        }
+      ]
+    },
+    {
+      "Name": "Uint8Array",
+      "Keys": [
+        {
+          "Name": "toHex",
+          "Type": "() =\u003e string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": "This and the next one are as in the standard."
+        },
+        {
+          "Name": "toBase64",
+          "Type": "(options?: { alphabet?: \"base64\" | \"base64url\", omitPadding?: boolean }) =\u003e string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.15",
+          "Doc": ""
+        }
+      ]
+    }
+  ],
+  "types": [
+    {
+      "Name": "Hash",
+      "Since": "0.15",
+      "Type": "\"sha256\" | \"sha512\" | \"sha1\"",
+      "Doc": ""
+    },
+    {
+      "Name": "Cipher",
+      "Since": "0.15",
+      "Type": "\"aes-gcm\" | \"aes-cbc\"",
+      "Doc": ""
+    },
+    {
+      "Name": "Signature",
+      "Since": "0.15",
+      "Type": "\"RS256\" | \"ES256\"",
+      "Doc": ""
+    },
+    {
+      "Name": "Bytes",
+      "Since": "0.15",
+      "Type": "string | Uint8Array",
+      "Doc": "A text stands for its bytes in UTF-8. Anything else is a mistake, undefined too."
+    }
+  ]
+}

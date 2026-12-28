@@ -1,0 +1,18 @@
+name: Advisories
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/advisories.sh
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
