@@ -31,12 +31,23 @@ func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain
 	if err != nil {
 		return err
 	}
-	body, err := s.brief(ctx, set, run, inc, checks, memories)
+	windows, err := s.d.Store.MaintenanceAround(ctx, inc.ActiveSince.Add(-changeWindow), s.d.Clock.Now().Add(noticePeriod))
+	if err != nil {
+		return err
+	}
+	windows = foremost(windows)
+	body, err := s.brief(ctx, set, run, inc, checks, windows, memories)
 	if err != nil {
 		return err
 	}
 	for _, c := range checks {
 		if err := s.d.Store.TellCheck(ctx, run.ID, c.CheckID, 0, c.mark()); err != nil {
+			return err
+		}
+	}
+	for _, m := range windows {
+		key, mark := windowMark(m)
+		if err := s.d.Store.TellCheck(ctx, run.ID, key, 0, mark); err != nil {
 			return err
 		}
 	}
@@ -49,6 +60,7 @@ type briefing struct {
 	inc        domain.Incident
 	now        time.Time
 	checks     []member
+	windows    []domain.Maintenance
 	components map[string]domain.Component
 	names      map[string]string
 	runners    map[string]domain.Runner
@@ -58,9 +70,9 @@ type briefing struct {
 }
 
 // brief writes the first message, the most useful parts first.
-func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, checks []member, memories string) (string, error) {
+func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run, inc domain.Incident, checks []member, windows []domain.Maintenance, memories string) (string, error) {
 	b := briefing{
-		set: set, inc: inc, now: s.d.Clock.Now(), checks: checks,
+		set: set, inc: inc, now: s.d.Clock.Now(), checks: checks, windows: windows,
 	}
 	if err := s.gather(ctx, &b); err != nil {
 		return "", err
@@ -75,7 +87,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	}
 	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefSuggestions, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefMaintenance, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefSuggestions, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
