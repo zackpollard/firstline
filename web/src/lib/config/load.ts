@@ -5,7 +5,7 @@ import { resource } from '#lib/data/index.ts';
 
 export const loadChecks = () =>
 	resource((signal) => call(api.GET('/api/v1/checks', { signal })), {
-		on: ['check.changed', 'incident.resolved', 'maintenance.changed'],
+		on: ['check.changed', 'incident.merged', 'incident.resolved', 'incident.reopened', 'maintenance.changed'],
 		every: 2_000
 	});
 

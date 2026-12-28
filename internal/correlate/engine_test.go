@@ -141,7 +141,7 @@ func (f *fixture) settings(s domain.CorrelationSettings) {
 
 func TestTicker(t *testing.T) {
 	e := New(Deps{})
-	want := []string{"check.changed", "incident.opened", "incident.updated", "incident.resolved", "incident.reopened",
+	want := []string{"check.changed", "incident.opened", "incident.updated", "incident.resolved", "incident.merged", "incident.reopened",
 		"maintenance.changed", "components.changed", "settings.changed", "run.changed", "question.changed", "toolcall.changed"}
 	got := e.Wakes()
 	slices.Sort(got)

@@ -130,6 +130,9 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]
 	component.Required = append(component.Required, "impact")
+	// Huma's reference to an object omits the null sent for an unmerged incident.
+	incident := schemas["Incident"].Properties
+	incident["mergedInto"] = &huma.Schema{AnyOf: []*huma.Schema{incident["mergedInto"], {Type: huma.TypeNull}}}
 	delete(a.OpenAPI().Components.Schemas.Map()["ErrorDetail"].Properties, "value") // see noEcho
 	for _, schema := range a.OpenAPI().Components.Schemas.Map() {
 		for _, p := range schema.Properties {

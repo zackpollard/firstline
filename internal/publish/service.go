@@ -52,7 +52,7 @@ const requested = "publish.requested"
 func (*Service) Name() string { return "publish" }
 func (*Service) Wakes() []string {
 	return []string{
-		core.EventIncidentOpened, core.EventIncidentResolved, core.EventIncidentUpdated, core.EventIncidentReopened,
+		core.EventIncidentOpened, core.EventIncidentResolved, core.EventIncidentMerged, core.EventIncidentUpdated, core.EventIncidentReopened,
 		core.EventUpdatePosted, core.EventComponentStatus, core.EventComponentsChanged,
 		core.EventMaintenance, core.EventSettingsChanged, requested,
 	}

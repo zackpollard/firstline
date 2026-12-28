@@ -212,6 +212,9 @@ func (s *Service) consider(ctx context.Context, caller core.ToolCaller, p prepar
 	if err != nil {
 		return nil, core.PolicyDecision{}, err
 	}
+	if incident != nil && incident.MergedInto != nil {
+		return nil, core.PolicyDecision{}, incident.CheckMerged()
+	}
 	d, err := s.currentDecision(ctx, caller.Actor, caller.RunID, p, incident)
 	return incident, d, err
 }

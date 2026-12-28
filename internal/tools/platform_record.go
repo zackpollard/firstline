@@ -14,6 +14,9 @@ const publicRules = " It's shown to the public, so write for the people who use 
 // public and what only a person may do.
 func (s *Service) recordTools() []platformTool {
 	return []platformTool{
+		// Merge takes both incidents' locks in order itself.
+		onIncident("merge_incidents", domain.MergeGuidance+" Give the other open incident's number. The lower number stays.",
+			`{"type":"object","properties":{"other":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1,"maxLength":2000}},"required":["other","reason"],"additionalProperties":false}`, s.mergeIncidents),
 		whileOpen("set_status",
 			"Move the incident on: investigating while you look for the cause, identified once you know it, monitoring once it's fixed and you're watching. To end it, use resolve_incident.",
 			`{"type":"object","properties":{"status":{"type":"string","enum":["investigating","identified","monitoring"]},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A message to post with the change.`+publicRules+`"}},"required":["status"],"additionalProperties":false}`,
@@ -184,6 +187,11 @@ func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answ
 		if err := s.tooEarly(ctx, c); err != nil {
 			return answer{}, err
 		}
+		if len(c.incident.MergedFrom) > 0 {
+			if err := s.Store.FileReport(ctx, c.call.ID, c.incident.ID, c.call.RequestedAt); err != nil {
+				return answer{}, err
+			}
+		}
 	}
 	title, body := plainText(a.Title), plainText(a.Body)
 	recovered, err := s.Store.ChecksRecovered(ctx, c.incident.ID)
@@ -294,4 +302,27 @@ type fixArgs struct {
 
 func (s *Service) proposeFix(ctx context.Context, c platformCall, a fixArgs) (answer, error) {
 	return s.write(ctx, c, "Proposed fix: "+plainText(a.Title), fixText(a), "The proposal is on the timeline.")
+}
+
+type mergeArgs struct {
+	Other  int64  `json:"other"`
+	Reason string `json:"reason"`
+}
+
+func (s *Service) mergeIncidents(ctx context.Context, c platformCall, a mergeArgs) (answer, error) {
+	other, err := s.Store.IncidentByNumber(ctx, a.Other)
+	if err != nil {
+		return answer{}, err
+	}
+	source, keeper := other, *c.incident
+	if source.Number < keeper.Number {
+		source, keeper = keeper, source
+	}
+	if _, err = s.Incidents.MergeRequested(ctx, c.call.Actor, source.ID, keeper.ID, a.Reason, c.call.RequestedAt); err != nil {
+		return answer{}, err
+	}
+	if source.ID == c.incident.ID {
+		return confirm("Merged into #%d. Your work here is over. End your turn.", keeper.Number)
+	}
+	return confirm("Merged #%d into #%d. You'll get a message with what was found there. Continue here.", source.Number, keeper.Number)
 }

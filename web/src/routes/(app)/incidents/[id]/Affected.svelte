@@ -42,7 +42,7 @@
 								isPublic(part.componentId) ? 'On the status page' : 'Internal',
 								!room.resolved && part.recoveredAt && was(part).toLowerCase(),
 								!part.recoveredAt && !part.manualImpact && part.impact !== 'none' && 'by its checks'
-							])}{#if part.recoveredAt}, recovered
+							])}{#if part.recoveredAt && !room.incident.mergedInto}, recovered
 								<Time at={part.recoveredAt} />{/if}
 						</p>
 						{#if byHand(part)}<p class="text-sm text-ink-2">{byHand(part)}</p>{/if}
@@ -103,11 +103,11 @@
 				Show all {room.checks.length} checks
 			</Button>
 		{/if}
-	{:else if !parts.length}
+	{:else if !parts.length && !room.incident.mergedInto}
 		<Empty title="No checks either">
 			Someone opened this by hand. Add the components that don't work, so the status page is right.
 		</Empty>
 	{/if}
 </Section>
 
-{#if changing}<ImpactDialog part={changing.part} onclose={() => (changing = undefined)} />{/if}
+{#if changing && !room.incident.mergedInto}<ImpactDialog part={changing.part} onclose={() => (changing = undefined)} />{/if}

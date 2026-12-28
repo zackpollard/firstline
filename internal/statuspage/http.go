@@ -77,6 +77,10 @@ func (s *Service) serve(build builder) http.HandlerFunc {
 			s.serveMissing(w, r)
 		case err != nil:
 			s.serveUnavailable(w, r)
+		case res.redirect != "":
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Location", res.redirect)
+			w.WriteHeader(res.status)
 		default:
 			send(w, r, res, cachePages)
 		}

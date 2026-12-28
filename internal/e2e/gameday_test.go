@@ -219,8 +219,8 @@ func TestLeaderGoesAway(t *testing.T) {
 	database := storetest.Postgres(t)
 	t.Parallel()
 	w := newWorld(t, options{database: database, play: `{"rules": [
-		{"when": "Photos", "do": [{"tool": "docker_logs", "args": {"runner": "atlas", "container": "app"}}]},
-		{"when": "Mail", "do": [{"tool": "docker_restart", "args": {"runner": "atlas", "container": "app", "reason": "Mail is down too."}}]}
+		{"when": "responder for incident #1", "do": [{"tool": "docker_logs", "args": {"runner": "atlas", "container": "app"}}]},
+		{"when": "responder for incident #2", "do": [{"tool": "docker_restart", "args": {"runner": "atlas", "container": "app", "reason": "Mail is down too."}}]}
 	]}`})
 	first, second := w.servers[0], w.startServer()
 	w.startRunner("atlas", second.url, runnerYAML)

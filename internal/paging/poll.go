@@ -211,10 +211,14 @@ func (s *Service) consumeUpdate(ctx context.Context, bot mailbox, u channels.Upd
 		return s.d.Store.SetCursor(ctx, bot.cursor, u.ID+1)
 	})
 	if obsolete(err) {
+		text := "This didn't count. The page may have ended, so check the incident room."
+		if moved, ok := errors.AsType[movedError](err); ok {
+			text = moved.Error()
+		}
 		if err = s.d.Store.SetCursor(ctx, bot.cursor, u.ID+1); err != nil {
 			return err
 		}
-		if err = bot.Answer(ctx, u, "This didn't count. The page may have ended, so check the incident room."); err != nil {
+		if err = bot.Answer(ctx, u, text); err != nil {
 			s.d.Log.Warn("Could not answer a late button press", "error", bot.safe(err))
 		}
 		return nil

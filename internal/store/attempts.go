@@ -51,7 +51,7 @@ const (
 
 // attemptCall is a call that ran, or one that says how an earlier one went.
 type attemptCall struct {
-	id, incidentID, tool, args, runnerID, runner, outcome string
+	id, incidentID, origin, tool, args, runnerID, runner, outcome string
 
 	class              domain.ToolClass
 	status             domain.ToolCallStatus
@@ -181,6 +181,7 @@ type between struct {
 // attemptFacts is what the outcomes of some incidents' actions rest on. It's all records, never
 // the text of a log or an alert.
 type attemptFacts struct {
+	merges  map[string]attemptMerge
 	calls   map[string][]attemptCall
 	checks  map[string][][]checkState // each check of an incident, oldest state first
 	people  map[string][]between
@@ -214,7 +215,7 @@ func (s *Store) attempts(ctx context.Context, incidents []domain.Incident) ([]At
 			if !c.class.Acts() || c.started == nil || c.ran == domain.RanNo || c.status == domain.CallRunning {
 				continue
 			}
-			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, Practice: f.practice.At(inc.ID, *c.started), call: c, componentIDs: c.affects}
+			a := Attempt{CallID: c.id, IncidentID: inc.ID, Number: inc.Number, At: *c.started, Practice: f.practice.At(c.origin, *c.started), call: c, componentIDs: c.affects}
 			a.Action, a.Script = c.words()
 			for _, id := range c.affects {
 				a.Components = append(a.Components, f.slugs[id])
@@ -271,6 +272,9 @@ func (f attemptFacts) judge(a *Attempt, now time.Time) (outcome, reason string) 
 		}
 		if next == 0 || states[next-1].state != domain.CheckFiring && states[next-1].state != unseen {
 			continue // it didn't count when the action started, or was fine already
+		}
+		if f.heldBy(states[next-1].incidentID, a.At) != f.heldBy(c.origin, a.At) {
+			continue // The check belonged to another incident when this action started.
 		}
 		if on := states[next-1].runnerID; c.runnerID != "" && on != "" && on != c.runnerID {
 			continue
@@ -397,11 +401,27 @@ func (f attemptFacts) since(a Attempt) (list []between, said bool) {
 	return list, said
 }
 
-// lastBefore is the action that a report is about: the last one that ran before it.
+type attemptMerge struct {
+	id, into string
+	at       time.Time
+}
+
+// heldBy follows only the merges that had happened when an action started.
+func (f attemptFacts) heldBy(id string, at time.Time) string {
+	for m, ok := f.merges[id]; ok && m.at.Before(at); m, ok = f.merges[id] {
+		id = m.into
+	}
+	return id
+}
+
+// lastBefore is the action that a report is about: the last one that ran before it in the same incident.
 func (f attemptFacts) lastBefore(report attemptCall) (id string) {
 	var at time.Time
 	for _, c := range f.calls[report.incidentID] {
-		if c.class.Acts() && c.started != nil && c.ran != domain.RanNo && !c.started.After(report.requested) && !c.started.Before(at) {
+		if !c.class.Acts() || c.started == nil || c.ran == domain.RanNo {
+			continue
+		}
+		if !c.started.After(report.requested) && !c.started.Before(at) && c.origin == report.origin {
 			id, at = c.id, *c.started
 		}
 	}
@@ -416,11 +436,17 @@ func latest(a, b time.Time) time.Time {
 }
 
 func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (f attemptFacts, err error) {
-	ids := make([]string, len(incidents))
-	for i, v := range incidents {
-		ids[i] = v.ID
+	var ids []string
+	owners := map[string]string{}
+	for _, i := range incidents {
+		ids = append(ids, i.ID)
+		for _, v := range i.MergedFrom {
+			owners[v.ID] = i.ID
+			ids = append(ids, v.ID)
+		}
 	}
 	marks, args := in(ids)
+	owner := func(id string) string { return cmp.Or(owners[id], id) }
 
 	calls, err := all(ctx, s, func(r scanner) (c attemptCall, err error) {
 		err = r.Scan(&c.id, &c.incidentID, &c.tool, &c.class, &c.args, &c.runnerID, &c.runner, &c.status, &c.ran, &c.isError, &c.outcome,
@@ -446,6 +472,7 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 	f.calls = map[string][]attemptCall{}
 	acted := false
 	for _, c := range calls {
+		c.origin, c.incidentID = c.incidentID, owner(c.incidentID)
 		f.calls[c.incidentID] = append(f.calls[c.incidentID], c)
 		acted = acted || c.class.Acts() && c.started != nil
 	}
@@ -453,23 +480,38 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 		return f, nil
 	}
 
+	if len(owners) > 0 {
+		merges, err := all(ctx, s, func(r scanner) (v attemptMerge, err error) {
+			err = r.Scan(&v.id, &v.into, timeCol{&v.at})
+			return
+		}, `SELECT id, merged_into, resolved_at FROM incidents WHERE merged_into IS NOT NULL AND id IN `+marks, args...)
+		if err != nil {
+			return f, err
+		}
+		f.merges = map[string]attemptMerge{}
+		for _, m := range merges {
+			f.merges[m.id] = m
+		}
+	}
+
 	states, err := all(ctx, s, func(r scanner) (v checkState, err error) {
 		err = r.Scan(&v.incidentID, &v.checkID, &v.runnerID, &v.state, timeCol{&v.at})
 		return v, err
 	}, `SELECT incident_id, check_id, runner_id, state, at FROM incident_check_states
-		WHERE incident_id IN `+marks+` ORDER BY incident_id, check_id, at`, args...)
+		WHERE incident_id IN `+marks+` ORDER BY check_id, at, incident_id`, args...)
 	if err != nil {
 		return f, err
 	}
 	f.checks = map[string][][]checkState{}
 	for _, v := range states {
-		list := f.checks[v.incidentID]
+		id := owner(v.incidentID)
+		list := f.checks[id]
 		if n := len(list); n > 0 && list[n-1][0].checkID == v.checkID {
 			list[n-1] = append(list[n-1], v)
 		} else {
 			list = append(list, []checkState{v})
 		}
-		f.checks[v.incidentID] = list
+		f.checks[id] = list
 	}
 
 	if f.practice, err = s.PracticeRuns(ctx, ids...); err != nil {
@@ -495,7 +537,7 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 	}
 	for _, v := range people {
 		if v.owner == "" || v.owner == domain.OwnerUser { // not when they hand it back
-			f.people[v.incidentID] = append(f.people[v.incidentID], between{v.at, "A person was working on it", true})
+			f.people[owner(v.incidentID)] = append(f.people[owner(v.incidentID)], between{v.at, "A person was working on it", true})
 		}
 	}
 
@@ -513,7 +555,7 @@ func (s *Store) attemptFacts(ctx context.Context, incidents []domain.Incident) (
 	for _, v := range pages {
 		for _, reason := range v.reasons {
 			if reason.Kind != domain.ReasonApproval { // the call it's for says more
-				f.people[v.incidentID] = append(f.people[v.incidentID], between{reason.At, "A person was paged", false})
+				f.people[owner(v.incidentID)] = append(f.people[owner(v.incidentID)], between{reason.At, "A person was paged", false})
 			}
 		}
 	}

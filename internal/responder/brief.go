@@ -10,6 +10,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
+	"github.com/zackpollard/firstline/internal/store"
 )
 
 const (
@@ -87,7 +88,7 @@ func (s *Service) brief(ctx context.Context, set domain.Settings, run domain.Run
 	}
 	remembered := func(context.Context, briefing) (string, error) { return memories, nil }
 	for _, section := range []func(context.Context, briefing) (string, error){
-		s.briefChecks, s.briefComponents, s.briefMaintenance, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefSuggestions, s.briefOnCall,
+		s.briefChecks, s.briefComponents, s.briefOthers, s.briefMaintenance, s.briefHistory, s.briefChanges, s.briefRepositories, s.briefRunbooks, s.briefExperience, remembered, s.briefSimilar, s.briefSuggestions, s.briefOnCall,
 	} {
 		text, err := section(ctx, b)
 		if err != nil {
@@ -487,4 +488,30 @@ func (s *Service) briefExperience(ctx context.Context, b briefing) (string, erro
 		return "", nil
 	}
 	return "## Your own experience and previous attempts\n" + redact.Untrusted("experience", book+history), nil
+}
+
+func (s *Service) briefOthers(ctx context.Context, b briefing) (string, error) {
+	list, err := s.d.Store.Incidents(ctx, store.IncidentFilter{Open: true, Limit: 11})
+	if err != nil {
+		return "", err
+	}
+	var rows []string
+	for _, i := range list {
+		if i.ID == b.inc.ID {
+			continue
+		}
+		var names []string
+		for _, ic := range i.Components {
+			names = append(names, b.names[ic.ComponentID])
+		}
+		line, _, _ := strings.Cut(i.Summary, "\n")
+		rows = append(rows, fmt.Sprintf("#%d %s, open since %s. Components: %s. %s", i.Number, short(i.Title, nameLimit), stamp(i.ActiveSince), short(strings.Join(names, ", "), 300), short(line, 300)))
+		if len(rows) == 10 {
+			break
+		}
+	}
+	if len(rows) == 0 {
+		return "", nil
+	}
+	return lines("Other open incidents", domain.MergeGuidance, quoteList("other open incidents", rows)), nil
 }

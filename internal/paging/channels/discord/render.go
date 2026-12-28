@@ -263,7 +263,7 @@ func compose(p channels.ChatPost) []component {
 	say(title(p), since(p))
 	say(fenced("", p.Code))
 	say(facts(p))
-	say(escape(p.Text))
+	say(escape(p.Text), escape(p.Link))
 	var text []string
 	for _, b := range p.Body {
 		if b.Kind != "fold" && b.Kind != "diff" {
@@ -394,7 +394,7 @@ func page(p channels.ChatPost, button func(string) bool) message {
 		rest = ""
 	}
 	m.Content = fit(p.Text, longestText, func(text string) string {
-		return lines(title(p), escape(text), since(p), rest, links, call)
+		return lines(title(p), escape(text), escape(p.Link), since(p), rest, links, call)
 	})
 	return m
 }

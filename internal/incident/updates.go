@@ -116,6 +116,24 @@ func (s *Service) relapseUpdate(ctx context.Context, c *change) error {
 	return nil
 }
 
+const someAffected = "Some services are still affected. We're keeping an eye on them."
+
+// stillAffected corrects a recovery that the public has read, when a merge brings a problem without
+// a check that fires.
+func (s *Service) stillAffected(ctx context.Context, c *change) error {
+	if !c.Public || c.update != nil {
+		return nil
+	}
+	updates, err := s.d.Store.IncidentUpdates(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(updates) > 0 && updates[0].Status == string(domain.IncidentMonitoring) && updates[0].Body != someAffected {
+		c.message(domain.System, someAffected)
+	}
+	return nil
+}
+
 // automaticUpdate tells the public that an automatic incident moved on by itself,
 // once for each status since it opened or reopened.
 func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
@@ -134,7 +152,7 @@ func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 		if c.HasManualImpact() || slices.ContainsFunc(c.Components, func(ic domain.IncidentComponent) bool {
 			return ic.EffectiveImpact() != domain.ImpactNone && byID[ic.ComponentID].Public
 		}) {
-			body = "Some services are still affected. We're keeping an eye on them."
+			body = someAffected
 		}
 	case domain.IncidentResolved:
 		body = "This is resolved."

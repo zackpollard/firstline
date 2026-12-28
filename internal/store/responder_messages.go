@@ -131,7 +131,7 @@ func (s *Store) SimilarIncidents(ctx context.Context, incidentID string, limit i
 				(SELECT COUNT(*) FROM incident_checks a JOIN incident_checks b ON b.check_id = a.check_id AND b.incident_id = ? WHERE a.incident_id = i.id) AS checks,
 				(SELECT COUNT(*) FROM incident_components a JOIN incident_components b ON b.component_id = a.component_id AND b.incident_id = ? WHERE a.incident_id = i.id) AS components,
 				i.number AS number
-				FROM incidents i WHERE i.status = 'resolved' AND i.id <> ?) scored
+				FROM incidents i WHERE i.status = 'resolved' AND i.merged_into IS NULL AND i.id <> ?) scored
 			WHERE checks + components > 0 ORDER BY checks DESC, number DESC LIMIT ?
 		) ORDER BY number DESC`, incidentID, incidentID, incidentID, limit)
 	if err != nil {
@@ -143,4 +143,9 @@ func (s *Store) SimilarIncidents(ctx context.Context, incidentID string, limit i
 // WithdrawRunQuestions closes the questions a run left open when it ended.
 func (s *Store) WithdrawRunQuestions(ctx context.Context, runID string) (int64, error) {
 	return s.exec(ctx, `UPDATE questions SET status = 'withdrawn', answered_at = ? WHERE run_id = ? AND status = 'open' AND NOT quiet`, ms(s.clock.Now()), runID)
+}
+
+// Even quiet questions belong to the review that won't happen after a merge.
+func (s *Store) WithdrawMergedQuestions(ctx context.Context, id string) (int64, error) {
+	return s.exec(ctx, `UPDATE questions SET status='withdrawn',answered_at=?,page_at=NULL WHERE incident_id=? AND status='open'`, ms(s.clock.Now()), id)
 }

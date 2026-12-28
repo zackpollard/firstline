@@ -18,6 +18,7 @@ import (
 // connection on the way. The settings are those of a group whose owner may approve there.
 func Night(t *testing.T, d channels.Definition, group map[string]string, app func() channelstest.App) {
 	play(t, d, group, app, (*World).night)
+	t.Run("merge", func(t *testing.T) { play(t, d, group, app, (*World).merge) })
 }
 
 // play has a World for a group and one for a private chat.

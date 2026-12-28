@@ -21,8 +21,12 @@ func (s *Service) Send(ctx context.Context, msg domain.Message) error {
 	}
 	msg.Direction, msg.DeliveredAt = domain.ToAgent, nil
 	return s.d.Store.Tx(ctx, func(ctx context.Context) error {
-		if err := s.d.Store.LockIncident(ctx, msg.IncidentID); err != nil {
+		inc, err := s.d.Store.IncidentForChange(ctx, msg.IncidentID)
+		if err != nil {
 			return err // the message refers to the run, which comes after the incident
+		}
+		if err := inc.CheckMerged(); err != nil {
+			return err
 		}
 		run, err := s.d.Store.LiveRun(ctx, msg.IncidentID)
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -104,6 +108,9 @@ func (s *Service) Start(ctx context.Context, by domain.Actor, incidentID string)
 		}
 		inc, err := s.d.Store.Incident(ctx, incidentID)
 		if err != nil {
+			return err
+		}
+		if err := inc.CheckMerged(); err != nil {
 			return err
 		}
 		if !inc.Status.Open() {

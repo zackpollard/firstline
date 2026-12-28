@@ -36,6 +36,106 @@ describe('the incident room', () => {
 	const button = (name: string | RegExp) => screen.findByRole('button', { name });
 	const type = (label: string | RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
 
+	const menu = async () => {
+		const more = await button('More for #142');
+		more.focus();
+		await fireEvent.keyDown(more, { key: 'Enter' });
+		return within(await screen.findByRole('menu'));
+	};
+	const startMerge = async () => {
+		const items = await menu();
+		await fireEvent.keyDown(await items.findByRole('menuitem', { name: 'Merge into…' }), { key: 'Enter' });
+		return within(await screen.findByRole('dialog'));
+	};
+
+	it('offers the oldest incident first and lets a responder merge and separate again', async () => {
+		demo = await signInToDemo('usr_tom');
+		demo.world.openIncident(demo.world.system, { title: 'Uploads fail', parts: [], severity: 'minor' });
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		expect(screen.getByRole('link', { name: '#144 Photos is slow' }).getAttribute('href')).toMatch(/incidents\/144$/);
+		const dialog = await startMerge();
+		const choices = dialog.getAllByRole<HTMLInputElement>('radio');
+		expect(choices.map((c) => c.value)).toEqual(['143', '145']);
+		expect(choices[0]?.checked).toBe(true);
+		expect(dialog.getByText('Open for 5 h')).toBeTruthy();
+		expect(dialog.getByText('#143 Backups is degraded')).toBeTruthy();
+		choices[1]!.click();
+		expect(
+			await dialog.findByText('#142 closes and #145 goes on with its checks. Open questions and approvals of #142 are withdrawn.')
+		).toBeTruthy();
+		await type('Reason', 'Both use the same disk.');
+		const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+		dialog.getByRole('button', { name: 'Merge into #145' }).click();
+		const link = await screen.findByRole('link', { name: 'Merged into #145' });
+		expect(link.getAttribute('href')).toMatch(/incidents\/145$/);
+		const banner = within(link.closest<HTMLElement>('[role=alert]')!);
+		expect(await banner.findByText('Tom Okafor')).toBeTruthy();
+		expect(banner.getByText('Both use the same disk.')).toBeTruthy();
+		expect(scroll.mock.contexts.some((element) => element instanceof Element && element.contains(link))).toBe(true);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.queryByRole('button', { name: /More for|Reopen|postmortem|Correct it|Make it internal/ })).toBeNull();
+		banner.getByRole('button', { name: 'Separate again' }).click();
+		const undo = within(await screen.findByRole('dialog'));
+		await type('Reason', 'Different disks.');
+		undo.getByRole('button', { name: 'Separate again' }).click();
+		expect(await button('More for #142')).toBeTruthy();
+		expect(screen.queryByRole('link', { name: 'Merged into #145' })).toBeNull();
+		expect(demo.world.incident('145').mergedFrom).toEqual([]);
+	});
+
+	it('links to the incident that must be separated first after a second merge', async () => {
+		demo = await signInToDemo();
+		const world = demo.world;
+		world.merge({ kind: 'user', id: 'usr_tom' }, world.incident('142'), world.incident('143'), 'Same disk.');
+		render(RoomTest, { number: '144' });
+		expect(await screen.findByRole('link', { name: 'Merged into #143' })).toBeTruthy();
+		expect((await screen.findByRole('link', { name: '#142' })).getAttribute('href')).toBe('/app/incidents/142');
+		expect(screen.queryByRole('button', { name: 'Separate again' })).toBeNull();
+	});
+
+	it('shows the refusal and keeps the reason', async () => {
+		await enter();
+		const dialog = await startMerge();
+		demo.world.note('inc_143', 'note', demo.world.system, 'This was a practice run', '', { practice: true });
+		await type('Reason', 'Same failure.');
+		dialog.getByRole('button', { name: 'Merge into #143' }).click();
+		expect(await dialog.findByText("A practice run can't be merged with a real incident.")).toBeTruthy();
+		expect(dialog.getByDisplayValue('Same failure.')).toBeTruthy();
+		expect(demo.world.incident('142').mergedInto).toBeNull();
+	});
+
+	it('leaves merge out when nothing else is open', async () => {
+		demo = await signInToDemo();
+		demo.world.setStatus(demo.world.system, demo.world.incident('143'), 'resolved');
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		expect((await menu()).queryByRole('menuitem', { name: 'Merge into…' })).toBeNull();
+	});
+
+	it('keeps a viewer in the same room when the responder merges it', async () => {
+		await enter('usr_mette');
+		expect((await menu()).queryByRole('menuitem', { name: 'Merge into…' })).toBeNull();
+		await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+		const story = await screen.findByRole('log');
+		const world = demo.world;
+		// Only the merge event reaches this browser.
+		const publish = world.publish.bind(world);
+		vi.spyOn(world, 'publish').mockImplementation((type, ...args) => {
+			if (type === 'incident.merged') publish(type, ...args);
+		});
+		world.merge({ kind: 'agent' }, world.incident('142'), world.incident('143'), 'Both checks report a full disk.');
+		const link = await screen.findByRole('link', { name: 'Merged into #143' });
+		expect(screen.getByRole('log')).toBe(story);
+		const banner = within(link.closest<HTMLElement>('[role=alert]')!);
+		expect(await banner.findByText('the responder')).toBeTruthy();
+		expect(banner.getByText('Both checks report a full disk.')).toBeTruthy();
+		expect(
+			screen.queryByRole('button', { name: /Separate again|More for|Reopen|postmortem|Correct it|Make it internal/ })
+		).toBeNull();
+		expect(screen.queryByRole('textbox')).toBeNull();
+	});
+
 	it('shows where the decision came from', async () => {
 		await enter(undefined, '139');
 		expect(await screen.findByText(/through Telegram/)).toBeTruthy();

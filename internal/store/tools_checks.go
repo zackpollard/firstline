@@ -24,7 +24,7 @@ func (s *Store) LastChange(ctx context.Context, incidentID string) (*time.Time, 
 		err = r.Scan(timePtrCol{&at})
 		return at, err
 	}, `SELECT MAX(at) FROM (
-		SELECT MAX(finished_at) AS at FROM tool_calls WHERE incident_id = ? AND ran <> 'no' AND class IN ('operate', 'write', 'dangerous')
+		SELECT MAX(finished_at) AS at FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND ran <> 'no' AND class IN ('operate', 'write', 'dangerous')
 		UNION ALL SELECT MAX(c.state_since) FROM incident_checks ic JOIN checks c ON c.id = ic.check_id WHERE ic.incident_id = ? AND c.state = 'ok') changes
 		WHERE EXISTS (SELECT 1 FROM incident_checks WHERE incident_id = ?)`, incidentID, incidentID, incidentID)
 }

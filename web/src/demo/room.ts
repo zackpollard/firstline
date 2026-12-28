@@ -5,7 +5,7 @@ import { holdsOpen } from '../lib/room/incident.ts';
 import { likelyCause } from '../lib/room/affected.ts';
 import { forbiddenPhrase, joinNames } from '../lib/room/public.ts';
 import { needsAdmin, roomCall, withApproval } from './approval.ts';
-import type { Actor, Incident, OnCall, Page, PageDelivery, User } from './db.ts';
+import type { Actor, Incident, OnCall, Page, PageBody, PageDelivery, PageReason, User } from './db.ts';
 import { pause, refuse } from './helpers.ts';
 import { unlisted } from './listed.ts';
 import type { Handlers, Story } from './operations.ts';
@@ -22,6 +22,8 @@ type Operations =
 	| 'getIncident'
 	| 'updateIncident'
 	| 'setIncidentStatus'
+	| 'mergeIncidents'
+	| 'separateIncident'
 	| 'reopenIncident'
 	| 'setIncidentOwner'
 	| 'setIncidentComponent'
@@ -70,9 +72,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 		pages: world.db.incidents
 			.filter((i) => i.status !== 'resolved')
 			.flatMap((i) => {
-				const page = world.db.pages
-					.filter((p) => p.incidentId === i.id && p.createdAt >= i.activeSince)
-					.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+				const page = world.latestPage(i);
 				if (!page || !['held', 'active', 'exhausted'].includes(page.status)) return [];
 				const { deliveries = [], ...rest } = page;
 				const now = deliveries.filter((d) => d.round === page.round);
@@ -146,6 +146,57 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				}))
 		);
 	};
+
+	async function pageFor(incident: Incident, user: User, body: PageBody, requests?: PageReason[]) {
+		const reasons: PageReason[] = requests ?? [{ kind: 'requested', text: body.text, at: world.now() }];
+		const now = await onCall(user);
+		const last = requests
+			? world.latestPage(incident)
+			: world.db.pages.find((p) => p.incidentId === incident.id && (p.status === 'active' || p.status === 'held'));
+		let live = last?.status === 'active' || last?.status === 'held' ? last : undefined;
+		let exhausted = last?.status === 'exhausted' ? last : undefined;
+		if (requests && live && (live.deliveries?.length || live.policyId !== policyFor(incident, now))) {
+			exhausted = world.patch(world.db.pages, live.id, { status: 'exhausted', endedAt: world.now(), nextAt: null });
+			live = undefined;
+		}
+		const urgent = body.urgent || (live ?? exhausted)?.urgency === 'urgent';
+		const policyId = live?.policyId ?? policyFor(incident, now);
+		const held = now.now.find((n) => n.policyId === policyId)?.heldUntil ?? null;
+		let page: Page = live
+			? {
+					...live,
+					reasons: [...live.reasons, ...reasons],
+					...(requests && { body: live.body + '\n' + body.text }),
+					urgency: urgent ? 'urgent' : 'normal',
+					updatedAt: world.now()
+				}
+			: {
+					...{ id: world.id('pag'), incidentId: incident.id, policyId },
+					urgency: urgent ? 'urgent' : 'normal',
+					status: urgent || !held ? 'active' : 'held',
+					...{
+						title: incident.title,
+						body: exhausted ? exhausted.body + '\n' + body.text : body.text,
+						reasons: [...(exhausted?.reasons ?? []), ...reasons],
+						step: 0,
+						round: 0,
+						roundsLeft: 2,
+						leadUserId: null
+					},
+					nextAt: held,
+					...{ ackedAt: null, ackedBy: null, remindedAt: null, endedAt: null, deliveries: [] },
+					...{ createdAt: world.now(), updatedAt: world.now() }
+				};
+		const restarts = live !== undefined && urgent && live.urgency !== 'urgent';
+		if (restarts) page = { ...page, status: 'active', round: page.round + 1, step: 0 };
+		const title = body.urgent ? 'Someone is needed urgently' : 'Someone is needed';
+		world.note(incident.id, 'page', requests ? world.system : me(user), title, body.text, { pageId: page.id });
+		if (page.status === 'active' && (!live || restarts)) page = send(page, now);
+		if (requests && !live) world.db.pages.unshift(page);
+		else world.db.pages = live ? world.db.pages.map((p) => (p.id === page.id ? page : p)) : [...world.db.pages, page];
+		world.publish('page.changed', incident.id, page.id);
+		return page;
+	}
 
 	return {
 		correctOutcome: ({ path, body }) => {
@@ -272,6 +323,37 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			if (incident.public) sayable('body', body.update);
 			const next = world.setStatus(me(user), incident, body.status, body.reason, wrong);
 			if (body.update) tellPublic(me(user), next, body.update);
+			return world.incident(next.id);
+		},
+		mergeIncidents: async ({ path, body, user }) => {
+			const source = world.incident(path.id);
+			const keeper = world.incident(String(body.into));
+			if (!body.reason.trim()) throw refuse('reason', 'is required');
+			if (practiced(source.id) !== practiced(keeper.id))
+				throw new Refusal(409, "A practice run can't be merged with a real incident.");
+			const page = world.latestPage(source);
+			const merged = world.merge(me(user), source, keeper, body.reason);
+			if (page && ['active', 'held', 'exhausted'].includes(page.status)) {
+				const requests = page.reasons
+					.filter(({ kind }) => ['requested', 'handover', 'responder_unavailable'].includes(kind))
+					.map(({ kind, text }) => ({ kind, text: `From #${source.number} ${source.title}: ${text}`, at: world.now() }));
+				if (requests.length)
+					await pageFor(
+						merged,
+						user,
+						{ text: requests.map((r) => r.text).join('\n'), urgent: page.urgency === 'urgent' },
+						requests
+					);
+			}
+			return world.incident(keeper.id);
+		},
+		separateIncident: ({ path, body, user }) => {
+			if (!body.reason.trim()) throw refuse('reason', 'is required');
+			const practice = practiced(path.id);
+			const next = world.separate(me(user), world.incident(path.id), body.reason);
+			if (practice) world.note(next.id, 'note', me(user), 'This is still a practice run', '', { practice });
+			if (next.public) world.postUpdate(world.system, next, "We're now looking into this separately.");
+			if (next.automatic && world.db.responder.ready) story.opened(next.id);
 			return world.incident(next.id);
 		},
 		reopenIncident: ({ path, body, user }) => {
@@ -552,38 +634,14 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				finishedAt: world.now()
 			});
 		},
-		pageSomeone: async ({ path, body, user }) => {
-			const incident = world.incident(path.id);
-			const reason = { kind: 'requested' as const, text: body.text, at: world.now() };
-			const live = world.db.pages.find((p) => p.incidentId === incident.id && (p.status === 'active' || p.status === 'held'));
-			const urgent = body.urgent || live?.urgency === 'urgent';
-			const now = await onCall(user);
-			const policyId = live?.policyId ?? policyFor(incident, now);
-			const held = now.now.find((n) => n.policyId === policyId)?.heldUntil ?? null;
-			let page: Page = live
-				? { ...live, reasons: [...live.reasons, reason], urgency: urgent ? 'urgent' : 'normal', updatedAt: world.now() }
-				: {
-						...{ id: world.id('pag'), incidentId: incident.id, policyId },
-						urgency: urgent ? 'urgent' : 'normal',
-						status: urgent || !held ? 'active' : 'held',
-						...{ title: incident.title, body: body.text, reasons: [reason], step: 0, round: 0, roundsLeft: 2, leadUserId: null },
-						nextAt: held,
-						...{ ackedAt: null, ackedBy: null, remindedAt: null, endedAt: null, deliveries: [] },
-						...{ createdAt: world.now(), updatedAt: world.now() }
-					};
-			const restarts = live !== undefined && urgent && live.urgency !== 'urgent';
-			if (restarts) page = { ...page, status: 'active', round: page.round + 1, step: 0 };
-			const title = body.urgent ? 'Someone is needed urgently' : 'Someone is needed';
-			world.note(incident.id, 'page', me(user), title, body.text, { pageId: page.id });
-			if (page.status === 'active' && (!live || restarts)) page = send(page, now);
-			world.db.pages = live ? world.db.pages.map((p) => (p.id === page.id ? page : p)) : [...world.db.pages, page];
-			world.publish('page.changed', incident.id, page.id);
-			return page;
-		},
+		pageSomeone: ({ path, body, user }) => pageFor(world.incident(path.id), user, body),
 		ackPage: ({ path, user }) => {
 			const page = world.find(world.db.pages, path.id);
+			const incident = world.incident(page.incidentId);
+			const to = incident.mergedInto;
+			if (to) throw new Refusal(409, `Merged into #${to.number}. /app/incidents/${to.number}`);
 			if (page.status === 'acked') return page;
-			if (page.status === 'cancelled')
+			if (page.status === 'cancelled' || (incident.mergedFrom.length && page.id !== world.latestPage(incident)?.id))
 				throw new Refusal(409, 'it clashes with something that already exists, or it changed since you loaded it');
 			const next = world.patch(world.db.pages, page.id, {
 				status: 'acked',
@@ -595,7 +653,6 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 					d.status === 'sent' ? { ...d, status: 'acked' as const, ackedAt: world.now() } : d
 				)
 			});
-			const incident = world.incident(page.incidentId);
 			world.touch(incident, { acknowledgedAt: incident.acknowledgedAt ?? world.now() });
 			world.note(page.incidentId, 'page', me(user), `${user.name} saw the page, from the console`, '', { pageId: page.id });
 			world.publish('page.changed', page.incidentId, page.id);

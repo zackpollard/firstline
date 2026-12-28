@@ -17,7 +17,9 @@ If the agent is tricked, the most it can do is what the policy already allows wi
 - A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when the tool server, script or repository that it covers changes.
 - Only a person can approve: signed in to the console, or in a chat where they linked their account and [turned approval on](#chat-accounts-and-approvals). API tokens and other agents can't.
 - Commands, network connections, repository changes and what a host doesn't list need a person each time, unless an admin wrote or approved a rule for exactly that.
-- The agent can't close an incident while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
+- The agent can't mark an incident fixed while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
+
+[Merging incidents](incidents.md) moves firing checks to another open incident. The responder can do this by default, even in observe mode. A rule can deny `merge_incidents`. Approvals for one incident never transfer to another.
 
 ### Rules instead of a person
 
@@ -96,6 +98,8 @@ The responder can correct or retire unconfirmed responder notes. It can challeng
 ## What the public sees
 
 The status page is built from its own small set of fields. Internal names, hosts and alert text never reach it. Updates written by the agent are refused if they contain addresses, host names, file paths, internal component names or anything on your own list (**Settings > Status page**).
+
+If either incident is public, the incident that stays becomes public. If it was internal, Firstline generates a public title. The merge reason stays internal. Only a previously public address redirects, and only while the destination is public.
 
 ## Runners
 

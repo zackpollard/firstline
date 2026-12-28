@@ -27,7 +27,11 @@
 		{
 			value: 'conversation',
 			label: 'Conversation',
-			empty: 'Nobody has said anything yet. Write to the responder, or leave a note for the others.'
+			get empty() {
+				return room.incident.mergedInto
+					? 'Nobody has said anything yet.'
+					: 'Nobody has said anything yet. Write to the responder, or leave a note for the others.';
+			}
 		},
 		{ value: 'public', label: 'Public', empty: 'Nothing was posted for people outside.' }
 	];
@@ -146,7 +150,7 @@
 		</div>
 	</div>
 
-	<Composer onpublic={() => (writing = {})} onsent={() => follow.toEnd()} />
+	{#if !room.incident.mergedInto}<Composer onpublic={() => (writing = {})} onsent={() => follow.toEnd()} />{/if}
 </section>
 
-{#if writing}<PublicUpdate update={writing.update} onclose={() => (writing = undefined)} />{/if}
+{#if writing && !room.incident.mergedInto}<PublicUpdate update={writing.update} onclose={() => (writing = undefined)} />{/if}

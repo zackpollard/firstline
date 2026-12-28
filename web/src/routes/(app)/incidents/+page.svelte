@@ -7,6 +7,7 @@
 	import { api, call, type Incident } from '#lib/api/index.ts';
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { duration, listed } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 	import { needs } from '#lib/needs/needs.svelte.ts';
 	import { lasted, mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
@@ -47,7 +48,7 @@
 			const asked = key;
 			return { asked, page: await list({ status: 'resolved', limit: PAGE }, signal) };
 		},
-		{ on: ['incident.resolved', 'incident.reopened'], keep: true }
+		{ on: ['incident.merged', 'incident.resolved', 'incident.reopened'], keep: true }
 	);
 
 	let pages = $state.raw<Pages>({ key: '', rows: [], all: false });
@@ -79,6 +80,7 @@
 		<span class="figures mr-1 font-normal text-ink-2">#{incident.number}</span>
 		{incident.title}
 	</a>
+	{#if incident.mergedInto}<p class="text-sm text-ink-2"><MergedInto into={incident.mergedInto} /></p>{/if}
 {/snippet}
 {#snippet severity(incident: Incident)}<Status group="severity" value={incident.severity} />{/snippet}
 {#snippet components(incident: Incident)}{affected(incident) || 'Nothing'}{/snippet}
@@ -127,14 +129,14 @@
 		</Loadable>
 	</Section>
 
-	<Section title="Resolved">
+	<Section title="Resolved or merged">
 		<Loadable from={resolved}>
 			{#snippet children()}
 				{#if past.length}
 					<Table
 						rows={past}
 						key={(i) => i.id}
-						label="Resolved incidents"
+						label="Resolved or merged incidents"
 						columns={[
 							{ label: 'Incident', cell: title, sort: (i) => i.number },
 							{

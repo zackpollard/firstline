@@ -137,6 +137,9 @@ func blocks(p channels.ChatPost) []object {
 		out = append(out, object{"type": "table", "cells": rows, "is_compact": true})
 	}
 	out = append(out, paragraphs(p.Text)...)
+	if p.Link != "" {
+		out = append(out, object{"type": "paragraph", "text": object{"type": "url", "text": p.Link, "url": p.Link}})
+	}
 	for _, b := range p.Body {
 		out = append(out, richBlock(b))
 	}

@@ -36,7 +36,7 @@ func (*Engine) Name() string { return "correlate" }
 func (*Engine) Wakes() []string {
 	return []string{
 		core.EventCheckChanged, core.EventIncidentOpened, core.EventIncidentUpdated,
-		core.EventIncidentResolved, core.EventIncidentReopened, core.EventMaintenance,
+		core.EventIncidentResolved, core.EventIncidentMerged, core.EventIncidentReopened, core.EventMaintenance,
 		core.EventComponentsChanged, core.EventSettingsChanged, core.EventRunChanged,
 		core.EventQuestionChanged, core.EventToolCallChanged,
 	}

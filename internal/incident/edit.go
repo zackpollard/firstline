@@ -155,6 +155,9 @@ func (s *Service) SetComponentImpact(ctx context.Context, by domain.Actor, id, c
 				ic.ManualImpact = nil
 			}
 			c.impactEntry(before, ic, component.Name)
+			if len(c.MergedFrom) > 0 {
+				c.entries[len(c.entries)-1].data["manualChanged"] = true // separating leaves this alone
+			}
 		}
 		return s.refresh(ctx, c, byID)
 	})

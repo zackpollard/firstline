@@ -22,7 +22,7 @@ func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings
 	unresolved := cfg.UnresolvedMinutes > 0
 	for _, p := range pages {
 		for _, r := range p.Reasons {
-			if r.At.Before(i.ActiveSince) {
+			if p.IncidentID == i.ID && r.At.Before(i.ActiveSince) {
 				continue
 			}
 			if r.Kind == domain.ReasonSeverity && r.Severity.AtLeast(i.Severity) {

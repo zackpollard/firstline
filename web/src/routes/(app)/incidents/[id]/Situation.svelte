@@ -1,7 +1,7 @@
 <!-- What's broken and since when, how bad it is, who has it and what the responder is doing: the first glance. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { duration } from '#lib/format.ts';
+	import { duration, visible } from '#lib/format.ts';
 	import { lasted } from '#lib/room/incident.ts';
 	import { BackLink, Button, Elapsed, Glyph, Status, Time } from '#lib/ui/index.ts';
 	import { toneMark } from '#lib/ui/tones.ts';
@@ -70,6 +70,12 @@
 			{room.owner}
 		</Plate>
 	</div>
+
+	{#each incident.mergedFrom ?? [] as other (other.id)}
+		<p class="mt-2 wrap-anywhere">
+			Also covers <a class="link" href={resolve(`incidents/${other.number}`)}>#{other.number} {visible(other.title ?? '')}</a>
+		</p>
+	{/each}
 
 	{#if incident.summary}
 		<p class="mt-4 max-w-prose text-lg whitespace-pre-line">

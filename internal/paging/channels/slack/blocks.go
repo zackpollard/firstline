@@ -254,6 +254,9 @@ func render(p channels.ChatPost, mention string) []object {
 		gap = "\n"
 	}
 	s.say("\n\n", styled(s.take(strings.TrimSpace(p.Text))))
+	if p.Link != "" {
+		s.say("\n", object{"type": "link", "url": p.Link})
+	}
 	for _, b := range p.Body {
 		if len(s.blocks) >= mostBlocks {
 			s.whole = false

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadMemories } from '#lib/data/memories.ts';
 import { live, shared } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
+import MemoryTarget from '#lib/parts/MemoryTarget.svelte';
 import ConfirmHost from '#lib/ui/ConfirmHost.svelte';
 import { toast } from '#lib/ui/index.ts';
 import { signInToDemo } from '../../../test-helpers.ts';
@@ -32,6 +33,14 @@ const said = () => toast.list.map((t) => t.text);
 /** What someone else does meanwhile. */
 const send = (method: string, path: string, body: object) =>
 	fetch(new Request(`http://localhost/api/v1${path}`, { method, body: JSON.stringify(body) }));
+
+it('keeps the original incident linked and follows where it was merged', async () => {
+	render(MemoryTarget, { id: 'inc_144' });
+	expect((await screen.findByRole('link', { name: '#144 Photos is slow' })).getAttribute('href')).toBe('/app/incidents/144');
+	expect(screen.getByRole('link', { name: 'Merged into #142' }).getAttribute('href')).toBe('/app/incidents/142');
+	await send('POST', '/incidents/inc_142/merge', { into: 143, reason: 'Same disk.' });
+	expect((await screen.findByRole('link', { name: 'Merged into #143' })).getAttribute('href')).toBe('/app/incidents/143');
+});
 
 it('confirms only the text that was read, not what a live update put in its place', async () => {
 	const { rerender } = render(Review, { memory: memory('mem_1') });

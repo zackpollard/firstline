@@ -2,6 +2,7 @@
 export const eventTypes = [
 	'incident.opened',
 	'incident.updated',
+	'incident.merged',
 	'incident.resolved',
 	'incident.reopened',
 	'timeline.appended',

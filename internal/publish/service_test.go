@@ -79,7 +79,7 @@ func TestPublishCursor(t *testing.T) {
 		if calls != 2 {
 			t.Fatal("unrelated event caused a publish")
 		}
-		for _, event := range []string{core.EventIncidentOpened, core.EventUpdatePosted, core.EventComponentStatus, core.EventComponentsChanged, core.EventMaintenance, core.EventSettingsChanged} {
+		for _, event := range []string{core.EventIncidentOpened, core.EventIncidentMerged, core.EventUpdatePosted, core.EventComponentStatus, core.EventComponentsChanged, core.EventMaintenance, core.EventSettingsChanged} {
 			clk.Advance(10 * time.Second)
 			must(t, db.AppendEvent(ctx, domain.Event{Type: event}))
 			must(t, db.AppendEvent(ctx, domain.Event{Type: core.EventCheckChanged}))

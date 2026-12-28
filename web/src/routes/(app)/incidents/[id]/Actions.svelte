@@ -3,9 +3,13 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Link from '@lucide/svelte/icons/link';
+	import Merge from '@lucide/svelte/icons/merge';
 	import Pencil from '@lucide/svelte/icons/pencil';
+	import { shared } from '#lib/data/index.ts';
+	import { compareTimes } from '#lib/format.ts';
 	import { Button, Menu, toast } from '#lib/ui/index.ts';
 	import EditDialog from './EditDialog.svelte';
+	import MergeDialog from './MergeDialog.svelte';
 	import PageSomeone from './PageSomeone.svelte';
 	import Postmortem from './Postmortem.svelte';
 	import ReopenDialog from './ReopenDialog.svelte';
@@ -14,7 +18,12 @@
 	import StatusDialog from './StatusDialog.svelte';
 
 	const room = useRoom();
-	let doing = $state<'page' | 'tool' | 'resolve' | 'reopen' | 'edit' | 'postmortem'>();
+	const others = $derived(
+		(shared.overview.data?.incidents ?? [])
+			.filter((i) => i.id !== room.id)
+			.toSorted((a, b) => compareTimes(a.activeSince, b.activeSince) || a.number - b.number)
+	);
+	let doing = $state<'merge' | 'page' | 'tool' | 'resolve' | 'reopen' | 'edit' | 'postmortem'>();
 	const close = () => (doing = undefined);
 
 	async function copyLink() {
@@ -43,6 +52,9 @@
 		label="More for #{room.incident.number}"
 		items={[
 			{ label: 'Change the title or summary', icon: Pencil, needs: 'responder', run: () => void (doing = 'edit') },
+			...(!room.resolved && others.length
+				? [{ label: 'Merge into…', icon: Merge, needs: 'responder' as const, run: () => void (doing = 'merge') }]
+				: []),
 			...(room.publicUrl ? [{ label: 'See it on the status page', icon: ExternalLink, href: room.publicUrl }] : []),
 			{
 				label: room.room.practice ? "It wasn't a practice run" : 'It was a practice run',
@@ -55,7 +67,8 @@
 	/>
 </div>
 
-{#if doing === 'page'}<PageSomeone onclose={close} />
+{#if doing === 'merge'}<MergeDialog {others} onclose={close} />
+{:else if doing === 'page'}<PageSomeone onclose={close} />
 {:else if doing === 'tool'}<RunTool onclose={close} />
 {:else if doing === 'resolve'}<StatusDialog to="resolved" onclose={close} />
 {:else if doing === 'reopen'}<ReopenDialog onclose={close} />

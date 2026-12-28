@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Waiting, MemoryDetail, ComponentDetail, Room } from './db.ts';
+import type { Incident, Waiting, MemoryDetail, ComponentDetail, Room } from './db.ts';
 import { PASSWORD, SETUP_TOKEN } from './operations.ts';
 import { createDemo, routes } from './server.ts';
 import openapi from '../../openapi.json' with { type: 'json' };
@@ -73,6 +73,61 @@ describe('the demo API', () => {
 		expect(after.experience![0]!.lines[0]?.pinned).toBe(true);
 		expect(after.experience![1]).toEqual(book);
 		expect(after.runbooks).toEqual(detail.runbooks);
+	});
+
+	it('finds a merged incident by number among resolved ones and follows its checks through a second merge', async () => {
+		const past = await get<Incident[]>('/incidents?status=resolved&search=144');
+		expect(past).toMatchObject([{ number: 144, mergedInto: { number: 142 } }]);
+		const merge = (into: number, reason: string) => send('POST', '/incidents/inc_142/merge', { into, reason });
+		expect((await merge(143, ' ')).status).toBe(422);
+		expect((await merge(142, 'Same disk.')).status).toBe(409);
+		expect((await merge(144, 'Same disk.')).status).toBe(409);
+		expect((await merge(141, 'Same disk.')).status).toBe(409);
+		const merged = await merge(143, 'Same disk.');
+		expect(merged.status).toBe(200);
+		expect(await merged.json()).toMatchObject({
+			number: 143,
+			severity: 'critical',
+			mergedFrom: [{ number: 142 }, { number: 144 }]
+		});
+		const { world } = demo;
+		expect(world.incident('144').mergedInto?.number).toBe(143);
+		const check = () => world.find(world.db.checks, 'chk_photos-website');
+		expect(check().incidentId).toBe('inc_143');
+		const waiting = await get<Waiting>('/waiting');
+		expect([...waiting.questions, ...waiting.approvals, ...waiting.pages].some((n) => n.incidentId === 'inc_142')).toBe(false);
+		expect((await send('POST', '/incidents/inc_142/reopen', { body: 'Try again.' })).status).toBe(409);
+		const separate = (id: string) => send('POST', `/incidents/${id}/separate`, { reason: 'Different disks.' });
+		expect((await separate('inc_144')).status).toBe(409);
+		expect((await separate('inc_142')).status).toBe(200);
+		expect(world.incident('144').mergedInto?.number).toBe(142);
+		expect(check().incidentId).toBe('inc_142');
+		expect((await separate('inc_144')).status).toBe(200);
+		expect(world.find(world.db.checks, 'chk_higherrorrate').incidentId).toBe('inc_144');
+	});
+
+	it('waits for an action and asks again on the remaining incident', async () => {
+		const { world } = demo;
+		const action = world.addCall('inc_142', world.system, 'docker_restart', null, {});
+		const merge = () => send('POST', '/incidents/inc_142/merge', { into: 143, reason: 'Same disk.' });
+		const busy = await merge();
+		expect(busy.status).toBe(409);
+		expect(await busy.text()).toContain("#142 is still busy with docker_restart. Merge them when that's done.");
+		world.setCall(action.id, { status: 'succeeded' });
+		await send('POST', '/incidents/inc_143/page', { text: 'Check the job.', urgent: true });
+		const before = world.latestPage(world.incident('143'))!;
+		expect(before.deliveries?.length).toBeGreaterThan(0);
+		await send('POST', '/incidents/inc_142/page', { text: 'Check the disk.', urgent: true });
+		expect((await merge()).status).toBe(200);
+		const old = await send('POST', '/pages/pag_142/ack');
+		expect(old.status).toBe(409);
+		expect(await old.text()).toContain('Merged into #143. /app/incidents/143');
+		const page = world.latestPage(world.incident('143'));
+		expect(page?.id).not.toBe(before.id);
+		expect((await send('POST', `/pages/${before.id}/ack`)).status).toBe(409);
+		expect(page?.body).toContain('Check the job.');
+		expect(page?.body).toContain('From #142 Photos is down: Check the disk.');
+		expect(page?.ackedBy).toBeNull();
 	});
 
 	it('only mentions things that exist', () => {
@@ -162,6 +217,8 @@ describe('the demo API', () => {
 
 	it('refuses what a role may not do', async () => {
 		demo.world.db.users[0] = { ...demo.world.db.users[0]!, role: 'viewer' };
+		expect((await send('POST', '/incidents/inc_142/merge', { into: 143, reason: 'Same disk.' })).status).toBe(403);
+		expect((await send('POST', '/incidents/inc_144/separate', { reason: 'Different disks.' })).status).toBe(403);
 		const response = await send('POST', '/pages/pag_142/ack');
 		expect(response.status).toBe(403);
 	});

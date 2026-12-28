@@ -26,6 +26,7 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels/channelstest"
 	"github.com/zackpollard/firstline/internal/policy"
 	"github.com/zackpollard/firstline/internal/repository"
+	"github.com/zackpollard/firstline/internal/responder"
 	"github.com/zackpollard/firstline/internal/runnerproto"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/status"
@@ -110,6 +111,16 @@ func New(t *testing.T, d channels.Definition, app channelstest.App) *World {
 	w.incidents = incident.New(incident.Deps{Store: db, Publisher: events, Projector: components, Settings: settings, Clock: clk, Log: log})
 	w.Pager = paging.New(paging.Deps{ChatReader: true, Store: db, Publisher: events, Incidents: w.incidents, Conversation: talk, Settings: settings, Secrets: settings, Box: box, Clock: clk, Log: log, PublicURL: public, ResponderReady: ready})
 	w.tools = tools.New(tools.Deps{Store: db, Publisher: events, Policy: rules, Runners: hosts{w}, Repositories: repository.New(db, box, clk, t.TempDir()), Box: box, PublicURL: public, Incidents: w.incidents, Pager: w.Pager, Conversation: talk, Settings: settings, Clock: clk, Log: log})
+	w.incidents.OnMerge = func(ctx context.Context, source, keeper domain.Incident, reason string) (func(context.Context) error, error) {
+		agent := responder.New(responder.Deps{Store: db, Publisher: events, Incidents: w.incidents, Tools: w.tools, Settings: settings, Clock: clk, Log: log})
+		if err := agent.Merge(ctx, source, keeper, reason); err != nil {
+			return nil, err
+		}
+		if err := w.tools.WithdrawMerged(ctx, source, keeper); err != nil {
+			return nil, err
+		}
+		return w.Pager.Merge(ctx, source, keeper)
+	}
 	w.Chat = &chat.Service{DB: db, Bus: events, Paging: w.Pager, Tools: w.tools, Conversation: talk, Incidents: w.incidents, Box: box, URL: public, Clock: clk, Log: log, Ready: ready}
 
 	w.User = domain.User{Name: "Sam", Email: "sam@example.invalid", Role: domain.RoleAdmin}

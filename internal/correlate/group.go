@@ -87,7 +87,13 @@ func (p *pass) assign(c domain.Check) *group {
 	}
 	if target == nil {
 		target = p.byID[p.history[c.ID].ReopenID]
-		if target != nil && c.ComponentID == nil && len(target.incident.Components) != 0 {
+		if target == nil && c.ComponentID == nil && c.LastIncidentID != nil {
+			// Another check may have reopened the incident that it was merged into.
+			if g := p.byID[*c.LastIncidentID]; g != nil && len(g.incident.MergedFrom) > 0 {
+				target = g
+			}
+		}
+		if target != nil && c.ComponentID == nil && len(target.incident.Components) != 0 && len(target.incident.MergedFrom) == 0 {
 			target = nil
 		}
 		if target == nil {

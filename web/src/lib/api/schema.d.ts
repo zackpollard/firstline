@@ -737,6 +737,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge into another open incident
+         * @description Needs the responder role.
+         */
+        post: operations["mergeIncidents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/incidents/{id}/messages": {
         parameters: {
             query?: never;
@@ -920,6 +940,26 @@ export interface paths {
          * @description Needs the responder role.
          */
         delete: operations["stopRun"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{id}/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Separate a merged incident
+         * @description Needs the responder role.
+         */
+        post: operations["separateIncident"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3569,6 +3609,8 @@ export interface components {
             components: components["schemas"]["IncidentComponent"][];
             holdResolve: boolean;
             id: string;
+            mergedFrom: components["schemas"]["IncidentRef"][];
+            mergedInto: components["schemas"]["IncidentRef"] | null;
             /** Format: int64 */
             number: number;
             /** Format: date-time */
@@ -3656,6 +3698,12 @@ export interface components {
             title: string;
             /** @description First public update */
             update?: string;
+        };
+        IncidentRef: {
+            id: string;
+            /** Format: int64 */
+            number: number;
+            title?: string;
         };
         InvokeInputBody: {
             args: unknown;
@@ -3825,6 +3873,11 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        MergeBody: {
+            /** Format: int64 */
+            into: number;
+            reason: string;
+        };
         Message: {
             authorId: string;
             body: string;
@@ -3839,7 +3892,7 @@ export interface components {
             id: string;
             incidentId: string;
             /** @enum {string} */
-            kind: "brief" | "alert" | "recovery" | "human" | "answer" | "approval" | "ack" | "followup" | "note" | "owner" | "text";
+            kind: "merge" | "brief" | "alert" | "recovery" | "human" | "answer" | "approval" | "ack" | "followup" | "note" | "owner" | "text";
             /** @description Memories listed in this brief. */
             memoryIds?: string[];
             refId: string;
@@ -4843,6 +4896,9 @@ export interface components {
             /** @description Shown once */
             url: string;
         };
+        SeparateBody: {
+            reason: string;
+        };
         Session: {
             /** Format: date-time */
             createdAt: string;
@@ -5290,6 +5346,7 @@ export type IncidentComponent = components['schemas']['IncidentComponent'];
 export type IncidentDetail = components['schemas']['IncidentDetail'];
 export type IncidentEdit = components['schemas']['IncidentEdit'];
 export type IncidentOpen = components['schemas']['IncidentOpen'];
+export type IncidentRef = components['schemas']['IncidentRef'];
 export type InvokeInputBody = components['schemas']['InvokeInputBody'];
 export type LineEdit = components['schemas']['LineEdit'];
 export type LoginInputBody = components['schemas']['LoginInputBody'];
@@ -5307,6 +5364,7 @@ export type MemoryEdit = components['schemas']['MemoryEdit'];
 export type MemoryLink = components['schemas']['MemoryLink'];
 export type MemoryTarget = components['schemas']['MemoryTarget'];
 export type MemoryVersion = components['schemas']['MemoryVersion'];
+export type MergeBody = components['schemas']['MergeBody'];
 export type Message = components['schemas']['Message'];
 export type MessageBody = components['schemas']['MessageBody'];
 export type Monitor = components['schemas']['Monitor'];
@@ -5379,6 +5437,7 @@ export type RunnerTokenBody = components['schemas']['RunnerTokenBody'];
 export type SecretInputBody = components['schemas']['SecretInputBody'];
 export type SecretStore = components['schemas']['SecretStore'];
 export type SecretUrl = components['schemas']['SecretURL'];
+export type SeparateBody = components['schemas']['SeparateBody'];
 export type Session = components['schemas']['Session'];
 export type Settings = components['schemas']['Settings'];
 export type SetupInputBody = components['schemas']['SetupInputBody'];
@@ -6927,6 +6986,41 @@ export interface operations {
             };
         };
     };
+    mergeIncidents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Incident"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     listMessages: {
         parameters: {
             query?: {
@@ -7280,6 +7374,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    separateIncident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeparateBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Incident"];
+                };
             };
             /** @description Error */
             default: {

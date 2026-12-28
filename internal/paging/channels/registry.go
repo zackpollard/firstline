@@ -193,7 +193,8 @@ type Inbox interface {
 // Callback is a channel whose provider calls Firstline back.
 type Callback interface {
 	Callback(http.Header, url.Values) (valid, ack bool)
-	Reply(accepted bool, obsolete bool) string
+	// Reply answers it. moved says where a merged incident went.
+	Reply(accepted, obsolete bool, moved string) string
 }
 
 // The watchdog has a different wire format and no incident or signed link.

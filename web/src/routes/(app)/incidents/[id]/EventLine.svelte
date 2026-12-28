@@ -4,6 +4,7 @@
 	import Bot from '@lucide/svelte/icons/bot';
 	import Globe from '@lucide/svelte/icons/globe';
 	import Info from '@lucide/svelte/icons/info';
+	import Merge from '@lucide/svelte/icons/merge';
 	import PhoneCall from '@lucide/svelte/icons/phone-call';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import UserRound from '@lucide/svelte/icons/user-round';
@@ -17,7 +18,7 @@
 	import { wordsOf } from './entry.ts';
 	import Line from './Line.svelte';
 	import { useRoom } from './room.svelte.ts';
-	import { reference } from './story.ts';
+	import { mergedInto, reference } from './story.ts';
 
 	let { entry }: { entry: TimelineEntry } = $props();
 	const room = useRoom();
@@ -61,6 +62,7 @@
 {#snippet mark()}
 	{#if entry.kind === 'alert'}<Glyph shape="stop" class="text-bad" />
 	{:else if doubtful}<Glyph shape="hold" class="text-ink-2" />
+	{:else if mergedInto(entry)}<Merge class="size-[1em] text-work" />
 	{:else if entry.kind === 'recovery' || entry.kind === 'resolved'}<Glyph shape="ok" class="text-ok" />
 	{:else if entry.kind === 'opened' || entry.kind === 'reopened'}<Glyph shape="warn" class="text-warn" />
 	{:else if entry.kind === 'approval'}<Glyph shape="flag" class="text-ink-2" />
@@ -83,6 +85,6 @@
 		</span>{/if}
 	{#if body && short}<span class="block text-ink-2">{body}</span>{/if}
 </Line>
-{#if suggestion?.state === 'open'}<p class="mt-0.5 pl-[1.6rem]">
+{#if suggestion?.state === 'open' && !room.incident.mergedInto}<p class="mt-0.5 pl-[1.6rem]">
 		<a href="#later" class="link">Look at it when you have time</a>
 	</p>{/if}

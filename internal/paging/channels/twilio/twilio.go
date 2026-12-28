@@ -2,6 +2,7 @@
 package twilio
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // Twilio requires HMAC-SHA1.
@@ -127,13 +128,16 @@ func (t Channel) Callback(h http.Header, values url.Values) (bool, bool) {
 	return true, values.Get("From") == t.To && values.Get("To") == t.From && strings.EqualFold(strings.TrimSpace(values.Get("Body")), "ack")
 }
 
-func (t Channel) Reply(ack, late bool) string {
-	if !ack || !t.Voice {
+func (t Channel) Reply(ack, late bool, moved string) string {
+	if !ack || !t.Voice && moved == "" {
 		return "<Response/>"
+	}
+	if !t.Voice {
+		return "<Response><Message>" + xmlText(moved) + "</Message></Response>"
 	}
 	said := "Acknowledged."
 	if late {
-		said = "This did not count. The page has ended. Check the incident room."
+		said = cmp.Or(moved, "This did not count. The page has ended. Check the incident room.")
 	}
-	return "<Response><Say>" + said + "</Say></Response>"
+	return "<Response><Say>" + xmlText(said) + "</Say></Response>"
 }

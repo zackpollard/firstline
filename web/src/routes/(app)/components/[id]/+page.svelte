@@ -17,6 +17,7 @@
 	import UptimeDays from '#lib/config/UptimeDays.svelte';
 	import { names, resource, shared } from '#lib/data/index.ts';
 	import { compareTimes, dayName, duration, listed, plural, visible } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 	import { hit, was } from '#lib/room/affected.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
@@ -92,6 +93,7 @@
 		#{incident.number}
 		{incident.title}
 	</a>
+	{#if incident.mergedInto}<p class="text-sm text-ink-2"><MergedInto into={incident.mergedInto} /></p>{/if}
 {/snippet}
 {#snippet incidentImpact(incident: Incident)}
 	{const part = $derived(incident.components.find((c) => c.componentId === id))}

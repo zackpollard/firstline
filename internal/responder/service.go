@@ -53,7 +53,7 @@ func (s *Service) Name() string { return "responder" }
 
 func (s *Service) Wakes() []string {
 	return []string{
-		core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentReopened,
+		core.EventIncidentOpened, core.EventIncidentUpdated, core.EventIncidentResolved, core.EventIncidentMerged, core.EventIncidentReopened,
 		core.EventCheckChanged, core.EventMessage, core.EventRunChanged, core.EventToolCallChanged, core.EventSettingsChanged, core.EventMaintenance,
 	}
 }

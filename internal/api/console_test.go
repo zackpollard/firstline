@@ -288,3 +288,35 @@ func TestOwnerLosesAccount(t *testing.T) {
 		}
 	})
 }
+
+func TestConsoleMerge(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		c := newConsole(db, clk)
+		k, err := c.Incidents.Open(t.Context(), domain.System, core.OpenIncident{Title: "Disk"})
+		must(t, err)
+		a, err := c.Incidents.Open(t.Context(), domain.System, core.OpenIncident{Title: "Files"})
+		must(t, err)
+		path := "/incidents/" + a.ID
+		var got domain.Incident
+		const body = `{"into":1,"reason":"same disk"}`
+		c.request(t, domain.RoleViewer, "POST", path+"/merge", body, 403, nil)
+		c.request(t, domain.RoleResponder, "POST", path+"/merge", body, 200, &got)
+		if got.ID != k.ID || !got.HoldResolve || len(got.MergedFrom) != 1 || got.MergedFrom[0].Title != "Files" {
+			t.Fatal(got)
+		}
+		var detail IncidentDetail
+		c.request(t, domain.RoleViewer, "GET", path, "", 200, &detail)
+		if detail.Incident.MergedInto == nil || detail.Incident.MergedInto.Number != 1 {
+			t.Fatal(detail)
+		}
+		var overview Overview
+		c.request(t, domain.RoleViewer, "GET", "/overview", "", 200, &overview)
+		if len(overview.Recent) != 1 || overview.Recent[0].ID != a.ID || overview.Recent[0].MergedInto == nil || overview.Recent[0].MergedInto.Number != k.Number {
+			t.Fatal(overview.Recent)
+		}
+		c.request(t, domain.RoleResponder, "POST", path+"/separate", `{"reason":"different disk"}`, 200, &got)
+		if got.ID != a.ID || got.MergedInto != nil || !got.Status.Open() {
+			t.Fatal(got)
+		}
+	})
+}

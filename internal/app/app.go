@@ -219,6 +219,16 @@ func (a *App) build(c *Core, pages *web.Reader) {
 		MCPURL:  loopback(cfg.Listen) + "/mcp", Host: cfg.ReplicaID,
 	})
 	conversation.Conversation = agent
+	incidents.OnSeparate = agent.Separate
+	incidents.OnMerge = func(ctx context.Context, source, keeper domain.Incident, reason string) (func(context.Context) error, error) {
+		if err := agent.Merge(ctx, source, keeper, reason); err != nil {
+			return nil, err
+		}
+		if err := toolbox.WithdrawMerged(ctx, source, keeper); err != nil {
+			return nil, err
+		}
+		return a.paging.Merge(ctx, source, keeper)
+	}
 
 	subscribers := subscribe.New(subscribe.Deps{
 		Store: s, Settings: c.Vault, Mailer: mailer, Box: c.Box, Clock: clk, Log: log, StatusURL: statusURL, PublishedURL: cfg.StatusURL,

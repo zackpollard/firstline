@@ -108,7 +108,7 @@
 	}
 	const sources = $derived(
 		[...new Map([...(incidents.data ?? []), ...older].map((i) => [i.id, i])).values()].map((i) => ({
-			label: '#' + i.number + ' ' + visible(i.title),
+			label: '#' + i.number + ' ' + visible(i.title) + (i.mergedInto ? ` · Merged into #${i.mergedInto.number}` : ''),
 			value: i.id
 		}))
 	);

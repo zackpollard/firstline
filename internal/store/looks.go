@@ -58,7 +58,7 @@ func (s *Store) LookAgain(ctx context.Context, incidentID string) ([]string, err
 // LastAction is the action of an incident that started last, if one ran, or nil. It's the one that a
 // note about a failed action is about, as in lastBefore.
 func (s *Store) LastAction(ctx context.Context, incidentID string) (*domain.ToolCall, error) {
-	c, err := one(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE incident_id = ? AND class IN ('operate', 'write', 'dangerous')
+	c, err := one(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND class IN ('operate', 'write', 'dangerous')
 		AND started_at IS NOT NULL AND ran <> 'no' ORDER BY started_at DESC, requested_at DESC, id DESC LIMIT 1`, incidentID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, nil
@@ -66,11 +66,28 @@ func (s *Store) LastAction(ctx context.Context, incidentID string) (*domain.Tool
 	return &c, err
 }
 
+// FileReport keeps the call with the action it reports on, even after separation. A report can have
+// waited for approval, so only what ran and was merged by the time it was made counts, as in lastBefore.
+// The note itself stays on the keeper's timeline.
+func (s *Store) FileReport(ctx context.Context, callID, incidentID string, at time.Time) error {
+	ranIn, err := one(ctx, s, scanString, `WITH RECURSIVE family(id) AS (SELECT id FROM incidents WHERE id = ?
+			UNION ALL SELECT i.id FROM incidents i JOIN family f ON i.merged_into = f.id WHERE i.resolved_at <= ?)
+		SELECT incident_id FROM tool_calls WHERE incident_id IN (SELECT id FROM family) AND class IN ('operate', 'write', 'dangerous')
+		AND started_at <= ? AND ran <> 'no' ORDER BY started_at DESC, requested_at DESC, id DESC LIMIT 1`, incidentID, ms(at), ms(at))
+	if errors.Is(err, domain.ErrNotFound) || ranIn == incidentID {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.execOne(ctx, `UPDATE tool_calls SET incident_id = ? WHERE id = ?`, ranIn, callID)
+}
+
 // Unsettled is the action of an incident that ended last, of those that nobody can judge yet, or nil. An
 // error says enough about what returned it, and nobody knows when a merged change reaches its host.
 func (s *Store) Unsettled(ctx context.Context, incidentID string) (*domain.ToolCall, error) {
 	now := s.clock.Now()
-	list, err := all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE incident_id = ? AND class IN ('operate', 'write', 'dangerous')
+	list, err := all(ctx, s, scanToolCall, `SELECT `+toolCallCols+` FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND class IN ('operate', 'write', 'dangerous')
 		AND finished_at > ? ORDER BY finished_at DESC, id DESC`, incidentID, ms(now.Add(-domain.SettleTime)))
 	for _, c := range list {
 		if from, ok := c.Settles(); ok && from.After(now) && !c.Merges() {
@@ -85,8 +102,8 @@ func (s *Store) Unsettled(ctx context.Context, incidentID string) (*domain.ToolC
 // wrote. A merged change reaches its host later, so what a check says may still be about the old version.
 func (s *Store) FailureSeen(ctx context.Context, inc domain.Incident, action domain.ToolCall) (bool, error) {
 	ended := ms(*action.FinishedAt)
-	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id = ? AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN ('repo_log', 'repo_show', 'repo_read', 'repo_search', 'find_key', 'read_web_page', 'search_web'))
-		OR EXISTS (SELECT 1 FROM timeline WHERE incident_id = ? AND actor_kind = 'user' AND kind IN ('answer', 'message', 'note') AND created_at > ?)`,
+	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN ('repo_log', 'repo_show', 'repo_read', 'repo_search', 'find_key', 'read_web_page', 'search_web'))
+		OR EXISTS (SELECT 1 FROM timeline WHERE incident_id IN `+incidentFamily+` AND actor_kind = 'user' AND kind IN ('answer', 'message', 'note') AND created_at > ?)`,
 		inc.ID, ended, inc.ID, ended)
 	if err != nil || looked || action.Merges() {
 		return looked, err

@@ -191,7 +191,7 @@ func (p *pass) load(ctx context.Context, rooms []room, f followed) (err error) {
 	if p.calls, err = p.DB.IncidentToolCalls(ctx, incident); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(p.calls, isSuggestion) {
+	if p.incident.MergedInto == nil && slices.ContainsFunc(p.calls, isSuggestion) {
 		if p.suggested, err = p.suggestions(ctx, incident); err != nil {
 			return err
 		}
@@ -351,6 +351,11 @@ func (p *pass) pages(ctx context.Context, r room) error {
 
 func (p *pass) page(ctx context.Context, r room, a store.ChatAck) (post, bool) {
 	i, thread := p.incident, p.thread()
+	if i.MergedInto != nil {
+		v := p.merged(i.MergedInto.Number)
+		v.Kind, v.Message = "ack", a.Message
+		return v, true
+	}
 	v := post{Kind: "ack", Message: a.Message, Title: redact.StoredText(a.Title), Text: redact.StoredText(a.Body), Since: i.ActiveSince, State: channels.State{Severity: string(i.Severity)}}
 	if a.By != "" {
 		v.Buttons = []button{{Label: "Acknowledged by " + redact.StoredText(p.person(ctx, a.By)), Done: true}}
@@ -375,10 +380,12 @@ func (p *pass) page(ctx context.Context, r room, a store.ChatAck) (post, bool) {
 
 func (p *pass) card(ctx context.Context) error {
 	v := p.overview(ctx)
-	if err := p.after(ctx, &v); err != nil {
-		return err
+	if p.incident.MergedInto == nil {
+		if err := p.after(ctx, &v); err != nil {
+			return err
+		}
+		p.rulesOnCard(ctx, &v)
 	}
-	p.rulesOnCard(ctx, &v)
 	if !p.room.fits(v.Plain()) { // what's folded is in the console too, and what's asked comes last
 		v.Body = slices.DeleteFunc(v.Body, func(b block) bool { return b.Kind == "fold" })
 	}
@@ -505,12 +512,15 @@ func (p *pass) confirmations(ctx context.Context) error {
 	}
 	for item, v := range p.posted {
 		verb, ok := strings.CutPrefix(item, "confirm:")
-		if !ok || !strings.HasPrefix(v.Fingerprint, "confirm:") || p.confirms(v.Fingerprint) {
+		if !ok || !strings.HasPrefix(v.Fingerprint, "confirm:") || p.incident.MergedInto == nil && p.confirms(v.Fingerprint) {
 			continue
 		}
 		verb, _, _ = strings.Cut(verb, ":")
 		late := confirmation(verb, p.incident)
 		late.Text, late.Buttons = "Nobody confirmed this within a minute, so nothing changed.", nil
+		if to := p.incident.MergedInto; to != nil {
+			late.Text = mergedInto(to.Number)
+		}
 		if err := p.send(ctx, item, late); err != nil {
 			return err
 		}
@@ -521,7 +531,7 @@ func (p *pass) confirmations(ctx context.Context) error {
 // messages passes on what the responder says. It never changes, so once is enough, even if the
 // topic it was said in is gone.
 func (p *pass) messages(ctx context.Context) error {
-	if p.late != nil && p.posted["card"].Message == "" {
+	if p.incident.MergedInto != nil || p.late != nil && p.posted["card"].Message == "" {
 		return nil // nobody could tell what they're about
 	}
 	list, err := p.DB.Messages(ctx, p.incident.ID, 0, 10000)

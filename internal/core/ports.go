@@ -81,6 +81,9 @@ type Incidents interface {
 	// null, it sets stable_since and moves the incident to monitoring unless it's already
 	// there. With no checks it only re-evaluates.
 	ClearChecks(ctx context.Context, incidentID string, checks []domain.Check) (*domain.Incident, error)
+	Merge(ctx context.Context, by domain.Actor, sourceID, keeperID, reason string) (*domain.Incident, error)
+	MergeRequested(ctx context.Context, by domain.Actor, sourceID, keeperID, reason string, requestedAt time.Time) (*domain.Incident, error)
+	Separate(ctx context.Context, by domain.Actor, id, reason string) (*domain.Incident, error)
 	Reopen(ctx context.Context, by domain.Actor, incidentID, reason string) (*domain.Incident, error)
 	SetStatus(ctx context.Context, by domain.Actor, incidentID string, change StatusChange) (*domain.Incident, error)
 	// Edit changes several fields at once. Severity set by a user is locked against

@@ -82,10 +82,26 @@ func (s *Service) button(ctx context.Context, out *response, from sender, u chan
 	for _, r := range from.rooms {
 		incident, value, err := s.DB.TakeChatAction(ctx, r.ID, r.rev, u.Account, id.Hash(u.Token), u.MessageID)
 		if errors.Is(err, domain.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+			// Editing the message removed its buttons, but a press may still arrive.
+			p, err := s.DB.ChatPostOf(ctx, r.ID, r.rev, u.MessageID)
+			if err != nil {
+				return err
+			}
+			if p.Incident == "" {
+				continue
+			}
+			incident = p.Incident
+		} else if err != nil {
 			return err
+		}
+		if to, err := s.DB.MergedInto(ctx, incident); err != nil {
+			return err
+		} else if to != nil {
+			out.answer = s.merged(to.Number).Plain()
+			return nil
+		}
+		if value == "" {
+			continue
 		}
 		out.room, out.incident = r, incident
 		return s.press(ctx, out, from.user, u, strings.Fields(value))
@@ -144,13 +160,23 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 	}
 	out.room = r
 	kind, key, _ := strings.Cut(to.Item, ":")
-	if kind != "question" && kind != "prompt" {
-		over, list, err := s.waiting(ctx, to.Incident)
+	i, err := s.DB.Incident(ctx, to.Incident)
+	if err != nil {
+		return err
+	}
+	if i.MergedInto != nil {
+		v := s.merged(i.MergedInto.Number)
+		out.post = said(u, v.Text)
+		out.post.Link = v.Link
+		return nil
+	}
+	if !i.Status.Open() && kind != "question" && kind != "prompt" {
+		list, err := s.DB.IncidentQuestions(ctx, i.ID)
 		if err != nil {
 			return err
 		}
+		list = slices.DeleteFunc(list, func(q domain.Question) bool { return !q.Quiet || q.Status != domain.QuestionOpen })
 		switch {
-		case !over:
 		case len(list) == 0 || kind == "reason" || kind == "rule":
 			out.post = said(u, noReader)
 			return nil

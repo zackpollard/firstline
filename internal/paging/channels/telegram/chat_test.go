@@ -165,6 +165,7 @@ func TestMessages(t *testing.T) {
 	for label, p := range map[string]channels.ChatPost{
 		"page":     {Kind: "ack", Message: "86", Title: "Photos is down", Since: at, Text: "Uploads are failing.\nPlease look.", Buttons: []channels.Button{{Label: "Open", URL: "https://t.me/sample_bot/45"}}},
 		"card":     {Kind: "card", Title: "Photos is down", State: channels.State{Severity: "critical", Description: "Critical"}, Since: at, Facts: []channels.Fact{{Label: "Affected", Value: "Photos", At: at}}, Body: []channels.Block{{Kind: "heading", Text: "Next"}, {Kind: "fold", Summary: "Recent steps", Children: []channels.Block{list}}}, Buttons: buttons},
+		"merged":   {Kind: "card", Message: "87", Text: "Merged into #143", Link: "https://example.invalid/app/incidents/143"},
 		"edit":     {Kind: "card", Message: "87", State: channels.State{Status: "resolved"}, Title: "Photos is down", Buttons: buttons},
 		"topic":    {Kind: "topic", Title: "Photos is down"},
 		"pin":      {Kind: "pin", Message: "87"},
@@ -245,7 +246,7 @@ func validateRich(t *testing.T, r object, draft bool) {
 			}
 		case object:
 			switch x["type"] {
-			case "bold", "code", "date_time":
+			case "bold", "code", "date_time", "url":
 				depth++
 			case "thinking", "heading", "list", "details", "pre", "paragraph", "table", "blockquote":
 				n++

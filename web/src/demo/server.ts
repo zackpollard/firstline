@@ -138,6 +138,10 @@ export function createDemo({ lively = false } = {}) {
 				value === 'true' ? true : /^\d+$/.test(value) && name !== 'search' ? Number(value) : value
 			])
 		);
+		if (route.method !== 'GET' && url.pathname.startsWith('/api/v1/incidents/') && route.operation !== 'separateIncident') {
+			const { mergedInto } = world.incident(path['id']!);
+			if (mergedInto) throw new Refusal(409, `This was merged into #${mergedInto.number}.`);
+		}
 		const current = versionedBy[route.operation];
 		const based = request.headers.get('if-match');
 		if (route.needsVersion && !based) throw new Refusal(422, 'required header parameter is missing');
