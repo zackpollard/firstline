@@ -119,7 +119,9 @@ func fixture(t *testing.T, db *store.Store, clk *clock.Fake, full bool) (*Servic
 	d.Status, d.SentAt, d.Attempts = domain.DeliverySent, &now, 1
 	check(t, db.RecordPageDelivery(ctx, d))
 	check(t, db.RouteChat(ctx, d.ID, ch.ID, id.Hash(ch.ConfigEnc)))
-	return &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }}, room{ch, app, id.Hash(ch.ConfigEnc), "12", "12", "Example", "12", nil}, inc, app
+	s := &Service{DB: db, Clock: clk, Log: slog.Default(), Ready: func(context.Context) bool { return true }}
+	t.Cleanup(s.replies.Wait) // they use the database, which closes next
+	return s, room{ch, app, id.Hash(ch.ConfigEnc), "12", "12", "Example", "12", nil}, inc, app
 }
 func TestRoom(t *testing.T) {
 	for _, full := range []bool{true, false} {

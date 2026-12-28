@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,11 +68,12 @@ func (e enrolled) connected(t *testing.T) *fakeCore {
 	e.url = srv.URL
 	ctx, cancel := context.WithCancel(t.Context())
 	f.shutDown = cancel
-	t.Cleanup(func() { cancel(); e.workers.Wait() })
-	go func() {
+	var session sync.WaitGroup
+	t.Cleanup(func() { cancel(); session.Wait(); e.workers.Wait() }) // both write to the test's folder
+	session.Go(func() {
 		_, err := e.session(ctx)
 		f.ended <- err
-	}()
+	})
 	select {
 	case <-ready:
 	case err := <-f.ended:
