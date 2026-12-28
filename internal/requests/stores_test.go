@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ var (
 	labels  []secretstores.StoreKey
 	// listUntil is how long the last list could have taken.
 	listUntil time.Time
+	shelfTurn sync.Mutex // for tests that fill it on both databases at the same time
 )
 
 func (s shelf) Check(context.Context) error {

@@ -240,6 +240,8 @@ func TestOneTimeValues(t *testing.T) {
 		}
 		s := Service{DB: db, Box: box}
 		reads := 0
+		shelfTurn.Lock()
+		t.Cleanup(shelfTurn.Unlock)
 		onShelf = func(key string) (string, error) {
 			reads++
 			if key == "9/c" {

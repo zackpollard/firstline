@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type ring struct{}
 var (
 	onRing   []secretstores.StoreKey
 	ringDown error
+	ringTurn sync.Mutex // both databases are tested at the same time, and there's one ring
 )
 
 func (ring) Check(context.Context) error                                         { return ringDown }
@@ -57,6 +59,8 @@ func ringCatalog() requests.Catalog {
 // keyring lets web-1 run scripts with secrets, connects a store and makes Grace an admin.
 func (e *env) keyring() (admin *domain.User) {
 	e.t.Helper()
+	ringTurn.Lock()
+	e.t.Cleanup(ringTurn.Unlock)
 	box, err := secretbox.New(strings.Repeat("x", 32))
 	must(e.t, err)
 	v := vault.New(e.s, box, nil)
