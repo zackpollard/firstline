@@ -122,7 +122,7 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 			return err
 		}
 		var held bool
-		page, held, err = s.raise(ctx, i, r, append([]domain.PageReason{reason}, others...), urgent || req.Urgent, now)
+		page, held, err = s.raise(ctx, i, r, append([]domain.PageReason{reason}, others...), urgent || req.Urgent, true, now)
 		if err != nil {
 			return err
 		}
@@ -181,9 +181,17 @@ func pageText(reasons []domain.PageReason) string {
 }
 
 // raise adds reasons to the live page or starts a new one. A new page takes over
-// what an exhausted one was for, since nobody has answered that yet. It runs under
-// the incident lock. The second result reports a new hold.
-func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent bool, now time.Time) (domain.Page, bool, error) {
+// what an exhausted one was for, since nobody has answered that yet. fresh means that
+// nobody was asked for this before, so whoever is there can hear of it in their chat
+// first. It runs under the incident lock. The second result reports a new hold.
+func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reasons []domain.PageReason, urgent, fresh bool, now time.Time) (domain.Page, bool, error) {
+	if fresh { // an older version doesn't know what a page that holds back waits for
+		same, err := s.d.Store.SameVersion(ctx)
+		if err != nil {
+			return domain.Page{}, false, err
+		}
+		fresh = same
+	}
 	last, err := s.d.Store.LatestPage(ctx, i.ID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return domain.Page{}, false, err
@@ -205,6 +213,19 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 			restart(&p, r.policy(p.PolicyID))
 			if err = s.d.Store.StopPageDeliveries(ctx, p); err != nil {
 				return p, false, err
+			}
+		} else if sent, err := s.d.Store.PagingRound(ctx, p); err != nil {
+			return p, false, err
+		} else if holdsBack(p, sent) {
+			ok := fresh
+			if ok {
+				ok, err = s.canAsk(ctx, i.ID, r, *p.LeadUserID, reasons, urgent, now)
+			}
+			if err != nil {
+				return p, false, err
+			}
+			if !ok {
+				p.NextAt = nil
 			}
 		}
 	} else {
@@ -232,9 +253,23 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 		if last.Status == domain.PageAcked && !last.CreatedAt.Before(i.ActiveSince) {
 			p.LeadUserID = last.AckedBy
 		}
+		lead := ""
+		if fresh && len(unanswered) == 0 {
+			if lead, err = s.attendedBy(ctx, i, r, reasons, urgent, now); err != nil {
+				return p, false, err
+			}
+		}
+		if lead != "" {
+			cfg, err := s.d.Settings.Settings(ctx)
+			if err != nil {
+				return p, false, err
+			}
+			p.LeadUserID, p.NextAt = &lead, new(now.Add(holdsFor(cfg.Paging, policy, urgent)))
+		}
 		p.Step = firstStep(p)
 		if urgent {
 			p.Urgency = domain.UrgencyUrgent
+		} else if lead != "" { // who's in hours
 		} else if held := r.onCall(policy, p.LeadUserID, now).HeldUntil; held != nil {
 			p.Status, p.NextAt = domain.PageHeld, held
 		}

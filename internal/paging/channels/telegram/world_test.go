@@ -543,6 +543,18 @@ func (f *fakeTelegram) posted(chat string) (n int) {
 }
 
 // find returns the newest message in a chat that has all of the texts, as it looks now.
+// never is for what a chat wasn't told.
+func (f *fakeTelegram) never(t *testing.T, chat, text string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.sent {
+		if r.chat == chat && strings.Contains(r.text+string(r.raw), text) {
+			t.Errorf("%s was told %q:\n%s", chat, text, r.text)
+		}
+	}
+}
+
 func (f *fakeTelegram) find(t *testing.T, chat string, texts ...string) request {
 	t.Helper()
 	f.mu.Lock()

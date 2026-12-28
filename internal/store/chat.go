@@ -63,6 +63,11 @@ func (s *Store) IncidentPosts(ctx context.Context, ch, rev, incident string) ([]
 	return s.chatPosts(ctx, ch, rev, `incident_id=?`, incident)
 }
 
+// ChatHas reports whether a chat has a post about something, whoever's channel that was sent through.
+func (s *Store) ChatHas(ctx context.Context, rev, incident, item string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM chat_posts WHERE revision=? AND incident_id=? AND item=? AND message<>'')`, rev, incident, item)
+}
+
 // ChatTopics are the threads of a chat, by their incident.
 func (s *Store) ChatTopics(ctx context.Context, ch, rev string) (map[string]string, error) {
 	list, err := s.chatPosts(ctx, ch, rev, `item='topic'`)

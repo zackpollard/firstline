@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,8 +58,8 @@ func validate(t *testing.T, raw []byte) {
 	if to, ok := wire["reply_parameters"].(object); ok && to["allow_sending_without_reply"] != true {
 		t.Error("it wouldn't arrive once the message it replies to is deleted")
 	}
-	if loud := wire["disable_notification"] == false; loud && !strings.Contains(string(raw), `"Acknowledge"`) && !strings.Contains(string(raw), "Firstline test") {
-		t.Error("only a page makes a sound", string(raw))
+	if loud := wire["disable_notification"] == false; loud && !slices.ContainsFunc([]string{`"Acknowledge"`, `"Deny"`, `"Other answer"`, "Firstline test"}, func(s string) bool { return strings.Contains(string(raw), s) }) {
+		t.Error("only a page and what stands in for one make a sound", string(raw))
 	}
 	text := body.Text
 	if body.Parse == "HTML" {

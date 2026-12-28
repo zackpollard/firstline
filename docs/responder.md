@@ -464,7 +464,7 @@ Under **On call → Channels**, add Telegram. Use a bot dedicated to Firstline. 
 
 Give the bot permission to pin messages and manage topics in a forum group. If group privacy mode prevents the bot from seeing ordinary text, reply directly to its message. Turn off **One topic per incident** to use replies. Telegram can also limit which bots can start topics.
 
-The page is loud. Acknowledge it to stop escalation. The incident card stays up to date after acknowledgement. Reply to it, the responder or the incident topic to send text. A thumbs-up means the message was accepted. Use a choice on a question or reply with your own answer. The chat says when the responder is off. Send text instead of attachments.
+The page is loud. Acknowledge it to stop escalation. What the responder asks you after that makes its own sound, and needs no acknowledgement. The incident card stays up to date after acknowledgement. Reply to it, the responder or the incident topic to send text. A thumbs-up means the message was accepted. Use a choice on a question or reply with your own answer. The chat says when the responder is off. Send text instead of attachments.
 
 Use `/status` for incidents and maintenance, `/incidents` for open incidents, `/oncall` for the people on duty, `/responder` for current work and `/help` for the list. The card has the timeline, last output and a link to the incident. Taking over, handing back and resolving each need a second press.
 

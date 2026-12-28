@@ -47,6 +47,11 @@ func (s *Store) LastPagingActivity(ctx context.Context, id string) (time.Time, e
 		`SELECT COALESCE(MAX(created_at),0) FROM timeline WHERE incident_id=? AND actor_kind='user'`, id)
 }
 
+// ActiveOn lists who did something about an incident since then, the latest first.
+func (s *Store) ActiveOn(ctx context.Context, id string, since time.Time) ([]string, error) {
+	return all(ctx, s, scanString, `SELECT actor_id FROM timeline WHERE incident_id=? AND actor_kind='user' AND created_at>=? GROUP BY actor_id ORDER BY MAX(seq) DESC`, id, ms(since))
+}
+
 func (s *Store) PagingHistory(ctx context.Context, id string, since time.Time) ([]domain.Page, error) {
 	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages p WHERE incident_id=? AND
  (created_at>=? OR `+pageWaiting+`) ORDER BY created_at DESC,id DESC`, id, ms(since))

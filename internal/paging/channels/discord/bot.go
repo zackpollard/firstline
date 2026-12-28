@@ -111,7 +111,7 @@ func (b bot) deliver(ctx context.Context, address, channel string, p channels.Ch
 		// Only so many edits of an old message are allowed, and that's no reason to hold up the others.
 		method, path, address = http.MethodPatch, path+"/"+p.Message, address+"/"+p.Message
 	} else {
-		if p.Kind != "page" {
+		if !p.Sounds() {
 			m.Flags |= silent
 		}
 		if p.Reply != "" {

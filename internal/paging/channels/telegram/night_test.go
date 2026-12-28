@@ -131,8 +131,10 @@ const restart = `{"runner":"web-1","container":"photos-worker","reason":"The wor
 func (w *world) restarts(photos ongoing) {
 	w.call(photos, "docker_restart", restart)
 	w.pass()
-	w.keep("page-approval", sam, "A person is needed", "Waiting for approval: Restart photos-worker on web-1", "Acknowledge")
-	w.keep("approval", sam, "Restart photos-worker on web-1?", "Why it asks", "Answer by", "Approve", "Deny")
+	if asked := w.keep("approval", sam, "Restart photos-worker on web-1?", "Why it asks", "Answer by", "Approve", "Deny"); asked.body["disable_notification"] != false {
+		w.t.Error("Sam is there, and doesn't hear what's asked")
+	}
+	w.telegram.never(w.t, sam, "Waiting for approval")
 	w.keep("approval-off", kim, "Restart photos-worker on web-1?", "channel settings")
 	w.press(sam, "Approve", "Restart photos-worker")
 	w.keep("confirm", sam, "Restart photos-worker on web-1? Confirm within a minute.", "Yes, run it")

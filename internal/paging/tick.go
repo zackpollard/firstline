@@ -85,7 +85,11 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 			return time.Time{}, err
 		}
 	}
-	reasons, next := automatic(i, pages, cfg, covered, now)
+	active, err := s.d.Store.LastPagingActivity(ctx, i.ID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	reasons, next := automatic(i, pages, cfg, covered, active, now)
 	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
 	if err != nil {
 		return next, err
@@ -121,13 +125,14 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	urgentReminder := slices.ContainsFunc(remind, func(r domain.PageReason) bool { return r.Kind == domain.ReasonUnresolved })
 	urgent = urgent || urgentReminder
 	if len(reasons) > 0 || retry || ask || urgent && p.Urgency != domain.UrgencyUrgent {
+		fresh := len(reasons) == 0 && !retry && (!urgent || p.Urgency == domain.UrgencyUrgent)
 		questions, err := s.take(ctx, i, now)
 		if err != nil {
 			return next, err
 		}
 		reasons = append(reasons, questions...)
 		var held bool
-		p, held, err = s.raise(ctx, i, r, reasons, urgent, now)
+		p, held, err = s.raise(ctx, i, r, reasons, urgent, fresh, now)
 		if err != nil {
 			return next, err
 		}
@@ -155,10 +160,20 @@ func (s *Service) advance(ctx context.Context, p domain.Page, r roster, now time
 	if err != nil {
 		return time.Time{}, err
 	}
-	updated, queue := escalate(p, r.policy(p.PolicyID), r, now)
+	from := p
 	var due time.Time
+	if holdsBack(p, p.Deliveries) {
+		var ok bool
+		if ok, due, err = s.asks(ctx, p, r, now); err != nil {
+			return due, err
+		}
+		if !ok {
+			from.NextAt = nil
+		}
+	}
+	updated, queue := escalate(from, r.policy(p.PolicyID), r, now)
 	if updated.NextAt != nil {
-		due = *updated.NextAt
+		due = earlier(due, *updated.NextAt)
 	}
 	if len(queue) == 0 && updated.Status == p.Status && updated.Step == p.Step && updated.Round == p.Round && sameTime(p.NextAt, updated.NextAt) {
 		return due, nil

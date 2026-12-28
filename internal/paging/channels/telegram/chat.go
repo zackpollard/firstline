@@ -203,7 +203,7 @@ func (t Channel) payload(p channels.ChatPost, plain bool) (string, object) {
 		delete(data, "message_thread_id")
 		data["message_id"] = number(p.Message)
 	} else {
-		data["disable_notification"] = p.Kind != "page"
+		data["disable_notification"] = !p.Sounds()
 		if p.Reply != "" {
 			data["reply_parameters"] = object{"message_id": number(p.Reply), "allow_sending_without_reply": true}
 		}

@@ -217,7 +217,7 @@ func (a app) render(p channels.ChatPost) message {
 		m.Text = channels.Clip(m.Text, longest/2)
 		m.Code = channels.Clip(m.Code, longest/2)
 	}
-	if p.Kind == "page" {
+	if p.Sounds() {
 		_, private := a.Address()
 		m.Ring = cmp.Or(p.For, private)
 	}

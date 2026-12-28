@@ -565,6 +565,21 @@ func (x *trial) sound() {
 			x.out.Add("a %s makes a sound, and only pages may, unless it says that everything does: %t", kind, p.Loud)
 		}
 	}
+	for _, kind := range []string{"approval", "question"} {
+		asked := channels.ChatPost{Kind: kind, Title: "Restart photos?", Text: "Uploads fail.", Loud: true, For: owner, Buttons: []channels.Button{{Label: "Deny", Value: value}}}
+		asked.Message = x.write(asked)
+		if p := x.shown(asked.Message); !p.Loud || slices.ContainsFunc(p.Mentions, func(who string) bool { return who != owner }) {
+			x.out.Add("a loud %s has to be heard by the person it's for, and mention nobody else. It mentions %v", kind, p.Mentions)
+		}
+		if !x.chat.Features().Edit {
+			continue
+		}
+		asked.Text = "It's over."
+		x.write(asked)
+		if p := x.shown(asked.Message); !strings.Contains(p.Text, "It's over.") || strings.Contains(p.Text, owner) {
+			x.out.Add("a change to a loud %s calls somebody again: %q", kind, p.Text)
+		}
+	}
 }
 
 // hostile is what somebody could put in the name of an alert, or a tool in its output.

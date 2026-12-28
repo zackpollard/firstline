@@ -146,6 +146,9 @@ func (p *pass) questions(ctx context.Context) error {
 		if (!waits || !open) && p.posted[item].Message == "" { // the card has what's asked after the end
 			continue
 		}
+		if q.PageAt != nil && p.posted[item].Message == "" {
+			continue // it's asked once somebody should hear it, if it still matters then
+		}
 		v := about(p.place(post{Kind: "question", Body: formatted(q.Body).Body}), p.incident)
 		switch {
 		case waits:
@@ -162,7 +165,7 @@ func (p *pass) questions(ctx context.Context) error {
 		default:
 			v.Body = append(v.Body, block{Text: "Withdrawn."})
 		}
-		if err := p.send(ctx, item, v); err != nil {
+		if err := p.ask(ctx, item, q.ID, v); err != nil {
 			return err
 		}
 	}

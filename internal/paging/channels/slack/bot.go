@@ -186,7 +186,7 @@ func (b bot) post(ctx context.Context, channel string, p channels.ChatPost) (str
 // Whatever Slack had against it, somebody has to be told.
 func (b bot) send(ctx context.Context, method string, where object, p channels.ChatPost, sent any) error {
 	mention := ""
-	if p.Kind == "page" && !isAccount(b.address) {
+	if p.Sounds() && !isAccount(b.address) {
 		mention = p.For
 	}
 	// Phones show the text in the notification.

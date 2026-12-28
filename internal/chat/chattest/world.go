@@ -50,6 +50,7 @@ type World struct {
 	Run int
 
 	hears     atomic.Pointer[func(text string) error]
+	rang      []string // the posts that stood in for a page
 	kind      string
 	tools     *tools.Service
 	incidents *incident.Service

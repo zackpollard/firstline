@@ -1,6 +1,6 @@
 # On call with Discord
 
-A page mentions you, and that’s what rings. Press **Acknowledge** to stop escalation. That tells the team you saw the page, and nothing else changes. **Take over** gives you the incident. **Hand back** returns it to the responder.
+A page mentions you, and that’s what rings. Press **Acknowledge** to stop escalation. That tells the team you saw the page, and nothing else changes. For an hour after you last did something about an incident, its new questions and approvals mention you themselves, without a page. If you don’t answer, a page follows. **Take over** gives you the incident. **Hand back** returns it to the responder.
 
 Firstline connects to Discord by itself, so nothing has to reach it from outside.
 

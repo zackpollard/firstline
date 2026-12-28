@@ -69,7 +69,7 @@ func (s *Service) askToLook(ctx context.Context, run domain.Run, onlyOwn bool) e
 	from, _ := action.Settles()
 	return s.tell(ctx, domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: domain.MessageFollowup, RefID: mark, DeliverAfter: from,
 		Body: action.ActionName("") + " ended two minutes ago, at " + stamp(*action.FinishedAt) + ". See with get_checks what has reported since, and look for yourself whether it helped. " +
-			record + "Then take the next step, or ask someone to take over."})
+			record + "Then take the next step, or ask someone to take over. If it only looked at something, or you've judged it already, end your turn without writing anything."})
 }
 
 func (s *Service) followUpOrHandOver(ctx context.Context, run domain.Run) error {

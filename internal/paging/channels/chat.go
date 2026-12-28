@@ -177,16 +177,22 @@ type ChatPost struct {
 	Idle bool `json:",omitempty"`
 	// Answers is what a notice answers, for an app that can show it to that person alone.
 	Answers Incoming `json:"-"`
-	// For is the account that a page is for, if it goes to a group and that's known. An app in which
-	// messages make no sound by themselves mentions it, and nobody else ever.
+	// Loud is for a new question or approval that somebody has to hear, because no page tells them.
+	Loud bool `json:"-"`
+	// For is the account that a page or a loud post is for, if it goes to a group and that's known. An
+	// app in which messages make no sound by themselves mentions it, and nobody else ever.
 	For string `json:"-"`
 }
 
+// Sounds reports whether people have to hear this. A change to a message is always quiet.
+func (p ChatPost) Sounds() bool { return p.Kind == "page" || p.Loud && p.Message == "" }
+
 // Priority is how much somebody waits for this.
 func (p ChatPost) Priority() Priority {
-	switch p.Kind {
-	case "page":
+	if p.Sounds() {
 		return Paging
+	}
+	switch p.Kind {
 	case "notice", "prompt", "detail", "confirmation":
 		return Answering
 	case "approval":

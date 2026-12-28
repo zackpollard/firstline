@@ -11,6 +11,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/paging"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
@@ -196,6 +197,37 @@ func (p *pass) load(ctx context.Context, rooms []room, f followed) (err error) {
 		}
 	}
 	p.posted, err = p.postsOf(ctx, p.room, incident)
+	return err
+}
+
+// ask sends a question or an approval. While it's new it makes a sound for whoever deals with the
+// incident, because no page tells them. That they heard it is only kept once it's there: without that
+// somebody is paged after all.
+func (p *pass) ask(ctx context.Context, item, ref string, v post) error {
+	if p.Paging != nil && p.posted[item].Message == "" {
+		channel, err := p.Paging.Attended(ctx, p.incident.ID, ref)
+		if err != nil {
+			return err
+		}
+		for _, r := range p.room.all() {
+			if channel == "" || r.ID != channel {
+				continue
+			}
+			if v.Loud = true; r.account == "" {
+				v.For = r.member
+			}
+		}
+	}
+	err := p.send(ctx, item, v)
+	if v.Loud && errors.Is(err, errMore) { // which can also mean that its thread was gone
+		if there, err := p.DB.ChatHas(ctx, p.room.rev, p.incident.ID, item); err != nil || !there {
+			return cmp.Or(err, errMore)
+		}
+		heard := store.ChatPost{Channel: p.room.ID, Revision: p.room.rev, Incident: p.incident.ID, Item: paging.Heard(ref), Message: item}
+		if err := p.keep(ctx, heard, "", nil, 0); err != nil {
+			return err
+		}
+	}
 	return err
 }
 
