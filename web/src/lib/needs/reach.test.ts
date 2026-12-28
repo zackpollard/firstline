@@ -35,6 +35,18 @@ describe('reachOf', () => {
 		expect(reachOf(page(), [failed, beside('sending', 1)], now)).toBe('failing');
 	});
 
+	it('knows a page that waits because somebody is asked in their chat first', () => {
+		const because = (kind: Page['reasons'][number]['kind']) => [{ kind, text: 'Restart it?', at: '2026-12-20T03:00:00Z' }];
+		const asked = page({ nextAt: '2026-12-20T03:30:00Z', reasons: because('approval') });
+		expect(reachOf(asked, [], now)).toBe('asked');
+		expect(reachNews(asked, [], now)).toBeUndefined();
+		expect(reachOf(asked, undefined, now)).toBeUndefined();
+		expect(reachOf(asked, [], Date.parse('2026-12-20T03:31:00Z'))).toBe('nobody');
+		expect(reachOf({ ...asked, reasons: because('severity') }, [], now)).toBe('nobody');
+		// Once it goes out it's like any other.
+		expect(reachOf(asked, [delivery('sent')], now)).toBe('reached');
+	});
+
 	it('waits a moment before it says that there is nobody to tell', () => {
 		expect(reachOf(page({ createdAt: '2026-12-20T03:09:55Z' }), [], now)).toBe('sending');
 		expect(reachOf(page(), [], now)).toBe('nobody');

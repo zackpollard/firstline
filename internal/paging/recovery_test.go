@@ -35,7 +35,7 @@ func TestAutomatic(t *testing.T) {
 		{"before reopen", "auto", false, 60, []domain.PageReason{{At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonSeverity, Severity: domain.SeverityMajor}, {At: i.ActiveSince.Add(-time.Millisecond), Kind: domain.ReasonUnresolved}}, []domain.PageReasonKind{domain.ReasonSeverity, domain.ReasonUnresolved}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reasons, due := automatic(i, []domain.Page{{Reasons: tc.history}}, domain.PagingSettings{OnOpenSeverity: tc.threshold, UnresolvedMinutes: tc.minutes}, tc.ready, now)
+			reasons, due := automatic(i, []domain.Page{{Reasons: tc.history}}, domain.PagingSettings{OnOpenSeverity: tc.threshold, UnresolvedMinutes: tc.minutes}, tc.ready, time.Time{}, now)
 			var got []domain.PageReasonKind
 			for _, r := range reasons {
 				got = append(got, r.Kind)

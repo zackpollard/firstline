@@ -1,6 +1,6 @@
 # On call with Telegram
 
-Only a page makes a sound, so a sound means you’re needed. Press **Acknowledge** to stop escalation. That tells the team you saw the page, and nothing else changes. **Take over** gives you the incident. **Hand back** returns it to the responder.
+A sound means you’re needed. Press **Acknowledge** on a page to stop escalation. That tells the team you saw the page, and nothing else changes. For an hour after you last did something about an incident, its new questions and approvals come without a page. They make the sound themselves, and you answer them right there. If you don’t, a page follows. **Take over** gives you the incident. **Hand back** returns it to the responder.
 
 ## Set up your phone
 

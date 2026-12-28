@@ -45,10 +45,12 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 	// Every channel gets one try, but retrying a slow one must not keep the next person
 	// from hearing. This is the page to go back to if it turns out nobody is next.
 	var retrying *domain.Page
-	sentRound := false
+	sentRound, toldLead := false, false
 	for _, d := range p.Deliveries {
 		if d.Round == p.Round && d.SentAt != nil {
 			sentRound = true
+			// Whatever was added since then isn't in it.
+			toldLead = toldLead || d.Step == -1 && !slices.ContainsFunc(p.Reasons, func(r domain.PageReason) bool { return r.At.After(d.CreatedAt) })
 		}
 	}
 	for {
@@ -73,7 +75,7 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 				p.NextAt = &retry
 				return p, nil
 			}
-			sentRound = false
+			sentRound, toldLead = false, false
 		}
 		var started, pending, untried bool
 		var sent time.Time
@@ -128,12 +130,12 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 			// The hold began partway through a round, and only people from its earlier
 			// steps are back. Finishing the round would tell nobody.
 			p.Step, p.Round = first, p.Round+1
-			sentRound = false
+			sentRound, toldLead = false, false
 		}
 		p.Status, p.NextAt = domain.PageActive, nil
 		var queue []domain.PageDelivery
 		for _, person := range call.Steps[p.Step-first].People {
-			if !urgent && !person.InHours {
+			if !urgent && !person.InHours || toldLead && person.UserID == *p.LeadUserID {
 				continue
 			}
 			for _, c := range r.channels[person.UserID] {

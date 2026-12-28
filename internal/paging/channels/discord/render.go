@@ -387,11 +387,7 @@ func render(p channels.ChatPost) message {
 func page(p channels.ChatPost, button func(string) bool) message {
 	p, links := spell(p, func(address string) bool { return !button(address) })
 	m := message{Flags: noPreviews, Components: append([]component{}, rows(p.Buttons)...)}
-	call := ""
-	if account, ok := strings.CutPrefix(p.For, "@"); ok {
-		m.Mentions.Users = []string{account}
-		call = "<@" + account + ">"
-	}
+	call := m.call(p)
 	p.Title = channels.Headline(p.Title)
 	rest := lines(facts(p), markdown(channels.Block{Kind: "fold", Children: p.Body}))
 	if channels.Characters(rest) > longestText/2 { // it says less than the text does
@@ -403,12 +399,23 @@ func page(p channels.ChatPost, button func(string) bool) message {
 	return m
 }
 
+// call mentions whoever a post is for, if they have to hear it.
+func (m *message) call(p channels.ChatPost) string {
+	account, ok := strings.CutPrefix(p.For, "@")
+	if !ok || !p.Sounds() {
+		return ""
+	}
+	m.Mentions.Users = []string{account}
+	return "<@" + account + ">"
+}
+
 func rich(p channels.ChatPost) message {
 	short, links := spell(p, func(address string) bool { return !linkable(address) })
+	body := compose(short)
 	if links != "" {
-		return arrange(p, append(compose(short), component{Type: textDisplay, Content: links}), short.Buttons)
+		body = append(body, component{Type: textDisplay, Content: links})
 	}
-	return arrange(p, compose(short), short.Buttons)
+	return arrange(p, body, short.Buttons)
 }
 
 // arrange puts the buttons under what a message says. If there's no room for all of that, what folds
@@ -435,7 +442,12 @@ func framed(p channels.ChatPost, list []component) message {
 	case "card", "question", "approval", "confirmation":
 		list = []component{{Type: container, Accent: color(p.State), Components: list}}
 	}
-	return message{Flags: ofComponents, Components: list, file: p.File}
+	m := message{Flags: ofComponents, file: p.File}
+	if call := m.call(p); call != "" {
+		list = append([]component{{Type: textDisplay, Content: call}}, list...)
+	}
+	m.Components = list
+	return m
 }
 
 // simple is a post as text alone, which is cut if it's too long. There's no yes to press then. The

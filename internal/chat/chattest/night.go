@@ -75,6 +75,7 @@ func (w *World) night(config map[string]string, code string, private bool) {
 	if (asked.Thread != "") != can.Threads || can.Threads && can.Under && card.Thread != "" {
 		w.Errorf("the approval isn't in the incident's thread: %+v and %+v", asked, card)
 	}
+	w.rings(asked)
 	if !private {
 		w.Press(w.Stranger, "Approve", "Restart photos")
 	}
@@ -148,8 +149,8 @@ func (w *World) night(config map[string]string, code string, private bool) {
 	}
 	w.Post("Photos is down", "Resolved after")
 	for _, p := range w.App.Posts() {
-		if p.Loud && !can.Rings && p.Room == card.Room && !strings.Contains(p.Text, "Resolved at") {
-			w.Errorf("only the page may make a sound: %+v", p)
+		if p.Loud && !can.Rings && p.Room == card.Room && !strings.Contains(p.Text, "Resolved at") && !slices.Contains(w.rang, p.ID) {
+			w.Errorf("only the page and what stands in for one may make a sound: %+v", p)
 		}
 		if slices.ContainsFunc(p.Buttons, func(b channelstest.Button) bool { return b.Label == "Take over" || b.Label == "Approve" }) {
 			w.Errorf("this still asks for something: %+v", p)
@@ -184,11 +185,28 @@ func (w *World) replies(to channelstest.Post, text string) {
 	w.Settle()
 }
 
+// rings checks that whoever is there hears a request from its own post, and isn't paged for it too.
+func (w *World) rings(asked channelstest.Post) {
+	w.Helper()
+	w.rang = append(w.rang, asked.ID)
+	if !asked.Loud || slices.ContainsFunc(asked.Mentions, func(who string) bool { return who != w.Account }) {
+		w.Errorf("only %s has to hear this: %+v", w.Account, asked)
+	}
+	for _, p := range w.App.Posts() {
+		if slices.ContainsFunc(p.Buttons, func(b channelstest.Button) bool { return b.Label == "Acknowledge" }) {
+			w.Errorf("there's one more to acknowledge: %+v", p)
+		}
+	}
+}
+
 // denies says no, and why, in a form or as a reply.
 func (w *World) denies(i Incident, can channels.Features) {
 	w.Helper()
 	w.Call(i, "docker_restart", `{"runner":"web-1","container":"films","reason":"It may be stuck."}`)
 	w.Pass()
+	time.Sleep(3 * time.Minute) // by now a page would have gone out if nobody had heard it
+	w.Pass()
+	w.rings(w.Post("Restart films on web-1", "Deny"))
 	w.Press(w.Account, "Deny", "Restart films on web-1")
 	if can.Forms {
 		w.Enter(w.Account, "Give a reason", "The backup still runs.", "restart films")

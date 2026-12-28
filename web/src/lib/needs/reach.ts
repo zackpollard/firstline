@@ -5,6 +5,7 @@ import { clockTime, compareTimes, dateAndTime, listed, visible } from '#lib/form
 /** How far a page got that nobody has acknowledged. */
 export type Reach =
 	| 'held' // nobody is in working hours, so nothing was sent
+	| 'asked' // whoever deals with the incident is asked in their chat first, so nothing was sent
 	| 'sending' // the first messages are on their way
 	| 'reached' // at least one message got through
 	| 'failing' // every message so far failed, or keeps failing
@@ -23,6 +24,8 @@ export function reachOf(page: Page, deliveries: readonly PageDelivery[] | undefi
 	// What's waiting has only the round that's going on, and a room all of them. Both have to say the same.
 	deliveries = deliveries.filter((d) => d.round === page.round);
 	if (!deliveries.length) {
+		// Only a page that waits for somebody who's asked in their chat says before its first message when that goes out.
+		if (page.round === 0 && page.nextAt && Date.parse(page.nextAt) > now && page.reasons.every(inChat)) return 'asked';
 		// The server pauses only after a round that reached nobody, and then says when the next one starts. Without that
 		// this round has just begun, because the page became urgent, and the one before it may well have reached someone.
 		if (page.round > 0 && page.nextAt) return 'missed';
@@ -36,6 +39,9 @@ export function reachOf(page: Page, deliveries: readonly PageDelivery[] | undefi
 	if (tried.some((sent) => sent.some((d) => d.status === 'failed' || d.error))) return 'failing';
 	return 'sending';
 }
+
+/** What a chat asks by itself, with a way to answer. */
+const inChat = (reason: Page['reasons'][number]) => reason.kind === 'question' || reason.kind === 'approval';
 
 /** Still on its way for the first time, so there's no telling yet. */
 const firstTry = (d: PageDelivery) => (d.status === 'pending' || d.status === 'sending') && d.attempts === 0 && !d.error;

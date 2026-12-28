@@ -8,7 +8,7 @@
 	import { word } from '#lib/words.ts';
 	import { settled } from './collect.ts';
 	import { deliveriesOf, reachUnknown } from './needs.svelte.ts';
-	import { reachNews } from './reach.ts';
+	import { reachNews, reachOf } from './reach.ts';
 
 	interface Props {
 		page: Page;
@@ -18,6 +18,7 @@
 	}
 	let { page, beside = [], onacknowledged }: Props = $props();
 	const news = $derived(reachNews(page, deliveriesOf(page), slowClock.now));
+	const asked = $derived(reachOf(page, deliveriesOf(page), slowClock.now) === 'asked');
 	const reasons = $derived(page.reasons.filter((reason) => !reason.refId || !beside.includes(reason.refId)));
 
 	async function acknowledge() {
@@ -33,7 +34,10 @@
 		<Status group="pageStatus" value={page.status} />
 		<span class="text-ink-2">
 			{#if page.status === 'held' && page.nextAt}until <Time at={page.nextAt} as="full" />, when someone is in hours
-			{:else}<Time at={page.createdAt} as="lasting" />{#if page.nextAt}, next person <Time at={page.nextAt} />{/if}{/if}
+			{:else}<Time at={page.createdAt} as="lasting" />{#if page.nextAt}{asked
+						? ', paged unless someone answers in the chat'
+						: ', next person'}
+					<Time at={page.nextAt} />{/if}{/if}
 		</span>
 	</p>
 	{#if news && page.status !== 'held'}

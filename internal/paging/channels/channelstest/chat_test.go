@@ -251,8 +251,14 @@ func TestChatProblems(t *testing.T) {
 		}),
 		"unless it says that everything does: true":  func(b *broken) { b.features = func(f *channels.Features) { f.Rings = false } },
 		"unless it says that everything does: false": func(b *broken) { b.features = func(f *channels.Features) { f.Rings = true } },
-		"has to be heard by the person it's for":     writes(func(p *channels.ChatPost) { p.For = "" }),
-		"code from outside isn't shown as it is":     writes(func(p *channels.ChatPost) { p.Code = strings.ReplaceAll(p.Code, "`", "") }),
+		"a loud approval has to be heard":            writes(func(p *channels.ChatPost) { p.Loud = false }),
+		"a change to a loud question calls somebody again": writes(func(p *channels.ChatPost) {
+			if p.Loud && p.Message != "" {
+				p.Text += " " + p.For
+			}
+		}),
+		"has to be heard by the person it's for": writes(func(p *channels.ChatPost) { p.For = "" }),
+		"code from outside isn't shown as it is": writes(func(p *channels.ChatPost) { p.Code = strings.ReplaceAll(p.Code, "`", "") }),
 		"although it isn't all there": writes(func(p *channels.ChatPost) {
 			p.Code = p.Code[:min(len(p.Code), 3000)]
 			p.Body = nil

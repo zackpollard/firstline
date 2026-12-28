@@ -8,7 +8,9 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings, covered bool, now time.Time) ([]domain.PageReason, time.Time) {
+// automatic is what an incident is paged for by itself. active is when a person last did something
+// about it: whoever is there knows that it's still open.
+func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings, covered bool, active, now time.Time) ([]domain.PageReason, time.Time) {
 	threshold := domain.Severity(cfg.OnOpenSeverity)
 	if threshold == "auto" {
 		threshold = domain.SeverityCritical
@@ -36,7 +38,10 @@ func automatic(i domain.Incident, pages []domain.Page, cfg domain.PagingSettings
 		result = append(result, domain.PageReason{Kind: domain.ReasonSeverity, Severity: i.Severity, Text: "The incident is " + string(i.Severity) + ".", At: now})
 	}
 	if unresolved {
-		due := i.ActiveSince.Add(time.Duration(cfg.UnresolvedMinutes) * time.Minute)
+		if active.Before(i.ActiveSince) {
+			active = i.ActiveSince
+		}
+		due := active.Add(time.Duration(cfg.UnresolvedMinutes) * time.Minute)
 		if now.Before(due) {
 			return result, due
 		}

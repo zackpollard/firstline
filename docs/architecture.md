@@ -224,7 +224,7 @@ Pages are raised by:
 - the responder (`ask_human`, `page_human`, or an action that needs approval);
 - the responder being unavailable, failing or hitting a limit;
 - an incident whose severity is at or above `paging.onOpenSeverity`, whether it opened, reopened or rose to that level. The default, `auto`, means `critical` when this opening has a live run or qualifies for a run on the next responder tick, and `major` otherwise. A run still queued for its first turn counts for five minutes. After that people are paged, and the run keeps its place. Explicit `minor`, `major`, `critical` and `never` choices apply regardless of readiness;
-- an incident still open `paging.unresolvedMinutes` (default 60, 0 turns it off) after `active_since`.
+- an incident still open `paging.unresolvedMinutes` (default 60, 0 turns it off) after `active_since`, or after a user last did something about it.
 
 The paging tick decides the last two from state, looking only at page reasons with `at >= active_since`: a `severity` page is due when none of them is a `severity` reason for the current severity or a higher one, and an `unresolved` page is due when none of them is `unresolved`.
 
@@ -244,6 +244,26 @@ The paging tick decides the last two from state, looking only at page reasons wi
 - A new page takes the escalation policy of the incident's likely cause, else the default. The cause is the component marked `root`, or the first one when none is, as in the title. A held or active page keeps its policy whatever happens to the cause, the urgency or the default. The next page chooses again. A policy that a component or a live page uses can't be deleted, and neither can a rota that a policy uses.
 - `GET /oncall` gives two counts for each person: `channels` for what an ordinary page can use, and `urgentChannels` for all that are enabled.
 - With no component policy and no default policy, the policy is one step: every enabled admin, 5 minutes, 2 rounds.
+
+- A page after an acknowledged one starts with whoever acknowledged, as step -1. The policy's own steps don't tell them again in that round, unless something was added since.
+
+**Asked in the chat first.** Whoever has just dealt with an incident doesn't need a page to acknowledge for each thing the responder asks next. A new page for only questions and approvals holds back if somebody can hear them in a chat (`attended.go`):
+
+- They did something about the incident within the last hour of this opening: a timeline entry by that user.
+- They may answer it, and for a call that only an admin can approve they're an admin. Unless it's urgent, they're in hours.
+- One of their chats has the incident's card. In a group they have linked their account.
+- All replicas run the same version, because an older one would post without a sound.
+- It doesn't take over anything from an exhausted page.
+
+The page is then `active` in round 0 with `next_at` set and no deliveries, which no other page is, and that person is its lead. The first of their chats posts the request with `Loud`, so that post makes the sound, and mentions them in a group. The row `heard:<request>` in `chat_posts` says that it did. The page goes out at `next_at`, to them first: after `paging.remindMinutes`, or the first step's wait if it's urgent, but never after more than 30 minutes, because an approval expires after an hour. It goes out at once if:
+
+- the chat didn't ask aloud for something open within two minutes. A post that was already on its way when the page began makes no sound;
+- the lead can't answer any more: another role, out of hours, or no chat;
+- anything else than a question or an approval comes up, or the page becomes urgent.
+
+Once all is answered it's cancelled like any other page.
+
+A question that waits for an action to settle isn't in the chat until that's over, because a post can only make its sound when it's new.
 
 **Timeline.** Record the request before any hold. An approval request gets one entry naming the action and runner, linked to both the call and the page. A hold gives the next local time and time zone. Group successful deliveries by person and channel name in one entry per page, round and step. Acknowledgement says who saw the page and how they responded. It doesn't change the owner. Exhaustion says nobody answered.
 

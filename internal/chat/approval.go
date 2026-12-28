@@ -48,7 +48,7 @@ func (p *pass) approvals(ctx context.Context) error {
 			v.Title = status + " · " + words.Upper(a.Outcome) + " · " + ask
 			v.State.Description = a.Reason
 		}
-		if err := p.send(ctx, item, about(p.place(v), p.incident)); err != nil {
+		if err := p.ask(ctx, item, c.ID, about(p.place(v), p.incident)); err != nil {
 			return err
 		}
 	}

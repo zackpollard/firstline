@@ -77,7 +77,7 @@
 		<Field
 			name="remindMinutes"
 			label="Page again after someone acknowledged"
-			help="Only for urgent ones that are still going on, and for questions nobody answered. Writing anything in the incident starts the wait over. 0 turns this off."
+			help="Only for urgent ones that are still going on, and for questions nobody answered. Writing anything in the incident starts the wait over. 0 turns this off. Whoever has just dealt with an incident is asked in their chat first. If they don't answer, they're paged after this long too, but after 30 minutes at most."
 		>
 			<DurationInput bind:value={when.values.remindMinutes} in={[60, 3600]} />
 		</Field>
