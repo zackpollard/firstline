@@ -14,8 +14,10 @@ import (
 
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
+	"github.com/zackpollard/firstline/internal/words"
 )
 
 const (
@@ -39,6 +41,23 @@ func (s *Service) requestApproval(ctx context.Context, by domain.Actor, call dom
 }
 
 func isHeld(p *domain.Page) bool { return p != nil && p.Status == domain.PageHeld }
+
+func (s *Service) approvalList(ctx context.Context, pending []domain.ToolCall) (string, error) {
+	var requests []string
+	for _, call := range pending {
+		runner, err := s.runnerName(ctx, call)
+		if err != nil {
+			return "", err
+		}
+		label := words.Of(call, runner).Ask
+		var args struct{ Title string }
+		if json.Unmarshal(call.Args, &args) == nil && args.Title != "" {
+			label = quoted(args.Title)
+		}
+		requests = append(requests, fmt.Sprintf("%s (call %s) — %s", call.Tool, call.ID, label))
+	}
+	return redact.Untrusted("approval requests", strings.Join(requests, "\n")), nil
+}
 
 // waitingText tells the caller that a person has to decide.
 func waitingText(call domain.ToolCall, held bool) string {
@@ -422,6 +441,12 @@ func (s *Service) sameRepository(ctx context.Context, call domain.ToolCall) erro
 	return err
 }
 
+const (
+	incidentResolved refused = "the incident is resolved"
+	incidentReopened refused = "the incident was reopened after this request"
+	incidentEnded            = "The incident ended before anybody answered."
+)
+
 // over returns a refused error when nobody needs a call any more.
 func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
 	if err := s.switchedOff(ctx, call); err != nil {
@@ -440,10 +465,10 @@ func (s *Service) over(ctx context.Context, call domain.ToolCall) error {
 		}
 	}
 	if incident != nil && !incident.Status.Open() {
-		return refused("the incident is resolved")
+		return incidentResolved
 	}
 	if incident != nil && call.RequestedAt.Before(incident.ActiveSince) {
-		return refused("the incident was reopened after this request")
+		return incidentReopened
 	}
 	if call.RunID == nil {
 		return nil

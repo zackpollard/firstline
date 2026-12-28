@@ -59,7 +59,7 @@ func TestSettledPage(t *testing.T) {
 				case domain.CallRejected:
 					must(t, f.db.RejectToolCall(f.ctx, c.ID, f.u.ID))
 				default:
-					must(t, f.db.DropToolCall(f.ctx, c.ID, tc.decision))
+					must(t, f.db.DropToolCall(f.ctx, c.ID, tc.decision, ""))
 				}
 				sent := f.out.count()
 				if tc.status == domain.PageHeld {
@@ -161,4 +161,34 @@ func TestQuestionAnsweredAroundSend(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWithdrawnQuestionOnlyEndsItsOwnPage(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.email(f.u)
+		run := domain.Run{IncidentID: f.i.ID, Status: domain.RunWorking}
+		must(f.t, f.db.CreateRun(f.ctx, &run))
+		ask := func(body string) domain.Question {
+			q := domain.Question{IncidentID: f.i.ID, RunID: &run.ID, Body: body}
+			must(f.t, f.db.InsertQuestion(f.ctx, &q))
+			_, err := f.s.Page(f.ctx, domain.AgentActor(run.ID), core.PageRequest{IncidentID: f.i.ID, Kind: domain.ReasonQuestion, RefID: q.ID, Text: body})
+			must(f.t, err)
+			return q
+		}
+		first, second := ask("Is the disk new?"), ask("Can the host restart?")
+		f.tick()
+		page := f.latest()
+		if len(page.Reasons) != 2 {
+			f.t.Fatal(page)
+		}
+		for _, q := range []domain.Question{first, second} {
+			_, err := f.db.WithdrawQuestion(f.ctx, f.i.ID, q.ID)
+			must(f.t, err)
+			f.tick()
+			p := f.latest()
+			if p.ID != page.ID || q.ID == first.ID && !p.Status.Live() || q.ID == second.ID && p.Status != domain.PageCancelled {
+				f.t.Fatal(p)
+			}
+		}
+	})
 }

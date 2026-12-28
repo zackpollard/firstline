@@ -326,7 +326,7 @@ func (s *Service) showOutcome(ctx context.Context, v *post, c domain.ToolCall, w
 	if c.DecidedBy != "" {
 		v.Buttons = []button{{Label: decision + " by " + redact.StoredText(s.person(ctx, c.DecidedBy)), Done: true}}
 	}
-	if c.Output == "" {
+	if c.Output == "" || c.Merges() && strings.HasSuffix(v.Text, c.Output) {
 		return
 	}
 	text := redact.StoredText(c.Output)

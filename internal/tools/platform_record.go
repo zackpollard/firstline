@@ -50,9 +50,9 @@ func (s *Service) recordTools() []platformTool {
 			"Stop the incident from resolving by itself when its checks recover, or let it again. Hold it when a recovery wouldn't mean the problem is gone, such as a service that keeps failing every few minutes.",
 			`{"type":"object","properties":{"hold":{"type":"boolean"},"why":{"type":"string","minLength":1,"maxLength":500,"description":"For the internal timeline."}},"required":["hold","why"],"additionalProperties":false}`,
 			s.holdResolve),
-		whileOpen("resolve_incident",
+		onIncident("resolve_incident",
 			"End the incident once the problem is fixed and you've checked that it is. It's refused while a check still reports a problem. Your work on the incident ends with it, so write_postmortem first if there is something to learn.",
-			`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000,"description":"Internal: what was wrong, what fixed it, and what should still be done."},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A closing message.`+publicRules+`"}},"required":["summary","public_update"],"additionalProperties":false}`,
+			`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000,"description":"Internal: what was wrong, what fixed it, and what should still be done."},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A closing message.`+publicRules+`"},"withdraw_requests":{"type":"boolean","description":"Withdraw all requests still waiting for approval. Set this only if none are needed any more. Otherwise end your turn and wait for an answer."}},"required":["summary","public_update"],"additionalProperties":false}`,
 			s.resolveIncident),
 		onIncident("write_postmortem",
 			"Write or replace the internal postmortem: what happened with times, the cause, what fixed it, and what would prevent it. Future incidents are searched by it. Only a person can publish it.",
@@ -192,7 +192,7 @@ func (s *Service) addNote(ctx context.Context, c platformCall, a noteArgs) (answ
 	}
 	if recovered && c.call.Actor.Kind == domain.ActorAgent {
 		// Use the existing reply path so a person can acknowledge the note or add detail.
-		q := domain.Question{IncidentID: c.incident.ID, Body: "Note after recovery — " + title + "\n\n" + body, Options: []string{domain.Noted}}
+		q := domain.Question{IncidentID: c.incident.ID, RunID: c.call.RunID, Body: "Note after recovery — " + title + "\n\n" + body, Options: []string{domain.Noted}}
 		if err = s.Store.InsertQuestion(ctx, &q); err != nil {
 			return answer{}, err
 		}
@@ -230,17 +230,43 @@ func (s *Service) holdResolve(ctx context.Context, c platformCall, a holdArgs) (
 }
 
 type resolveArgs struct {
-	Summary      string `json:"summary"`
-	PublicUpdate string `json:"public_update"`
+	WithdrawRequests bool   `json:"withdraw_requests"`
+	Summary          string `json:"summary"`
+	PublicUpdate     string `json:"public_update"`
 }
 
 func (s *Service) resolveIncident(ctx context.Context, c platformCall, a resolveArgs) (answer, error) {
+	// Take the tool calls before holdOpen locks the checks and the incident.
+	pending, err := s.Store.PendingApprovalsForChange(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
+	c.incident, err = s.holdOpen(ctx, c.incident.ID)
+	if err != nil {
+		return answer{}, err
+	}
 	underway, err := s.Store.CommandUnderway(ctx, c.incident.ID)
 	if err != nil {
 		return answer{}, err
 	}
 	if underway {
 		return answer{}, domain.Invalid("", "A command that a person approved hasn't ended yet, and resolving the incident would stop it. Wait for its result first.")
+	}
+	var withdrawn string
+	if len(pending) > 0 {
+		list, err := s.approvalList(ctx, pending)
+		if err != nil {
+			return answer{}, err
+		}
+		if !a.WithdrawRequests {
+			return answer{}, domain.Invalid("", "Resolving would withdraw these requests waiting for approval. End your turn and wait for an answer, or call resolve_incident with withdraw_requests: true if they're no longer needed.\n%s", list)
+		}
+		for _, call := range pending {
+			if err := s.cancel(ctx, call, incidentResolved); err != nil {
+				return answer{}, err
+			}
+		}
+		withdrawn = " These approval requests were withdrawn.\n" + list
 	}
 	summary := plainText(a.Summary)
 	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Summary: &summary}); err != nil {
@@ -250,7 +276,7 @@ func (s *Service) resolveIncident(ctx context.Context, c platformCall, a resolve
 	if err != nil {
 		return answer{}, err
 	}
-	return confirm("The incident is resolved.%s", unpublished(c, a.PublicUpdate))
+	return confirm("The incident is resolved.%s%s", unpublished(c, a.PublicUpdate), withdrawn)
 }
 
 func (s *Service) writePostmortem(ctx context.Context, c platformCall, a bodyArgs) (answer, error) {

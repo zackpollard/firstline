@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -482,7 +483,7 @@ func (s *Service) changed(ctx context.Context, c domain.ToolCall) error {
 		}
 		if ch.State == "waiting" {
 			ch.State = "withdrawn"
-			ch.Sentence = "The approval request was cancelled."
+			ch.Sentence = cmp.Or(c.Output, "The approval request was cancelled.")
 			if c.Status == domain.CallExpired {
 				ch.Sentence = "The approval request expired."
 			}

@@ -65,6 +65,7 @@
     "hold_resolve": "Set if the incident may end by itself",
     "schedule_followup": "Plan another look",
     "ask_human": "Ask a person",
+    "withdraw_question": "Take back a question",
     "page_human": "Page somebody",
     "propose_fix": "Suggest a fix"
   },
@@ -134,6 +135,7 @@
     "hold_resolve": "Setting if the incident may end by itself",
     "schedule_followup": "Planning another look",
     "ask_human": "Asking a person",
+    "withdraw_question": "Taking back a question",
     "page_human": "Paging somebody",
     "propose_fix": "Suggesting a fix"
   },

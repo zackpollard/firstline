@@ -87,6 +87,7 @@ type entryView struct {
 }
 
 type questionView struct {
+	ID       string `json:"id"`
 	Question string `json:"question"`
 	Status   string `json:"status"`
 	Answer   string `json:"answer,omitempty"`
@@ -161,7 +162,7 @@ func (s *Service) getIncident(ctx context.Context, c platformCall, _ none) (answ
 		return answer{}, err
 	}
 	for _, q := range questions {
-		question := questionView{Question: q.Body, Status: string(q.Status), Answer: q.Answer}
+		question := questionView{ID: q.ID, Question: q.Body, Status: string(q.Status), Answer: q.Answer}
 		switch {
 		case q.Status != domain.QuestionOpen:
 		case q.Quiet:

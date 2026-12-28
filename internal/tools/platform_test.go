@@ -682,6 +682,15 @@ func TestRecoveredQuestionsWaitWithoutPaging(t *testing.T) {
 		if len(items) != 2 || len(e.pager.requests) != 0 {
 			t.Fatal(items)
 		}
+		older := domain.Question{IncidentID: e.incident.ID, Body: "An older note.", Options: []string{domain.Noted}}
+		must(t, e.s.InsertQuestion(bg, &older))
+		must(t, e.s.QuietQuestion(bg, older.ID))
+		for _, q := range read[incidentView](e, e.agent(), "get_incident", "").Questions {
+			e.done("withdraw_question", takeBack(q.ID), "withdrawn")
+		}
+		if left, err := e.s.QuietItems(bg, "dlv_1"); err != nil || len(left) != 0 {
+			t.Fatal(left, err)
+		}
 		e.done("page_human", `{"reason":"Data is at risk.","urgent":true}`, "being paged")
 		if len(e.pager.requests) != 1 {
 			t.Fatal(e.pager.requests)
@@ -742,5 +751,78 @@ func TestOnlyARecoveryKeepsAQuestionQuiet(t *testing.T) {
 		want("it's fine again, before correlation", false)
 		must(t, e.s.MarkCheckUnknown(bg, checks[1].ID, e.clk.Now()))
 		want("its source is turned off", true)
+	})
+}
+
+func takeBack(id string) string {
+	return `{"question":"` + id + `","why":"The disk was fine."}`
+}
+
+func TestTakingBackAnEarlierRunsQuestion(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		out := e.call(e.agent(), "ask_human", `{"question":"Replace the disk?"}`, domain.CallSucceeded)
+		e.endRun(domain.RunDone)
+		e.startRun()
+		q := read[incidentView](e, e.agent(), "get_incident", "").Questions[0]
+		if q.ID == "" || !strings.Contains(out.Output, q.ID) || !strings.Contains(out.Output, "withdraw_question") {
+			t.Fatal(q, out.Output)
+		}
+		out = e.call(e.agent(), "withdraw_question", takeBack(q.ID), domain.CallSucceeded)
+		e.wantTimeline(out.CallID, "Took back a question")
+		entries, err := e.s.TimelineTail(bg, e.incident.ID, 1)
+		must(t, err)
+		if !strings.Contains(entries[0].Body, q.Question) || !strings.Contains(entries[0].Body, "The disk was fine.") || !strings.Contains(string(entries[0].Data), q.ID) {
+			t.Fatal(entries)
+		}
+		if err := e.s.AnswerQuestion(bg, q.ID, "Yes", e.user.ID); !errors.Is(err, domain.ErrConflict) {
+			t.Fatal(err)
+		}
+		e.fails("withdraw_question", takeBack(q.ID), "already withdrawn", false)
+		if got := read[incidentView](e, e.agent(), "get_incident", "").Questions[0]; got.Status != "withdrawn" || got.Answer != "" {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestTakingBackOnlyYourOwnQuestions(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.call(e.token(), "ask_human", `{"incident":1,"question":"Replace the disk?","options":["Noted"]}`, domain.CallSucceeded)
+		id := e.pager.requests[0].RefID
+		e.refused(e.token(), "withdraw_question", takeBack(id), "doesn't exist")
+		e.fails("withdraw_question", takeBack(id), "your open questions", false)
+		must(t, e.s.QuietQuestion(bg, id))
+		e.fails("withdraw_question", takeBack(id), "your open questions", false)
+		e.done("ask_human", `{"question":"Can it restart?"}`, "asked")
+		other := e.pager.requests[1].RefID
+		e.incident = e.addIncident("A different problem")
+		e.startRun()
+		e.fails("withdraw_question", takeBack(other), "your open questions", false)
+		list, err := e.s.OpenQuestions(bg)
+		must(t, err)
+		if len(list) != 2 {
+			t.Fatal(list)
+		}
+	})
+}
+
+func TestAnswerWhileTakingBackAQuestion(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.done("ask_human", `{"question":"Replace the disk?"}`, "asked")
+		id := e.pager.requests[0].RefID
+		answered := make(chan error, 1)
+		go func() { answered <- e.s.AnswerQuestion(bg, id, "Yes", e.user.ID) }()
+		out, err := e.Invoke(bg, e.agent(), "withdraw_question", json.RawMessage(takeBack(id)))
+		must(t, err)
+		answerErr := <-answered
+		q, err := e.s.Question(bg, id)
+		must(t, err)
+		if answerErr == nil {
+			if q.Status != domain.QuestionAnswered || q.Answer != "Yes" || out.Status != domain.CallFailed || !strings.Contains(out.Output, "already answered") {
+				t.Fatal(q, out)
+			}
+			e.wantTimeline(out.CallID)
+		} else if !errors.Is(answerErr, domain.ErrConflict) || q.Status != domain.QuestionWithdrawn || q.Answer != "" || out.Status != domain.CallSucceeded {
+			t.Fatal(q, out, answerErr)
+		}
 	})
 }

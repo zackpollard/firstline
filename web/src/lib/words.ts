@@ -398,6 +398,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	hold_resolve: ['Set if the incident may end by itself', 'Setting if the incident may end by itself'],
 	schedule_followup: ['Plan another look', 'Planning another look'],
 	ask_human: ['Ask a person', 'Asking a person'],
+	withdraw_question: ['Take back a question', 'Taking back a question'],
 	page_human: ['Page somebody', 'Paging somebody'],
 	propose_fix: ['Suggest a fix', 'Suggesting a fix']
 };

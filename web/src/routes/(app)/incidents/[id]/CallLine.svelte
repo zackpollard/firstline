@@ -32,7 +32,7 @@
 	/** "Ada ran it" would be wrong beside "Didn't run". */
 	const did = $derived(running || call.ran === 'yes' ? 'ran' : 'tried to run');
 	const status = $derived(ending(call));
-	const after = $derived(asked ? undefined : aftermath(call));
+	const after = $derived(asked && call.startedAt ? undefined : aftermath(call));
 	/** Otherwise a person would have had to approve it, so the line says who did instead. */
 	const rule = $derived(ruleThatAllowed(call));
 	const took = $derived(call.startedAt && call.finishedAt ? Date.parse(call.finishedAt) - Date.parse(call.startedAt) : undefined);

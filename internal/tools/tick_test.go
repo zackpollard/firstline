@@ -65,6 +65,9 @@ func TestPendingApprovalsAreCancelled(t *testing.T) {
 				if c := e.row(out.CallID); c.Status != domain.CallCancelled || c.Ran != "no" || c.FinishedAt == nil {
 					t.Fatalf("%+v", c)
 				}
+				if name == "incident resolved" && e.row(out.CallID).Output != "The incident ended before anybody answered." {
+					t.Fatal(e.row(out.CallID).Output)
+				}
 				e.wantTimeline(out.CallID, "Approval for docker_stop on web-1 cancelled")
 				if len(e.messages()) != 0 {
 					t.Fatal("there is nobody left to tell")

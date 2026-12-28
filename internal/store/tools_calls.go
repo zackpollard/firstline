@@ -48,6 +48,19 @@ func (s *Store) PendingToolCall(ctx context.Context, incidentID, tool, runnerID,
 		ORDER BY requested_at, id LIMIT 1`, incidentID, tool, runnerID, args)
 }
 
+// PendingApprovalsForChange holds the calls before resolution takes the checks and incident.
+// LockToolCalls keeps new requests out until the decision commits.
+func (s *Store) PendingApprovalsForChange(ctx context.Context, incidentID string) ([]domain.ToolCall, error) {
+	if err := s.LockToolCalls(ctx, incidentID); err != nil {
+		return nil, err
+	}
+	query := `SELECT ` + toolCallCols + ` FROM tool_calls WHERE incident_id = ? AND status = 'pending_approval' ORDER BY id`
+	if s.Replicated() {
+		query += " FOR UPDATE"
+	}
+	return all(ctx, s, scanToolCall, query, incidentID)
+}
+
 // The functions below move a call from one status to the next. Each returns
 // ErrConflict when the call is no longer in the status it moves from.
 
@@ -69,9 +82,9 @@ func (s *Store) RejectToolCall(ctx context.Context, callID, userID string) error
 }
 
 // DropToolCall ends a pending call nobody will decide, as expired or cancelled.
-func (s *Store) DropToolCall(ctx context.Context, callID string, status domain.ToolCallStatus) error {
-	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, finished_at = ? WHERE id = ? AND status = 'pending_approval'`,
-		string(status), ms(s.clock.Now()), callID)
+func (s *Store) DropToolCall(ctx context.Context, callID string, status domain.ToolCallStatus, why string) error {
+	return s.moveToolCall(ctx, `UPDATE tool_calls SET status = ?, output = ?, finished_at = ? WHERE id = ? AND status = 'pending_approval'`,
+		string(status), why, ms(s.clock.Now()), callID)
 }
 
 // StartToolCall claims an approved call for running.

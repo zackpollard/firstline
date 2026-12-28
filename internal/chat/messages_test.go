@@ -452,6 +452,9 @@ func TestLastOutputIsFromAHost(t *testing.T) {
 			c.IncidentID, c.Status, c.Decision = &i.ID, domain.CallSucceeded, domain.EffectAllow
 			check(t, db.InsertToolCall(t.Context(), &c))
 		}
+		stop := domain.ToolCall{Tool: "docker_stop", Class: domain.ClassOperate, Args: []byte(`{"container":"photos"}`), IncidentID: &i.ID, Status: domain.CallPendingApproval, Decision: domain.EffectAsk}
+		check(t, db.InsertToolCall(t.Context(), &stop))
+		check(t, db.DropToolCall(t.Context(), stop.ID, domain.CallExpired, "Nobody decided in time, so it wasn't run."))
 		check(t, s.syncRoom(t.Context(), r))
 		take(t, s, []room{r}, press(1, 2, pressed(app.sent()[1], "Last output"), "12"))
 		if p := app.last(); p.Code != "queue is full" || p.State.Description != "Read the log of photos" {
