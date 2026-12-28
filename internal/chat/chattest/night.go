@@ -199,6 +199,44 @@ func (w *World) rings(asked channelstest.Post) {
 	}
 }
 
+// Asked plays what whoever is there gets asked in a group that somebody else follows too.
+func Asked(t *testing.T, d channels.Definition, group map[string]string, app func() channelstest.App) {
+	play(t, d, group, app, func(w *World, config map[string]string, code string, private bool) {
+		w.Channel(config, code)
+		if !private {
+			sam := w.User
+			w.User = domain.User{Name: "Kim", Email: "kim@example.org", Role: domain.RoleResponder}
+			w.must(w.DB.PutUser(w.Context(), &w.User))
+			w.Channel(config, "")
+			w.User = sam
+		}
+		i := w.Open("Photos is down")
+		w.Call(i, "page_human", `{"reason":"Uploads fail.","urgent":true}`)
+		w.Pass()
+		w.Press(w.Account, "Acknowledge", "Uploads fail.")
+		w.Pass()
+		w.Call(i, "docker_restart", `{"runner":"web-1","container":"photos","reason":"Clears the queue."}`)
+		w.Pass()
+		w.rings(w.Post("Restart photos on web-1", "Approve"))
+		w.Press(w.Account, "Approve", "Restart photos on web-1")
+		w.Press(w.Account, "Yes, run it")
+		w.Pass()
+
+		// What's asked in the middle of that waits to see whether it worked, and then has to be heard.
+		q := w.Asks(i, "Was that disk replaced?")
+		later := time.Now().Add(10 * time.Minute)
+		w.must(w.DB.PageQuestionAt(w.Context(), q.ID, &later))
+		w.Pass()
+		if slices.ContainsFunc(w.App.Posts(), func(p channelstest.Post) bool { return strings.Contains(p.Text, "Was that disk replaced?") }) {
+			w.Error("it's asked without a sound, and too early")
+		}
+		w.says("Try the other one.") // Sam is still there
+		time.Sleep(time.Until(later))
+		w.Pass()
+		w.rings(w.Post("Was that disk replaced?", "Answer"))
+	})
+}
+
 // denies says no, and why, in a form or as a reply.
 func (w *World) denies(i Incident, can channels.Features) {
 	w.Helper()

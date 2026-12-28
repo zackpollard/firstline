@@ -209,6 +209,20 @@ func TestAWaitingQuestionIsAskedInTheChatToo(t *testing.T) {
 	})
 }
 
+// Once it's urgent, a question whose wait is over has waited long enough.
+func TestAWaitingQuestionDoesntHoldBackTheAlarm(t *testing.T) {
+	inAChat(t, func(s *scene) {
+		s.failingCheck()
+		s.request(false)
+		s.after(0, 1, "a first page")
+		s.ack(s.latest(), s.u)
+		s.settling(false)
+		s.i.Severity = domain.SeverityCritical
+		must(s.t, s.db.UpdateIncident(s.ctx, &s.i))
+		s.after(0, 2, "it became critical")
+	})
+}
+
 // Somebody who's told first isn't told the same again as part of the policy.
 func TestTheLeadIsToldOncePerRound(t *testing.T) {
 	each(t, func(f *fixture) {

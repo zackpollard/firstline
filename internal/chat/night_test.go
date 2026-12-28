@@ -16,6 +16,10 @@ func TestNight(t *testing.T) {
 	chattest.Night(t, intercom.Definition(), group, func() channelstest.App { return house.New() })
 }
 
+func TestAsked(t *testing.T) {
+	chattest.Asked(t, intercom.Definition(), group, func() channelstest.App { return house.New() })
+}
+
 // plain is the intercom without some of what it can do.
 type plain struct{ bothWays }
 
