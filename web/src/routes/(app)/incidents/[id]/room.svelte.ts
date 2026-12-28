@@ -35,7 +35,7 @@ export class RoomState {
 			when,
 			every: 700
 		});
-		this.#timeline = resource(timelineLoader(id), { on: ['timeline.appended'], when });
+		this.#timeline = resource(timelineLoader(id), { on: ['timeline.appended', 'incident.merged'], when });
 	}
 
 	readonly detail = $derived.by(() => this.#detail.data!);

@@ -37,7 +37,7 @@
 				{/if}
 				<p><Time at={attempt.at} /> · {attempt.outcome}</p>
 				<p class="text-sm text-ink-2">{attempt.reason}</p>
-				{#if session.can('responder')}
+				{#if !room.incident.mergedInto && session.can('responder')}
 					<label class="mt-2 flex flex-wrap items-center gap-2 text-sm">
 						Correct outcome
 						<Select
@@ -58,7 +58,7 @@
 	<Section title="What it learned"><p class="wrap-anywhere whitespace-pre-line">{room.room.lesson}</p></Section>
 {/if}
 
-{#if room.wondering.length || room.room.suggestions.length}
+{#if !room.incident.mergedInto && (room.wondering.length || room.room.suggestions.length)}
 	<!-- The router can reach the fragment before the room has loaded. -->
 	<div
 		id="later"

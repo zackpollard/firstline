@@ -57,6 +57,14 @@ type statusBody struct {
 	ClearChecks []string              `json:"clearChecks,omitempty" doc:"IDs of firing checks a signed-in user marked as incorrect. Any other firing check that counts blocks resolution."`
 }
 
+type mergeBody struct {
+	Into   int64  `json:"into" minimum:"1"`
+	Reason string `json:"reason" minLength:"1" maxLength:"2000"`
+}
+type separateBody struct {
+	Reason string `json:"reason" minLength:"1" maxLength:"2000"`
+}
+
 type ownerBody struct {
 	Owner string `json:"owner" enum:"me,agent,none"`
 }
@@ -146,6 +154,16 @@ func (a *API) registerIncidents() {
 	})
 	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/status", "setIncidentStatus", "Move an incident on", func(ctx context.Context, in *ByIDSent[statusBody]) (*domain.Incident, error) {
 		return a.Incidents.SetStatus(ctx, actor(ctx), in.ID, core.StatusChange{To: in.Body.Status, PublicBody: in.Body.Update, Reason: in.Body.Reason, ClearChecks: in.Body.ClearChecks})
+	})
+	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/merge", "mergeIncidents", "Merge into another open incident", func(ctx context.Context, in *ByIDSent[mergeBody]) (*domain.Incident, error) {
+		k, err := a.Store.IncidentByNumber(ctx, in.Body.Into)
+		if err != nil {
+			return nil, err
+		}
+		return a.Incidents.Merge(ctx, actor(ctx), in.ID, k.ID, in.Body.Reason)
+	})
+	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/separate", "separateIncident", "Separate a merged incident", func(ctx context.Context, in *ByIDSent[separateBody]) (*domain.Incident, error) {
+		return a.Incidents.Separate(ctx, actor(ctx), in.ID, in.Body.Reason)
 	})
 	handle(a, domain.RoleResponder, tagIncidents, http.MethodPost, "/incidents/{id}/reopen", "reopenIncident", "Open a resolved incident again", func(ctx context.Context, in *ByIDSent[textBody]) (*domain.Incident, error) {
 		return a.Incidents.Reopen(ctx, actor(ctx), in.ID, in.Body.Body)

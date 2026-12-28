@@ -28,9 +28,24 @@ func elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh %02dm", minutes/60, minutes%60)
 }
 
+func mergedInto(number int64) string { return fmt.Sprintf("Merged into #%d", number) }
+
+func (s *Service) merged(number int64) post {
+	v := post{Text: mergedInto(number)}
+	if s.URL != nil {
+		v.Link = s.console(number)
+	}
+	return v
+}
+
 // overview is the card: the incident as it is now.
 func (p *pass) overview(ctx context.Context) post {
 	i := p.incident
+	if i.MergedInto != nil {
+		v := p.merged(i.MergedInto.Number)
+		v.Kind, v.Title = "card", titleOf(i)
+		return v
+	}
 	v := post{Kind: "card", Title: titleOf(i), State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}}
 	if i.ResolvedAt != nil {
 		v.State.Description = "Resolved after " + elapsed(i.ResolvedAt.Sub(i.OpenedAt))
@@ -161,6 +176,8 @@ func (p *pass) questions(ctx context.Context) error {
 			}
 		case q.AnsweredBy != "":
 			v.Body = append(v.Body, p.answered(ctx, q))
+		case p.incident.MergedInto != nil:
+			v.Body = append(v.Body, block{Text: "Not needed any more. " + mergedInto(p.incident.MergedInto.Number) + "."})
 		case q.IsNote(): // one that ended with its incident still holds
 			back, err := p.DB.TookBack(ctx, q)
 			if err != nil {

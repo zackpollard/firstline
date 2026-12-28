@@ -358,6 +358,8 @@ export function seed(now: number): Db {
 		byHand: 'degraded' | 'outage' | null = null
 	): Incident => ({
 		id: `inc_${number}`,
+		mergedInto: null,
+		mergedFrom: [],
 		number,
 		title,
 		titleLocked: false,
@@ -394,7 +396,10 @@ export function seed(now: number): Db {
 		...extra
 	});
 
+	const photos = { id: 'inc_142', number: 142 };
+	const errors = { id: 'inc_144', number: 144, title: 'Photos is slow' };
 	const incidents: Incident[] = [
+		incident(errors.number, errors.title, 11 * MIN, 2 * MIN, [['photos', 'degraded']], { mergedInto: photos, public: false }),
 		incident(
 			143,
 			'Backups is degraded',
@@ -410,6 +415,7 @@ export function seed(now: number): Db {
 			'degraded'
 		),
 		incident(142, 'Photos is down', 13 * MIN, null, [['photos', 'outage']], {
+			mergedFrom: [errors],
 			severity: 'critical',
 			status: 'identified',
 			summary:
@@ -486,6 +492,7 @@ export function seed(now: number): Db {
 	];
 
 	const checkLinks: Db['checkLinks'] = [
+		{ incidentId: errors.id, checkId: 'chk_higherrorrate', joinedAt: at(11 * MIN), clearedAt: null },
 		{ incidentId: 'inc_142', checkId: 'chk_photos-db-port', joinedAt: at(13 * MIN), clearedAt: null },
 		{ incidentId: 'inc_142', checkId: 'chk_photos-website', joinedAt: at(13 * MIN), clearedAt: null },
 		{ incidentId: 'inc_142', checkId: 'chk_higherrorrate', joinedAt: at(11 * MIN), clearedAt: null },
@@ -832,6 +839,10 @@ export function seed(now: number): Db {
 		'I ran docker network connect edge gateway. The checks passed again.',
 		'usr_priya'
 	);
+	const reason = 'Both checks fail because the Photos database is out of space.';
+	entry(errors.id, 11 * MIN, 'opened', system, `Opened: ${errors.title}`);
+	entry(errors.id, 9 * MIN, 'resolved', user('usr_tom'), 'Merged into #142', reason, { mergedInto: photos });
+	entry(photos.id, 9 * MIN, 'note', user('usr_tom'), 'Merged #144 into this incident', reason, { mergedFrom: errors });
 	const simple: [number, number, string][] = [
 		[141, 48, 'Connections are stable again.'],
 		[140, 9, 'Music is working again.'],

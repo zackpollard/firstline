@@ -98,3 +98,13 @@ func (s *Store) PagingOverride(ctx context.Context, id string) (string, error) {
 func (s *Store) PageState(ctx context.Context, id string) (domain.Page, error) {
 	return one(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages WHERE id=?`, id)
 }
+
+func (s *Store) MergedAcknowledgements(ctx context.Context, i domain.Incident) ([]domain.Page, error) {
+	ids := make([]string, len(i.MergedFrom))
+	for j, v := range i.MergedFrom {
+		ids[j] = v.ID
+	}
+	marks, args := in(ids)
+	return all(ctx, s, scanPage, `SELECT `+pageCols+` FROM pages p WHERE status='acked' AND incident_id IN `+marks+`
+ AND EXISTS(SELECT 1 FROM incidents a WHERE a.id=p.incident_id AND p.created_at>=a.active_since AND a.resolved_at>=?)`, append(args, ms(i.ActiveSince))...)
+}

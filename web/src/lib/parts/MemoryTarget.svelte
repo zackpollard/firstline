@@ -3,6 +3,7 @@
 	import { api, call } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 
 	let { id, short = false }: { id: string; short?: boolean } = $props();
 	const incident = resource(
@@ -10,7 +11,7 @@
 			if (!id.startsWith('inc_')) return null;
 			return (await call(api.GET('/api/v1/incidents/{id}', { params: { path: { id } }, signal }))).incident;
 		},
-		{ on: ['incident.updated'], when: (e) => e.incidentId === id }
+		{ on: ['incident.*'], when: (e) => e.incidentId === id || e.type === 'incident.merged' || e.type === 'incident.reopened' }
 	);
 	const known = $derived(id.startsWith('mem_') ? shared.memories.data?.find((m) => m.id === id) : undefined);
 	// An incoming link can come from a retired memory, which isn't in the active list.
@@ -27,6 +28,8 @@
 	<a class="link wrap-anywhere" href={resolve(`incidents/${incident.data?.number ?? id}`)}>
 		{#if incident.data}#{incident.data.number}{short ? '' : ' ' + visible(incident.data.title)}{:else}{id}{/if}
 	</a>
+	{#if incident.data?.mergedInto}
+		· <MergedInto into={incident.data.mergedInto} />{/if}
 {:else if id.startsWith('rbk_')}
 	<a class="link wrap-anywhere" href={resolve(`runbooks/${id}`)}>
 		{visible(shared.runbooks.data?.find((b) => b.id === id)?.title ?? id)}

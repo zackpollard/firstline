@@ -13,12 +13,12 @@
 </script>
 
 <div class="space-y-10">
-	{#if room.resolved}<Ending />{/if}
+	{#if room.resolved && !room.incident.mergedInto}<Ending />{/if}
 	<Learning />
 	<Affected />
-	<Outside />
+	{#if !room.incident.mergedInto}<Outside />{/if}
 	{#if room.detail.runbooks.length}<Runbooks />{/if}
 	<Memories />
-	<ResponderDetails />
+	{#if !room.incident.mergedInto}<ResponderDetails />{/if}
 	{#if !room.resolved}<Ending />{/if}
 </div>

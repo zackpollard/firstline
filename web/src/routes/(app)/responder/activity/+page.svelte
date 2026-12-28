@@ -4,6 +4,7 @@
 	import { slowClock } from '#lib/clock.svelte.ts';
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 	import { argsInShort, byDay, joined, olderThan, wanted, type Show } from '#lib/people/activity.ts';
 	import { Button, Empty, Loadable, PageTitle, Section, Select, Sheet, Time, Who } from '#lib/ui/index.ts';
 	import CallStatus from '#lib/parts/CallStatus.svelte';
@@ -16,7 +17,7 @@
 		);
 	const newest = resource((signal) => load(undefined, signal), { on: ['toolcall.changed'], every: 2_000 });
 	const incidents = resource((signal) => request(api.GET('/api/v1/incidents', { params: { query: { limit: 200 } }, signal })), {
-		on: ['incident.opened']
+		on: ['incident.opened', 'incident.merged', 'incident.reopened']
 	});
 
 	let older = $state.raw<ToolCall[]>([]);
@@ -79,6 +80,7 @@
 									<a class="link block truncate" href={resolve(`incidents/${about?.number ?? call.incidentId}`)}>
 										{about ? `#${about.number} ${about.title}` : 'An older incident'}
 									</a>
+									{#if about?.mergedInto}<MergedInto into={about.mergedInto} />{/if}
 								{/if}
 							</p>
 							<p class="max-md:col-start-2 max-md:mt-1"><CallStatus {call} /></p>

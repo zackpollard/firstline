@@ -170,6 +170,7 @@ type ChatPost struct {
 	PrivateTo string
 
 	Kind, Title, Text, Code, File string
+	Link                          string `json:",omitempty"` // a Firstline address in the text
 	Since                         time.Time
 	Message, Thread, Reply        string
 	Buttons                       []Button
@@ -254,7 +255,7 @@ func (p ChatPost) Plain() string {
 		}
 		lines = append(lines, v)
 	}
-	lines = append(lines, p.Text)
+	lines = append(lines, p.Text, p.Link)
 	var add func(Block)
 	add = func(b Block) {
 		v := b.Text

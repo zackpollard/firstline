@@ -2622,6 +2622,22 @@
           "id": {
             "type": "string"
           },
+          "mergedFrom": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentRef"
+            },
+            "type": "array"
+          },
+          "mergedInto": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncidentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "number": {
             "format": "int64",
             "type": "integer"
@@ -2711,6 +2727,8 @@
           }
         },
         "required": [
+          "mergedInto",
+          "mergedFrom",
           "id",
           "number",
           "title",
@@ -2951,6 +2969,26 @@
         "required": [
           "title",
           "severity"
+        ],
+        "type": "object"
+      },
+      "IncidentRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number"
         ],
         "type": "object"
       },
@@ -3606,6 +3644,26 @@
         ],
         "type": "object"
       },
+      "MergeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "into": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "into",
+          "reason"
+        ],
+        "type": "object"
+      },
       "Message": {
         "additionalProperties": false,
         "properties": {
@@ -3645,6 +3703,7 @@
           },
           "kind": {
             "enum": [
+              "merge",
               "brief",
               "alert",
               "recovery",
@@ -6951,6 +7010,20 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "SeparateBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -10689,6 +10762,67 @@
         ]
       }
     },
+    "/api/v1/incidents/{id}/merge": {
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "mergeIncidents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Merge into another open incident",
+        "tags": [
+          "Incidents"
+        ]
+      }
+    },
     "/api/v1/incidents/{id}/messages": {
       "get": {
         "description": "Needs the viewer role.",
@@ -11318,6 +11452,67 @@
         "summary": "Put the responder on it",
         "tags": [
           "Incident room"
+        ]
+      }
+    },
+    "/api/v1/incidents/{id}/separate": {
+      "post": {
+        "description": "Needs the responder role.",
+        "operationId": "separateIncident",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeparateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Separate a merged incident",
+        "tags": [
+          "Incidents"
         ]
       }
     },

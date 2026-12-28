@@ -25,6 +25,12 @@ describe('the overview', () => {
 		}
 	};
 
+	it('says where a recent incident was merged', async () => {
+		render(Overview);
+		const link = await screen.findByRole('link', { name: /Photos is slow.*Merged into #142/ });
+		expect(link.getAttribute('href')).toBe('/app/incidents/144');
+	});
+
 	it('goes on at the headline after the last page that nobody heard was taken with the keyboard', async () => {
 		failAll();
 		render(Overview);

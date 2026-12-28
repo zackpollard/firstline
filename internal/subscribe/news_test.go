@@ -30,10 +30,10 @@ func incidentDeps(t *testing.T, d Deps) incident.Deps {
 	return incident.Deps{Store: d.Store, Publisher: bus.New(d.Store, testLog(t)), Projector: projector{}, Settings: d.Settings, Clock: d.Clock, Log: testLog(t)}
 }
 
-func subscriber(t *testing.T, d Deps, address string) {
+func subscriber(t *testing.T, d Deps, address string, components ...string) {
 	t.Helper()
 	now := d.Clock.Now()
-	sub := domain.Subscription{ID: "sub_" + address, Kind: domain.SubscribeEmail, Target: address, TokenHash: address, ConfirmedAt: &now, CreatedAt: now}
+	sub := domain.Subscription{Components: components, ID: "sub_" + address, Kind: domain.SubscribeEmail, Target: address, TokenHash: address, ConfirmedAt: &now, CreatedAt: now}
 	ok, err := d.Store.CreateSubscription(t.Context(), sub)
 	must(t, err)
 	if !ok {
@@ -398,12 +398,89 @@ func TestSubscriberHearsTheEndAfterACheckMoves(t *testing.T) {
 		check.ComponentID = &mail.ID
 		must(t, db.ConfigureCheck(ctx, &check))
 		must(t, incidents.RefreshComponents(ctx, nil))
-		_, err = incidents.SetStatus(ctx, domain.UserActor("me"), i.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: "Fixed.", ClearChecks: []string{check.ID}})
+		// A merge must keep the original audience, even after the correction.
+		k, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: "Mail", Public: new(true)})
+		must(t, err)
+		tick(t, d)
+		_, err = incidents.Merge(ctx, domain.UserActor("me"), i.ID, k.ID, "Same failure")
+		must(t, err)
+		_, err = incidents.SetStatus(ctx, domain.UserActor("me"), k.ID, core.StatusChange{To: domain.IncidentResolved, PublicBody: "Fixed.", ClearChecks: []string{check.ID}})
 		must(t, err)
 		clk.Advance(time.Second)
 		tick(t, d)
 		if got := texts(m); len(got) != 2 || !strings.Contains(got[0], "a problem with Photos") || !strings.Contains(got[1], "Fixed.") {
 			t.Fatalf("%q", got)
 		}
+	})
+}
+
+func TestMergeSubscribers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		d, m := setup(t, db, clk)
+		d.PublishedURL = d.StatusURL
+		incidents := incident.New(incidentDeps(t, d))
+		open := func(name string) (string, string) {
+			c := domain.Component{Slug: name, Name: name, Public: true}
+			must(t, db.PutComponent(ctx, &c))
+			i, err := incidents.Open(ctx, domain.System, core.OpenIncident{Title: name, Automatic: true, Components: []domain.IncidentComponent{{ComponentID: c.ID, Impact: domain.ImpactOutage}}})
+			must(t, err)
+			return i.ID, c.ID
+		}
+		k, photos := open("photos")
+		a, uploads := open("uploads")
+		subscriber(t, d, "one@example.org", uploads)
+		subscriber(t, d, "both@example.org", photos, uploads)
+		var public, merged atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var item news
+			if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
+				t.Error(err)
+			}
+			if r.URL.Path == "/public" {
+				public.Add(1)
+				if item.MergedInto != nil || item.Type == core.EventIncidentMerged {
+					t.Error("public merge", item)
+				}
+			} else if item.Type == core.EventIncidentMerged {
+				merged.Add(1)
+				if item.Number != 2 || item.Status != "merged" || item.MergedInto == nil || item.MergedInto.Number != 1 || item.MergedInto.ID != k {
+					t.Error("wrong destination", item)
+				}
+			}
+		}))
+		defer srv.Close()
+		for path, inside := range map[string]bool{"/public": false, "/internal": true} {
+			_, _, err := New(d).AddWebhook(ctx, domain.System, srv.URL+path, nil, inside)
+			must(t, err)
+		}
+		tick(t, d)
+		by := domain.UserActor("sam")
+		_, err := incidents.Merge(ctx, by, a, k, "One disk")
+		must(t, err)
+		tick(t, d)
+		if len(m.sent) != 0 || public.Load() != 0 || merged.Load() != 1 {
+			t.Fatal("merge notifications", texts(m), public.Load(), merged.Load())
+		}
+		expect := func(want string) {
+			t.Helper()
+			tick(t, d)
+			tick(t, d)
+			if len(m.sent) != 2 || m.sent[0].To == m.sent[1].To {
+				t.Fatal("expected one email each", texts(m))
+			}
+			for _, v := range texts(m) {
+				if !strings.Contains(v, want) || !strings.Contains(v, "/incidents/1") {
+					t.Error(v)
+				}
+			}
+			m.sent = nil
+		}
+		_, err = incidents.PostUpdate(ctx, by, k, "Working on it.")
+		must(t, err)
+		expect("Working on it.")
+		_, err = incidents.SetStatus(ctx, by, k, core.StatusChange{To: domain.IncidentResolved, PublicBody: "This is resolved."})
+		must(t, err)
+		expect("This is resolved.")
 	})
 }

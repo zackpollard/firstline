@@ -3,6 +3,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { plural } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 	import { Empty, Sheet, Status } from '#lib/ui/index.ts';
 	import Approval from './Approval.svelte';
 	import { incidentOf, needs } from './needs.svelte.ts';
@@ -32,7 +33,9 @@
 				{/if}
 			</h3>
 			{#if incident}<p class="mt-1 flex gap-4">
-					<Status group="severity" value={incident.severity} /><Status group="incidentStatus" value={incident.status} />
+					<Status group="severity" value={incident.severity} />{#if incident.mergedInto}<MergedInto
+							into={incident.mergedInto}
+						/>{:else}<Status group="incidentStatus" value={incident.status} />{/if}
 				</p>{/if}
 			{#if group.page && !group.needs.some((need) => need.kind === 'page')}
 				<!-- The needs below explain it, so it isn't counted. Stopping the paging first is still worth a button. -->

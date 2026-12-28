@@ -151,9 +151,9 @@ export class World {
 		return entry;
 	}
 
-	touch(incident: Incident, changes: Partial<Incident>): Incident {
+	touch(incident: Incident, changes: Partial<Incident>, event: EventType = 'incident.updated'): Incident {
 		const next = this.patch(this.db.incidents, incident.id, { ...changes, version: incident.version + 1 });
-		this.publish('incident.updated', incident.id, incident.id);
+		this.publish(event, incident.id, incident.id);
 		return next;
 	}
 
@@ -172,6 +172,8 @@ export class World {
 		const number = Math.max(...this.db.incidents.map((i) => i.number)) + 1;
 		const now = this.now();
 		const incident: Incident = {
+			mergedInto: null,
+			mergedFrom: [],
 			id: `inc_${number}`,
 			number,
 			title: input.title,
@@ -225,9 +227,117 @@ export class World {
 		return this.touch(incident, { status: to });
 	}
 
+	latestPage(incident: Incident) {
+		return this.db.pages
+			.filter((p) => p.incidentId === incident.id && p.createdAt >= incident.activeSince)
+			.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+	}
+
+	merge(by: Actor, source: Incident, keeper: Incident, reason: string) {
+		if (source.id === keeper.id) throw new Refusal(409, "An incident can't be merged into itself.");
+		for (const i of [source, keeper]) {
+			if (i.mergedInto) throw new Refusal(409, `This was merged into #${i.mergedInto.number}.`);
+			if (i.status === 'resolved') throw new Refusal(409, `#${i.number} is closed. Both incidents must be open.`);
+		}
+		const action = this.db.toolCalls.find(
+			(c) =>
+				c.incidentId === source.id &&
+				(c.status === 'approved' || c.status === 'running') &&
+				['operate', 'write', 'dangerous'].includes(c.class)
+		);
+		if (action) throw new Refusal(409, `#${source.number} is still busy with ${action.tool}. Merge them when that's done.`);
+
+		const mergedInto = { id: keeper.id, number: keeper.number };
+		const mergedFrom = { id: source.id, number: source.number, title: source.title };
+		for (const other of source.mergedFrom) this.touch(this.incident(other.id), { mergedInto });
+		for (const check of this.db.checks) {
+			if (check.incidentId === source.id) {
+				const link = this.db.checkLinks.find((l) => l.incidentId === source.id && l.checkId === check.id);
+				if (link && !this.db.checkLinks.some((l) => l.incidentId === keeper.id && l.checkId === check.id))
+					this.db.checkLinks.push({ ...link, incidentId: keeper.id });
+				this.patch(this.db.checks, check.id, { incidentId: keeper.id, lastIncidentId: keeper.id });
+			} else if (check.lastIncidentId === source.id) this.patch(this.db.checks, check.id, { lastIncidentId: keeper.id });
+		}
+
+		const components = [...keeper.components];
+		for (const part of source.components) {
+			const index = components.findIndex((c) => c.componentId === part.componentId);
+			const old = components[index];
+			if (!old) components.push({ ...part, root: part.root && !components.some((c) => c.root) });
+			else {
+				const floor = worse(old.manualImpact ?? 'none', part.manualImpact ?? 'none');
+				components[index] = reckon(
+					{ ...old, worstImpact: worse(old.worstImpact, part.worstImpact) },
+					{ manualImpact: floor === 'none' ? null : floor },
+					this.now()
+				);
+			}
+		}
+		this.note(keeper.id, 'note', by, `Merged #${source.number} into this incident`, reason, { mergedFrom });
+		this.touch(keeper, {
+			mergedFrom: [...keeper.mergedFrom, mergedFrom, ...source.mergedFrom],
+			components,
+			severity: this.atLeast(source.severity, keeper.severity) ? source.severity : keeper.severity,
+			holdResolve: keeper.holdResolve || source.holdResolve || !source.automatic,
+			...(source.public && !keeper.public && { public: true, publicLocked: true, publicTitle: '' }),
+			...(source.ownerKind === 'user' &&
+				keeper.ownerKind !== 'user' && {
+					ownerKind: source.ownerKind,
+					ownerId: source.ownerId,
+					acknowledgedAt: source.acknowledgedAt
+				})
+		});
+		this.#resolve(by, { ...source, mergedInto }, reason, []);
+		this.say(keeper.id, 'in', 'merge', `#${source.number} was merged into this incident. ${reason}`);
+		return this.incident(keeper.id);
+	}
+
+	separate(by: Actor, source: Incident, reason: string) {
+		if (!source.mergedInto) throw new Refusal(409, "This incident hasn't been merged.");
+		// Only the nearest parent can give its checks back.
+		const keeper = this.db.incidents
+			.filter((i) => i.mergedFrom.some((r) => r.id === source.id))
+			.sort((a, b) => a.mergedFrom.length - b.mergedFrom.length)[0]!;
+		if (keeper.status === 'resolved') throw new Refusal(409, `#${keeper.number} is closed. Reopen or separate it first.`);
+		const family = new Set([source.id, ...source.mergedFrom.map((i) => i.id)]);
+		for (const other of source.mergedFrom)
+			this.touch(this.incident(other.id), { mergedInto: { id: source.id, number: source.number } });
+		const ids = new Set(this.db.checkLinks.filter((l) => l.incidentId === source.id).map((l) => l.checkId));
+		for (const check of this.db.checks)
+			if (check.incidentId === keeper.id && ids.has(check.id))
+				this.patch(this.db.checks, check.id, { incidentId: source.id, lastIncidentId: source.id });
+		this.db.checkLinks = this.db.checkLinks.filter((l) => l.incidentId !== keeper.id || !ids.has(l.checkId));
+		this.note(keeper.id, 'note', by, `#${source.number} is its own incident again`, reason);
+		this.note(source.id, 'reopened', by, `Separated from #${keeper.number}`, reason);
+		const restored = this.restoreImpacts(by, source);
+		this.touch(keeper, {
+			mergedFrom: keeper.mergedFrom.filter((r) => !family.has(r.id)),
+			components: keeper.components.filter(
+				(part) =>
+					!restored.some((c) => c.componentId === part.componentId) ||
+					this.db.checks.some((c) => c.incidentId === keeper.id && c.componentId === part.componentId)
+			)
+		});
+		this.touch(
+			source,
+			{
+				mergedInto: null,
+				components: restored,
+				status: 'investigating',
+				activeSince: this.now(),
+				resolvedAt: null,
+				stableSince: null
+			},
+			'incident.reopened'
+		);
+		this.recompute();
+		return this.incident(source.id);
+	}
+
 	#resolve(by: Actor, incident: Incident, reason: string, wrongChecks: readonly string[]): Incident {
 		const now = this.now();
-		for (const link of this.db.checkLinks) if (link.incidentId === incident.id) link.clearedAt ??= now;
+		const { mergedInto } = incident;
+		if (!mergedInto) for (const link of this.db.checkLinks) if (link.incidentId === incident.id) link.clearedAt ??= now;
 		for (const check of this.db.checks)
 			if (check.incidentId === incident.id)
 				this.patch(this.db.checks, check.id, {
@@ -235,15 +345,29 @@ export class World {
 					...(wrongChecks.includes(check.id) && { state: 'unknown', stateSince: now })
 				});
 		for (const call of this.db.toolCalls)
-			if (call.incidentId === incident.id && call.status === 'pending_approval')
+			if (call.incidentId === incident.id && call.status === 'pending_approval') {
 				this.setCall(call.id, { status: 'cancelled', finishedAt: now });
+				if (mergedInto)
+					this.note(incident.id, 'approval', system, `Approval for ${call.tool} cancelled`, `Merged into #${mergedInto.number}`, {
+						toolCallId: call.id
+					});
+			}
 		for (const question of this.db.questions) {
-			if (question.incidentId !== incident.id || question.status !== 'open' || question.quiet) continue;
-			this.patch(this.db.questions, question.id, { status: 'withdrawn' });
+			if (question.incidentId !== incident.id || question.status !== 'open' || (question.quiet && !mergedInto)) continue;
+			this.patch(this.db.questions, question.id, { status: 'withdrawn', ...(mergedInto && { answeredAt: now }) });
 			this.publish('question.changed', incident.id, question.id);
 		}
+		const latest = mergedInto && this.latestPage(incident);
 		for (const page of this.db.pages) {
-			if (page.incidentId !== incident.id || (page.status !== 'active' && page.status !== 'held')) continue;
+			if (page.incidentId !== incident.id) continue;
+			if (
+				mergedInto
+					? page !== latest || !['active', 'held', 'exhausted'].includes(page.status)
+					: !['active', 'held'].includes(page.status)
+			)
+				continue;
+			if (mergedInto)
+				this.note(incident.id, 'page', system, 'Page cancelled', `Merged into #${mergedInto.number}`, { pageId: page.id });
 			this.patch(this.db.pages, page.id, { status: 'cancelled', endedAt: now, nextAt: null });
 			this.publish('page.changed', incident.id, page.id);
 		}
@@ -253,19 +377,25 @@ export class World {
 			this.publish('run.changed', incident.id, run.id);
 		}
 		const cleared = incident.components.flatMap((c) => (c.manualImpact ? [[c.componentId, c.manualImpact]] : []));
-		this.note(incident.id, 'resolved', by, 'Resolved', reason, {
+		this.note(incident.id, 'resolved', by, mergedInto ? `Merged into #${mergedInto.number}` : 'Resolved', reason, {
+			...(mergedInto && { mergedInto }),
 			...{ from: incident.status, to: 'resolved' },
 			...(cleared.length && { clearedImpacts: Object.fromEntries(cleared) })
 		});
-		const next = this.touch(incident, {
-			status: 'resolved',
-			resolvedAt: now,
-			components: incident.components.map((c) => ({
-				...c,
-				...{ impact: 'none' as const, checkImpact: 'none' as const, manualImpact: null, recoveredAt: c.recoveredAt ?? now }
-			}))
-		});
-		this.publish('incident.resolved', incident.id, incident.id);
+		const next = this.touch(
+			incident,
+			{
+				mergedInto,
+				status: 'resolved',
+				resolvedAt: now,
+				components: incident.components.map((c) => ({
+					...c,
+					...{ impact: 'none' as const, checkImpact: 'none' as const, manualImpact: null, recoveredAt: c.recoveredAt ?? now }
+				}))
+			},
+			mergedInto ? 'incident.merged' : 'incident.updated'
+		);
+		if (!mergedInto) this.publish('incident.resolved', incident.id, incident.id);
 		this.recompute();
 		return next;
 	}

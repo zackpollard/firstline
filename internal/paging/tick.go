@@ -89,7 +89,15 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 	if err != nil {
 		return time.Time{}, err
 	}
-	reasons, next := automatic(i, pages, cfg, covered, active, now)
+	told := pages
+	if len(i.MergedFrom) > 0 {
+		prior, err := s.d.Store.MergedAcknowledgements(ctx, i)
+		if err != nil {
+			return time.Time{}, err
+		}
+		told = append(told, prior...)
+	}
+	reasons, next := automatic(i, told, cfg, covered, active, now)
 	remind, due, err := s.reminders(ctx, i, pages, time.Duration(cfg.RemindMinutes)*time.Minute, now)
 	if err != nil {
 		return next, err
@@ -129,6 +137,12 @@ func (s *Service) reconcile(ctx context.Context, i domain.Incident, r roster, cf
 		questions, err := s.take(ctx, i, now)
 		if err != nil {
 			return next, err
+		}
+		if len(i.MergedFrom) > 0 && slices.ContainsFunc(reasons, func(r domain.PageReason) bool { return r.Kind == domain.ReasonSeverity }) {
+			// The merge may have brought it, and ended the page that said so.
+			if err = s.replace(ctx, i); err != nil {
+				return next, err
+			}
 		}
 		reasons = append(reasons, questions...)
 		var held bool

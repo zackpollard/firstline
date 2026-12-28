@@ -163,3 +163,16 @@ func (s *Service) sameScript(ctx context.Context, call domain.ToolCall, spec dom
 	}
 	return asRefused(s.Requests.CommandUnchanged(ctx, runner.Name, a))
 }
+
+func (s *Service) WithdrawMerged(ctx context.Context, source, keeper domain.Incident) error {
+	calls, err := s.Store.PendingApprovals(ctx, source.ID)
+	if err != nil {
+		return err
+	}
+	for _, c := range calls {
+		if _, err := s.drop(ctx, c, domain.CallCancelled, fmt.Sprintf("Merged into #%d", keeper.Number)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

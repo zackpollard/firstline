@@ -23,6 +23,8 @@ type news struct {
 	Status     string    `json:"status"`
 	Components []string  `json:"components"`
 	Update     string    `json:"update,omitempty"`
+	// Only on incident.merged, for internal webhooks.
+	MergedInto *domain.IncidentRef `json:"mergedInto,omitempty"`
 	// When a maintenance window runs.
 	StartsAt *time.Time `json:"startsAt,omitempty"`
 	EndsAt   *time.Time `json:"endsAt,omitempty"`
@@ -87,7 +89,9 @@ func (s *Service) queue(ctx context.Context) error {
 func (s *Service) enqueue(ctx context.Context, e domain.Event, explained bool, subs []domain.Subscription, components map[string]domain.Component) error {
 	edited := details(e).Edited
 	// Re-read public fields at delivery in case a post was withdrawn.
-	e.Data = nil
+	if e.Type != core.EventIncidentMerged { // keep the destination even if someone separates them before delivery
+		e.Data = nil
+	}
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -95,7 +99,7 @@ func (s *Service) enqueue(ctx context.Context, e domain.Event, explained bool, s
 	for _, internal := range []bool{false, true} {
 		// Every note on the internal timeline is an incident.updated. What outsiders
 		// should know about such a change is posted as an update.
-		if !internal && e.Type == core.EventIncidentUpdated {
+		if !internal && (e.Type == core.EventIncidentUpdated || e.Type == core.EventIncidentMerged) {
 			continue
 		}
 		_, ids, visible, err := s.project(ctx, e, components, internal)
@@ -138,13 +142,14 @@ func explains(update, e domain.Event) bool {
 }
 
 type eventDetails struct {
-	MaintenanceID string `json:"maintenanceId"`
-	Edited        bool   `json:"edited"`
+	MergedInto    *domain.IncidentRef `json:"mergedInto"`
+	MaintenanceID string              `json:"maintenanceId"`
+	Edited        bool                `json:"edited"`
 }
 
-// details reads what an update's event says about it. Other events leave it empty.
+// details reads just the fields needed for notifications.
 func details(e domain.Event) (d eventDetails) {
-	if e.Type == core.EventUpdatePosted {
+	if e.Type == core.EventUpdatePosted || e.Type == core.EventIncidentMerged {
 		_ = json.Unmarshal(e.Data, &d) // without it, the update counts as a new one
 	}
 	return d
@@ -223,7 +228,7 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 		if err != nil {
 			return missing(err)
 		}
-		if !i.Public && !internal {
+		if !internal && (!i.Public || i.MergedInto != nil) {
 			return missing(nil)
 		}
 		if i.Public && s.PublishedURL != nil {
@@ -236,6 +241,11 @@ func (s *Service) project(ctx context.Context, e domain.Event, components map[st
 		}
 		if e.Type != core.EventUpdatePosted {
 			n.Status = string(status)
+			if internal && e.Type == core.EventIncidentMerged {
+				n.Status, n.MergedInto = "merged", details(e).MergedInto
+			} else if i.MergedInto != nil {
+				n.Status = "merged"
+			}
 		}
 		for _, ic := range i.Components {
 			if ic.ImpactSoFar() != domain.ImpactNone {

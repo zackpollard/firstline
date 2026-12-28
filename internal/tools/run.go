@@ -239,6 +239,9 @@ func (s *Service) holdOpen(ctx context.Context, incidentID string) (*domain.Inci
 	if err != nil {
 		return nil, err
 	}
+	if err := incident.CheckMerged(); err != nil {
+		return nil, err
+	}
 	if !incident.Status.Open() {
 		return nil, domain.Invalid("", "Incident %d is resolved, so this no longer applies.", incident.Number)
 	}
@@ -260,6 +263,26 @@ func (s *Service) platformFailure(call domain.ToolCall, err error) result {
 	}
 }
 
+// A read can finish after a merge. Keep the stored
+// call on its incident and report the result in the room that's still open.
+func (s *Service) resultRoom(ctx context.Context, call *domain.ToolCall) error {
+	if call.IncidentID == nil {
+		return nil
+	}
+	id := *call.IncidentID
+	if err := s.Store.LockToolCalls(ctx, id); err != nil {
+		return err
+	}
+	if parent, err := s.Store.MergeParent(ctx, id); err != nil || parent == "" {
+		return err
+	}
+	to, err := s.Store.MergedInto(ctx, id)
+	if to != nil {
+		call.IncidentID = &to.ID
+	}
+	return err
+}
+
 // finish records a result in its own transaction, which the caller going away doesn't
 // cancel. If the call was settled meanwhile, that stands.
 func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) (domain.ToolCall, result, error) {
@@ -268,6 +291,9 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 	var done domain.ToolCall
 	err := s.Store.Tx(ctx, func(ctx context.Context) (err error) {
 		if err := s.lookAgain(ctx, call, res); err != nil {
+			return err
+		}
+		if err := s.resultRoom(ctx, &call); err != nil {
 			return err
 		}
 		done, err = s.finishIn(ctx, call, &res)
@@ -334,6 +360,9 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	// What a platform tool did is already on the timeline, written by the service it used.
 	if call.Class != domain.ClassPlatform || approved {
 		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, call.ActionName(runner)+" "+endedAs(call), call.ArgumentLines()); err != nil {
+			if call.Tool == "merge_incidents" && errors.Is(err, domain.ErrConflict) {
+				return call, nil // the merge itself ended this run
+			}
 			return call, err
 		}
 	}

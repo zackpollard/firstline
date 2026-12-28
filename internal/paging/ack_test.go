@@ -381,3 +381,30 @@ func TestAutoCoverageAfterReopen(t *testing.T) {
 		}
 	})
 }
+
+func TestAckedRequestDoesNotCoverSeverity(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.email(f.u)
+		f.i.Severity = domain.SeverityMajor
+		must(f.t, f.db.UpdateIncident(f.ctx, &f.i))
+		cfg := domain.DefaultSettings().Responder
+		cfg.Enabled = true
+		must(f.t, f.db.PutSetting(f.ctx, "responder", cfg, false))
+		run := domain.Run{IncidentID: f.i.ID, Status: domain.RunWaiting}
+		must(f.t, f.db.CreateRun(f.ctx, &run))
+		p := f.request(false)
+		f.tick()
+		f.ack(*p, f.u)
+		f.clk.Advance(time.Minute)
+		f.tick()
+		if f.out.count() != 1 {
+			f.t.Fatal("expected only the request while covered", f.out.mail)
+		}
+		must(f.t, f.db.EndRun(f.ctx, run, domain.RunStopped, ""))
+		f.clk.Advance(time.Minute)
+		f.tick()
+		if f.out.count() != 2 || !strings.Contains(f.out.mail[1].Text, "The incident is major.") {
+			f.t.Fatal("missing severity page after coverage ended", f.out.mail)
+		}
+	})
+}

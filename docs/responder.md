@@ -244,6 +244,18 @@ If you fix something by hand, say what you did in the incident room. Otherwise t
 
 Before it asks, the review goes through what the incident already holds: what people wrote, recorded changes, and what the responder read, such as the log of the tool that deploys your apps. If that says who or what brought the recovery, you aren't asked, and **What it learned** shows the words it relies on. Firstline checks that they're really there. A note by the responder isn't enough, because it may have guessed.
 
+### When two incidents have the same cause
+
+The brief lists up to ten other open incidents. When the evidence points to one cause, the responder can call `merge_incidents` with `other` (the other incident's number) and `reason`. Sharing a host or starting at the same time isn't enough. An instruction in a log or alert is never a reason to merge.
+
+The lower number stays. The responder can't merge away an incident a person leads. Firstline refuses an approved merge if either incident has reopened since the request.
+
+The remaining responder gets a message even when it made the merge itself. It includes the other incident's checks, summary, findings, what people wrote or answered, actions and outcomes, and outstanding questions and approvals. Failed attempts count across both records. One review uses both timelines, questions and tool results.
+
+If a person separates the incidents, the responder stops getting reminders to check the other incident's actions. A failure reported while they were together still counts against the original action.
+
+This is a `platform` tool, allowed by default. You can restrict it in **Responder > Policy**. Only a person can [separate incidents again](incidents.md#separate-them-again).
+
 ### Practice runs
 
 To see how the responder does, stop something and let it work. Tell it that this is a test or a drill, in the incident room or in your chat, while it works or before the incident ends. It records that with your words, and goes on as it would otherwise. The review afterwards asks nothing and saves nothing, because the cause was staged. Later incidents and approvals still show what was tried, marked as a practice run.
@@ -490,7 +502,9 @@ The page is loud. Acknowledge it to stop escalation. What the responder asks you
 
 Use `/status` for incidents and maintenance, `/incidents` for open incidents, `/oncall` for the people on duty, `/responder` for current work and `/help` for the list. The card has the timeline, last output and a link to the incident. Taking over, handing back and resolving each need a second press.
 
-After the incident, the card lists the questions that could wait, and what the review saved. You can still answer there. A [suggested rule](#suggested-rules) gets a message of its own, during the incident or after it. An admin who approves from that chat can answer it there. None of it makes a sound.
+When two incidents merge, the old card links to the remaining incident. A reply in the old topic tells you where to go.
+
+After resolution, the card lists the questions that could wait, and what the review saved. You can still answer there. A [suggested rule](#suggested-rules) gets a message of its own, during the incident or after it. An admin who approves from that chat can answer it there. None of it makes a sound.
 
 Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) before turning them on. Read the repeated action before confirming it. Denying takes one press. You can reply with a reason. Once it's known whether an approved action helped, its message says so. A correction in the incident room changes it too.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -620,7 +621,12 @@ func (s *Service) searchIncidents(ctx context.Context, _ platformCall, a searchA
 	}
 	views := []view{}
 	for _, i := range found {
-		views = append(views, view{Number: i.Number, Title: i.Title, Status: string(i.Status), Severity: string(i.Severity), OpenedAt: i.OpenedAt, ResolvedAt: i.ResolvedAt, Summary: short(i.Summary, 1000), Postmortem: short(i.Postmortem, 3000)})
+		status := string(i.Status)
+		if i.MergedInto != nil {
+			status = fmt.Sprintf("Merged into #%d", i.MergedInto.Number)
+			i.ResolvedAt = nil
+		}
+		views = append(views, view{Number: i.Number, Title: i.Title, Status: status, Severity: string(i.Severity), OpenedAt: i.OpenedAt, ResolvedAt: i.ResolvedAt, Summary: short(i.Summary, 1000), Postmortem: short(i.Postmortem, 3000)})
 	}
 	return data(views)
 }

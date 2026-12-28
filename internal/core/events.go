@@ -5,6 +5,7 @@ package core
 const (
 	EventIncidentOpened    = "incident.opened"
 	EventIncidentUpdated   = "incident.updated"
+	EventIncidentMerged    = "incident.merged"
 	EventIncidentResolved  = "incident.resolved"
 	EventIncidentReopened  = "incident.reopened"
 	EventTimelineAppended  = "timeline.appended"

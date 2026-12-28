@@ -149,7 +149,7 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incid
 		query += ` AND status = 'resolved'`
 	}
 	if f.PublicOnly {
-		query += ` AND public = TRUE`
+		query += ` AND public = TRUE AND merged_into IS NULL`
 	}
 	if f.ComponentID != "" {
 		query, args = query+` AND id IN (SELECT incident_id FROM incident_components WHERE component_id = ?)`, append(args, f.ComponentID)
@@ -185,7 +185,18 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]domain.Incid
 	return list, s.fillIncidentComponents(ctx, list)
 }
 
+// fillIncidentComponents also fills in the merges. Some lists have no limit, and a statement may only
+// have so many parameters.
 func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incident) error {
+	for batch := range slices.Chunk(list, 500) {
+		if err := s.fillIncidentBatch(ctx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) fillIncidentBatch(ctx context.Context, list []domain.Incident) error {
 	ids, at := make([]string, len(list)), map[string]int{}
 	for i, v := range list {
 		ids[i], at[v.ID] = v.ID, i
@@ -210,7 +221,7 @@ func (s *Store) fillIncidentComponents(ctx context.Context, list []domain.Incide
 		i := at[r.incidentID]
 		list[i].Components = append(list[i].Components, r.IncidentComponent)
 	}
-	return nil
+	return s.fillMerges(ctx, list, ids, at)
 }
 
 // Incident checks -------------------------------------------------------------

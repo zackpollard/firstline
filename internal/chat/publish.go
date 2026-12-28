@@ -94,7 +94,9 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 	}
 	p.Title, p.Text = redact.StoredText(p.Title), redact.StoredText(p.Text)
 	var tokens map[string]string
-	if f.Buttons {
+	if i.MergedInto != nil {
+		p.Buttons = nil
+	} else if f.Buttons {
 		tokens = s.arm(&p, i, ttl)
 	} else {
 		s.spell(&p, i)

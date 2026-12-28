@@ -147,13 +147,3 @@ func (p *pass) wonders(ctx context.Context, v *post) error {
 func (p *pass) answered(ctx context.Context, q domain.Question) block {
 	return block{Kind: "quote", Credit: redact.StoredText(p.person(ctx, q.AnsweredBy)), Text: redact.StoredText(q.Answer)}
 }
-
-// waiting reports whether an incident is over, with the questions that a text about it can answer.
-func (s *Service) waiting(ctx context.Context, incident string) (over bool, list []domain.Question, err error) {
-	i, err := s.DB.Incident(ctx, incident)
-	if err != nil || i.Status.Open() {
-		return false, nil, err
-	}
-	list, err = s.DB.IncidentQuestions(ctx, incident)
-	return true, slices.DeleteFunc(list, func(q domain.Question) bool { return !q.Quiet || q.Status != domain.QuestionOpen }), err
-}

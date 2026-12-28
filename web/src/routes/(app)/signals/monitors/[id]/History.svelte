@@ -8,6 +8,7 @@
 	import { percentText } from '#lib/config/uptime.ts';
 	import { resource } from '#lib/data/index.ts';
 	import { duration, shortDate } from '#lib/format.ts';
+	import MergedInto from '#lib/room/MergedInto.svelte';
 	import { Empty, Loadable, Section, Table, Time } from '#lib/ui/index.ts';
 	import ResponseChart from './ResponseChart.svelte';
 	import Runs from './Runs.svelte';
@@ -44,6 +45,7 @@
 
 {#snippet incidentTitle(incident: Incident)}
 	<a href={resolve(`incidents/${incident.number}`)} class="link font-semibold">#{incident.number} {incident.title}</a>
+	{#if incident.mergedInto}<p class="text-sm text-ink-2"><MergedInto into={incident.mergedInto} /></p>{/if}
 {/snippet}
 {#snippet incidentWhen(incident: Incident)}<Time at={incident.openedAt} />{/snippet}
 {#snippet incidentLength(incident: Incident)}

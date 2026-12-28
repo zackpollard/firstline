@@ -90,6 +90,16 @@ func (s *Service) renderAll(ctx context.Context, files *staticCopy) error {
 			return err
 		}
 	}
+	merged, err := s.Store.PublicMergedNumbers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range merged {
+		err := page(index(incidentPage(n)), func(b base) (content, error) { return s.incidentContent(ctx, b, n) })
+		if err != nil && !errors.Is(err, domain.ErrNotFound) { // the destination can have become private
+			return err
+		}
+	}
 	windows, err := s.Store.PublicMaintenances(ctx)
 	if err != nil {
 		return err

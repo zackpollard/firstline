@@ -50,6 +50,11 @@ func nameOf(u domain.User) string {
 	return u.Name
 }
 
+// movedError says where the incident of a page went. Other pages have just ended.
+type movedError struct{ error }
+
+func (e movedError) Unwrap() error { return e.error }
+
 func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.Page, error) {
 	original, err := s.d.Store.PageState(ctx, pageID)
 	if err != nil {
@@ -60,6 +65,9 @@ func (s *Service) Ack(ctx context.Context, pageID, userID, via string) (*domain.
 		i, err := s.d.Store.LockPagingIncident(ctx, original.IncidentID)
 		if err != nil {
 			return err
+		}
+		if to := i.MergedInto; to != nil {
+			return movedError{domain.Conflict("Merged into #%d. %s", to.Number, s.room(to.Number))}
 		}
 		p, err = s.d.Store.LatestPage(ctx, i.ID)
 		if err != nil {
@@ -112,7 +120,7 @@ var ackTemplate = template.Must(template.New("ack").Parse(`<!doctype html>
 <title>Firstline · {{.Title}}</title>
 <style>body{font:1.1rem/1.5 system-ui;margin:10vh auto;padding:0 1.25rem;max-width:34rem;color:#182536}p{white-space:pre-wrap;overflow-wrap:anywhere}button{font:inherit;color:white;background:#174f46;border:0;border-radius:.4rem;padding:.8rem 1.4rem;cursor:pointer}a{color:#174f46}</style>
 <main>Firstline<h1>{{.Title}}</h1>
-{{if .Acked}}<p>Acknowledged by {{.Name}}.</p><a href="{{.URL}}">Open incident room</a>
+{{if .Merged}}<a href="{{.URL}}">Open incident room</a>{{else if .Acked}}<p>Acknowledged by {{.Name}}.</p><a href="{{.URL}}">Open incident room</a>
 {{else}}<p>{{.Body}}</p><form method="post"><button>Acknowledge</button></form>{{end}}</main></html>`))
 
 func (s *Service) AckHandler() http.Handler {
@@ -120,6 +128,11 @@ func (s *Service) AckHandler() http.Handler {
 	mux.HandleFunc("GET /ack/{token}", s.ackPage)
 	mux.HandleFunc("POST /ack/{token}", s.ackPage)
 	return mux
+}
+
+type ackView struct {
+	Title, Body, Name, URL string
+	Acked, Merged          bool
 }
 
 func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +145,16 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 		ackError(w, err)
 		return
 	}
+	// A merge can win the lock while the POST waits. Read the destination
+	// after the attempt so even that response points to the right room.
+	var postErr error
+	if r.Method == http.MethodPost {
+		_, postErr = s.Ack(ctx, d.PageID, d.UserID, "the signed link")
+		if postErr != nil && !errors.Is(postErr, domain.ErrConflict) {
+			ackError(w, postErr)
+			return
+		}
+	}
 	p, err := s.d.Store.PageState(ctx, d.PageID)
 	if err != nil {
 		ackError(w, err)
@@ -142,22 +165,25 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 		ackError(w, err)
 		return
 	}
-	last, err := s.d.Store.LatestPage(ctx, i.ID)
-	if err != nil {
-		ackError(w, err)
+	if to := i.MergedInto; to != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = ackTemplate.Execute(w, ackView{Title: fmt.Sprintf("Merged into #%d", to.Number), URL: s.room(to.Number), Merged: true})
 		return
 	}
-	if last.ID != p.ID || p.Status == domain.PageCancelled || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
-		ackError(w, domain.ErrConflict)
+	if postErr != nil {
+		ackError(w, postErr)
 		return
 	}
-	if r.Method == http.MethodPost {
-		updated, err := s.Ack(ctx, d.PageID, d.UserID, "the signed link")
+	if r.Method != http.MethodPost {
+		last, err := s.d.Store.LatestPage(ctx, i.ID)
 		if err != nil {
 			ackError(w, err)
 			return
 		}
-		p = *updated
+		if last.ID != p.ID || p.Status == domain.PageCancelled || !i.Status.Open() || p.CreatedAt.Before(i.ActiveSince) {
+			ackError(w, domain.ErrConflict)
+			return
+		}
 	}
 	name := "a former user"
 	if p.AckedBy != nil {
@@ -169,10 +195,7 @@ func (s *Service) ackPage(w http.ResponseWriter, r *http.Request) {
 		name = nameOf(u)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := ackTemplate.Execute(w, struct {
-		Title, Body, Name, URL string
-		Acked                  bool
-	}{p.Title, p.Body, name, s.room(i.Number), p.Status == domain.PageAcked}); err != nil {
+	if err := ackTemplate.Execute(w, ackView{p.Title, p.Body, name, s.room(i.Number), p.Status == domain.PageAcked, false}); err != nil {
 		s.d.Log.Warn("Could not display the acknowledgement page")
 	}
 }
@@ -235,6 +258,10 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var moved string
+	if to, ok := errors.AsType[movedError](err); ok {
+		moved = to.Error()
+	}
 	w.Header().Set("Content-Type", "application/xml")
-	_, _ = fmt.Fprint(w, handler.Reply(ack, obsolete(err))) //nolint:gosec // The adapter chooses fixed XML from two booleans.
+	_, _ = fmt.Fprint(w, handler.Reply(ack, obsolete(err), moved)) //nolint:gosec // The adapter escapes the text in the XML.
 }

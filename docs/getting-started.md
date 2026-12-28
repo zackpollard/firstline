@@ -20,7 +20,7 @@ Other ways to run it: [Docker Swarm](../deploy/swarm/stack.yaml), [Kubernetes](.
 
 Under **Components**, add the things people depend on: Photos, Mail, Files. Mark them public to show them on the status page.
 
-Add the things *those* depend on as well, such as the host or the database, and leave them internal. Then say what depends on what. That's what turns forty alerts from one dead host into a single incident with the cause named.
+Add the things *those* depend on as well, such as the host or the database, and leave them internal. Then say what depends on what. That's what turns forty alerts from one dead host into a single incident with the cause named. If you find the connection later, you can [merge two incidents](incidents.md#merge-two-incidents).
 
 ## 3. Say what checks it
 

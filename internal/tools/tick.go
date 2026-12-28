@@ -15,7 +15,7 @@ import (
 func (s *Service) Name() string { return "tools" }
 
 func (s *Service) Wakes() []string {
-	return []string{core.EventToolCallChanged, core.EventPageChanged, core.EventRunChanged, core.EventIncidentResolved, core.EventRunnerChanged, core.EventSettingsChanged}
+	return []string{core.EventToolCallChanged, core.EventPageChanged, core.EventRunChanged, core.EventIncidentResolved, core.EventIncidentMerged, core.EventRunnerChanged, core.EventSettingsChanged}
 }
 
 // Tick settles calls that were lost, looks after approvals, and runs approved calls.

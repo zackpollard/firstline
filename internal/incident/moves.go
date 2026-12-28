@@ -46,19 +46,23 @@ func (s *Service) correctAssignments(ctx context.Context, c *change, byID map[st
 			c.Components = append(c.Components, before)
 		} else {
 			dest.Root = dest.Root || before.Root
-			if before.AddedAt.Before(dest.AddedAt) {
-				dest.AddedAt = before.AddedAt
-			}
-			if before.WorstImpact == domain.ImpactOutage && (dest.WorstImpact != domain.ImpactOutage || endsLater(before.OutageEndedAt, dest.OutageEndedAt)) {
-				dest.OutageEndedAt = before.OutageEndedAt
-			}
-			if before.WorstImpact.Status().Worse(dest.WorstImpact.Status()) {
-				dest.WorstImpact = before.WorstImpact
-			}
+			combineHistory(dest, before)
 		}
 		c.corrections = append(c.corrections, correction{incident: c.ID, from: m.From, to: m.To, since: before.AddedAt})
 		c.record(domain.TimelineComponent, byID[m.From].Name+" was removed, because its check belongs to "+byID[m.To].Name, "",
 			map[string]any{"movedFrom": m.From, "movedTo": m.To, "checkId": m.CheckID})
 	}
 	return s.d.Store.RememberAssignments(ctx, c.ID)
+}
+
+func combineHistory(dest *domain.IncidentComponent, before domain.IncidentComponent) {
+	if before.AddedAt.Before(dest.AddedAt) {
+		dest.AddedAt = before.AddedAt
+	}
+	if before.WorstImpact == domain.ImpactOutage && (dest.WorstImpact != domain.ImpactOutage || endsLater(before.OutageEndedAt, dest.OutageEndedAt)) {
+		dest.OutageEndedAt = before.OutageEndedAt
+	}
+	if before.WorstImpact.Status().Worse(dest.WorstImpact.Status()) {
+		dest.WorstImpact = before.WorstImpact
+	}
 }

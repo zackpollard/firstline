@@ -13,7 +13,7 @@
 	import EventLine from './EventLine.svelte';
 	import PagingLine from './PagingLine.svelte';
 	import { useRoom } from './room.svelte.ts';
-	import type { StoryItem } from './story.ts';
+	import { together, type StoryItem } from './story.ts';
 	import ToldLine from './ToldLine.svelte';
 
 	interface Props {
@@ -60,7 +60,7 @@
 		{:else if item.kind === 'question'}
 			<p class="font-semibold text-work-text">The responder asked</p>
 			<Markdown text={item.question.body} />
-			{#if item.question.status === 'open'}
+			{#if item.question.status === 'open' && !room.incident.mergedInto}
 				<p class="mt-1 flex flex-wrap items-center gap-x-3">
 					{#if item.question.quiet}<span class="text-ink-2">It can wait until you have time.</span><a href="#later" class="link">
 							Answer it
@@ -68,7 +68,12 @@
 					{:else}<Status group="questionStatus" value="open" /><a href="#needs" class="link">Answer it</a>{/if}
 				</p>
 			{:else if item.question.status === 'withdrawn'}
-				<p class="mt-1"><Status group="questionStatus" value="withdrawn" /></p>
+				<p class="mt-1">
+					<Status group="questionStatus" value="withdrawn" />
+					{#if room.incident.mergedInto && item.question.answeredAt && room.incident.resolvedAt && together(item.question.answeredAt, room.incident.resolvedAt)}
+						when this was merged into #{room.incident.mergedInto.number}.
+					{/if}
+				</p>
 			{/if}
 		{:else if item.kind === 'answer'}
 			<div class="border-l-4 border-ink bg-surface py-2 pr-3 pl-3.5">
@@ -95,7 +100,7 @@
 				<div class="px-3.5 pt-1.5 pb-3">
 					<p class="font-semibold">{word('incidentStatus', publicStatus(item.update.status as Incident['status'])).label}</p>
 					<Markdown text={item.update.body} />
-					{#if room.incident.public}
+					{#if room.incident.public && !room.incident.mergedInto}
 						<Button
 							size="small"
 							look="quiet"

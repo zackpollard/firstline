@@ -12,6 +12,7 @@
 			on: ['incident.*', 'update.posted', 'check.changed'],
 			when: (event) => {
 				const shown = detail.data;
+				if (shown?.incident.mergedInto && (event.type === 'incident.merged' || event.type === 'incident.reopened')) return true;
 				if (!shown) return true; // What's being loaded may be older than this event.
 				return event.incidentId === shown.incident.id || shown.checks.some((check) => check.id === event.objectId);
 			}

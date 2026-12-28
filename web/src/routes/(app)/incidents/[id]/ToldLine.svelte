@@ -9,6 +9,7 @@
 	const about: Record<Message['kind'], string> = {
 		brief: 'what is wrong, and what it may do',
 		alert: 'that a check started failing',
+		merge: 'what happened in the other incident',
 		recovery: 'that a check recovered',
 		approval: 'what became of something it asked to run',
 		ack: 'who acknowledged the page',

@@ -144,6 +144,14 @@ export function byDay(items: readonly StoryItem[]): { day: string; at: string; i
 	return days;
 }
 
+/** The timeline keeps the original destination even when that incident is merged again. */
+export function mergedInto(entry: TimelineEntry): number | undefined {
+	const ref = fields(entry)['mergedInto'];
+	if (entry.kind === 'resolved' && ref && typeof ref === 'object' && 'number' in ref && typeof ref.number === 'number')
+		return ref.number;
+	return undefined;
+}
+
 /** The ID that a timeline entry carries about something else, or an empty string. */
 export function reference(entry: Pick<TimelineEntry, 'data'>, name: string): string {
 	const value = fields(entry)[name];

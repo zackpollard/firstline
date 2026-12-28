@@ -47,6 +47,9 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 		if err != nil {
 			return err
 		}
+		if err := i.CheckMerged(); err != nil {
+			return err
+		}
 		if !i.Status.Open() {
 			return domain.Conflict("The incident is resolved. Reopen it before paging someone.")
 		}
@@ -300,20 +303,26 @@ func (s *Service) unreachableNote(ctx context.Context, p domain.Page, tried bool
 }
 
 func (s *Service) cancel(ctx context.Context, p domain.Page, reason string) error {
+	return s.endPage(ctx, p, domain.PageCancelled, reason)
+}
+
+func (s *Service) endPage(ctx context.Context, p domain.Page, status domain.PageStatus, reason string) error {
 	if err := s.sentNote(ctx, p); err != nil {
 		return err
 	}
 	old := p
 	now := s.d.Clock.Now()
-	p.Status, p.NextAt, p.EndedAt, p.UpdatedAt = domain.PageCancelled, nil, &now, now
+	p.Status, p.NextAt, p.EndedAt, p.UpdatedAt = status, nil, &now, now
 	if err := s.d.Store.SavePage(ctx, old, p); err != nil {
 		return err
 	}
 	if err := s.d.Store.StopPageDeliveries(ctx, p); err != nil {
 		return err
 	}
-	if err := s.note(ctx, domain.System, p, "Page cancelled", reason); err != nil {
-		return err
+	if status == domain.PageCancelled {
+		if err := s.note(ctx, domain.System, p, "Page cancelled", reason); err != nil {
+			return err
+		}
 	}
 	return s.changed(ctx, p)
 }

@@ -33,7 +33,7 @@ var (
 func (*Service) Name() string { return "status" }
 func (*Service) Wakes() []string {
 	return []string{core.EventCheckChanged, core.EventIncidentOpened, core.EventIncidentUpdated,
-		core.EventIncidentResolved, core.EventIncidentReopened, core.EventMaintenance, core.EventComponentsChanged, core.EventSettingsChanged}
+		core.EventIncidentResolved, core.EventIncidentMerged, core.EventIncidentReopened, core.EventMaintenance, core.EventComponentsChanged, core.EventSettingsChanged}
 }
 func (s *Service) Tick(ctx context.Context) (time.Time, error) { return s.project(ctx, nil) }
 func (s *Service) Recompute(ctx context.Context, ids ...string) error {

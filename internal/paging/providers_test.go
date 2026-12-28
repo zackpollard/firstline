@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 )
@@ -254,19 +255,10 @@ func TestTwilio(t *testing.T) {
 				f.tick()
 				token := f.s.token(f.latest().Deliveries[0].ID)
 				path := "/hooks/" + string(kind) + "/" + token
+				var reply string
 				callback := func(host string, values url.Values) int {
-					req := httptest.NewRequest("POST", path, strings.NewReader(values.Encode()))
-					req.Host = "proxy.internal"
-					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-					data := host + path
-					for _, k := range slices.Sorted(maps.Keys(values)) {
-						data += k + values.Get(k)
-					}
-					h := hmac.New(sha1.New, []byte("secret"))
-					h.Write([]byte(data))
-					req.Header.Set("X-Twilio-Signature", base64.StdEncoding.EncodeToString(h.Sum(nil)))
-					w := httptest.NewRecorder()
-					f.s.HookHandler().ServeHTTP(w, req)
+					w := f.twilioCallback(host, path, values)
+					reply = w.Body.String()
 					return w.Code
 				}
 				fields := url.Values{"Digits": {"1"}, "From": {"+12025550002"}, "To": {"+12025550001"}, "Body": {"ACK"}}
@@ -282,6 +274,29 @@ func TestTwilio(t *testing.T) {
 				fields.Set("Body", "ACK")
 				if callback("https://firstline.example", fields) != 200 || f.latest().Status != domain.PageAcked {
 					t.Fatal("not acknowledged")
+				}
+				f.i.Status = domain.IncidentResolved
+				must(t, f.db.UpdateIncident(f.ctx, &f.i))
+				want := "<Response/>"
+				if kind == "twilio_voice" {
+					want = "<Response><Say>This did not count. The page has ended. Check the incident room.</Say></Response>"
+				}
+				if callback("https://firstline.example", fields) != 200 || reply != want {
+					t.Fatal(reply)
+				}
+				f.i.Status = domain.IncidentInvestigating
+				must(t, f.db.UpdateIncident(f.ctx, &f.i))
+				k := f.keeper()
+				next, err := f.s.Page(f.ctx, domain.System, core.PageRequest{IncidentID: k.ID, Kind: domain.ReasonRequested, Text: "Check the disk."})
+				must(t, err)
+				f.mergeInto(k)
+				if callback("https://firstline.example", fields) != 200 || !strings.Contains(reply, "Merged into #2. https://firstline.example/app/incidents/2") {
+					t.Fatal(reply)
+				}
+				page, err := f.db.LatestPage(f.ctx, k.ID)
+				must(t, err)
+				if page.ID != next.ID || !page.Status.Live() {
+					t.Fatal(page)
 				}
 			})
 		})
@@ -683,4 +698,72 @@ func TestLiveChannelProtectedUntilAcknowledged(t *testing.T) {
 		}
 		must(t, f.db.DeleteUser(f.ctx, f.u.ID))
 	})
+}
+
+func (f *fixture) twilioCallback(host, path string, values url.Values) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", path, strings.NewReader(values.Encode()))
+	req.Host = "proxy.internal"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	data := host + path
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		data += k + values.Get(k)
+	}
+	h := hmac.New(sha1.New, []byte("secret"))
+	h.Write([]byte(data))
+	req.Header.Set("X-Twilio-Signature", base64.StdEncoding.EncodeToString(h.Sum(nil)))
+	w := httptest.NewRecorder()
+	f.s.HookHandler().ServeHTTP(w, req)
+	return w
+}
+
+func TestMergeReplacesSentSMS(t *testing.T) {
+	for _, mode := range []string{"request", "major", "critical"} {
+		t.Run(mode, func(t *testing.T) {
+			each(t, func(f *fixture) {
+				t := f.t
+				var sent []string
+				f.s.d.ResponderReady = nil // so major pages too
+				f.channel(f.u, "twilio_sms", `{"accountSid":"ACtest","authToken":"secret","from":"+12025550001","to":"+12025550002"}`)
+				f.route(func(w http.ResponseWriter, r *http.Request) {
+					r.ParseForm()
+					sent = append(sent, r.PostForm.Get("Body"))
+					fmt.Fprint(w, `{"sid":"sid"}`)
+				})
+				k := f.keeper()
+				old, err := f.s.Page(f.ctx, domain.System, core.PageRequest{IncidentID: k.ID, Kind: domain.ReasonRequested, Text: "Please look"})
+				must(t, err)
+				f.tick()
+				list, err := f.db.PageDeliveries(f.ctx, old.ID)
+				must(t, err)
+				f.clk.Advance(5 * time.Second)
+				want := "Check the host."
+				if mode == "request" {
+					f.request(false)
+				} else {
+					want = "The incident is " + mode + "."
+					f.i.Severity = domain.Severity(mode)
+					must(t, f.db.UpdateIncident(f.ctx, &f.i))
+					f.tick()
+				}
+				before := len(sent)
+				f.mergeInto(k)
+				f.tick()
+				path := "/hooks/twilio_sms/" + f.s.token(list[0].ID)
+				ack := url.Values{"From": {"+12025550002"}, "To": {"+12025550001"}, "Body": {"ACK"}}
+				if w := f.twilioCallback("https://firstline.example", path, ack); w.Code != 200 || w.Body.String() != "<Response/>" {
+					t.Fatal(w.Code, w.Body)
+				}
+				p, err := f.db.LatestPage(f.ctx, k.ID)
+				must(t, err)
+				if !p.Status.Live() || p.ID == old.ID || len(sent) != before+1 || !strings.Contains(sent[before], "Please look") || !strings.Contains(sent[before], want) {
+					t.Fatal(p, sent)
+				}
+				f.ack(p, f.u)
+				f.tick()
+				if len(sent) != before+1 {
+					t.Fatal(sent)
+				}
+			})
+		})
+	}
 }

@@ -195,7 +195,7 @@
 						<p class="text-ink-2">None. They open by themselves when a check fails for long enough.</p>
 					{/if}
 					{#if overview.recent.length}
-						<h3 class="mt-7 mb-1 text-lg">Resolved in the last 7 days</h3>
+						<h3 class="mt-7 mb-1 text-lg">Closed in the last 7 days</h3>
 						<ul class="divide-y divide-line border-y border-line">
 							{#each overview.recent as incident (incident.id)}
 								<li>
@@ -206,7 +206,9 @@
 										<Status group="severity" value={incident.severity} look="glyph" />
 										<span class="min-w-0 flex-1 basis-40 truncate font-medium">{incident.title}</span>
 										<span class="text-sm text-ink-2">
-											{#if incident.resolvedAt}
+											{#if incident.mergedInto}
+												Merged into #{incident.mergedInto.number}
+											{:else if incident.resolvedAt}
 												<Time at={incident.resolvedAt} />, after {duration(lasted(incident))}
 											{/if}
 										</span>

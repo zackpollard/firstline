@@ -130,6 +130,37 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	}
 	fmt.Fprintf(&f.b, "Components: %s\n", strings.Join(r.components, ", "))
 
+	var summaries []string
+	from := map[string]string{}
+	for _, ref := range i.MergedFrom {
+		source, err := db.Incident(ctx, ref.ID)
+		if err != nil {
+			return r, err
+		}
+		summaries = append(summaries, fmt.Sprintf("#%d %s: %s", ref.Number, ref.Title, source.Summary))
+		from[ref.ID] = fmt.Sprintf("On #%d: ", ref.Number)
+		more, err := db.TimelineTail(ctx, ref.ID, 1000)
+		if err != nil {
+			return r, err
+		}
+		entries = append(entries, more...)
+		asked, err := db.IncidentQuestions(ctx, ref.ID)
+		if err != nil {
+			return r, err
+		}
+		questions = append(questions, asked...)
+		did, err := db.IncidentToolCalls(ctx, ref.ID)
+		if err != nil {
+			return r, err
+		}
+		calls = append(calls, did...)
+	}
+	if len(from) > 0 {
+		slices.SortStableFunc(entries, func(x, y domain.TimelineEntry) int { return x.CreatedAt.Compare(y.CreatedAt) })
+		slices.SortStableFunc(questions, func(x, y domain.Question) int { return y.CreatedAt.Compare(x.CreatedAt) })
+		slices.SortStableFunc(calls, func(x, y domain.ToolCall) int { return x.RequestedAt.Compare(y.RequestedAt) })
+	}
+	f.part("Merged incidents", 4000, summaries...)
 	var tried []string
 	acted, worked, last := false, false, i.ActiveSince
 	for _, v := range attempts {
@@ -147,7 +178,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	told := false
 	var wrote time.Time // when a person last said something
 	for _, v := range entries {
-		text := fmt.Sprintf("%s %s\n%s", when(v.CreatedAt, v.About()), v.Title, v.Body)
+		text := fmt.Sprintf("%s %s%s\n%s", when(v.CreatedAt, v.About()), from[v.IncidentID], v.Title, v.Body)
 		old := v.About().Before(i.ActiveSince)
 		switch {
 		case v.Actor.Kind == domain.ActorUser:

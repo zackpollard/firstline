@@ -43,6 +43,9 @@ func (p *pass) approvals(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if to := p.incident.MergedInto; to != nil && c.Status == domain.CallCancelled {
+			v.State.Description = mergedInto(to.Number)
+		}
 		if a, ok := came[c.ID]; ok {
 			status, ask, _ := strings.Cut(v.Title, " · ")
 			v.Title = status + " · " + words.Upper(a.Outcome) + " · " + ask

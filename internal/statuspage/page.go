@@ -59,10 +59,11 @@ func (l location) With(v any) placed { return placed{l, v} }
 // content is something the site can serve. write produces it, marked with its age
 // when asOf is set.
 type content struct {
-	status int
-	media  string
-	policy string
-	write  func(asOf *time.Time) ([]byte, error)
+	redirect string
+	status   int
+	media    string
+	policy   string
+	write    func(asOf *time.Time) ([]byte, error)
 }
 
 // page fills in the layout for one page.
@@ -98,12 +99,13 @@ func fixed(media string, body []byte) content {
 
 // response is content ready to send.
 type response struct {
-	status int
-	media  string
-	policy string
-	hash   string
-	body   []byte
-	zipped []byte // nil when compressing doesn't help
+	redirect string
+	status   int
+	media    string
+	policy   string
+	hash     string
+	body     []byte
+	zipped   []byte // nil when compressing doesn't help
 }
 
 // hashOf names some content by what's in it.
@@ -113,6 +115,9 @@ func hashOf(body []byte) string {
 }
 
 func (c content) respond(asOf *time.Time) (response, error) {
+	if c.redirect != "" {
+		return response{status: c.status, redirect: c.redirect}, nil
+	}
 	body, err := c.write(asOf)
 	if err != nil {
 		return response{}, err

@@ -3,6 +3,7 @@ package statuspage
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -147,6 +148,24 @@ func (s *Service) incidentContent(ctx context.Context, b base, number int64) (co
 	}
 	if !v.Public {
 		return content{}, domain.ErrNotFound
+	}
+	if v.MergedInto != nil {
+		v, err = s.Store.Incident(ctx, v.MergedInto.ID)
+		if err != nil {
+			return content{}, err
+		}
+		if !v.Public {
+			return content{}, domain.ErrNotFound
+		}
+		to := b.Link(incidentPage(v.Number))
+		// A merge can be undone. A permanent redirect would outlive it.
+		if !b.static {
+			return content{status: http.StatusFound, redirect: to}, nil
+		}
+		body := fmt.Sprintf(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%[1]s">
+<title>Incident update</title><a href="%[1]s">Read the latest update</a></html>`, to)
+		return fixed("text/html; charset=utf-8", []byte(body)), nil
 	}
 	views, err := s.incidentsWithUpdates(ctx, b, []domain.Incident{v})
 	if err != nil {

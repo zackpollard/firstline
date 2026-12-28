@@ -19,7 +19,7 @@ func (s *Store) QuietQuestion(ctx context.Context, id string) error {
 // reviewable is an incident that's over, or one that a person has kept open well after it
 // recovered, once the responder has said all it had to say. A check that fails again takes a while
 // to count, and an action to come to something.
-const reviewable = `((i.status='resolved' OR (i.owner_kind='user' AND i.stable_since<=?
+const reviewable = `i.merged_into IS NULL AND ((i.status='resolved' OR (i.owner_kind='user' AND i.stable_since<=?
  AND NOT EXISTS (SELECT 1 FROM responder_runs r WHERE r.incident_id=i.id AND r.status='working')
  AND NOT EXISTS (SELECT 1 FROM checks k WHERE k.incident_id=i.id AND k.state='firing' AND NOT k.muted AND COALESCE(k.impact,k.reported_impact)<>'none')))
  AND NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND c.status IN ('approved','running') AND c.class IN ('operate','write','dangerous')))`
@@ -37,10 +37,13 @@ func (s *Store) Unreviewed(ctx context.Context) ([]string, error) {
 	now := s.clock.Now()
 	return all(ctx, s, scanString, `SELECT id FROM incidents i WHERE `+reviewable+`
  AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.incident_id=i.id AND l.opening=i.active_since AND (l.claimed_until IS NULL OR l.claimed_until>?))
- AND (postmortem='' OR owner_kind='user' OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND (c.ran<>'no' AND c.class IN ('operate','dangerous','write') OR c.tool='propose_fix'))
- OR i.resolved_at>=? AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND c.decision='ask' AND c.actor_kind<>'user' AND c.requested_at>=i.active_since)
- OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.status='answered')
- OR EXISTS (SELECT 1 FROM timeline t WHERE t.incident_id=i.id AND t.actor_kind='user' AND t.created_at>=i.active_since))
+ AND (postmortem='' OR owner_kind='user' OR EXISTS (
+ WITH RECURSIVE family(id) AS (SELECT i.id UNION ALL SELECT m.id FROM incidents m JOIN family f ON m.merged_into=f.id)
+ SELECT 1 FROM family f WHERE
+ EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=f.id AND (c.ran<>'no' AND c.class IN ('operate','dangerous','write') OR c.tool='propose_fix'))
+ OR i.resolved_at>=? AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=f.id AND c.decision='ask' AND c.actor_kind<>'user' AND c.requested_at>=i.active_since)
+ OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=f.id AND q.status='answered')
+ OR EXISTS (SELECT 1 FROM timeline t WHERE t.incident_id=f.id AND t.actor_kind='user' AND t.created_at>=i.active_since)))
  ORDER BY updated_at LIMIT 1`, ms(now.Add(-reviewAfter)), ms(now), ms(now.Add(-askedLately)))
 }
 
@@ -84,6 +87,9 @@ func (s *Store) ReviewStands(ctx context.Context, incidentID string) (bool, erro
 	i, err := s.Incident(ctx, incidentID)
 	if err != nil {
 		return false, err
+	}
+	if i.MergedInto != nil {
+		return false, nil
 	}
 	if lesson, err := s.Lesson(ctx, i); err != nil || lesson == "" {
 		return false, err

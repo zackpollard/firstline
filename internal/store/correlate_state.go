@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -28,8 +27,9 @@ func (s *Store) CorrelationHistories(ctx context.Context, since time.Time) ([]Co
 		err = r.Scan(&v.CheckID, &v.Cleared, timePtrCol{&v.LastResolvedAt}, &v.ReopenID)
 		return v, err
 	}, `SELECT c.id, link.cleared_at IS NOT NULL, prev.resolved_at,
-		COALESCE((SELECT i.id FROM incident_checks ic JOIN incidents i ON i.id = ic.incident_id
-			WHERE ic.check_id = c.id AND i.status = 'resolved' AND i.resolved_at >= ?
+		COALESCE((SELECT i.id FROM incidents i
+			WHERE (i.id = c.last_incident_id OR EXISTS (SELECT 1 FROM incident_checks WHERE incident_id = i.id AND check_id = c.id))
+			AND i.status = 'resolved' AND i.merged_into IS NULL AND i.resolved_at >= ?
 			ORDER BY i.active_since DESC, i.number DESC LIMIT 1), '')
 		FROM checks c
 		LEFT JOIN incident_checks link ON link.check_id = c.id AND link.incident_id = c.incident_id
@@ -37,20 +37,14 @@ func (s *Store) CorrelationHistories(ctx context.Context, since time.Time) ([]Co
 		WHERE c.incident_id IS NOT NULL OR c.state = 'firing'`, ms(since))
 }
 
-// CorrelationIncidents has no page limit. Bound the number of parameters in
-// each component lookup even when many unrelated incidents are open.
+// CorrelationIncidents has no page limit.
 func (s *Store) CorrelationIncidents(ctx context.Context, since time.Time) ([]domain.Incident, error) {
 	list, err := all(ctx, s, scanIncident, `SELECT `+incidentCols+` FROM incidents
-		WHERE status <> 'resolved' OR resolved_at >= ? ORDER BY active_since DESC, number DESC`, ms(since))
+		WHERE status <> 'resolved' OR merged_into IS NULL AND resolved_at >= ? ORDER BY active_since DESC, number DESC`, ms(since))
 	if err != nil {
 		return nil, err
 	}
-	for batch := range slices.Chunk(list, 500) {
-		if err := s.fillIncidentComponents(ctx, batch); err != nil {
-			return nil, err
-		}
-	}
-	return list, nil
+	return list, s.fillIncidentComponents(ctx, list)
 }
 
 // LockReopening holds an incident and all the components it will affect. Reopening
@@ -77,6 +71,12 @@ const commandUnderway = `status IN ('approved','running') AND tool IN ('run_comm
 func (s *Store) CommandUnderway(ctx context.Context, incidentID string) (bool, error) {
 	n, err := one(ctx, s, scanInt64, `SELECT COUNT(*) FROM tool_calls WHERE incident_id = ? AND `+commandUnderway, incidentID)
 	return n > 0, err
+}
+
+// ActionUnderway names a tool that can still change a system after a merge.
+func (s *Store) ActionUnderway(ctx context.Context, incidentID string) (string, error) {
+	return one(ctx, s, scanString, `SELECT COALESCE((SELECT tool FROM tool_calls WHERE incident_id=?
+ AND status IN ('approved','running') AND class IN ('operate','write','dangerous') ORDER BY requested_at,id LIMIT 1),'')`, incidentID)
 }
 
 func (s *Store) CorrelationBlocked(ctx context.Context, incidentID string) (bool, error) {

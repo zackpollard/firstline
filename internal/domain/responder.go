@@ -69,6 +69,7 @@ const (
 type MessageKind string
 
 const (
+	MessageMerge    MessageKind = "merge"
 	MessageBrief    MessageKind = "brief"
 	MessageAlert    MessageKind = "alert"
 	MessageRecovery MessageKind = "recovery"
@@ -89,7 +90,7 @@ type Message struct {
 	IncidentID   string           `json:"incidentId"`
 	RunID        *string          `json:"runId"`
 	Direction    MessageDirection `json:"direction" enum:"in,out"`
-	Kind         MessageKind      `json:"kind" enum:"brief,alert,recovery,human,answer,approval,ack,followup,note,owner,text"`
+	Kind         MessageKind      `json:"kind" enum:"merge,brief,alert,recovery,human,answer,approval,ack,followup,note,owner,text"`
 	AuthorID     string           `json:"authorId"`
 	Body         string           `json:"body"`
 	RefID        string           `json:"refId"`

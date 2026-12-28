@@ -27,7 +27,8 @@ func (s *Store) PublicComponentIncidents(ctx context.Context, from, now time.Tim
 }
 
 // ImpactHistory returns only the timeline fields needed to identify gaps in
-// an incident's impact. The current rows lose those gaps on recovery or reopen.
+// an incident's impact. A merge ends the source's current span at its stored
+// end time, but leaves no gap if the incidents are later separated.
 func (s *Store) ImpactHistory(ctx context.Context, ids []string) ([]domain.TimelineEntry, error) {
 	marks, args := in(ids)
 	return all(ctx, s, func(r scanner) (e domain.TimelineEntry, err error) {
@@ -36,7 +37,8 @@ func (s *Store) ImpactHistory(ctx context.Context, ids []string) ([]domain.Timel
 		e.Data = []byte(data)
 		return
 	}, `SELECT incident_id, kind, data, created_at FROM timeline
-  WHERE kind IN ('component', 'resolved', 'reopened') AND incident_id IN `+marks+` ORDER BY seq`, args...)
+  WHERE kind IN ('component', 'resolved', 'reopened') AND incident_id IN `+marks+`
+  AND (kind <> 'resolved' OR data NOT LIKE '%"mergedInto":%') ORDER BY seq`, args...)
 }
 
 // IncidentPauses adds up how long each incident was resolved before someone or something

@@ -254,6 +254,9 @@ func (s *Service) settleOrphans(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			if err := s.resultRoom(ctx, &call); err != nil {
+				return err
+			}
 			if c.State == "waiting" {
 				c.State, c.Sentence = "withdrawn", "The approval request was cancelled."
 			} else {
@@ -283,6 +286,9 @@ func changeText(c store.Change) string {
 func (s *Service) transition(ctx context.Context, call domain.ToolCall, c store.Change, state, sentence string) error {
 	c.State, c.Sentence = state, sentence
 	return s.Store.Tx(ctx, func(ctx context.Context) error {
+		if err := s.resultRoom(ctx, &call); err != nil {
+			return err
+		}
 		if err := s.Store.MoveChange(ctx, c, s.Clock.Now().Add(pollInterval)); err != nil {
 			return err
 		}

@@ -37,7 +37,7 @@ func (s *Store) IncidentCheckComponents(ctx context.Context, incidentID string) 
 }
 
 // CorrectedComponents returns those that left an incident because their check belongs to
-// another component.
+// another component, including corrections before a merge.
 func (s *Store) CorrectedComponents(ctx context.Context, incidentID string) ([]string, error) {
 	return all(ctx, s, func(r scanner) (string, error) {
 		var data struct {
@@ -45,7 +45,7 @@ func (s *Store) CorrectedComponents(ctx context.Context, incidentID string) ([]s
 		}
 		err := r.Scan(jsonCol{&data})
 		return data.MovedFrom, err
-	}, `SELECT data FROM timeline WHERE incident_id=? AND kind='component' AND data LIKE '%"movedFrom"%' ORDER BY seq`, incidentID)
+	}, `SELECT data FROM timeline WHERE incident_id IN `+incidentFamily+` AND kind='component' AND data LIKE '%"movedFrom"%' ORDER BY seq`, incidentID)
 }
 
 func (s *Store) RemoveIncidentComponent(ctx context.Context, incidentID, componentID string) error {

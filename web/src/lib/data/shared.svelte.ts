@@ -27,7 +27,7 @@ export const shared = {
 	}),
 	/** Approvals, open questions and pages nobody has acknowledged, with how the messages of their current round went. */
 	waiting: new SharedResource((signal) => call(api.GET('/api/v1/waiting', { signal })), {
-		on: ['toolcall.changed', 'question.changed', 'page.changed', 'incident.resolved'],
+		on: ['toolcall.changed', 'question.changed', 'page.changed', 'incident.merged', 'incident.resolved'],
 		every: 500
 	}),
 	components: new SharedResource((signal) => call(api.GET('/api/v1/components', { signal })), {

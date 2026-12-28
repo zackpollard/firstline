@@ -25,7 +25,13 @@ type Deps struct {
 	AllowedHosts []string
 }
 
-type Service struct{ d Deps }
+type Service struct {
+	d Deps
+	// OnMerge hands work to the responder and pager under the merge locks.
+	// What it returns runs once the keeper has everything.
+	OnMerge    func(context.Context, domain.Incident, domain.Incident, string) (func(context.Context) error, error)
+	OnSeparate func(context.Context, domain.Incident, domain.Incident) error
+}
 
 func New(d Deps) *Service { return &Service{d: d} }
 
@@ -58,6 +64,9 @@ func (s *Service) change(ctx context.Context, by domain.Actor, id string, versio
 	c := &change{by: by, event: core.EventIncidentUpdated}
 	err := s.d.Store.Tx(ctx, func(ctx context.Context) (err error) {
 		if c.Incident, err = s.d.Store.IncidentForChange(ctx, id); err != nil {
+			return err
+		}
+		if err := c.CheckMerged(); err != nil {
 			return err
 		}
 		if version != 0 && version != c.Version {
@@ -128,7 +137,11 @@ func (s *Service) finish(ctx context.Context, c *change) error {
 	if err := s.saveChecks(ctx, c); err != nil {
 		return err
 	}
-	if err := s.d.Publisher.Publish(ctx, c.event, c.ID, c.ID, map[string]any{"version": c.Version, "status": c.Status}); err != nil {
+	data := map[string]any{"version": c.Version, "status": c.Status}
+	if c.MergedInto != nil {
+		data["mergedInto"] = c.MergedInto
+	}
+	if err := s.d.Publisher.Publish(ctx, c.event, c.ID, c.ID, data); err != nil {
 		return err
 	}
 	if c.update != nil {

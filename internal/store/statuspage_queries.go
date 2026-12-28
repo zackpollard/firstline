@@ -18,7 +18,12 @@ func (s *Store) PublicIncidentIndex(ctx context.Context) ([]PublicIncidentRef, e
 	return all(ctx, s, func(r scanner) (v PublicIncidentRef, err error) {
 		err = r.Scan(&v.Number, timeCol{&v.OpenedAt})
 		return v, err
-	}, `SELECT number, opened_at FROM incidents WHERE public = TRUE ORDER BY number DESC`)
+	}, `SELECT number, opened_at FROM incidents WHERE public = TRUE AND merged_into IS NULL ORDER BY number DESC`)
+}
+
+// PublicMergedNumbers are old public addresses, kept only for redirects.
+func (s *Store) PublicMergedNumbers(ctx context.Context) ([]int64, error) {
+	return all(ctx, s, scanInt64, `SELECT number FROM incidents WHERE public AND merged_into IS NOT NULL ORDER BY number`)
 }
 
 // LatestPublicIncidents returns the public incidents that something public happened to
@@ -31,7 +36,7 @@ func (s *Store) LatestPublicIncidents(ctx context.Context, limit int) ([]domain.
 				UNION ALL SELECT id, resolved_at FROM incidents WHERE resolved_at IS NOT NULL
 			) AS events GROUP BY event_of
 		) AS activity ON event_of = id
-		WHERE public = TRUE ORDER BY latest DESC, number DESC LIMIT ?`, limit)
+		WHERE public = TRUE AND merged_into IS NULL ORDER BY latest DESC, number DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
