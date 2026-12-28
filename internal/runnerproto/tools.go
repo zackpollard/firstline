@@ -117,14 +117,14 @@ func builtins() map[string]Tool {
 		tool("list_dir", read, 10, "List up to 1000 entries in one allowed directory. Does not recurse.", "path", props{"path": path}),
 		tool("zfs_status", read, 15, "Check pool health, device errors and rebuild progress from zpool status. Does not start a scrub.", "", nil),
 		tool("smart_status", read, 20, "Read SMART health and attributes for one listed disk device. Does not start tests.", "device", props{"device": text(128, `^/dev/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)}),
-		tool("docker_network_connect", domain.ClassWrite, 30, "Connect one listed container to a permitted network. A container of Docker Compose gets its service's name back there. The result says what may be missing. Copy Id and Image from docker_inspect. Requires approval each time.", "container", props{"container": container, "network": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "expected": text(300, `[^\s\x00]`)}, "network", "containerId", "image", "expected"),
+		tool("docker_network_connect", domain.ClassWrite, 30, "Connect one listed container to a permitted network. A container of Docker Compose gets its service's name back there. The result says what may be missing. Copy Id and Image from docker_inspect. A person approves each use, unless a rule allows it.", "container", props{"container": container, "network": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "expected": text(300, `[^\s\x00]`)}, "network", "containerId", "image", "expected"),
 		tool("docker_restart", operate, 60, "Restart a listed container to recover a stuck service. Interrupts requests and returns the Engine status. Read-only containers are refused.", "container", containers),
 		tool("docker_start", operate, 30, "Start a stopped, listed container and return the Engine status. Does not create containers. Read-only containers are refused.", "container", containers),
 		tool("systemd_restart", operate, 60, "Restart one listed systemd unit to recover a service. Returns command output and may interrupt requests. Read-only units are refused.", "unit", units),
 		tool("docker_stop", domain.ClassWrite, 60, "Stop a listed container and return the Engine status. Leaves the service unavailable until started. Read-only containers are refused.", "container", containers),
 		tool("compose_up", domain.ClassWrite, 120, "Run docker compose up -d in one listed project directory that holds a compose file. Returns command output and may recreate containers.", "project", props{"project": path}),
 		// A script may take 120 seconds, and stopping it in a container another ten.
-		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Use only for a fix that no listed tool or named request can make. Needs approval every time. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), argKeys: storeKeys(nil), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
+		tool("run_command", domain.ClassDangerous, 130, "Run a script with /bin/sh. Use only for what no listed tool or named request can do. A person approves each run, unless a rule allows that command. Give expected output and timeout in seconds. Never include secret values.", "command", props{"container": container, "containerId": text(64, `^[a-f0-9]{64}$`), "image": text(71, `^sha256:[a-f0-9]{64}$`), "secrets": text(1024, `^.+$`), argKeys: storeKeys(nil), "user": text(256, `^[^\x00]+$`), "command": text(1200, `^[^\x00]+$`), "expected": text(300, `[^\s\x00]`), "seconds": number(1, 120)}, "expected", "seconds"),
 		tool("shell", domain.ClassDangerous, 30, "Run one locally permitted shell command, on a single line, and return combined output. Use only when no narrower tool or script can do the job.", "command", props{"command": text(4096, `^[^\x00-\x1f\x7f]+$`)}),
 	}
 	out := make(map[string]Tool, len(tools))
@@ -179,6 +179,12 @@ func (a Arguments) Int(key string, fallback int) int {
 }
 
 // Arguments enforces the same small schema on the host even if the caller skipped validation.
+// Takes reports whether a tool has an argument of this name.
+func (t Tool) Takes(name string) bool {
+	_, ok := t.inputs[name]
+	return ok
+}
+
 func (t Tool) Arguments(raw []byte) (Arguments, error) {
 	var obj map[string]json.RawMessage
 	if !utf8.Valid(raw) || len(raw) > MaxArgs || json.Unmarshal(raw, &obj) != nil || obj == nil {

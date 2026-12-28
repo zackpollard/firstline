@@ -79,5 +79,6 @@ func (s *Service) platformTools() []platformTool {
 	tools := s.lookupTools()
 	tools = append(tools, s.memoryTools()...)
 	tools = append(tools, s.recordTools()...)
+	tools = append(tools, s.suggestTools()...)
 	return append(tools, s.peopleTools()...)
 }

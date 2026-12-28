@@ -129,6 +129,28 @@ func TestAScriptThatIsTooLongForTheChat(t *testing.T) {
 }
 
 // The name of a stored secret isn't one, and the message says where it goes.
+// The press on Back and the one that confirms can cross each other.
+func TestCancellingAnApproval(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		s.Tools = deciding{db: db}
+		c := proposed(t, db, i, "run_command", host(t, db, "atlas"), script("date"))
+		check(t, s.syncRoom(t.Context(), r))
+		message := len(app.sent())
+		asked := app.last()
+		take(t, s, []room{r}, press(1, message, pressed(asked, "Approve"), "12"))
+		sure := app.last()
+		out, err := s.carryOut(t.Context(), "bot", []room{r}, press(2, message, pressed(sure, "Back"), "12"))
+		if err != nil || out.answer != "Approval cancelled. No action was taken." {
+			t.Fatal(out.answer, err)
+		}
+		take(t, s, []room{r}, press(3, message, pressed(sure, "Yes, run it"), "12"))
+		if now, err := db.ToolCall(t.Context(), c.ID); err != nil || now.Status != domain.CallPendingApproval {
+			t.Fatal("it was approved after it was cancelled", now.Status, err)
+		}
+	})
+}
+
 func TestApprovingWithAStoredSecret(t *testing.T) {
 	const version = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	key := map[string]any{"secrets": "TOKEN=metrics-key", "_secretVersion": version}
@@ -188,7 +210,7 @@ func TestApprovingAKeyForOneRun(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, app := fixture(t, db, clk, true)
 		s.Tools = deciding{db: db}
-		r.account = ""
+		r = group(t, db, r)
 		rooms := []room{r, second(t, db, r)} // the second one is an admin too, until they aren't
 		becomes(t, db, rooms[1], domain.RoleResponder)
 		introduce(rooms)

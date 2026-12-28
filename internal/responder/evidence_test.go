@@ -152,3 +152,26 @@ func TestExcerptsKeepWhatMatters(t *testing.T) {
 		t.Errorf("a line without a space broke: %q", got)
 	}
 }
+
+// A connected tool's arguments can hold a secret that only its field's name gives away.
+func TestArgumentsInAList(t *testing.T) {
+	if got := arguments([]byte(`{"volume":"photos","auth":{"Authorization":"plantedopaquevalue"}}`), 300); strings.Contains(got, "planted") || !strings.Contains(got, `"volume":"photos"`) {
+		t.Error(got)
+	}
+	if got := arguments([]byte(`{"password":"plantedopaque`), 300); got != "(arguments left out)" {
+		t.Error(got)
+	}
+	calls := []domain.ToolCall{{Tool: "storage__status", Args: []byte(`{"Authorization":"plantedopaquevalue"}`), Output: "photos is full"}}
+	if got := lookedUp(calls, naming([]string{"photos"})); len(got) != 1 || strings.Contains(got[0], "planted") {
+		t.Error(got)
+	}
+}
+
+// Firstline adds arguments that start with an underscore, but somebody else's tool can have its own.
+func TestArgumentsOfAnotherTool(t *testing.T) {
+	for tool, want := range map[string]string{"storage__open": `{"_made":"here","door":"north"}`, "script_open": `{"_made":"here","door":"north"}`, "request_open": `{"door":"north"}`} {
+		if got := string(mattering(domain.ToolCall{Tool: tool, Args: []byte(`{"_made":"here","door":"north"}`)})); got != want {
+			t.Errorf("%s: %s", tool, got)
+		}
+	}
+}

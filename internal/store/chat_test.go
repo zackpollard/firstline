@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -107,6 +109,75 @@ func TestForgettingAThread(t *testing.T) {
 		}
 		if got := left(incidents[1]); !slices.Equal(got, all) {
 			t.Error("another incident lost some:", got)
+		}
+	})
+}
+
+// A message and its buttons are two tables. A press uses up the button and changes the message, and a refresh or
+// another press changes the message and ends its buttons, so they mustn't wait for each other.
+func TestAPressWhileTheMessageChanges(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, _ *clock.Fake) {
+		if !db.Replicated() {
+			t.Skip("SQLite has one writer at a time")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		u := domain.User{Name: "Sam", Email: "sam@example.invalid", Role: domain.RoleAdmin}
+		must(t, db.PutUser(ctx, &u))
+		ch := domain.Channel{UserID: u.ID, Kind: "example", Name: "Phone", Enabled: true, ConfigEnc: "config"}
+		must(t, db.PutChannel(ctx, &ch))
+		i := domain.Incident{Title: "Photos is down", Status: domain.IncidentInvestigating, Severity: domain.SeverityMajor}
+		must(t, db.CreateIncident(ctx, &i))
+		v := store.ChatPost{Channel: ch.ID, Revision: "rev", Incident: i.ID, Item: "rule:1", Message: "5"}
+		save := func(buttons ...string) error {
+			actions := map[string]string{}
+			for _, b := range buttons {
+				actions[b] = "a verb"
+			}
+			return db.SaveChatPost(ctx, v, "12", actions, time.Hour)
+		}
+		press := func(button string) error {
+			return db.Tx(ctx, func(ctx context.Context) error {
+				_, _, err := db.TakeChatAction(ctx, ch.ID, "rev", "12", button, "5")
+				return err
+			})
+		}
+		// Each has the time to get as far as the others let it.
+		start := func(job func() error) chan error {
+			done := make(chan error, 1)
+			go func() { done <- job() }()
+			time.Sleep(200 * time.Millisecond)
+			return done
+		}
+		must(t, save("approve", "decline"))
+
+		var refreshed, late chan error
+		undone := errors.New("undone")
+		if err := db.Tx(ctx, func(ctx2 context.Context) error { // both have to wait for somebody else
+			if err := db.SaveChatPost(ctx2, v, "", nil, 0); err != nil {
+				return err
+			}
+			refreshed = start(func() error { return save("approve again", "decline again") })
+			late = start(func() error { return press("approve") })
+			return undone
+		}); !errors.Is(err, undone) {
+			t.Fatal(err)
+		}
+		// Either can go first then, and the press may find its button gone.
+		if first, second := <-refreshed, <-late; first != nil || second != nil && !errors.Is(second, domain.ErrNotFound) {
+			t.Error("a refresh and a press:", first, second)
+		}
+
+		must(t, save("approve", "decline"))
+		first := db.Tx(ctx, func(ctx2 context.Context) error {
+			if _, _, err := db.TakeChatAction(ctx2, ch.ID, "rev", "12", "approve", "5"); err != nil {
+				return err
+			}
+			late = start(func() error { return press("decline") })
+			return db.SaveChatPost(ctx2, v, "", nil, 0)
+		})
+		if second := <-late; first != nil || !errors.Is(second, domain.ErrNotFound) {
+			t.Error("two presses:", first, second)
 		}
 	})
 }

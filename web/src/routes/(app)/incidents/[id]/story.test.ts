@@ -44,6 +44,18 @@ describe('buildStory', () => {
 		]);
 	});
 
+	it('tells a suggested rule by its entry, and a refused one like any call', () => {
+		const agent = { kind: 'agent' } as const;
+		const suggest = (id: string, status: RoomToolCall['status']) =>
+			call(id, at(1), { tool: 'suggest_rule', class: 'platform', status });
+		const timeline = [entry('approval', at(1), { toolCallId: 'made' }, agent)];
+		const made = story({ timeline, toolCalls: [suggest('made', 'succeeded'), suggest('refused', 'failed')] });
+		expect(made.map((item) => [item.kind, shows(item, 'all'), shows(item, 'actions')])).toEqual([
+			['event', true, true],
+			['call', true, true]
+		]);
+	});
+
 	it('orders by time and not by text, because the server leaves out zeros at the end', () => {
 		const made = story({
 			messages: [message('b', 'text', '2026-12-20T03:00:00.5Z'), message('a', 'text', '2026-12-20T03:00:00Z')]

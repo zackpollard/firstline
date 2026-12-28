@@ -137,7 +137,7 @@ func TestRequestWithoutAnswer(t *testing.T) {
 	args, _ := json.Marshal(exchange.Request{Method: "POST", URL: app.URL})
 	call := runnerproto.Call{ID: "slow", Tool: runnerproto.RequestTool, Class: domain.ClassOperate, Args: args, Deadline: e.clk.Now().Add(200 * time.Millisecond)}
 	call.Sign(e.core, e.state.ID)
-	e.start(t.Context(), call)
+	e.start(t.Context(), call, nil)
 	e.workers.Wait()
 	if got := e.state.Pending["slow"]; !got.IsError || strings.Contains(got.Output, runnerproto.DidNotRun) || strings.HasPrefix(got.Output, exchange.Answered) {
 		t.Fatal(got)
@@ -188,14 +188,14 @@ func TestRequestIsSigned(t *testing.T) {
 	} {
 		forged := call
 		change(&forged)
-		e.start(ctx, forged)
+		e.start(ctx, forged, nil)
 		e.workers.Wait()
 		if got.Load() != 0 || len(e.state.pending()) != 0 {
 			t.Fatalf("took a call with another %s", name)
 		}
 	}
 	for range 2 {
-		e.start(ctx, call)
+		e.start(ctx, call, nil)
 		e.workers.Wait()
 	}
 	if got.Load() != 1 || e.state.Pending["signed"].IsError {
@@ -255,7 +255,7 @@ func TestRefusedRequests(t *testing.T) {
 
 func TestListedRequests(t *testing.T) {
 	h := testHost(t, "requests: ['http://App:8080', 'https://status.internal:443', 'http://127.0.0.1']\ntools: {enable: ['*']}")
-	v, err := h.capabilities()
+	v, err := h.capabilities(false)
 	if err != nil || strings.Join(v.Requests, " ") != "http://app:8080 https://status.internal http://127.0.0.1" {
 		t.Fatal(v, err)
 	}
@@ -263,7 +263,7 @@ func TestListedRequests(t *testing.T) {
 		t.Fatal("offered as a tool")
 	}
 	put(t, h.configFile, "")
-	if v, err = h.capabilities(); err != nil || v.Requests == nil || len(v.Requests) != 0 {
+	if v, err = h.capabilities(false); err != nil || v.Requests == nil || len(v.Requests) != 0 {
 		t.Fatal("a runner that lists none has to say so", v, err)
 	}
 	if err := os.WriteFile(h.configFile, []byte("requests: ["+strings.Repeat("'http://app', ", runnerproto.MaxRequests+1)+"]"), 0600); err != nil {

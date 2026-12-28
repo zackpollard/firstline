@@ -149,13 +149,16 @@ const (
 )
 
 // ChatIncidents are the open ones and yesterday's, and those with a question that still waits, or
-// was answered since yesterday. The chat was paged for them, has a card for them, or gets every
-// incident that wasn't over before it asked for that.
+// was answered since yesterday. The same goes for a suggested rule, and one that the chat has a
+// message about counts until a day after its time is up, so that the message says what came of it.
+// The chat was paged for them, has a card for them, or gets every incident that wasn't over before it
+// asked for that.
 func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]ChatIncident, error) {
 	// Both databases have to be led to start from the few incidents. SQLite does a CROSS JOIN in the
 	// order it's written, and otherwise reads all that was ever sent to the channel for each of them.
 	// PostgreSQL would read all pages for an EXISTS, but not to count those of one incident.
-	yesterday, lastMonth := ms(s.clock.Now().Add(-24*time.Hour)), ms(s.clock.Now().Add(-30*24*time.Hour))
+	now := s.clock.Now()
+	yesterday, lastMonth := ms(now.Add(-24*time.Hour)), ms(now.Add(-30*24*time.Hour))
 	return all(ctx, s, func(r scanner) (i ChatIncident, err error) {
 		err = r.Scan(&i.ID, &i.Needs)
 		return i, err
@@ -167,12 +170,14 @@ func (s *Store) ChatIncidents(ctx context.Context, ch, rev string) ([]ChatIncide
 			ELSE 0 END
 		FROM incidents i WHERE i.id IN (
 			SELECT id FROM incidents WHERE resolved_at IS NULL OR resolved_at>?
-			UNION ALL SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?))
+			UNION ALL SELECT incident_id FROM questions WHERE quiet AND (status='open' AND created_at>? OR answered_at>?)
+			UNION ALL SELECT t.incident_id FROM tool_calls t WHERE t.status='succeeded' AND t.expires_at>? AND t.tool=? AND (t.outcome='' AND t.expires_at>?
+				OR EXISTS (SELECT 1 FROM chat_posts c WHERE c.channel_id=? AND c.revision=? AND c.incident_id=t.incident_id AND c.item='rule:'||t.id)))
 		AND (0<(SELECT COUNT(*) FROM pages p CROSS JOIN page_deliveries d CROSS JOIN chat_routes r
 				WHERE p.incident_id=i.id AND d.page_id=p.id AND r.delivery_id=d.id AND d.channel_id=? AND r.revision=? AND d.sent_at IS NOT NULL)
 			OR EXISTS (SELECT 1 FROM chat_posts c WHERE c.channel_id=? AND c.revision=? AND c.incident_id=i.id AND c.item='card')
 			OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.channel_id=? AND f.revision=? AND (i.resolved_at IS NULL OR i.resolved_at>f.since)))
-		ORDER BY i.id DESC`, yesterday, lastMonth, yesterday, ch, rev, ch, rev, ch, rev)
+		ORDER BY i.id DESC`, yesterday, lastMonth, yesterday, yesterday, domain.SuggestRule, ms(now), ch, rev, ch, rev, ch, rev, ch, rev)
 }
 func (s *Store) SaveChatPost(ctx context.Context, p ChatPost, account string, actions map[string]string, ttl time.Duration) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
@@ -206,13 +211,25 @@ func (s *Store) ForgetPosts(ctx context.Context, ch, rev, incident, thread strin
 }
 
 func (s *Store) TakeChatAction(ctx context.Context, ch, rev, account, digest, message string) (incident, action string, err error) {
+	if s.Replicated() {
+		// The message before its buttons, as in SaveChatPost, or the two could wait for each other.
+		if _, err := s.exec(ctx, `SELECT 1 FROM chat_posts WHERE channel_id=? AND revision=? AND message=? FOR UPDATE`, ch, rev, message); err != nil {
+			return "", "", err
+		}
+	}
 	type pair struct{ i, a string }
 	v, err := one(ctx, s, func(r scanner) (p pair, e error) { e = r.Scan(&p.i, &p.a); return p, e }, `DELETE FROM chat_actions WHERE digest=? AND channel_id=? AND revision=? AND (account=? OR account='') AND message=? AND expires>? RETURNING incident_id,action`, digest, ch, rev, account, message, ms(s.clock.Now()))
 	if err == nil {
 		// A one-time button on a persistent card needs a fresh value for the next use.
-		_, err = s.exec(ctx, `UPDATE chat_posts SET fingerprint='' WHERE channel_id=? AND revision=? AND message=? AND (item='card' OR item LIKE 'call:%' OR item LIKE 'question:%')`, ch, rev, message)
+		_, err = s.exec(ctx, `UPDATE chat_posts SET fingerprint='' WHERE channel_id=? AND revision=? AND message=? AND (item='card' OR item LIKE 'call:%' OR item LIKE 'question:%' OR item LIKE 'rule:%')`, ch, rev, message)
 	}
 	return v.i, v.a, err
+}
+
+// ChatAction is what a button stands for, without using it up. It's empty for one that doesn't count
+// any more, and for that of a page.
+func (s *Store) ChatAction(ctx context.Context, digest string) (string, error) {
+	return one(ctx, s, scanString, `SELECT COALESCE((SELECT action FROM chat_actions WHERE digest=?),'')`, digest)
 }
 
 // Claim the update before running its effects in this transaction.
@@ -237,10 +254,10 @@ func (s *Store) RouteChat(ctx context.Context, delivery, channel, rev string) er
 	return err
 }
 
-// ChatSource is called in the same transaction as Answer or Decide.
+// ChatSource is called in the same transaction as Answer, Decide or AnswerSuggestion.
 func (s *Store) ChatSource(ctx context.Context, by domain.Actor, kind, key, app, account string) error {
 	query := `UPDATE questions SET answered_via=? WHERE id=? AND answered_by=?`
-	if kind == "approval" {
+	if kind == "approval" || kind == "rule" {
 		query = `UPDATE tool_calls SET decided_via=? WHERE id=? AND decided_by=?`
 	}
 	if err := s.execOne(ctx, query, app, key, by.ID); err != nil {

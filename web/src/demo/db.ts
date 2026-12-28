@@ -1,4 +1,5 @@
 import type * as Api from '../lib/api/schema.d.ts';
+import type { Suggestion } from './suggestions.ts';
 
 export type * from '../lib/api/schema.d.ts';
 
@@ -29,6 +30,7 @@ export interface Db {
 	toolCalls: Api.ToolCall[];
 	proposals: Api.RepositoryChange[];
 	questions: Api.Question[];
+	suggestions: Suggestion[];
 	runs: Api.Run[];
 	pages: Api.Page[];
 	grants: Api.Grant[];

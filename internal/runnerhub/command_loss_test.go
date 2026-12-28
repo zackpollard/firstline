@@ -252,6 +252,7 @@ func TestTheLastCheckOfEveryCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		var decided func(*domain.ToolCall)
 		send := func(tool, args string, inc domain.Incident, by *domain.Run) string {
 			t.Helper()
 			now := clk.Now()
@@ -260,11 +261,22 @@ func TestTheLastCheckOfEveryCommand(t *testing.T) {
 			if by != nil {
 				call.RunID, call.Actor = &by.ID, domain.AgentActor(by.ID)
 			}
+			if decided != nil {
+				decided(&call)
+			}
 			check(s.InsertToolCall(ctx, &call))
 			check(s.BindScript(ctx, call, call.RunnerVersion(revision)))
 			check(s.QueueRunnerCall(ctx, domain.RunnerCall{ID: call.ID, RunnerID: identity.RunnerID, Tool: tool, Args: call.Args, DeadlineAt: end}))
 			check(h.sendQueued(ctx, c))
 			return call.ID
+		}
+		byRule := func(tool, args string, inc domain.Incident, by *domain.Run, rule string) string {
+			t.Helper()
+			decided = func(c *domain.ToolCall) {
+				c.Decision, c.RuleID, c.DecidedBy, c.DecidedAt = domain.EffectAllow, rule, "", nil
+			}
+			defer func() { decided = nil }()
+			return send(tool, args, inc, by)
 		}
 		arrives := func(id string) {
 			t.Helper()
@@ -289,6 +301,20 @@ func TestTheLastCheckOfEveryCommand(t *testing.T) {
 			id := send(tool, args, inc, &run)
 			why.Store(nil)
 			h.wantUnsent(t, id, "It didn't run, because commands aren't allowed any more.")
+
+			// A rule can say yes too, but it has to be one. A script with a secret takes a person.
+			for _, by := range []struct{ rule, secrets, why string }{{"rul_1", "", ""}, {"", "", "changed while the call waited"}, {"rul_1", `,"secrets":"TOKEN=key"`, "A person has to approve each script that gets a secret."}} {
+				if by.secrets != "" && tool != "run_command" {
+					continue
+				}
+				id := byRule(tool, strings.TrimSuffix(args, "}")+by.secrets+"}", inc, &run, by.rule)
+				if by.why == "" {
+					arrives(id)
+					continue
+				}
+				eventually(t, func() bool { _, busy := c.fetching.Load(id); return !busy })
+				h.wantUnsent(t, id, by.why)
+			}
 
 			// The switch is for the responder, not for what a person asked for.
 			check(s.SwitchResponder(ctx, true))

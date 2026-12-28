@@ -4,8 +4,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
@@ -132,6 +134,34 @@ requests:
 		before := revision()
 		if p := f.apply(file); len(p) != 0 || revision() != before {
 			t.Fatal("saved again without a change", p)
+		}
+	})
+}
+
+// What a rule let run in an open incident counts by its ID.
+func TestRulesKeepTheirIdentity(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		f := newFolder(t, fixture(db, clk))
+		rules := func() []domain.PolicyRule {
+			list, err := db.PolicyRules(t.Context())
+			must(t, err)
+			return list
+		}
+		const pools = "  - {name: Pools, tools: [run_command], runners: ['*'], args: {command: zpool status, container: ''}, effect: allow, maxPerIncident: 1}\n"
+		f.apply("policyRules:\n" + pools)
+		before := rules()[0]
+		clk.Advance(time.Hour)
+		f.apply("policyRules:\n  - {name: Logs, tools: [docker_logs], effect: allow}\n" + pools)
+		if got := rules(); len(got) != 2 || got[1].ID != before.ID || !got[1].CreatedAt.Equal(before.CreatedAt) || got[0].ID == before.ID {
+			t.Errorf("%+v", got)
+		}
+		f.apply("policyRules:\n" + strings.Replace(pools, "1}", "2}", 1))
+		if got := rules(); len(got) != 1 || got[0].ID != before.ID || *got[0].MaxPerIncident != 2 {
+			t.Errorf("%+v", got)
+		}
+		f.apply("policyRules:\n" + strings.Replace(pools, "Pools", "Other pools", 1))
+		if got := rules(); len(got) != 1 || got[0].ID == before.ID {
+			t.Errorf("another rule took its place: %+v", got)
 		}
 	})
 }

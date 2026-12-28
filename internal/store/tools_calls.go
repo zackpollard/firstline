@@ -160,6 +160,11 @@ WHERE tool=? AND COALESCE(runner_id,'')=? AND ran='yes' AND started_at>=?
 ORDER BY started_at DESC,id DESC`, tool, runner, ms(s.clock.Now().Add(-24*time.Hour)))
 }
 
+// PendingReads counts the requests of an incident to read something that wait for a person.
+func (s *Store) PendingReads(ctx context.Context, incidentID string) (int64, error) {
+	return one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls WHERE incident_id=? AND class='read' AND status='pending_approval'`, incidentID)
+}
+
 // CommandOutstanding is checked under LockToolCalls, after looking for an identical proposal.
 func (s *Store) CommandOutstanding(ctx context.Context, incidentID string) (bool, error) {
 	n, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls

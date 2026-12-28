@@ -19,6 +19,14 @@ func (s *Store) RanToolArgs(ctx context.Context, incidentID, tool, runnerID, exc
 		string(domain.CallRunning), string(domain.CallSucceeded), string(domain.CallFailed))
 }
 
+// RuleAllowed counts what a policy rule let run in an incident, except one call.
+func (s *Store) RuleAllowed(ctx context.Context, incidentID, ruleID, except string) (int, error) {
+	n, err := one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls WHERE incident_id = ? AND rule_id = ? AND decision = 'allow'
+		AND id <> ? AND status IN (?, ?, ?, ?)`, incidentID, ruleID, except,
+		string(domain.CallApproved), string(domain.CallRunning), string(domain.CallSucceeded), string(domain.CallFailed))
+	return int(n), err
+}
+
 // ClaimOnce reports true to the first caller ever to use a key, and false to
 // everyone after. Inside a transaction the claim lasts only if it commits.
 func (s *Store) ClaimOnce(ctx context.Context, key string) (first bool, err error) {

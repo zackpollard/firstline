@@ -14,6 +14,10 @@ paths: [/var/log]
 # Where http_check, tcp_check and monitors may connect.
 network: ["localhost:8080"]
 
+# Let people approve what isn't listed here, one call at a time. Whoever controls the server can then
+# use all of it without them, so read docs/runners.md first.
+# ask_for_the_rest: true
+
 # Where Firstline's named requests may be sent from here.
 # requests: ["http://app:8080"]
 

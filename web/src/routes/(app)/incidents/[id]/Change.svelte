@@ -4,6 +4,7 @@
 	import { api, call, ApiError, type RepositoryChange } from '#lib/api/index.ts';
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import { ruleThatAllowed } from '#lib/people/suggestions.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { Button, Status, Notice, focusIfLost } from '#lib/ui/index.ts';
 	import { useRoom } from './room.svelte.ts';
@@ -12,6 +13,8 @@
 	let { change }: { change: RepositoryChange } = $props();
 	const room = useRoom();
 	const request = $derived(room.room.toolCalls.find((c) => c.id === change.id));
+	/** A rule can stand in for the admin who'd have to approve it. */
+	const rule = $derived(request && ruleThatAllowed(request));
 	const undo = $derived.by(() => {
 		const args = request?.args;
 		return args && typeof args === 'object' && 'undo' in args && typeof args.undo === 'string' ? args.undo : undefined;
@@ -97,7 +100,8 @@
 		{:else}
 			<Status group="changeState" value={change.state} />
 			<p>{visible(change.sentence)}</p>
-			{#if change.approvedBy}<p class="mt-1 text-sm text-ink-2">Approved by {names.user(change.approvedBy)}</p>{/if}
+			{#if change.approvedBy}<p class="mt-1 text-sm text-ink-2">Approved by {names.user(change.approvedBy)}</p>
+			{:else if rule}<p class="mt-1 text-sm text-ink-2">Allowed by the rule “{visible(rule)}”</p>{/if}
 			<div class="flex gap-4">
 				{#if change.pullUrl}<a class="link" href={change.pullUrl}>Pull request</a>{/if}
 				{#if change.runUrl}<a class="link" href={change.runUrl}>Workflow run</a>{/if}

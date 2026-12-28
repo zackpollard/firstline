@@ -73,7 +73,7 @@ func TestConfig(t *testing.T) {
 		t.Fatal("unknown name enabled")
 	}
 	t.Setenv("PATH", h.root)
-	v, err := h.capabilities()
+	v, err := h.capabilities(false)
 	if err != nil || !slices.Equal(v.Tools, []string{"disk_usage"}) {
 		t.Fatal(v, err)
 	}
@@ -183,7 +183,7 @@ func TestScripts(t *testing.T) {
     command: [/bin/echo, 'literal; password=hidden']
     class: operate
 `)
-	v, err := h.capabilities()
+	v, err := h.capabilities(false)
 	if err != nil || v.Scripts["rerun-backup"] != domain.ClassOperate {
 		t.Fatal(v, err)
 	}
@@ -309,7 +309,7 @@ func TestScriptTimeouts(t *testing.T) {
 			if err != nil || c.Scripts["backup"].limit != tc.want {
 				t.Fatal(c, err)
 			}
-			caps, err := h.capabilities()
+			caps, err := h.capabilities(false)
 			if err != nil || caps.Scripts["backup"] != domain.ClassOperate {
 				t.Fatal(caps, err)
 			}
@@ -329,7 +329,7 @@ func TestLocalScriptTimeoutAndEarlierDeadline(t *testing.T) {
 	} {
 		e := enrolledClient(t)
 		put(t, e.host.configFile, "scripts: {fixed: {class: operate, command: [/bin/sleep, '2'], timeout: "+tc.setting+"}}")
-		e.start(t.Context(), e.call("work", tc.deadline))
+		e.start(t.Context(), e.call("work", tc.deadline), nil)
 		e.workers.Wait()
 		if got := e.state.pending(); len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Output, "too long") {
 			t.Fatal(got)

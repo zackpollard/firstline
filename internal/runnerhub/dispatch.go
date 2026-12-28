@@ -236,7 +236,7 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 				// The runner takes a call without a revision, because an older core sends none.
 				invalid := revision != audit.RunnerVersion(call.Revision) || audit.Class != offered
 				if domain.IsCommand(call.Tool) {
-					invalid = invalid || revision == "" || audit.DecidedBy == "" || audit.Decision != domain.EffectAsk || audit.Status != domain.CallRunning ||
+					invalid = invalid || revision == "" || !audit.Cleared() || audit.Status != domain.CallRunning ||
 						audit.Tool != row.Tool || audit.RunnerID == nil || *audit.RunnerID != row.RunnerID || string(audit.Args) != string(row.Args)
 				}
 				if invalid {
@@ -265,9 +265,14 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 			}
 		}
 		if domain.IsCommand(call.Tool) {
-			if err := h.sendCommand(ctx, ctx, c, key, audit, call, nil); err != nil {
+			if err := h.sendApproved(ctx, ctx, c, key, audit, call, nil); err != nil {
 				return err
 			}
+			continue
+		}
+		if handled, err := h.outsideTheList(ctx, c, key, audit, call); err != nil {
+			return err
+		} else if handled {
 			continue
 		}
 		call.Sign(key, row.RunnerID)
@@ -286,9 +291,43 @@ func (h *Hub) sendQueued(ctx context.Context, c *connection) error {
 	return nil
 }
 
-// sendCommand sends an approved command, unless it may not go ahead any more. More can check what
-// else it rests on. The command is watched for as long as parent lasts.
-func (h *Hub) sendCommand(ctx, parent context.Context, c *connection, key ed25519.PrivateKey, audit domain.ToolCall, call runnerproto.Call, more func(context.Context) error) error {
+// outsideTheList takes care of a call that the host's file doesn't list. It goes out with the proof
+// that tools bound to it when somebody approved it, or a rule or a person of their own accord did.
+// A core of an earlier version binds nothing, because it doesn't know that anybody has to be asked.
+func (h *Hub) outsideTheList(ctx context.Context, c *connection, key ed25519.PrivateKey, audit domain.ToolCall, call runnerproto.Call) (handled bool, err error) {
+	t, builtin := runnerproto.Builtins[call.Tool]
+	if !builtin {
+		return false, nil
+	}
+	var bound string
+	if audit.ID != "" {
+		if bound, err = h.d.Store.CallServerVersion(ctx, call.ID); err != nil {
+			return true, err
+		}
+	}
+	list, revision, asks := runnerproto.Asking(c.runner.Tools)
+	a, err := t.Arguments(call.Args)
+	if err != nil && bound == "" {
+		return false, nil //nolint:nilerr // the runner says what's wrong with the arguments
+	}
+	var j runnerproto.Judgement
+	if asks && err == nil {
+		j = runnerproto.Judge(list, call.Tool, a.String)
+	}
+	if bound == "" && !j.Asks() && !j.Never() {
+		return false, nil
+	}
+	if !j.Asks() || bound == "" || audit.Tool != call.Tool || bound != audit.Bound(revision) || audit.Status != domain.CallRunning || audit.Reason == "" ||
+		audit.RunnerID == nil || *audit.RunnerID != c.runner.ID || string(audit.Args) != string(call.Args) {
+		return true, h.d.Store.RefuseRunnerCall(ctx, call.ID, h.d.ReplicaID, c.at, "It didn't run. It needs a person's approval on this host, or the runner changed while the call waited.")
+	}
+	call.Reason, call.Revision = audit.Reason, revision
+	return true, h.sendApproved(ctx, ctx, c, key, audit, call, nil)
+}
+
+// sendApproved sends a call with its proof, unless it may not go ahead any more. More can check what
+// else it rests on. A command is watched for as long as parent lasts.
+func (h *Hub) sendApproved(ctx, parent context.Context, c *connection, key ed25519.PrivateKey, audit domain.ToolCall, call runnerproto.Call, more func(context.Context) error) error {
 	sent, err := h.deliver(ctx, c, key, call, func(ctx context.Context) error {
 		if more != nil {
 			if err := more(ctx); err != nil {
@@ -299,8 +338,8 @@ func (h *Hub) sendCommand(ctx, parent context.Context, c *connection, key ed2551
 		if err != nil {
 			return err
 		}
-		if latest.RunnerVersion(call.Revision) != audit.RunnerVersion(call.Revision) {
-			return requests.Stopped("the command changed")
+		if latest.Bound(call.Revision) != audit.Bound(call.Revision) {
+			return requests.Stopped("the call changed")
 		}
 		return h.d.Ready(ctx, latest)
 	})
@@ -326,6 +365,10 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 			refuse("The secret could not be delivered.")
 		}
 	}()
+	if audit.Decision != domain.EffectAsk {
+		refuse("A person has to approve each script that gets a secret.")
+		return
+	}
 	if h.d.Requests == nil || !slices.ContainsFunc(c.runner.Tools, func(t domain.ToolSpec) bool { return t.Name == "run_command" && t.CommandSecrets }) {
 		refuse(runnerproto.SecretTransport)
 		return
@@ -344,7 +387,7 @@ func (h *Hub) sendSecrets(parent context.Context, c *connection, key ed25519.Pri
 		refuse("Its arguments could not be prepared.")
 		return
 	}
-	if h.sendCommand(ctx, parent, c, key, audit, call, func(ctx context.Context) error {
+	if h.sendApproved(ctx, parent, c, key, audit, call, func(ctx context.Context) error {
 		return h.d.Requests.CommandUnchanged(ctx, c.runner.Name, a)
 	}) != nil {
 		refuse("The approval could not be confirmed.")

@@ -12,7 +12,7 @@ Firstline watches what you run, by itself or through the monitoring you already 
 
 - **Monitoring included.** Web addresses, ports, pings, DNS names, certificates and scheduled jobs, from the server or from another site. Bring your monitors over from Uptime Kuma and Healthchecks, or connect those and others such as Alertmanager and Grafana.
 - **One incident, not forty alerts.** Tell it what depends on what. When a host dies, you get one incident that names the host.
-- **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. Everything it does is in the incident's timeline.
+- **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. When it keeps having to ask for the same thing, it can suggest a rule, and you decide. Everything it does is in the incident's timeline.
 - **A status page that keeps itself honest.** It opens, updates and closes with your checks. It never shows alert text, hostnames or addresses. A copy can be published elsewhere, so it stays up when you don't.
 - **Paging that respects your evenings.** You set your hours and say what's worth waking up for. Phone calls and texts through Twilio, Pushover, ntfy, Telegram, Discord, Slack, email, web push and webhooks, with rotas and escalation.
 - **A watchdog.** A second, tiny process on another machine pages you when Firstline itself goes quiet.
@@ -38,7 +38,7 @@ Firstline isn't made or endorsed by Anthropic.
 
 - [Getting started](docs/getting-started.md)
 - [Monitoring](docs/monitoring.md): what it checks, jobs that report, and moving from another tool
-- [The responder](docs/responder.md): modes, policy, approvals, runbooks
+- [The responder](docs/responder.md): modes, policy, suggested rules, approvals, runbooks
 - On call with [Telegram](docs/telegram.md), [Slack](docs/slack.md) or [Discord](docs/discord.md): pages, questions and approvals in a chat
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)

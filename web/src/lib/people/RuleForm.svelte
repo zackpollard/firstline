@@ -1,13 +1,26 @@
 <!-- The form for one rule, which spells the rule out in words as it's put together. -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { ToolSpec } from '#lib/api/index.ts';
 	import { shared } from '#lib/data/index.ts';
 	import { plural } from '#lib/format.ts';
-	import { aboutTool, blankRule, mayAllow, toDraft, type RuleDraft, type ToolClass } from '#lib/people/rules.ts';
-	import RuleText from '#lib/people/RuleText.svelte';
-	import { Checkbox, Choice, Field, Form, form, Input, PairsInput, Picker, Select, TagInput, Textarea } from '#lib/ui/index.ts';
+	import {
+		Checkbox,
+		Choice,
+		Field,
+		Form,
+		form,
+		Input,
+		Notice,
+		PairsInput,
+		Picker,
+		Select,
+		TagInput,
+		Textarea
+	} from '#lib/ui/index.ts';
 	import { options } from '#lib/words.ts';
+	import { aboutTool, blankRule, limitHelp, mayAllow, stillAsks, toDraft, type RuleDraft, type ToolClass } from './rules.ts';
+	import RuleText from './RuleText.svelte';
 
 	interface Props {
 		/** The rule to change, or to start a new one from when it has no ID. */
@@ -15,9 +28,13 @@
 		tools: readonly ToolSpec[];
 		/** Also closes the form once it worked. */
 		save: (rule: RuleDraft) => Promise<unknown>;
+		/** What the button does, when it isn't saving a rule or adding one. */
+		submit?: string;
 		oncancel: () => void;
+		/** What to read before pressing that button, below the fields. */
+		children?: Snippet;
 	}
-	let { rule, tools, save, oncancel }: Props = $props();
+	let { rule, tools, save, submit, oncancel, children }: Props = $props();
 
 	const draft = form<RuleDraft>(
 		untrack(() => toDraft(rule ?? blankRule)),
@@ -28,6 +45,7 @@
 	const now = $derived(
 		draft.values.tools.length || draft.values.classes.length ? tools.filter((t) => aboutTool(draft.values, t)) : tools
 	);
+	const asks = $derived(stillAsks(draft.values, tools));
 	const slugs = $derived((shared.components.data ?? []).map((c) => ({ value: c.slug, label: c.name })));
 	const autonomous = [
 		{ value: null, label: 'The same' },
@@ -42,7 +60,7 @@
 	];
 </script>
 
-<Form of={draft} submit={rule?.id ? 'Save rule' : 'Add rule'} {oncancel}>
+<Form of={draft} submit={submit ?? (rule?.id ? 'Save rule' : 'Add rule')} {oncancel}>
 	<div class="sticky -top-5 z-10 -mx-5 -mt-5 border-b border-line bg-surface px-5 py-3.5 md:-mx-6 md:px-6" aria-live="polite">
 		<p class="text-lg/snug"><RuleText rule={draft.values} /></p>
 		<p class="mt-1 text-sm text-ink-2">
@@ -98,21 +116,19 @@
 			group
 			optional
 			class="md:col-span-2"
-			help="A regular expression that has to match the whole value, such as [1-9][0-9]G."
+			help="A regular expression that has to match the whole value, such as [1-9][0-9]G. An empty one means that the argument isn’t given, or is empty."
 		>
 			<PairsInput bind:value={draft.values.args} names={['Argument', 'Pattern']} />
 		</Field>
+		<div class="empty:hidden md:col-span-2" aria-live="polite">
+			{#if asks}<Notice tone="warn">{asks}</Notice>{/if}
+		</div>
 	</fieldset>
 
 	<fieldset class="grid grid-cols-1 gap-x-8 gap-y-5 border-t border-line pt-4 md:grid-cols-2">
 		<legend class="sign pr-3 text-lg">The details</legend>
 		{#if mayAllow(draft.values)}
-			<Field
-				name="maxPerIncident"
-				label="How often before it asks"
-				optional
-				help="Counts each tool, host and target by itself, such as one container, in one incident. Empty means no limit."
-			>
+			<Field name="maxPerIncident" label="How often before it asks" optional help={limitHelp(draft.values)}>
 				<Input type="number" min="1" bind:value={draft.values.maxPerIncident} class="figures w-24!" />
 			</Field>
 		{/if}
@@ -130,4 +146,5 @@
 			<Textarea rows={2} bind:value={draft.values.reason} />
 		</Field>
 	</fieldset>
+	{@render children?.()}
 </Form>

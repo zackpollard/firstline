@@ -161,6 +161,9 @@ func scanToolCall(r scanner) (c domain.ToolCall, err error) {
 	err = r.Scan(&c.ID, &c.IncidentID, &c.RunID, &c.Actor.Kind, &c.Actor.ID, &c.Tool, &c.Class, &args, &c.Reason, &c.RunnerID, &c.Decision, &c.DecisionWhy, &c.RuleID, &c.GrantID,
 		&c.Status, &c.Ran, &c.Output, &c.IsError, timeCol{&c.RequestedAt}, timePtrCol{&c.ExpiresAt}, timePtrCol{&c.DecidedAt}, &c.DecidedBy, timePtrCol{&c.StartedAt}, timePtrCol{&c.DeadlineAt}, timePtrCol{&c.FinishedAt}, &c.DecidedVia)
 	c.Args = json.RawMessage(args)
+	if c.Tool == domain.SuggestRule {
+		c.Args, _ = domain.SplitMade(c.Args) // Suggestions reads the rest
+	}
 	return c, err
 }
 

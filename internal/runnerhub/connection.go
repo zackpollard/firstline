@@ -88,6 +88,16 @@ func capabilities(v *runnerproto.Capabilities) ([]domain.ToolSpec, error) {
 		specs = append(specs, domain.ToolSpec{Name: runnerproto.RequestTool, Class: domain.ClassPlatform, Description: "Send named requests from this host.",
 			Schema: json.RawMessage(`{"type":"object"}`), Requests: v.Requests, CommandSecrets: v.CommandSecrets})
 	}
+	if v.Asks != nil {
+		if err := runnerproto.CheckHostList(*v.Asks); err != nil {
+			return nil, err
+		}
+		if len(v.CommandRevision) != 64 || !runnerproto.ValidID(v.CommandRevision) {
+			return nil, errors.New("invalid command revision")
+		}
+		specs = append(specs, domain.ToolSpec{Name: runnerproto.AskTool, Class: domain.ClassPlatform, Description: "Ask a person about anything this host doesn't list.",
+			Schema: json.RawMessage(`{"type":"object"}`), Lists: v.Asks, ScriptRevision: v.CommandRevision})
+	}
 	for name, class := range v.Scripts {
 		if t, ok := runnerproto.Script(name, class); ok {
 			if d, ok := v.ScriptDetails[name]; ok {
@@ -160,6 +170,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Firstline-Secrets", "1")
 	w.Header().Set("Firstline-Script-Revisions", "1")
 	w.Header().Set("Firstline-Requests", "1")
+	w.Header().Set("Firstline-Asks", "1")
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return

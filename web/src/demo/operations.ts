@@ -6,6 +6,7 @@ import { pause, refuse, secret } from './helpers.ts';
 import { people } from './people.ts';
 import { room } from './room.ts';
 import { changeSettings } from './settings.ts';
+import { suggestions } from './suggestions.ts';
 import { uptimeOf } from './uptime.ts';
 import { Refusal, type World } from './world.ts';
 
@@ -110,6 +111,7 @@ export function handlers(world: World, story: Story): Handlers {
 
 		// The overview, incidents and their rooms
 		...room(world, story, (user) => paging.getOnCall({ ...nothing, user })),
+		...suggestions(world),
 
 		// Sign-in ---------------------------------------------------------------
 		signInOptions: () => ({ setupNeeded: world.db.setupNeeded, password: true, oidc: true, oidcName: 'Harbour Lane' }),

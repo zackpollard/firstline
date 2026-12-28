@@ -2401,6 +2401,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suggested-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rules the responder would like to have: open ones, those answered in 90 days, and any whose rule is still there
+         * @description Needs the viewer role.
+         */
+        get: operations["listSuggestedRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suggested-rules/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a suggested rule to the list
+         * @description Needs the admin role.
+         */
+        post: operations["approveSuggestedRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suggested-rules/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say no to a suggested rule
+         * @description Needs the admin role.
+         */
+        post: operations["declineSuggestedRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suggested-rules/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See where a suggested rule would go with your changes, and what to look out for. Nothing is saved.
+         * @description Needs the admin role.
+         */
+        post: operations["previewSuggestedRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -2774,10 +2854,44 @@ export interface components {
             name: string;
             path: string;
         };
+        ApproveRuleBody: {
+            /** @description The rule as you'd rather have it. It has to allow, and to name each of its tools. */
+            rule?: components["schemas"]["RuleBody"];
+            /** @description The suggestion's version. If anything that was shown has changed since, it's 409. */
+            version: string;
+        };
         Argument: {
             description: string;
             pattern?: string;
             values?: string[];
+        };
+        AskedBefore: {
+            /** Format: int64 */
+            approved: number;
+            /** Format: int64 */
+            declined: number;
+            /** @description The latest three in 30 days */
+            examples: components["schemas"]["AskedCall"][];
+            /** @description What its own incident had to ask for, latest first, three at most */
+            needed: components["schemas"]["AskedCall"][];
+            /**
+             * Format: int64
+             * @description How often in 30 days
+             */
+            times: number;
+            /** Format: int64 */
+            unanswered: number;
+        };
+        AskedCall: {
+            /** @enum {string} */
+            answer: "approved" | "declined" | "unanswered" | "waiting";
+            /** Format: date-time */
+            at: string;
+            by?: string;
+            callId: string;
+            /** Format: int64 */
+            incidentNumber: number;
+            words: string;
         };
         Attempt: {
             action: string;
@@ -3226,6 +3340,10 @@ export interface components {
                 [key: string]: string;
             };
         };
+        DeclineRuleBody: {
+            /** @description The responder reads it, and doesn't suggest the same rule for 90 days */
+            reason?: string;
+        };
         EngineStatus: {
             installLog?: string;
             installed: boolean;
@@ -3399,6 +3517,22 @@ export interface components {
             /** Format: int64 */
             position?: number;
             slug: string;
+        };
+        HostList: {
+            /** @description Containers for scripts, which docker_inspect shows too */
+            commandContainers?: string[];
+            containers?: string[];
+            /** @description Whether the kernel's log is listed. False rules it out. */
+            kernel?: boolean;
+            namespaces?: string[];
+            network?: string[];
+            paths?: string[];
+            projects?: string[];
+            readOnlyContainers?: string[];
+            readOnlyUnits?: string[];
+            /** @description Tools that act and are switched on */
+            tools?: string[];
+            units?: string[];
         };
         HoursWindow: {
             /** @description 0 is Sunday */
@@ -4420,6 +4554,8 @@ export interface components {
             practice?: boolean;
             questions: components["schemas"]["Question"][];
             runs: components["schemas"]["Run"][];
+            /** @description Rules the responder suggested here */
+            suggestions: components["schemas"]["SuggestedRule"][];
             toolCalls: components["schemas"]["RoomToolCall"][];
         };
         RoomToolCall: {
@@ -4523,6 +4659,10 @@ export interface components {
             startsAt: string;
             userId: string;
         };
+        RuleBlank: {
+            name: string;
+            words: string;
+        };
         RuleBody: {
             args?: {
                 [key: string]: string;
@@ -4541,6 +4681,32 @@ export interface components {
             reason?: string;
             runners?: string[];
             tools?: string[];
+        };
+        RuleClaims: {
+            /** @description What else the rule would allow */
+            also?: string;
+            /** @description What it needed this time */
+            needed?: string;
+            why?: string;
+        };
+        RulePlace: {
+            /** @description The rules whose answer it changes, for exactly what it allows. It goes directly above the first. None means that nothing but the built-in answer changes. */
+            above: components["schemas"]["RuleRef"][];
+            /**
+             * Format: int64
+             * @description Its place in the list, from 0
+             */
+            position: number;
+            /** @description Why there's no place for it now */
+            problem?: string;
+            /** @description Rules that go on deciding about a part of it first */
+            staysAbove: components["schemas"]["RuleRef"][];
+        };
+        RuleRef: {
+            id: string;
+            name: string;
+            /** Format: int64 */
+            position: number;
         };
         Run: {
             /** Format: int64 */
@@ -4796,6 +4962,54 @@ export interface components {
             kind: "email" | "webhook";
             target: string;
         };
+        SuggestedRule: {
+            asked: components["schemas"]["AskedBefore"];
+            /** @description The parts of it that can differ from call to call */
+            blanks: components["schemas"]["RuleBlank"][];
+            claims: components["schemas"]["RuleClaims"];
+            /** @description The API client that suggested it, if it wasn't Firstline's own responder */
+            client?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            decidedBy?: string;
+            decidedVia?: string;
+            /** @description An admin changed it before approving */
+            edited?: boolean;
+            /** @description The call that suggested it */
+            id: string;
+            incidentId: string;
+            /** Format: int64 */
+            incidentNumber: number;
+            /** @description The rules come from files, so it has to be added there */
+            managed: boolean;
+            /** @description Where it would go in the list. Only while it's open. */
+            place?: components["schemas"]["RulePlace"];
+            /** @description What was suggested, or what was approved in the end */
+            rule: components["schemas"]["PolicyRule"];
+            /** @description The rule that came of it */
+            ruleId?: string;
+            /**
+             * @description What became of the approved rule, if it isn't the same any more
+             * @enum {string}
+             */
+            ruleNow?: "changed" | "off" | "gone";
+            /** @enum {string} */
+            state: "open" | "approved" | "declined" | "expired";
+            /** Format: date-time */
+            suggestedAt: string;
+            /**
+             * Format: date-time
+             * @description When it ends if nobody answers
+             */
+            until: string;
+            /** @description Send it when approving, so that what's approved is what was shown */
+            version?: string;
+            warnings: string[];
+            /** @description Why it was declined */
+            why?: string;
+            /** @description What the rule allows, made from the rule alone */
+            words: string;
+        };
         TextBody: {
             body: string;
         };
@@ -4880,6 +5094,8 @@ export interface components {
             /** @description Effective user ID for commands on this runner */
             commandUid?: string;
             description: string;
+            /** @description What this runner's file lists. Anything else needs a person's approval. */
+            lists?: components["schemas"]["HostList"];
             name: string;
             /** @description The addresses this runner sends named requests to */
             requests?: string[];
@@ -4973,6 +5189,8 @@ export interface components {
             /** @description Held, active or exhausted pages still awaiting an answer on open incidents, with deliveries from the current round */
             pages: components["schemas"]["Page"][];
             questions: components["schemas"]["Question"][];
+            /** @description Open suggestions for a rule. An admin can answer them any time. */
+            suggestions: components["schemas"]["SuggestedRule"][];
         };
         WebPushKey: {
             key: string;
@@ -4998,7 +5216,10 @@ export type Alert = components['schemas']['Alert'];
 export type Answer = components['schemas']['Answer'];
 export type AnswerBody = components['schemas']['AnswerBody'];
 export type AnswerField = components['schemas']['AnswerField'];
+export type ApproveRuleBody = components['schemas']['ApproveRuleBody'];
 export type Argument = components['schemas']['Argument'];
+export type AskedBefore = components['schemas']['AskedBefore'];
+export type AskedCall = components['schemas']['AskedCall'];
 export type Attempt = components['schemas']['Attempt'];
 export type AuditEntry = components['schemas']['AuditEntry'];
 export type Catalog = components['schemas']['Catalog'];
@@ -5037,6 +5258,7 @@ export type CreatedToken = components['schemas']['CreatedToken'];
 export type CreatedWebhook = components['schemas']['CreatedWebhook'];
 export type DayUptime = components['schemas']['DayUptime'];
 export type DecisionBody = components['schemas']['DecisionBody'];
+export type DeclineRuleBody = components['schemas']['DeclineRuleBody'];
 export type EngineStatus = components['schemas']['EngineStatus'];
 export type EngineTest = components['schemas']['EngineTest'];
 export type ErrorDetail = components['schemas']['ErrorDetail'];
@@ -5055,6 +5277,7 @@ export type GithubReturn = components['schemas']['GithubReturn'];
 export type GithubStart = components['schemas']['GithubStart'];
 export type Grant = components['schemas']['Grant'];
 export type GroupBody = components['schemas']['GroupBody'];
+export type HostList = components['schemas']['HostList'];
 export type HoursWindow = components['schemas']['HoursWindow'];
 export type ImpactBody = components['schemas']['ImpactBody'];
 export type ImportSettingsBody = components['schemas']['ImportSettingsBody'];
@@ -5140,7 +5363,11 @@ export type Rota = components['schemas']['Rota'];
 export type RotaBody = components['schemas']['RotaBody'];
 export type RotaOverride = components['schemas']['RotaOverride'];
 export type RotaOverrideBody = components['schemas']['RotaOverrideBody'];
+export type RuleBlank = components['schemas']['RuleBlank'];
 export type RuleBody = components['schemas']['RuleBody'];
+export type RuleClaims = components['schemas']['RuleClaims'];
+export type RulePlace = components['schemas']['RulePlace'];
+export type RuleRef = components['schemas']['RuleRef'];
 export type Run = components['schemas']['Run'];
 export type Runbook = components['schemas']['Runbook'];
 export type RunbookBody = components['schemas']['RunbookBody'];
@@ -5162,6 +5389,7 @@ export type StatusBody = components['schemas']['StatusBody'];
 export type StatusPageSettings = components['schemas']['StatusPageSettings'];
 export type StoreKey = components['schemas']['StoreKey'];
 export type Subscription = components['schemas']['Subscription'];
+export type SuggestedRule = components['schemas']['SuggestedRule'];
 export type TextBody = components['schemas']['TextBody'];
 export type TimelineEntry = components['schemas']['TimelineEntry'];
 export type TokenCreate = components['schemas']['TokenCreate'];
@@ -10006,6 +10234,140 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listSuggestedRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedRule"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    approveSuggestedRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRuleBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedRule"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    declineSuggestedRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclineRuleBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedRule"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    previewSuggestedRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedRule"];
+                };
             };
             /** @description Error */
             default: {

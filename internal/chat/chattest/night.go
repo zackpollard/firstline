@@ -17,6 +17,11 @@ import (
 // Night plays an incident in a group and in private, with everything that can go wrong with a
 // connection on the way. The settings are those of a group whose owner may approve there.
 func Night(t *testing.T, d channels.Definition, group map[string]string, app func() channelstest.App) {
+	play(t, d, group, app, (*World).night)
+}
+
+// play has a World for a group and one for a private chat.
+func play(t *testing.T, d channels.Definition, group map[string]string, app func() channelstest.App, run func(w *World, config map[string]string, code string, private bool)) {
 	for name, private := range map[string]bool{"in a group": false, "in private": true} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -32,7 +37,7 @@ func Night(t *testing.T, d channels.Definition, group map[string]string, app fun
 				if private {
 					config[d.Display.Chat.Address], code = w.Account, ""
 				}
-				w.night(config, code, private)
+				run(w, config, code, private)
 			})
 		})
 	}

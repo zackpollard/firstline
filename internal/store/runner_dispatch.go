@@ -141,15 +141,16 @@ func (s *Store) HoldSecretAccess(ctx context.Context) error {
 	return err
 }
 
-// commandAllowed counts the call if it may still run. The hour to approve it is also the hour to
-// start it. A script that began in time runs to its own limit. A person who takes over ends an
-// approval from before that. Giving the incident to the responder doesn't.
+// commandAllowed counts the call if it may still run. A person has approved it, or a rule allowed it.
+// The hour to approve it is also the hour to start it. A script that began in time runs to its own
+// limit. A person who takes over ends an approval from before that. Giving the incident to the
+// responder doesn't.
 func (s *Store) commandAllowed(ctx context.Context, callID string) (int64, error) {
 	return one(ctx, s, scanInt64, `SELECT count(*) FROM tool_calls t JOIN incidents i ON t.incident_id=i.id
  LEFT JOIN responder_runs r ON t.run_id=r.id WHERE t.id=? AND t.status='running'
- AND t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL
+ AND (t.decision='ask' AND t.decided_by<>'' AND t.decided_at IS NOT NULL OR t.decision='allow' AND t.rule_id<>'')
  AND (t.expires_at IS NULL OR t.expires_at>t.started_at) AND i.status<>'resolved' AND i.owner_kind<>'user'
- AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.data LIKE '%"to":"user"%' AND x.created_at>t.decided_at)
+ AND NOT EXISTS (SELECT 1 FROM timeline x WHERE x.incident_id=i.id AND x.kind='owner' AND x.data LIKE '%"to":"user"%' AND x.created_at>COALESCE(t.decided_at,t.requested_at))
  AND t.requested_at>=i.active_since AND (t.run_id IS NULL OR r.status<>'stopped')`, callID)
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
@@ -45,7 +46,9 @@ type pass struct {
 	incident domain.Incident
 	calls    []domain.ToolCall
 	posted   map[string]store.ChatPost
-	late     error // why something couldn't be changed or started yet that the rest needn't wait for
+	// suggested are the rules that the responder suggested, the oldest first.
+	suggested []core.SuggestedRule
+	late      error // why something couldn't be changed or started yet that the rest needn't wait for
 }
 
 // followed is an incident that a chat shows, and the first of its rooms that does.
@@ -94,6 +97,11 @@ func (s *Service) syncOne(ctx context.Context, rooms []room, share bool) error {
 					return err
 				}
 			}
+		}
+	}
+	for _, f := range list { // nobody is needed for a suggested rule, so it waits until all else is said
+		if err := looks[f.ID].rules(ctx); err != nil {
+			return err
 		}
 	}
 	var working *post
@@ -181,6 +189,11 @@ func (p *pass) load(ctx context.Context, rooms []room, f followed) (err error) {
 	}
 	if p.calls, err = p.DB.IncidentToolCalls(ctx, incident); err != nil {
 		return err
+	}
+	if slices.ContainsFunc(p.calls, isSuggestion) {
+		if p.suggested, err = p.suggestions(ctx, incident); err != nil {
+			return err
+		}
 	}
 	p.posted, err = p.postsOf(ctx, p.room, incident)
 	return err
@@ -333,6 +346,7 @@ func (p *pass) card(ctx context.Context) error {
 	if err := p.after(ctx, &v); err != nil {
 		return err
 	}
+	p.rulesOnCard(ctx, &v)
 	if !p.room.fits(v.Plain()) { // what's folded is in the console too, and what's asked comes last
 		v.Body = slices.DeleteFunc(v.Body, func(b block) bool { return b.Kind == "fold" })
 	}

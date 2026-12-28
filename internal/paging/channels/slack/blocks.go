@@ -229,7 +229,7 @@ func render(p channels.ChatPost, mention string) []object {
 	}
 	s.say("\n\n", first...)
 	if p.State.Description != "" || !p.Since.IsZero() {
-		state := []object{styled(p.State.Description)}
+		state := []object{styled(s.take(p.State.Description))}
 		if !p.Since.IsZero() {
 			if p.State.Description != "" {
 				state = append(state, styled(" · "))

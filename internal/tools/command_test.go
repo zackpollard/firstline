@@ -554,7 +554,7 @@ func TestHowCommandsAreListed(t *testing.T) {
 
 		offer(e.web1, "", "app-*")
 		ours, theirs, s := look("run_command")
-		for _, want := range []string{"Use only for a fix that no listed tool or named request can make.", " TOKEN=metrics-key bindings", "Inside a container, give container, containerId, image and user from docker_inspect"} {
+		for _, want := range []string{"Use only for what no listed tool or named request can do.", " TOKEN=metrics-key bindings", "Inside a container, give container, containerId, image and user from docker_inspect"} {
 			if !strings.Contains(ours, want) {
 				t.Errorf("it doesn't say %q: %s", want, ours)
 			}

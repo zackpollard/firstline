@@ -292,10 +292,10 @@ func TestTheRecapOfALongIncidentEndsWithTheNewest(t *testing.T) {
 
 func TestTheSystemPrompt(t *testing.T) {
 	prompt := systemPrompt(domain.ResponderSettings{}, false)
-	if n := len(strings.Fields(prompt)); n > 1243 {
-		t.Errorf("it's %d words long, want 1243 at most", n)
+	if n := len(strings.Fields(prompt)); n > 1363 {
+		t.Errorf("it's %d words long, want 1363 at most", n)
 	}
-	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update")
+	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update", "`suggest_rule`", "so don't wait for it", "use what's listed first")
 
 	withOwn := systemPrompt(domain.ResponderSettings{Instructions: "  Never restart the NAS.\n"}, false)
 	if !strings.HasPrefix(withOwn, prompt) || !strings.HasSuffix(withOwn, "Never restart the NAS.") {
@@ -307,7 +307,7 @@ func TestTheSystemPrompt(t *testing.T) {
 	if !found || before+after != prompt || !strings.HasSuffix(before, "guess secret values.\n\n") || !strings.HasPrefix(after, "1. ") {
 		t.Error("commands should add their own paragraph before the steps, and change nothing else")
 	}
-	wantContains(t, commandPrompt, "While a person leads the incident, commands are off", "`propose_fix`", "`find_key`")
+	wantContains(t, commandPrompt, "While a person leads the incident, commands are off", "`propose_fix`", "`find_key`", "unless a rule allows exactly that", "`zpool status {name}`")
 }
 
 // Whoever allows no commands anywhere gets the prompt that was there before them.

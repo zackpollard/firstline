@@ -1,10 +1,13 @@
 import { glob } from '../lib/glob.ts';
 import { hoursAt, minutesOf } from '../lib/people/hours.ts';
+import { countsTogether, standsIn } from '../lib/people/rules.ts';
 import { turnAt } from '../lib/people/schedule.ts';
+import { asksForTheRest } from '../lib/requests/runners.ts';
 import { withApproval } from './approval.ts';
-import type { EscalationPolicy, OnCallNow, ToolSpec, User } from './db.ts';
+import type { EscalationPolicy, OnCallNow, PolicyRule, ToolSpec, User } from './db.ts';
 import { channelKinds, chatApp, fieldsAsked, summaryOf } from './people-channels.ts';
 import { free, pause, refuse, secret, sha256 } from './helpers.ts';
+import { unlisted } from './listed.ts';
 import type { Handlers } from './operations.ts';
 import { proposalTool, platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
 import { Refusal, type World } from './world.ts';
@@ -34,20 +37,46 @@ export function judge(world: World, { tool: name, mode, runner, args = {}, incid
 			(!r.classes.length || r.classes.includes(spec.class)) &&
 			(!r.runners.length || (!!runner && r.runners.some((g) => glob(g, runner)))) &&
 			(!r.components.length || r.components.some((g) => slugs.some((slug) => glob(g, slug)))) &&
-			Object.entries(r.args).every(([arg, pattern]) => arg in args && new RegExp(`^(?:${pattern})$`, 's').test(String(args[arg])))
+			Object.entries(r.args).every(([arg, pattern]) =>
+				// An empty pattern means that the argument isn't given, or is empty.
+				arg in args ? new RegExp(`^(?:${pattern})$`, 's').test(String(args[arg])) : !pattern
+			)
+	);
+	const notListed = unlisted(
+		spec,
+		args,
+		world.db.runners.find((r) => r.name === runner)
 	);
 	if (!rule) {
+		if (notListed) return { effect: 'ask', why: notListed, ruleId: '' };
 		const why = acts ? `No rule covers ${what}, so a person has to approve it.` : 'No rule covers this, and looking is allowed.';
 		return { effect: acts ? 'ask' : 'allow', why, ruleId: '' };
 	}
 	const effect = (mode === 'autonomous' && rule.autonomousEffect) || rule.effect;
+	if (effect === 'allow' && !standsIn(rule, name)) {
+		const why =
+			name === proposalTool.name ? 'A signed-in admin must approve this exact change.' : 'A person must approve each command.';
+		return { effect: 'ask', why, ruleId: rule.id };
+	}
+	if (effect === 'allow' && notListed && !saysExactly(rule, spec)) return { effect: 'ask', why: notListed, ruleId: rule.id };
 	if (mode === 'observe' && acts && effect === 'allow') {
 		const why = 'The responder is in observe mode, so a person approves every action first.';
 		return { effect: 'ask', why, ruleId: rule.id };
 	}
 	const verb = { allow: 'allows', ask: 'needs a person to approve', deny: "doesn't allow" }[effect];
+	// The rule stood in for a person, so it's named even if it has a reason.
+	if (effect === 'allow' && (notListed || countsTogether({ tools: [name] })))
+		return { effect, why: `The rule “${rule.name}” allows ${what} without asking.`, ruleId: rule.id };
 	return { effect, why: rule.reason || `The rule “${rule.name}” ${verb} ${what}.`, ruleId: rule.id };
 }
+
+/** Whether a rule names the tool, the hosts and what it acts on. Only then it counts for what a host doesn't list. */
+const saysExactly = (rule: PolicyRule, { name, targetArg }: Pick<ToolSpec, 'name' | 'targetArg'>) =>
+	rule.tools.includes(name) &&
+	!rule.tools.some((tool) => /[*?[]/.test(tool)) &&
+	!rule.classes.length &&
+	rule.runners.length > 0 &&
+	(!targetArg || targetArg in rule.args);
 
 function allTools(): ToolSpec[] {
 	return [...platformTools, ...runnerTools, runbackup, ...storageTools];
@@ -449,10 +478,19 @@ export function people(world: World): Pick<Handlers, Operations> {
 			return allTools().flatMap((spec) => {
 				const { properties, required } = spec.schema as { properties: object; required: string[] };
 				const acts = spec.class !== 'read' && spec.class !== 'platform';
+				const asks =
+					runnerTools.includes(spec) && online.some((r) => asksForTheRest(r) && r.tools.some((t) => t.name === spec.name));
 				const added = {
 					...(acts && {
 						reason: { type: 'string', minLength: 1, maxLength: 1000, description: 'Why this is the right thing to do now' }
 					}),
+					...(!acts &&
+						asks && {
+							reason: {
+								...{ type: 'string', minLength: 1, maxLength: 1000 },
+								description: "Only for something that isn't on the host's list: why you need it."
+							}
+						}),
 					incident: { type: 'integer', minimum: 1, description: 'The number of the incident this is for' }
 				};
 				const withAdded = (extra: object = {}) => ({

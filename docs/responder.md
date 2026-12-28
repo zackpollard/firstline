@@ -40,11 +40,143 @@ Some rules worth adding:
 
 The rules here are half of it. [Each host's own file](runners.md) says what's possible there at all.
 
+### Rules that stand in for a person
+
+Some things ask every time, even if a rule allows them:
+
+- `run_command`, which runs a script;
+- `docker_network_connect`, which connects a container to a network;
+- `propose_change`, which edits a repository;
+- everything that [a host doesn't list](#asking-for-what-a-host-doesnt-list).
+
+A rule can let these run without a person, but only if it says exactly what it means:
+
+- **The tools by their exact names.** No wildcard, and no kind of action chosen.
+- **The hosts**, if the tool runs on one. `*` means any host. Leaving it empty isn't enough.
+- **A pattern for what it acts on:**
+
+| Tool | Arguments it needs a pattern for |
+| --- | --- |
+| `run_command` | `command` and `container` |
+| `docker_network_connect` | `container` and `network` |
+| `propose_change` | `repository` and `files` |
+| Anything a host doesn't list | What the tool acts on: `path`, `container`, `unit`, `url`, `address`, `device` or `project`. For a Kubernetes tool, `namespace` and its `kind`, `name` or `pod` |
+
+A rule that says less still asks. A pattern is a regular expression that has to match the whole value. An empty one means that the argument isn't given, or is empty, so an empty `container` is for scripts outside a container. For `command` and `files`, a pattern that fits anything, such as `.*`, counts as saying nothing.
+
+**In a pattern for a command, spell out the characters.** A `.` also matches a space, so `zpool status .*` allows any option. What could bring in a second command (`; | & $ < >`, a backtick, brackets or a line break) only counts if the pattern has that very character at that place. Otherwise the command still asks, and says which character it was.
+
+In the form, choose **Let it** and fill in **Tools**, **Hosts** and **Only with these arguments**. It says what's missing for as long as the rule would still ask. Some examples:
+
+| What it may do | Tools | Hosts | Arguments |
+| --- | --- | --- | --- |
+| Look at any ZFS pool, on any host | `run_command` | `*` | `command`: `zpool status [a-z][a-z0-9_-]*`<br>`container`: left empty |
+| Put two containers back on their network | `docker_network_connect` | `edge` | `container`: `photos-(web\|worker)`<br>`network`: `edge` |
+| Edit the probes of any service | `propose_change` | empty | `repository`: `deploy`<br>`files`: `probes/[a-z0-9-]+\.yaml` |
+| Read two files that aren't listed | `read_file` | `nas-1`, `nas-2` | `path`: `/etc/(exports\|fstab)` |
+
+The same in [a file](config-files.md):
+
+```yaml
+policyRules:
+  - name: Pool status
+    tools: [run_command]
+    runners: ["*"]
+    args:
+      command: 'zpool status [a-z][a-z0-9_-]*'
+      container: ''
+    effect: allow
+    maxPerIncident: 5
+  - name: Photos back on its network
+    tools: [docker_network_connect]
+    runners: [edge]
+    args: {container: 'photos-(web|worker)', network: edge}
+    effect: allow
+    maxPerIncident: 2
+  - name: Probes
+    tools: [propose_change]
+    args: {repository: deploy, files: 'probes/[a-z0-9-]+\.yaml'}
+    effect: allow
+    maxPerIncident: 1
+  - name: What the file servers share
+    tools: [read_file]
+    runners: [nas-1, nas-2]
+    args: {path: '/etc/(exports|fstab)'}
+    effect: allow
+```
+
+Put the rule above the one that asks or denies now. For `run_command` that's "Arbitrary commands", unless you changed the default rules.
+
+`files` isn't something the responder gives. Firstline takes it from the edits, and an undo has the files of the change it takes back. To allow a change, the rule has to fit every file of it. A rule that asks or denies needs only one. Nobody reads an allowed edit before it's merged, so [the guard in the repository's workflow](#the-guard) has to hold by itself.
+
+The limit of such a rule counts everything in the incident that would have needed a person, not each target by itself. What the host lists needs nobody, so there the limit is for [each target](#policy), as with any other rule. Because the limit is for one incident, [another agent](#other-agents) has to name the incident.
+
+**What no rule gets past.** These are refused:
+
+- whatever a rule further up denies, also one that you save while a command waits to be sent;
+- actions when the responder is switched off, no incident is open or its [limit](#limits) is reached;
+- commands and network connections while a person leads the incident;
+- what the runner checks by itself: `read_only`, and a container's ID, image and user.
+
+And these still ask:
+
+- anything over the rule's own limit;
+- actions in observe mode, and a repository change while a person leads. Reading isn't an action;
+- what just ran and didn't help;
+- a script that gets a [secret or key](#a-script-that-needs-another-key).
+
+The responder has to wait for the result of one command before the next. The incident names the rule, as in "The rule “Pool status” allows run_command on nas-1 without asking."
+
+**Coming from 0.14.0 or older?** Those versions asked for the first three every time, whatever a rule said. If a rule of yours allows one of them and already says all of the above, it was ignored until now, and counts from the first start of the new version. An empty pattern is new as well: it used to fit nothing when the argument was missing. Look through your rules before you upgrade, and set those that you didn't mean to **Ask first**.
+
+### Suggested rules
+
+When the responder had to ask for something that will come up again, it can suggest a rule for it, during the incident or in the review afterwards. The rule may be wider than what it needed this time, such as the same look on every host, or the logs of all containers of an app. Having asked to read something never justifies a rule for actions.
+
+A suggestion changes nothing by itself. Until an admin approves it, everything asks as before. It never pages anybody and doesn't count in **Needs you**. You find it under **Responder > Policy**, in its incident and [in chat](#work-an-incident-in-chat), and an admin sees a line about it on the overview. It shows:
+
+- **The rule in plain words**, such as "Run “zpool status …” on any host, up to 5 times per incident, without asking", and its exact pattern. Firstline writes this from the rule itself.
+- **Needed this time**: what the incident had to ask for, and what people said.
+- **Would also allow** and **Why**: in the responder's own words. They're quoted, and nobody checked them.
+- **In the last 30 days**: how often people had been asked for what the rule allows when it was suggested, and what they said.
+- **Where it goes** in your list, and which rules still decide before it.
+- Warnings, for example if it covers files with passwords, or if it would merge edits that nobody read.
+
+Only an admin can answer, for 14 days, also when the incident is over:
+
+- **Approve rule** adds exactly what you were shown. If a rule that matters to it changed meanwhile, you're asked to look again.
+- **Change it first** opens it in the form for rules.
+- **Decline** takes a reason, which the responder reads. It can't suggest the same rule again for 90 days.
+
+An incident can have three suggestions waiting. Every suggestion and answer is in the audit log, and a rule shows which incident it came from. If you don't want any, add a rule that denies `suggest_rule`.
+
+**Blanks.** The parts that may differ from call to call are blanks. Everything else has to be exactly as written.
+
+| Blank | What fits |
+| --- | --- |
+| `{name}` | One name of letters, digits and `_ . : @ + -`. It never starts with a dash, so it's never an option |
+| `{number}` | A whole number |
+| `{path}` | An absolute path. No part of it starts with a dot, so there's no `..` and no hidden file |
+
+`/var/log{path}` is anything below `/var/log`. A command with a blank is always one plain command: nothing that fits can add a second one. Programs that run other programs, such as `sh`, `sudo` or `docker`, can't have a blank after them. If Firstline doesn't know a program, the suggestion warns you, because no list of such programs is complete. Blanks are only for suggestions. In the form you write regular expressions.
+
+**Where it goes.** Rules are read from the top, so the place matters. Firstline puts the new rule directly above the first one that makes the responder ask for all of this now. Rules that are only about a part of it stay above and go on deciding first. So "Ask before restarting the database" still asks after you approve "Restart any container on this host". If a rule denies it, it can't be suggested at all. That's how the default rule "Arbitrary commands" keeps commands out, until you put an "Ask first" rule for `run_command` above it.
+
+**What it can't suggest.** The incident has to have asked for something that the rule fits, and a person must not have said no to all of it. Wildcards for tools, `shell`, anything with a secret and Firstline's own tools are refused, and so are words such as `rm`, `destroy` or `passwd`. That list only catches mistakes. What protects you is that you read the rule before you approve it.
+
+If your rules come from files, there's nothing to approve in Firstline. [Copy the rule into the file](config-files.md#policy-rules) instead.
+
 ## Approvals
 
 An approval shows exactly what will run and where. It also shows how many confirmed runs on that target started in the preceding 24 hours across all incidents and how the last one ended. **Tried before** lists the last three times that exactly this was done for the same kind of incident, and whether it helped. A page, a phone call and a chat name the action in plain words. The agent's reason is shown apart from it, because that part is its own words.
 
 You can approve once, or approve the same kind of call for the rest of the incident. That ends early if the tool server's settings or the script's command, class, description or arguments change. Approvals run out an hour after you could first have seen them. One asked for overnight waits until you're paged in the morning.
+
+### Asking for what a host doesn't list
+
+If a host's file says [`ask_for_the_rest: true`](runners.md#ask-for-what-isnt-listed), the responder can ask for what isn't listed there, such as another file or container. Then the approval says so: "/etc/exports isn't on this host's list, so a person has to approve reading it." It has to give a reason, also for something that only reads.
+
+Such a request pages like any other, and anybody who can approve a restart can approve it. It's told to use what's listed first. At most five requests to read something wait at once in an incident. Without the key, the host refuses, and there's nothing to approve.
 
 ## Runbooks
 
@@ -84,7 +216,7 @@ Once every check has recovered, `ask_human` and responder notes wait without pag
 
 A question that comes right after the responder changed something, or after a check recovered, gives that two minutes to work first. If every check has recovered by then, it waits without paging as above. If not, it pages. The question says so meanwhile. It pages at once when it's marked urgent, when a page about the incident is already waiting for an answer, or when whoever is on call or in working hours changes before the page would have gone through all rounds of the escalation policy. It doesn't wait during an upgrade of several replicas either. Anything else that pages takes it along. An incident without checks never waits, because nothing would tell whether it recovered.
 
-**What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
+**What it learned** holds the result of a separate review after resolution, or ten minutes after recovery while a person has the incident. The review can write one fact, correct an existing one, rewrite a component book or explain why there was nothing to save. It can also [suggest a rule](#suggested-rules). Your rules apply to it. If a rule asks for approval, nothing is saved and the incident says so.
 
 If you fix something by hand, say what you did in the incident room. Otherwise the responder only knows that it recovered. It then leaves a quiet question about the missing part, unless you wrote something after it happened. It reads your answer the next time something is wrong with the same component.
 
@@ -151,7 +283,7 @@ Connect a repository using its HTTPS clone address and choose **The GitHub App**
 
 In **Responder → Connected tools**, edit the repository and turn on **Let the responder propose changes**. Enter the branch for edits, the workflow file name and one allowed path pattern per line. Choose **The GitHub App** to start the [workflow](#what-the-repositorys-workflow-must-do) and read its result. This choice is independent of how Firstline reads files. If you use a workflow token, leave it blank to keep a saved token at the same address. Changing the address requires a new token.
 
-Open the proposal in the incident room. The title, reason and follow-up checks are the responder’s words. Admins can review the exact lines marked with − and +. **Approve and apply** covers only that edit. **Don't apply** declines it. Firstline warns you when a line sets an image or a version, because an older version may not work with data that a newer one has already changed. The proposal shows who approved it, progress and links to the pull request and workflow run as they become available. An undo needs its own proposal and approval.
+Open the proposal in the incident room. The title, reason and follow-up checks are the responder’s words. Admins can review the exact lines marked with − and +. **Approve and apply** covers only that edit. **Don't apply** declines it. Firstline warns you when a line sets an image or a version, because an older version may not work with data that a newer one has already changed. The proposal shows who approved it, progress and links to the pull request and workflow run as they become available. An undo needs its own proposal and approval. If [a rule allows the change](#rules-that-stand-in-for-a-person), nobody is asked: it starts at once, and the proposal names the rule.
 
 Both engines and MCP offer `propose_change` when an admin enables [changes](config-files.md#allowing-proposals). Use it only when the evidence identifies a line. Prefer restoring what worked. Never propose a change during a database migration.
 
@@ -167,9 +299,9 @@ Both engines and MCP offer `propose_change` when an admin enables [changes](conf
 
 An external caller also names the incident by number. Give a title of up to 100 characters and a reason of up to 4,000. Give one to ten edits in order. Each search must match exactly once at that step. Choose an anchor without masked text. Only existing regular UTF-8 files up to 1 MiB qualify. Keep the patch within 40 KB.
 
-One change can wait or run per repository. Only a signed-in admin can decide it, once. A deny rule still applies. Check the exact diff in the incident room before approving. If another commit changes a touched file, Firstline withdraws the proposal. If the outcome is unknown, check the workflow before trying again.
+One change can wait or run per repository. Only a signed-in admin can decide it, once, unless a rule allows it. A deny rule still applies. Check the exact diff in the incident room before approving. If another commit changes a touched file, Firstline withdraws the proposal. If the outcome is unknown, check the workflow before trying again.
 
-After a merge, check the deployed version with `docker_list`, perform the proposed checks and report the result. If the fix failed, use `undo` with the merged change ID in place of `edits`. It takes back every file of that change exactly, and needs its own approval. The files must still match the merged edit, and the repository's address and change branch must be the same as then. An undo can't be undone. Propose the original change again, with `edits`.
+After a merge, check the deployed version with `docker_list`, perform the proposed checks and report the result. If the fix failed, use `undo` with the merged change ID in place of `edits`. It takes back every file of that change exactly, and is approved like any other change. The files must still match the merged edit, and the repository's address and change branch must be the same as then. An undo can't be undone. Propose the original change again, with `edits`.
 
 ## What the repository's workflow must do
 
@@ -207,7 +339,7 @@ Declare `undo` as optional. GitHub refuses a request with an input that the work
 
 ### The guard
 
-The approval happens in Firstline. Whoever breaks into the Firstline server can approve anything, and send the workflow anything. Then the workflow's own guard is all that protects the repository and what's deployed from it. So write it for a hostile request:
+The approval happens in Firstline. Whoever breaks into the Firstline server can approve anything, and send the workflow anything. Then the workflow's own guard is all that protects the repository and what's deployed from it. A rule that allows changes has the same effect: nobody reads the patch before it gets there. So write it for a hostile request:
 
 - Take the rules from the branch, never from the patch.
 - List what may change and refuse everything else. A list of files isn't enough where a line can do harm: one edit to a Compose file can run any image as root or mount the host's disks.
@@ -236,7 +368,7 @@ Connect any [MCP](https://modelcontextprotocol.io) server under **Responder > Co
 
 ## Other agents
 
-Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can't approve anything. If your scripts can run for longer than five minutes, raise that agent's own limit on silent tools too. In Claude Code it's the server's `timeout`, in milliseconds.
+Firstline is an MCP server as well, at `/mcp`. Give another agent an API token with the `agent` scope and it can search incidents, read what's known, post updates and use the runners, under the same rules. It can suggest a rule from an incident too. It can't approve anything. If your scripts can run for longer than five minutes, raise that agent's own limit on silent tools too. In Claude Code it's the server's `timeout`, in milliseconds.
 
 ### From your own computer
 
@@ -330,19 +462,19 @@ The page is loud. Acknowledge it to stop escalation. The incident card stays up 
 
 Use `/status` for incidents and maintenance, `/incidents` for open incidents, `/oncall` for the people on duty, `/responder` for current work and `/help` for the list. The card has the timeline, last output and a link to the incident. Taking over, handing back and resolving each need a second press.
 
-After the incident, the card lists the questions that could wait, and what the review saved. You can still answer there. None of it makes a sound.
+After the incident, the card lists the questions that could wait, and what the review saved. You can still answer there. A [suggested rule](#suggested-rules) gets a message of its own, during the incident or after it. An admin who approves from that chat can answer it there. None of it makes a sound.
 
 Review [the risks of chat approvals](security.md#chat-accounts-and-approvals) before turning them on. Read the repeated action before confirming it. Denying takes one press. You can reply with a reason. Once it's known whether an approved action helped, its message says so. A correction in the incident room changes it too.
 
 ## Approving a command
 
-Use a listed tool first, then a named request. When neither can make a repair, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. Each line of the script is on its own line after a vertical bar, so a `\n` you see is part of the script. Characters you can't see are shown by their code, such as `\u00a0`. A line under the script names each of them and where it is, because a script can also contain that code as ordinary text. The reason is the caller’s claim. Check it independently, including how to undo the change.
+Use a listed tool first, then a named request. When neither can do it, the responder can propose one script on a runner that allows it. Read every argument, the expected result and the time limit. Each line of the script is on its own line after a vertical bar, so a `\n` you see is part of the script. Characters you can't see are shown by their code, such as `\u00a0`. A line under the script names each of them and where it is, because a script can also contain that code as ordinary text. The reason is the caller’s claim. Check it independently, including how to undo the change.
 
-Each `run_command` and `docker_network_connect` needs a new decision on an open incident. A deny still wins, also one you save after the approval but before the command goes out. A runner reconnect invalidates the proposal. The hour to approve is also the hour to start. A script that started in time runs until its own time limit.
+Each `run_command` and `docker_network_connect` needs a new decision on an open incident, unless [a rule says exactly](#rules-that-stand-in-for-a-person) that this one doesn't. A deny still wins, also one you save after the approval but before the command goes out. A runner reconnect invalidates the proposal. The hour to approve is also the hour to start. A script that started in time runs until its own time limit.
 
 While a person leads the incident, commands are refused, whoever asks. Hand the incident back or release it to allow them again. Taking over stops a script that's running, and one that was approved and hasn't started doesn't run any more. So does resolving the incident. Stopping or switching off the responder stops its own commands only. Until a command has ended, the incident doesn't resolve by itself and the responder can't resolve it.
 
-The result says why a script was stopped. One that starts with "It didn't run" changed nothing and doesn't count as an attempt. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands-that-need-approval-every-time).
+The result says why a script was stopped. One that starts with "It didn't run" changed nothing and doesn't count as an attempt. Read the result before deciding on another action. If the outcome is unknown, check what changed before trying again. See [runner settings](runners.md#commands).
 
 **Tried before** works for a command as for a restart. The same script on the same host, or in the same container, counts as the same command. Space around it and the kind of line breaks make no difference. Any other change to the script makes it another command.
 

@@ -24,7 +24,12 @@ const reviewable = `((i.status='resolved' OR (i.owner_kind='user' AND i.stable_s
  AND NOT EXISTS (SELECT 1 FROM checks k WHERE k.incident_id=i.id AND k.state='firing' AND NOT k.muted AND COALESCE(k.impact,k.reported_impact)<>'none')))
  AND NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND c.status IN ('approved','running') AND c.class IN ('operate','write','dangerous')))`
 
-const reviewAfter = 10 * time.Minute
+const (
+	reviewAfter = 10 * time.Minute
+	// askedLately is how long after its end an incident gets a review only because the responder had to
+	// ask for something. Without it, the upgrade that brought this would have reviewed all the old ones.
+	askedLately = 24 * time.Hour
+)
 
 // Unreviewed finds an incident to learn from. One that was claimed and never finished comes up
 // again when the claim runs out.
@@ -33,9 +38,10 @@ func (s *Store) Unreviewed(ctx context.Context) ([]string, error) {
 	return all(ctx, s, scanString, `SELECT id FROM incidents i WHERE `+reviewable+`
  AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.incident_id=i.id AND l.opening=i.active_since AND (l.claimed_until IS NULL OR l.claimed_until>?))
  AND (postmortem='' OR owner_kind='user' OR EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND (c.ran<>'no' AND c.class IN ('operate','dangerous','write') OR c.tool='propose_fix'))
+ OR i.resolved_at>=? AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.incident_id=i.id AND c.decision='ask' AND c.actor_kind<>'user' AND c.requested_at>=i.active_since)
  OR EXISTS (SELECT 1 FROM questions q WHERE q.incident_id=i.id AND q.status='answered')
  OR EXISTS (SELECT 1 FROM timeline t WHERE t.incident_id=i.id AND t.actor_kind='user' AND t.created_at>=i.active_since))
- ORDER BY updated_at LIMIT 1`, ms(now.Add(-reviewAfter)), ms(now))
+ ORDER BY updated_at LIMIT 1`, ms(now.Add(-reviewAfter)), ms(now), ms(now.Add(-askedLately)))
 }
 
 // ClaimLesson gives one review of an incident's opening to whoever claims it first, until a time.
@@ -70,6 +76,20 @@ func (s *Store) FinishLesson(ctx context.Context, i domain.Incident, claim, resu
 
 func (s *Store) Lesson(ctx context.Context, i domain.Incident) (string, error) {
 	return one(ctx, s, scanString, "SELECT COALESCE(MAX(result),'') FROM lessons WHERE incident_id=? AND opening=?", i.ID, ms(i.ActiveSince))
+}
+
+// ReviewStands reports whether the last review of an incident still says something about it. It doesn't once
+// the incident has opened again, or somebody has called it a practice run.
+func (s *Store) ReviewStands(ctx context.Context, incidentID string) (bool, error) {
+	i, err := s.Incident(ctx, incidentID)
+	if err != nil {
+		return false, err
+	}
+	if lesson, err := s.Lesson(ctx, i); err != nil || lesson == "" {
+		return false, err
+	}
+	runs, err := s.PracticeRuns(ctx, incidentID)
+	return err == nil && !runs.Last(incidentID), err
 }
 
 // CorrectOutcome keeps what a person says came of an action, also when its result was lost.

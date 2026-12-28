@@ -19,6 +19,8 @@ class Needs {
 	);
 	/** What the responder would still like to know, newest first. It asks nothing of anybody right now. */
 	readonly later = $derived((shared.waiting.data?.questions ?? []).filter((question) => question.quiet).toReversed());
+	/** Rules that the responder would like to have. Only an admin can answer them, any time, and nothing waits for it. */
+	readonly suggestions = $derived(shared.waiting.data?.suggestions ?? []);
 	/** False until the list was loaded, and when the last try failed. Then "nothing" means nothing. */
 	readonly sure = $derived(shared.waiting.data !== undefined && shared.waiting.error === undefined);
 	/** Everything that's waiting for someone. */

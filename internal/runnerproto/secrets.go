@@ -58,6 +58,9 @@ type StoreKey struct {
 
 const argKeys = "keys"
 
+// KeysArg is the argument of a script that names keys in a store.
+const KeysArg = argKeys
+
 // Keys are the ones a script asks for from a store.
 func (a Arguments) Keys() []StoreKey { v, _ := a[argKeys].([]StoreKey); return v }
 

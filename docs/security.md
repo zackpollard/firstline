@@ -11,12 +11,39 @@ The agent has no shell, no files and no network of its own. Claude Code runs wit
 3. writes the call to the audit log before anything runs;
 4. runs it on a runner, which checks its own allowlist on the host.
 
-If the agent is tricked, the most it can do is what the policy already allows without asking. Choose those rules with that in mind. Out of the box it starts in **observe** mode: it can read what runners offer, and every action waits for a person.
+If the agent is tricked, the most it can do is what the policy already allows without asking. Choose those rules with that in mind, and above all [the ones that stand in for a person](#rules-instead-of-a-person). Out of the box it starts in **observe** mode: it can read what runners offer, and every action waits for a person.
 
 - An approval runs exactly what you were shown. The text comes from the stored call, not from the model, whose own reason is shown apart and labelled.
 - A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when the tool server, script or repository that it covers changes.
 - Only a person can approve: signed in to the console, or in a chat where they linked their account and [turned approval on](#chat-accounts-and-approvals). API tokens and other agents can't.
+- Commands, network connections, repository changes and what a host doesn't list need a person each time, unless an admin wrote or approved a rule for exactly that.
 - The agent can't close an incident while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
+
+### Rules instead of a person
+
+[A rule can allow](responder.md#rules-that-stand-in-for-a-person) a command, a network connection, a repository change or something a host doesn't list. It has to name the tool, the hosts and what it acts on, or it still asks. From then on nobody looks before it happens, so write it for a caller that has been tricked:
+
+- Spell out the characters that may differ. A `.` in a pattern for a command also matches a space, so it allows any option. A character that could bring in a second command, such as `;` or a line break, still asks unless the pattern has it at that place.
+- For a repository change, the rule says which files, and nobody checks what the edit says. The [workflow's guard](responder.md#the-guard) is what's left.
+- Give it a limit per incident. It counts everything that the rule allowed.
+
+Who can edit the rules decides what runs without a person. That's every admin, and whoever can write to your [config files](config-files.md#policy-rules). An API token can't, not even with the `admin` scope: it can edit other rules, but it can't add, change or move a rule that stands in for a person, or anything above one. That includes a rule that names a runner's own tools with their hosts and targets, even while none of your hosts [asks for the rest](#hosts-that-ask-for-the-rest): it would start to count once one does.
+
+A rule never gives a script a secret, and never gets past `read_only` or a rule further up that denies.
+
+### Suggested rules
+
+The responder can [suggest a rule](responder.md#suggested-rules). It takes effect only when an admin approves it, signed in or in a chat with approval on. This stands between a hostile log line and a rule:
+
+- **What the admin reads comes from the rule.** The plain words, the pattern, the place in the list and the warnings are Firstline's own. The responder's words are quoted and marked, and text with hidden characters is refused.
+- **Something like it had to be asked for in this incident.** The suggestion shows what, and what people said. If they said no each time, it's refused. A request that nobody answered counts. A rule that lets it act needs a request to act, not only one to read.
+- **It's narrow.** Tools are named without wildcards. A command with a blank is one plain command, and what fits in the blank can't be an option, another word or a second command. After a program that's known to run what it's given, there can be no blank, and the suggestion says so if Firstline doesn't know the program. A rule for something that acts has a limit per incident, three if the suggestion gives none.
+- **It can't undo your rules.** One that denies stays in charge, and so does one that asks about a part of it. If a rule that matters changed since you looked, the approval doesn't count and you look again.
+- **It can't wear you down.** A suggestion never pages, an incident has three waiting at most, and the same rule can't come back for 90 days after a decline.
+
+What a runner says it lists counts for its own host only. If a script or a connected server's tool gets another class later, the suggested rule stops counting for it. An API token or another agent can suggest under the same checks, and can't answer.
+
+None of this tells you if the rule is a good idea. An agent that was tricked can suggest something that fits all of it, so read what else the rule would allow. A rule for any host also counts for hosts that you connect later.
 
 ## What it reads
 
@@ -62,11 +89,19 @@ The status page is built from its own small set of fields. Internal names, hosts
 
 ## Runners
 
-Treat script descriptions and argument help as the host owner’s words. Keep secrets out of arguments, defaults and descriptions. They can appear in approvals, the timeline and model input. Use a fixed executable that treats its arguments as data. Avoid shell interpreters and programs that evaluate input as code.
-
 See [runners](runners.md). Runners dial out, each has its own key, every call is signed by the server, and no call runs twice.
 
-A runner's own file limits what the server can do there, even one that has been broken into. With `monitors: true` in it, the server can find out what the addresses under `network` answer: a monitor can look for any text in an answer, and a DNS check returns records. List only addresses whose answers may be known to whoever controls the server.
+A runner's own file limits what the server can do there, even one that has been broken into, unless the file [lets people approve the rest](#hosts-that-ask-for-the-rest). With `monitors: true` in it, the server can find out what the addresses under `network` answer: a monitor can look for any text in an answer, and a DNS check returns records. List only addresses whose answers may be known to whoever controls the server.
+
+Treat script descriptions and argument help as the host owner’s words. Keep secrets out of arguments, defaults and descriptions. They can appear in approvals, the timeline and model input. Use a fixed executable that treats its arguments as data. Avoid shell interpreters and programs that evaluate input as code.
+
+### Hosts that ask for the rest
+
+**On a host with `ask_for_the_rest: true`, its list protects nothing from the server.** Whoever has the server's signing key can read, restart, connect to and run all that the list left out. They don't need a person's approval: the runner checks that the server signed the call for this connection, and can't tell if anybody was asked. So [turn it on](runners.md#ask-for-what-isnt-listed) only where the server may have the whole host, as far as the runner's user and the Docker socket reach. With that socket mounted, it's root.
+
+`tools.disable`, `read_only` and what's written out as `false` still hold against the server. A script gets around them, though: one that runs beside the Docker socket can do anything with it. If you rely on them, add `run_command` to `tools.disable`.
+
+Everybody else still has to go through approvals and rules. A log line that tricks the responder can make it ask, and no more. A rule that [says exactly what it allows](#rules-instead-of-a-person) and an approval for the rest of an incident count for what isn't listed too, also those from before you added the key. A reading request that waits is shown with its reason, five at most per incident. The names of all containers and failed units on the host reach the incident and the model.
 
 ## Accounts and tokens
 
@@ -109,15 +144,17 @@ Keep the bot dedicated to Firstline. Anyone with its token can read pending upda
 
 The token alone cannot sign in to Firstline, turn on approvals, pass for a person in what Firstline reads or create a Firstline approval. Firstline reads from Telegram, Slack and Discord over connections that it opens itself. It accepts neither incoming webhooks nor a Mini App identity signed with the bot token. A press that an app brings twice counts once. It checks the current channel, sender and role and looks up a random button value by its hash. Everybody in a chat can find out the value of a button there. The one that acknowledges a page only works as a press, and isn't the link that other channels get, which works for anyone who has it. Approval needs a second press on the same message within one minute. Both presses refer to the same stored action and to what the message said about it, how it went before included. The normal decision service checks the current policy and expiry. No standing grant is created.
 
+A [suggested rule](#suggested-rules) can be approved there too, by an admin who turned approval on. It takes the same second press, by the same person and for the same text. Unlike an approval, it counts from then on, for every incident, so read the pattern before you confirm.
+
 **Approve from this chat** starts off. Anyone who can use the linked account on an unlocked phone or computer can act as you. Only enable it where that is acceptable. The channel owner can change it in the console. A file-managed channel gets its settings from the file. The audit log records it each time approval from a chat goes on or off, in the console or through a file. Entering another bot or chat switches it off until you choose it again. A forwarded message never counts as the words of whoever forwarded it.
 
 A group can see incident details, questions, output and proposed actions. Use a private chat for sensitive incidents. A group's approval switch only applies to its privately linked owner. While nobody is linked to a group, anyone in it can acknowledge its pages, and that is recorded as the person who was paged. They can do nothing else. The channel's page says so until its owner links their account. Firstline sends repository diffs only to an opted-in admin in private. If the action does not fit or masking would change it, review it in the console. The name of a stored secret isn't masked, and the message says where its value goes. Masking recognises common credentials and cannot identify every arbitrary secret.
 
 ## Responder-written commands
 
-Anyone who controls the server and its signing key can send their own commands to a runner with `commands.host` enabled, without waiting for a person. They get everything the runner user can access, including files, credentials and mounted sockets. **Mounting the Docker socket is as good as giving root access to the host.** A shell can use that socket even when the runner’s Docker tools are disabled. A clean environment and a time limit do not isolate a process. Use a dedicated account without sensitive mounts. Leave host commands off when the typed Docker action is enough.
+Anyone who controls the server and its signing key can send their own commands to a runner with `commands.host` or [`ask_for_the_rest`](#hosts-that-ask-for-the-rest) enabled, without waiting for a person. They get everything the runner user can access, including files, credentials and mounted sockets. **Mounting the Docker socket is as good as giving root access to the host.** A shell can use that socket even when the runner’s Docker tools are disabled. A clean environment and a time limit do not isolate a process. Use a dedicated account without sensitive mounts. Leave host commands off when the typed Docker action is enough.
 
-With `commands.containers`, whoever controls the server can run arbitrary scripts as the configured user inside each listed container. That user may be root and may have access to mounted host files, credentials or the Docker socket. Adding `commands.docker` and a network list also lets them connect those containers to listed networks. That may expose services across networks. Keep the network list short and mark protected containers read-only. Commands, claims and output can reach the incident history and the model. Never include credentials.
+With `commands.containers`, whoever controls the server can run arbitrary scripts as the configured user inside each listed container. With `ask_for_the_rest` that's every container except the read-only ones. That user may be root and may have access to mounted host files, credentials or the Docker socket. Adding `commands.docker` and a network list also lets them connect those containers to listed networks. That may expose services across networks. Keep the network list short and mark protected containers read-only. Commands, claims and output can reach the incident history and the model. Never include credentials.
 
 
 A server operator can read secrets available to the server and change which runners receive them. A person controlling a runner or its target container can read a delivered value. Processes with permission to inspect that environment can too. Use dedicated, limited credentials. Approval cannot prevent an approved command from sending a secret away, writing it to disk, or printing it in a form masking misses. Never enable Docker request-body logging for a runner handling secrets.

@@ -278,8 +278,8 @@ func (s *Service) finish(ctx context.Context, call domain.ToolCall, res result) 
 	return done, res, err
 }
 
-// finishIn records a result in the transaction in ctx: the call, its timeline entry, and
-// for an approved call the message that tells the responder. If nobody heard an answer
+// finishIn records a result in the transaction in ctx: the call, its timeline entry, and the
+// message that tells the responder, if it was told to carry on meanwhile. If nobody heard an answer
 // but the runner has left one, that answer is the result.
 func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *result) (domain.ToolCall, error) {
 	// The runner's row always comes first, so that every transaction that ends a call takes
@@ -328,7 +328,7 @@ func (s *Service) finishIn(ctx context.Context, call domain.ToolCall, res *resul
 	if err != nil {
 		return call, err
 	}
-	approved := call.DecidedAt != nil
+	approved := call.DecidedAt != nil || call.Merges()
 	// What a platform tool did is already on the timeline, written by the service it used.
 	if call.Class != domain.ClassPlatform || approved {
 		if err := s.note(ctx, call.Actor, call, domain.TimelineTool, call.ActionName(runner)+" "+endedAs(call), call.ArgumentLines()); err != nil {
@@ -369,6 +369,9 @@ func (s *Service) runnerName(ctx context.Context, call domain.ToolCall) (string,
 // tellResult queues the outcome of an approved call for the responder.
 func (s *Service) tellResult(ctx context.Context, call domain.ToolCall, runner string, res result) error {
 	notice := fmt.Sprintf("%s (call %s) was approved", call.ActionName(runner), call.ID)
+	if call.DecidedAt == nil {
+		notice = fmt.Sprintf("%s (call %s) was allowed by a rule", call.ActionName(runner), call.ID)
+	}
 	switch {
 	case res.status == domain.CallSucceeded:
 		notice += " and finished."

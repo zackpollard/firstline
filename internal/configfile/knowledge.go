@@ -20,12 +20,13 @@ func (a *apply) policyRules(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var managed, console, desired []domain.PolicyRule
+	var managed, console, desired, before []domain.PolicyRule
 	for _, r := range rows {
 		if !r.Managed {
 			console = append(console, r)
 			continue
 		}
+		before = append(before, r)
 		r.ID, r.Position, r.CreatedAt, r.UpdatedAt = "", 0, time.Time{}, time.Time{}
 		managed = append(managed, r)
 	}
@@ -52,6 +53,12 @@ func (a *apply) policyRules(ctx context.Context) error {
 		return nil
 	}
 	a.rulesPlan("policy rules", len(managed), len(desired))
+	// A rule is the one it was for as long as it has its name. What it allowed in an open incident counts on.
+	for i := range desired {
+		if n := slices.IndexFunc(before, func(r domain.PolicyRule) bool { return r.Name == desired[i].Name }); n >= 0 {
+			desired[i].ID, desired[i].CreatedAt = before[n].ID, before[n].CreatedAt
+		}
+	}
 	return a.Store.ReplacePolicyRules(ctx, append(desired, console...))
 }
 

@@ -16,6 +16,8 @@ func TestContract(t *testing.T) {
 	}
 }
 
-func TestIncident(t *testing.T) {
-	chattest.Night(t, discord.Definition(), map[string]string{"botToken": token, "channel": room, "topics": "true", "everyIncident": "true", "approve": "true"}, faults(t))
-}
+var approving = map[string]string{"botToken": token, "channel": room, "topics": "true", "everyIncident": "true", "approve": "true"}
+
+func TestIncident(t *testing.T) { chattest.Night(t, discord.Definition(), approving, faults(t)) }
+
+func TestSuggestedRule(t *testing.T) { chattest.Rule(t, discord.Definition(), approving, faults(t)) }

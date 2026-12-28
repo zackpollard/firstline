@@ -49,7 +49,18 @@ func waitingText(call domain.ToolCall, held bool) string {
 	if call.RunID == nil {
 		return text + " get_incident shows when it's decided."
 	}
-	return text + " The result will arrive as a message, so don't ask again: carry on with something else or end your turn."
+	return text + resultFollows
+}
+
+const resultFollows = " The result will arrive as a message, so don't ask again: carry on with something else or end your turn."
+
+// startingText tells the caller that a rule let a change through, which takes minutes to merge.
+func startingText(call domain.ToolCall) string {
+	text := call.DecisionWhy + " It starts now as call " + call.ID + "."
+	if call.RunID == nil {
+		return text + " get_incident shows how it ends."
+	}
+	return text + resultFollows
 }
 
 // Decide records a person's answer. The tick runs the call if they said yes.
@@ -250,8 +261,16 @@ func (s *Service) stillAllowed(ctx context.Context, call domain.ToolCall) (prepa
 		}
 		return prepared{}, refused("policy doesn't allow it any more: " + strings.TrimSuffix(d.Why, "."))
 	}
-	if err == nil && d.Effect == domain.EffectAsk && call.Status == domain.CallRunning && call.DecidedAt == nil {
-		return prepared{}, refused("a person has to approve it now")
+	if err == nil && call.Status == domain.CallRunning && call.DecidedAt == nil {
+		if d.Effect == domain.EffectAsk {
+			return prepared{}, refused("a person has to approve it now")
+		}
+		// The record says which rule stood in for a person, so it can't be another one by now. A
+		// person who reads something themselves needs no rule.
+		byRule := p.mustAsk() != "" && call.GrantID == "" && d.GrantID == "" && (call.Actor.Kind != domain.ActorUser || domain.IsCommand(call.Tool) || call.Merges())
+		if byRule && d.RuleID != call.RuleID {
+			return prepared{}, refused("the rule that allowed it doesn't any more")
+		}
 	}
 	return p, err
 }
@@ -270,8 +289,10 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 	if err != nil {
 		return prepared{}, err
 	}
-	if err := s.sameScript(ctx, call, p.spec, p.runnerName()); err != nil {
-		return prepared{}, err
+	if p.runner != nil {
+		if err := s.sameScript(ctx, call, p.spec, *p.runner); err != nil {
+			return prepared{}, err
+		}
 	}
 	// Not even a milder class: the runner only takes the one that was recorded.
 	if p.spec.Class != call.Class {
@@ -300,13 +321,14 @@ func (s *Service) recall(ctx context.Context, call domain.ToolCall) (prepared, e
 		if err != nil {
 			return prepared{}, err
 		}
-		delete(p.texts, "files")
+		p.texts["files"] = slices.Sorted(maps.Keys(patch.Files))
 		delete(p.texts, "hash")
 		if patch.Edits != "" {
 			p.texts["edits"] = patch.Edits
 		}
 	}
 	p.target = p.targetText()
+	p.judge()
 	return p, nil
 }
 

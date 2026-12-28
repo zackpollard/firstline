@@ -74,6 +74,9 @@ func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.To
 		if t.keys && !searchesKeys(caller) {
 			continue
 		}
+		if t.spec.Name == domain.SuggestRule && !suggestsRules(caller) {
+			continue
+		}
 		spec, err := t.shown(caller)
 		if err != nil {
 			s.Log.Warn("a tool is left out because its schema doesn't work", "tool", t.spec.Name, "error", err)

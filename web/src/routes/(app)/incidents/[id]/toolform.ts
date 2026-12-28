@@ -25,11 +25,15 @@ export type ToolValues = Record<string, string | boolean | null>;
 export function addedArguments(tool: ToolSpec): { runner?: string; reason?: string; incident: string } {
 	const { properties } = read(tool.schema);
 	const called = (name: string) => (`firstline_${name}` in properties ? `firstline_${name}` : name);
-	const onServer = tool.name.includes('__') && !tool.name.startsWith('script_');
+	const isScript = tool.name.startsWith('script_');
+	const onServer = tool.name.includes('__') && !isScript;
 	const acts = tool.class !== 'read' && tool.class !== 'platform';
+	// Reading what a host doesn't list takes a reason too, but only with a tool of the runner's own. In any other
+	// tool that reads, a reason is one of its own arguments.
+	const reads = tool.class === 'read' && !onServer && !isScript && !tool.name.startsWith('request_');
 	return {
 		...(!onServer && { runner: called('runner') }),
-		...(acts && { reason: called('reason') }),
+		...((acts || (reads && called('reason') in properties)) && { reason: called('reason') }),
 		incident: called('incident')
 	};
 }

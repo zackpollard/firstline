@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/policy"
 	"github.com/zackpollard/firstline/internal/responder/engines"
 )
 
@@ -277,6 +281,12 @@ type ruleBody struct {
 	Enabled          *bool              `json:"enabled,omitempty"`
 }
 
+// rule is what was sent, as a new rule.
+func (b ruleBody) rule() domain.PolicyRule {
+	return domain.PolicyRule{Name: b.Name, Tools: b.Tools, Classes: b.Classes, Runners: b.Runners, Components: b.Components, Args: b.Args,
+		Effect: b.Effect, AutonomousEffect: b.AutonomousEffect, MaxPerIncident: b.MaxPerIncident, Reason: b.Reason, Enabled: b.Enabled == nil || *b.Enabled}
+}
+
 type policyTest struct {
 	Tool       string         `json:"tool"`
 	Args       map[string]any `json:"args,omitempty"`
@@ -295,7 +305,27 @@ type beforeInput struct {
 	Limit  int   `query:"limit" default:"100" minimum:"1" maximum:"500"`
 }
 
+// takesAPerson keeps an API token from deciding what runs without anybody's approval, which would be
+// approving it. It can edit the other rules, but none that stands in for a person and nothing above one,
+// because that can be what holds it back.
+func (a *API) takesAPerson(ctx context.Context, have, rules []domain.PolicyRule) error {
+	if _, err := person(ctx); err == nil {
+		return nil
+	}
+	kept := 0
+	for i, r := range rules {
+		if policy.StandsIn(r) {
+			kept = i + 1
+		}
+	}
+	if kept == 0 || kept <= len(have) && slices.EqualFunc(have[:kept], rules[:kept], func(a, b domain.PolicyRule) bool { return a.ID == b.ID && a.Says(b) }) {
+		return nil
+	}
+	return huma.Error403Forbidden("only a signed-in person can add or change a rule that lets something run without anybody's approval, or any rule above it, not an API token")
+}
+
 func (a *API) registerPolicy() {
+	a.registerSuggestions()
 	handle(a, domain.RoleViewer, tagPolicy, http.MethodGet, "/policy/rules", "listPolicyRules", "What the responder may do, first match wins", func(ctx context.Context, _ *None) ([]domain.PolicyRule, error) {
 		return a.Store.PolicyRules(ctx)
 	})
@@ -316,14 +346,16 @@ func (a *API) registerPolicy() {
 		}
 		rules := make([]domain.PolicyRule, len(in.Body))
 		for i, b := range in.Body {
-			rules[i] = domain.PolicyRule{Name: b.Name, Tools: b.Tools, Classes: b.Classes, Runners: b.Runners, Components: b.Components, Args: b.Args,
-				Effect: b.Effect, AutonomousEffect: b.AutonomousEffect, MaxPerIncident: b.MaxPerIncident, Reason: b.Reason, Enabled: b.Enabled == nil || *b.Enabled}
+			rules[i] = b.rule()
 			if at, known := created[b.ID]; known {
 				rules[i].ID, rules[i].CreatedAt = b.ID, at
 			}
 			if err := rules[i].Validate(); err != nil {
 				return nil, err
 			}
+		}
+		if err := a.takesAPerson(ctx, have, rules); err != nil {
+			return nil, err
 		}
 		err = a.save(ctx, "policy.replace", "policy", func() string { return "" }, "", false, func(ctx context.Context) error { return a.Store.ReplacePolicyRules(ctx, rules) })
 		if err != nil {

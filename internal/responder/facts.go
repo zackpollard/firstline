@@ -21,6 +21,7 @@ type reviewFacts struct {
 	memories   map[string]int // and of each memory, by ID
 	ask        string         // the question to ask if the review asks none
 	evidence   []evidence     // what it may quote to show that nobody needs to be asked
+	mayRepeat  bool           // somebody was asked for something that a rule could allow next time
 	practice   bool           // a person said that somebody staged this, so there's nothing to look for
 }
 
@@ -194,6 +195,21 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		names = append(names, v.name)
 	}
 	f.part("What it looked up, with [...] for what was left out", lookedUpRoom+1<<10, lookedUp(looks, naming(names))...)
+
+	refused, mayRepeat, err := s.askedFor(ctx, i, calls)
+	if err != nil {
+		return r, err
+	}
+	r.mayRepeat = mayRepeat
+	f.part("What it had to ask for", 3000, refused...)
+	if r.mayRepeat {
+		before, err := s.suggestedBefore(ctx)
+		if err != nil {
+			return r, err
+		}
+		slices.Reverse(before)
+		f.part("Rules suggested before", 3000, before...)
+	}
 
 	var asked []string
 	open := false

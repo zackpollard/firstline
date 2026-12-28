@@ -37,6 +37,8 @@ Everybody in the channel can read what’s in the threads: details, questions, o
 
 Read the exact action and its risk before you press **Approve**. Then confirm with **Yes, run it** within one minute, or choose **Back**. Approval covers one run. The message then says how it went and, once that’s known, whether it helped. If the action is too long or has something in it that Firstline masks, there’s no button, and you review it in the console. **Why it asks**, **Ran since then** and **Tried before** mean [the same as in Telegram](telegram.md#during-an-incident). Slack folds long messages. If that could hide some of the action, the message says so above it. Open all of it before you decide.
 
+A [rule that the responder suggests](responder.md#suggested-rules) comes as a message in the incident’s thread. An admin answers it there [the same way as in Telegram](telegram.md#suggested-rules). In your private chat, where each message makes a sound, it’s on the incident’s card instead, and **Review the rule** opens the console.
+
 **Take over**, **Hand back** and **Resolve** ask once more. Taking over or resolving stops [a command](responder.md#approving-a-command) that was approved and hasn’t ended.
 
 After an incident the card changes without a sound, and shows what the responder learned and which questions could wait.

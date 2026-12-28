@@ -123,7 +123,7 @@ The core manages the incident and routes every tool call through one policy and 
   - Similar past incidents and their postmortems.
 - **Platform tools, built in:**
   - `post_update`, `set_component_status`, `set_severity`.
-  - `ask_human`, `propose_fix`, `page_human`.
+  - `ask_human`, `propose_fix`, `page_human`, `suggest_rule`.
   - `resolve_incident`, `write_postmortem`, `schedule_followup`, `mark_practice`.
 - **Infrastructure tools,** run on runners:
   - `docker_list`, `docker_logs`, `docker_inspect`, `docker_restart`, `compose_up`, `http_check`.
@@ -132,7 +132,8 @@ The core manages the incident and routes every tool call through one policy and 
   - Tools from any MCP server the operator connects.
 - **Policy engine.** Rules match a tool, its arguments, the host, and the component, and decide `allow`, `ask`, or `deny`.
   - Default rules allow reads and up to three operations per incident, tool, runner and target. Writes need approval. Dangerous tools are denied.
-  - Runners enforce their own local allowlist as a second line.
+  - Runners enforce their own local allowlist as a second line. A host's owner can let people approve what isn't on it.
+  - When the responder had to ask for something that will come up again, it can suggest a rule. Only an admin can add it.
 - **Modes.**
   - `observe`: diagnose and propose. Operations and writes need approval.
   - `assist`: allowed actions run, others ask.

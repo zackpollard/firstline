@@ -23,6 +23,11 @@ func (s *Service) handle(ctx context.Context, out *response, from sender, u chan
 	role := from.user.Role
 	name := commandOf(u)
 	if !role.Can(domain.RoleViewer) || !role.Can(domain.RoleResponder) && name == "" {
+		if u.CallbackID != "" {
+			if _, rule := s.ruleOf(ctx, from.rooms, u.MessageID); rule {
+				return domain.Conflict(onlyAdmins)
+			}
+		}
 		return domain.ErrForbidden
 	}
 	switch {
@@ -146,7 +151,7 @@ func (s *Service) talk(ctx context.Context, out *response, from sender, u channe
 		}
 		switch {
 		case !over:
-		case len(list) == 0 || kind == "reason":
+		case len(list) == 0 || kind == "reason" || kind == "rule":
 			out.post = said(u, noReader)
 			return nil
 		case len(list) == 1:
@@ -255,6 +260,8 @@ func (s *Service) press(ctx context.Context, out *response, user domain.User, u 
 		return s.confirm(ctx, out, user, u, about[0], about[1])
 	case "approve2", "allow2", "deny2", "back2":
 		return s.decide(ctx, out, user, u, verb, about[0], about[1])
+	case approveRule + "2", addRule + "2", declineRule + "2", backToRule + "2":
+		return s.decideRule(ctx, out, user, u, verb, about[0], about[1])
 	}
 	return domain.ErrForbidden
 }
@@ -597,12 +604,23 @@ func (s *Service) turnOver(ctx context.Context, out *response, u channels.Incomi
 	if verb == "back" {
 		out.answer = "Approval cancelled. No action was taken."
 		out.ttl = keepTime
-		return nil
+		return s.disarm(ctx, out, "") // so that a second press that's on its way can't count
 	}
 	out.answer = "Check the action and confirm within a minute."
 	out.post.Title += " Confirm within a minute."
 	out.post.Buttons = []button{action("Yes, run it", "allow "+c.ID+" "+digest), action("Back", "back "+c.ID+" "+digest)}
-	v := store.ChatPost{Channel: out.room.ID, Revision: out.room.rev, Incident: i.ID, Item: out.item, Message: u.MessageID, Thread: u.Thread, Fingerprint: confirming(s.Clock.Now().Add(confirmTime))}
+	return s.hold(ctx, out)
+}
+
+// hold keeps a refresh away from a message that asks for a second press, until that comes or the time
+// is up.
+func (s *Service) hold(ctx context.Context, out *response) error {
+	return s.disarm(ctx, out, confirming(s.Clock.Now().Add(confirmTime)))
+}
+
+// disarm ends the buttons that a message still has together with the press, before it's edited.
+func (s *Service) disarm(ctx context.Context, out *response, fingerprint string) error {
+	v := store.ChatPost{Channel: out.room.ID, Revision: out.room.rev, Incident: out.incident, Item: out.item, Message: out.post.Message, Thread: out.post.Thread, Fingerprint: fingerprint}
 	return s.DB.SaveChatPost(ctx, v, "", nil, 0)
 }
 
@@ -611,17 +629,23 @@ func (s *Service) decision(ctx context.Context, c domain.ToolCall) string {
 	if c.Status == domain.CallRejected {
 		verb = " denied it"
 	}
-	ago := ""
-	if c.DecidedAt != nil {
-		minutes := int(s.Clock.Now().Sub(*c.DecidedAt).Minutes())
-		switch {
-		case minutes < 1:
-			ago = " just now"
-		case minutes == 1:
-			ago = " a minute ago"
-		default:
-			ago = fmt.Sprintf(" %d minutes ago", minutes)
-		}
+	return s.person(ctx, c.DecidedBy) + verb + s.ago(c.DecidedAt) + "."
+}
+
+func (s *Service) ago(at *time.Time) string {
+	if at == nil {
+		return ""
 	}
-	return s.person(ctx, c.DecidedBy) + verb + ago + "."
+	switch minutes := int(s.Clock.Now().Sub(*at).Minutes()); {
+	case minutes < 1:
+		return " just now"
+	case minutes == 1:
+		return " a minute ago"
+	case minutes < 120:
+		return fmt.Sprintf(" %d minutes ago", minutes)
+	case minutes < 48*60:
+		return fmt.Sprintf(" %d hours ago", minutes/60)
+	default:
+		return fmt.Sprintf(" %d days ago", minutes/60/24)
+	}
 }

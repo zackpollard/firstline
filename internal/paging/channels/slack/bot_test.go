@@ -337,10 +337,13 @@ func TestALongActionAsksToBeOpened(t *testing.T) {
 		long := must[string](t)(b.Write(t.Context(), p))
 		p.Code = strings.Repeat("sync\n", 34) + "rm -rf /data" // it has few characters
 		lines := must[string](t)(b.Write(t.Context(), p))
+		rule := approval()
+		rule.State.Description = strings.Repeat("Run a or b. ", 80) // what a suggested rule allows is there
+		words := must[string](t)(b.Write(t.Context(), rule))
 		p.Buttons = p.Buttons[2:]
 		over := must[string](t)(b.Write(t.Context(), p))
 		const notice = "Open all of this one"
-		for id, want := range map[string]bool{short: false, few: false, long: true, lines: true, over: false} {
+		for id, want := range map[string]bool{short: false, few: false, long: true, lines: true, words: true, over: false} {
 			if strings.Contains(s.shown(t, id).Text, notice) != want {
 				t.Errorf("a message says that it's long: %t", !want)
 			}

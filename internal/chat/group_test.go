@@ -26,8 +26,8 @@ func TestWhoCanAcknowledge(t *testing.T) {
 			r[0].account, r[0].member = "", ""
 			return r
 		}, "55", page},
-		"a stranger in a linked group": {func(_ *testing.T, _ *store.Store, r []room) []room {
-			r[0].account = ""
+		"a stranger in a linked group": {func(t *testing.T, db *store.Store, r []room) []room {
+			r[0] = group(t, db, r[0])
 			return r
 		}, "55", "You aren’t linked to this chat."},
 		"a viewer who was paged": {func(t *testing.T, db *store.Store, r []room) []room {
@@ -35,13 +35,13 @@ func TestWhoCanAcknowledge(t *testing.T) {
 			return r
 		}, "12", page},
 		"a viewer, about somebody else's page": {func(t *testing.T, db *store.Store, r []room) []room {
-			r[0].account = ""
+			r[0] = group(t, db, r[0])
 			other := second(t, db, r[0])
 			becomes(t, db, other, domain.RoleViewer)
 			return []room{r[0], other}
 		}, "13", elsewhere},
 		"somebody else who is linked in the group": {func(t *testing.T, db *store.Store, r []room) []room {
-			r[0].account = ""
+			r[0] = group(t, db, r[0])
 			return []room{r[0], second(t, db, r[0])}
 		}, "13", "Acknowledged by Second"},
 		"two users with the same private chat": {func(t *testing.T, db *store.Store, r []room) []room {
@@ -81,9 +81,9 @@ func TestOtherButtonsNeedALink(t *testing.T) {
 		s.Incidents = &owners{}
 		check(t, s.syncRoom(t.Context(), r))
 		over := pressed(app.sent()[1], "Take over")
-		group := r
-		group.account, group.member = "", ""
-		take(t, s, []room{group}, press(1, 2, over, "55"))
+		unlinked := r
+		unlinked.account, unlinked.member = "", ""
+		take(t, s, []room{unlinked}, press(1, 2, over, "55"))
 		if want := "Nobody is linked to this chat yet, so only Acknowledge works. Link it on the channel’s page."; app.said() != want {
 			t.Fatal(app.said())
 		}
@@ -115,7 +115,7 @@ func TestAGroupHasOneOfEverything(t *testing.T) {
 		s, r, i, app := fixture(t, db, clk, true)
 		tool := &decisions{db: db}
 		s.Tools = tool
-		r.account = ""
+		r = group(t, db, r)
 		clk.Advance(time.Second)
 		rooms := []room{second(t, db, r), r}
 		paged(t, db, clk, rooms[0])
@@ -174,7 +174,7 @@ func TestOnlySomeMayApproveInAGroup(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, app := fixture(t, db, clk, true)
 		s.Tools = &decisions{db: db}
-		r.account = ""
+		r = group(t, db, r)
 		other := second(t, db, r)
 		other.app = &richRecorder{}
 		rooms := []room{r, other} // the second one hasn't switched it on
@@ -198,7 +198,7 @@ func TestAGroupTalksInPeace(t *testing.T) {
 		s, r, i, app := fixture(t, db, clk, true)
 		talk := &listener{}
 		s.Conversation = talk
-		r.account = ""
+		r = group(t, db, r)
 		check(t, s.syncRoom(t.Context(), r))
 		before, n := len(app.sent()), int64(0)
 		says := func(account, text string, change func(*channels.Incoming)) []post {

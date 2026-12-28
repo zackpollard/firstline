@@ -22,9 +22,10 @@ export interface NeedGroup {
  * An approval or question that needs an answer also raises a page. That's one thing to do, not two, so
  * a page only counts as a need when it has a reason that nothing else on the list covers.
  *
- * A quiet question isn't here. The incident is over or recovering, so it can wait until there's time.
+ * A quiet question isn't here. The incident is over or recovering, so it can wait until there's time. Neither is
+ * a suggested rule, which nothing waits for at all.
  */
-export function collectNeeds({ approvals, questions: asked, pages }: Waiting): NeedGroup[] {
+export function collectNeeds({ approvals, questions: asked, pages }: Omit<Waiting, 'suggestions'>): NeedGroup[] {
 	const questions = asked.filter((question) => !question.quiet);
 	const groups = new Map<string | null, NeedGroup>();
 	const groupOf = (incidentId: string | null) => {
@@ -83,7 +84,7 @@ function oldest(group: NeedGroup): string {
  * Whether someone has already decided or answered one of the things a page was raised for. The page goes on for
  * the others, and its words alone would ask for this one again.
  */
-export function settled(reason: PageReason, waiting: Waiting | undefined): boolean {
+export function settled(reason: PageReason, waiting: Omit<Waiting, 'suggestions'> | undefined): boolean {
 	if (!waiting || !reason.refId || (reason.kind !== 'approval' && reason.kind !== 'question')) return false;
 	return ![...waiting.approvals, ...waiting.questions].some((item) => item.id === reason.refId);
 }

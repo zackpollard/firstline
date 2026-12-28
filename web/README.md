@@ -31,7 +31,7 @@ Start with the demo and open **[/app/kit](http://localhost:5173/app/kit)**. It s
 | `src/lib/room/`      | What an incident does, how it ends, what outsiders read about it: the logic with its tests.                         |
 | `src/lib/config/`    | What the components, signals, maintenance and runbooks pages share, and the logic behind them.                      |
 | `src/lib/shell/`     | Navigation and everything else around a page.                                                                       |
-| `src/lib/people/`    | Hours, rotas, policy rules and channels: the logic with its tests, and the pieces that several pages use.           |
+| `src/lib/people/`    | Hours, rotas, policy rules, suggested ones and channels: the logic with its tests, and what several pages use.      |
 | `src/demo/`          | The API in memory, and the kit page. Never in a build.                                                              |
 
 ### Routes
@@ -229,6 +229,8 @@ Alerts, logs, tool output and what the responder writes may come from an attacke
 - Show output with `<LogBlock>`, commands with `<CodeBlock>`.
 - Wrap text that someone decides on in `visible(…)`, and tool arguments in `exactValue(…)`, so hidden characters can't disguise them.
 - For a pending approval use `<Approval {call} />`. It shows `approvalAction`, which is Firstline's own rendering of the stored call, and keeps `approvalClaim` apart. Don't put an approval into words yourself.
+- A rule that the responder suggests is `<SuggestedRules list={…} />`. `words`, `asked`, `place` and `warnings` are the server's, made from the rule and its records. `claims` is the responder's, and always stands behind "The responder says". Nothing waits for a suggestion, so it's never orange, never among what needs somebody and never in a count.
+- `src/lib/people/blanks.ts` reads the pattern of a rule back as the text it was made from, `zpool status {name}`. It's the twin of `internal/policy/blanks.go`, and both are held to `internal/policy/testdata/blanks.json`. Only the server makes patterns.
 
 ## What an incident does to a component
 
@@ -236,7 +238,7 @@ An incident's component has four impacts. `impact` is the one that counts now, t
 
 ## The demo
 
-`src/demo/` is the API in memory: a critical incident with the responder halfway through, an approval, a question, 20 components, and everything else a page could show. It takes every write, checks bodies against `openapi.json`, enforces roles, and moves the story on when you approve or answer.
+`src/demo/` is the API in memory: a critical incident with the responder halfway through, an approval, a question, two suggested rules, 20 components, and everything else a page could show. It takes every write, checks bodies against `openapi.json`, enforces roles, and moves the story on when you approve or answer.
 
 The **Demo** button switches between admin, responder and viewer, drops the connection, ends the session, makes every page fail, breaks the config files, starts with an empty install, and starts over. Passwords are `firstline-demo`, and so is the setup token. `FIRSTLINE_DEMO_STILL=1 npm run demo` stops events from happening by themselves, for screenshots. `npm run build && npx vite preview --mode demo` runs the real bundle against it.
 

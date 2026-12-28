@@ -7,8 +7,10 @@ import { forbiddenPhrase, joinNames } from '../lib/room/public.ts';
 import { needsAdmin, roomCall, withApproval } from './approval.ts';
 import type { Actor, Incident, OnCall, Page, PageDelivery, User } from './db.ts';
 import { pause, refuse } from './helpers.ts';
+import { unlisted } from './listed.ts';
 import type { Handlers, Story } from './operations.ts';
 import { judge } from './people.ts';
+import { openSuggestions, suggestionsOf } from './suggestions.ts';
 import { platformTools, runbackup, runnerTools, storageTools } from './tools.ts';
 import { reckon, Refusal, type World } from './world.ts';
 
@@ -63,6 +65,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 	const waiting = () => ({
 		approvals: world.db.toolCalls.filter((c) => c.status === 'pending_approval').map((c) => withApproval(c, world.db.runners)),
 		questions: world.db.questions.filter((q) => q.status === 'open'),
+		suggestions: openSuggestions(world.db),
 		// The newest page of each open incident, unless someone has it, with the messages of the round that's going on.
 		pages: world.db.incidents
 			.filter((i) => i.status !== 'resolved')
@@ -385,7 +388,8 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 				questions: of(world.db.questions),
 				runs: of(world.db.runs),
 				pages: of(world.db.pages),
-				grants: of(world.db.grants)
+				grants: of(world.db.grants),
+				suggestions: suggestionsOf(world.db, id)
 			};
 		},
 		listMessages: ({ path, query }) => {
@@ -512,6 +516,9 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 			if ((runnerTools.includes(spec) || spec === runbackup) && !host)
 				throw refuse('runner', `is required; ${spec.name} is available on ${offers.map((r) => r.name).join(', ')}`);
 			if (acts && !reason) throw refuse('reason', 'is required');
+			const notListed = unlisted(spec, args, host);
+			if (notListed && !reason)
+				throw refuse('reason', `is required, because ${notListed.replace(/, so .*/, '')}. Say why you need it.`);
 			const own = host?.tools.find((t) => t.name === spec.name) ?? spec;
 			const { required } = own.schema as { required: string[] };
 			for (const name of required) if (!(name in args)) throw refuse(name, 'is required');

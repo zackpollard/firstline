@@ -208,7 +208,14 @@
 							{/if}
 						{/each}
 						{#if addedArguments(tool).reason}
-							<Field name="reason" label="Why" help="One sentence for the story.">
+							<Field
+								name="reason"
+								label="Why"
+								optional={!needsReason(tool)}
+								help={needsReason(tool)
+									? 'One sentence for the story.'
+									: 'Only needed for something that isn’t on the host’s list. One sentence for the story.'}
+							>
 								<Input bind:value={run.values.reason} maxlength={1000} />
 							</Field>
 						{/if}

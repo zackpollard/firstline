@@ -37,7 +37,7 @@ func changeSpec(names []string) domain.ToolSpec {
 		"edits": map[string]any{"type": "array", "minItems": 1, "maxItems": 10, "items": edit},
 	}
 	raw, _ := json.Marshal(map[string]any{"type": "object", "properties": fields, "required": required, "additionalProperties": false})
-	return domain.ToolSpec{Name: "propose_change", Class: domain.ClassWrite, TargetArg: "repository", Description: "Ask an admin to approve a small repository change. Give exact edits with unique find text, or undo with a merged change ID, which reverses all of it. An undo can't be undone. Say how to verify it in checks.", Schema: raw}
+	return domain.ToolSpec{Name: "propose_change", Class: domain.ClassWrite, TargetArg: "repository", Description: "Propose a small repository change. An admin approves it, unless a rule allows it. Give exact edits with unique find text, or undo with a merged change ID, which reverses all of it. An undo can't be undone. Say how to verify it in checks.", Schema: raw}
 }
 
 var safeFile = regexp.MustCompile(`^[a-zA-Z0-9_./@+-]+$`)

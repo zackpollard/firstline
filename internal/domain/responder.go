@@ -2,6 +2,8 @@ package domain
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"time"
 )
 
@@ -152,6 +154,15 @@ type PolicyRule struct {
 	UpdatedAt        time.Time         `json:"updatedAt"`
 }
 
+// Says reports whether two rules say the same, whichever of them it is and wherever it stands.
+func (r PolicyRule) Says(o PolicyRule) bool {
+	return r.Name == o.Name && slices.Equal(r.Tools, o.Tools) && slices.Equal(r.Classes, o.Classes) && slices.Equal(r.Runners, o.Runners) &&
+		slices.Equal(r.Components, o.Components) && maps.Equal(r.Args, o.Args) && r.Effect == o.Effect && sameValue(r.AutonomousEffect, o.AutonomousEffect) &&
+		sameValue(r.MaxPerIncident, o.MaxPerIncident) && r.Reason == o.Reason && r.Enabled == o.Enabled
+}
+
+func sameValue[T comparable](a, b *T) bool { return a == b || a != nil && b != nil && *a == *b }
+
 // Grant turns ask into allow for matching calls on one incident.
 type Grant struct {
 	ID         string            `json:"id"`
@@ -301,6 +312,23 @@ type ToolSpec struct {
 	ScriptRevision    string   `json:"scriptRevision,omitempty"`
 	ScriptTimeoutMS   int64    `json:"scriptTimeoutMs,omitempty"`
 	Requests          []string `json:"requests,omitempty" doc:"The addresses this runner sends named requests to"`
+	// Lists is only on the entry of a runner that lets people approve what its file doesn't list.
+	Lists *HostList `json:"lists,omitempty" doc:"What this runner's file lists. Anything else needs a person's approval."`
+}
+
+// HostList is what a runner's file lets its host's tools reach without anybody's approval.
+type HostList struct {
+	Tools              []string `json:"tools,omitempty" doc:"Tools that act and are switched on"`
+	Containers         []string `json:"containers,omitempty"`
+	Units              []string `json:"units,omitempty"`
+	Paths              []string `json:"paths,omitempty"`
+	Network            []string `json:"network,omitempty"`
+	Projects           []string `json:"projects,omitempty"`
+	Namespaces         []string `json:"namespaces,omitempty"`
+	Kernel             *bool    `json:"kernel,omitempty" doc:"Whether the kernel's log is listed. False rules it out."`
+	ReadOnlyContainers []string `json:"readOnlyContainers,omitempty"`
+	ReadOnlyUnits      []string `json:"readOnlyUnits,omitempty"`
+	CommandContainers  []string `json:"commandContainers,omitempty" doc:"Containers for scripts, which docker_inspect shows too"`
 }
 
 type Runner struct {

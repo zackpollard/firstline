@@ -208,7 +208,88 @@ describe('the demo API', () => {
 				expect.objectContaining({ tool: 'run_command', incidentId: 'inc_143' })
 			],
 			questions: [],
-			pages: []
+			pages: [],
+			// These wait for nobody, and outlive what they came from.
+			suggestions: [
+				expect.objectContaining({ incidentNumber: 143, state: 'open' }),
+				expect.objectContaining({ incidentNumber: 140, state: 'open' })
+			]
+		});
+	});
+
+	it('adds a suggested rule where it was shown, and lets it stand in for a person from then on', async () => {
+		type List = { id: string; version: string; place: { position: number; above: { name: string }[] }; words: string }[];
+		const [pool] = await get<List>('/suggested-rules');
+		expect(pool!.words).toBe('Run “zpool status …” on atlas, up to 5 times per incident, without asking');
+		const command = { tool: 'run_command', mode: 'assist', args: { runner: 'atlas', command: 'zpool status tank' } };
+		const judged = async (body: object) => (await send('POST', '/policy/test', body)).json();
+		expect(await judged(command)).toMatchObject({ effect: 'ask' });
+
+		const path = `/suggested-rules/${pool!.id}/approve`;
+		expect((await send('POST', path, { version: 'an older one' })).status).toBe(409);
+		expect((await send('POST', path, { version: pool!.version })).status).toBe(200);
+		const names = demo.world.db.policyRules.map((r) => r.name);
+		expect(names[pool!.place.position]).toBe('Pool status');
+		expect(names[pool!.place.position + 1]).toBe(pool!.place.above[0]!.name);
+		expect(await judged(command)).toEqual({
+			effect: 'allow',
+			why: 'The rule “Pool status” allows run_command on atlas without asking.',
+			ruleId: demo.world.db.policyRules[pool!.place.position]!.id
+		});
+		expect(await judged({ ...command, args: { ...command.args, container: 'app-web' } })).toMatchObject({ effect: 'ask' });
+		expect(await judged({ ...command, args: { ...command.args, command: 'zpool destroy tank' } })).toMatchObject({
+			effect: 'ask'
+		});
+		expect((await send('POST', path, { version: pool!.version })).status).toBe(409);
+		expect(demo.world.db.audit[0]).toMatchObject({ action: 'rule.approve', objectName: 'Pool status' });
+	});
+
+	it('asks about what a host doesn’t list, unless a rule says exactly that', async () => {
+		const judged = async (args: object, tool = 'read_file') =>
+			(await send('POST', '/policy/test', { tool, mode: 'assist', args })).json();
+		const [listed, other] = ['/srv/photos/compose.yaml', '/etc/exports'];
+		expect(await judged({ runner: 'atlas', path: listed })).toMatchObject({ effect: 'allow', ruleId: 'pol_read' });
+		expect(await judged({ runner: 'atlas', path: other })).toEqual({
+			effect: 'ask',
+			why: "/etc/exports isn't on this host's list, so a person has to approve reading it.",
+			ruleId: 'pol_read'
+		});
+		expect(await judged({ runner: 'atlas', path: '/srv/../etc/exports' })).toMatchObject({ effect: 'ask' });
+		expect(await judged({ runner: 'atlas', url: 'http://photos-web:3001/health' }, 'http_check')).toMatchObject({
+			effect: 'allow'
+		});
+		expect(await judged({ runner: 'atlas', url: 'https://example.com' }, 'http_check')).toMatchObject({ effect: 'ask' });
+		expect(await judged({ runner: 'atlas', container: 'gateway' }, 'docker_restart')).toMatchObject({ effect: 'ask' });
+		// As the runner reads them: a name minds its case, a path is cleaned first, and the list of starts is free.
+		expect(await judged({ runner: 'atlas', path: '/etc/../srv/photos//compose.yaml' })).toMatchObject({ effect: 'allow' });
+		expect(await judged({ runner: 'atlas', unit: 'boots' }, 'journal')).toMatchObject({ effect: 'allow' });
+		// A host without the key refuses by itself, so there's nobody to ask.
+		expect(await judged({ runner: 'juno', path: other })).toMatchObject({ effect: 'allow' });
+
+		const { db } = demo.world;
+		const rule = (it: object) => ({
+			...db.policyRules[0]!,
+			classes: [],
+			components: [],
+			reason: '',
+			effect: 'allow' as const,
+			...it
+		});
+		const wide = rule({ id: 'pol_wide', name: 'Any file', tools: ['read_file'] });
+		const exact = rule({
+			id: 'pol_exact',
+			name: 'Shares',
+			tools: ['read_file'],
+			runners: ['atlas'],
+			args: { path: '/etc/exports' }
+		});
+		db.policyRules = [wide, ...db.policyRules];
+		expect(await judged({ runner: 'atlas', path: other })).toMatchObject({ effect: 'ask', ruleId: 'pol_wide' });
+		db.policyRules = [exact, ...db.policyRules];
+		expect(await judged({ runner: 'atlas', path: other })).toEqual({
+			effect: 'allow',
+			why: 'The rule “Shares” allows read_file of /etc/exports on atlas without asking.',
+			ruleId: 'pol_exact'
 		});
 	});
 

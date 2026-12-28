@@ -1,5 +1,7 @@
 import type { PolicyRule, RuleBody, ToolSpec } from '#lib/api/index.ts';
+import { listed } from '../format.ts';
 import { glob } from '../glob.ts';
+import { templates } from './blanks.ts';
 
 export type Effect = PolicyRule['effect'];
 export type ToolClass = ToolSpec['class'];
@@ -88,6 +90,7 @@ function what(rule: RuleDraft, form: 'to' | 'ing'): Part[] {
 
 function where(rule: RuleDraft): Part[] {
 	if (!rule.runners.length) return [];
+	if (rule.runners.includes('*')) return [say(' on any host')];
 	return [
 		say(' on '),
 		...join(
@@ -97,13 +100,28 @@ function where(rule: RuleDraft): Part[] {
 	];
 }
 
+/** "its `container` is `web` or `worker`". A pattern that somebody wrote by hand stays one. */
+function condition(rule: RuleDraft, name: string, pattern: string): Part[] {
+	if (!pattern) return [say('it has no '), code(name)];
+	// To let a change through a rule has to mean every file. To stop one, a single file is enough.
+	const files = name === 'files' && rule.tools.includes('propose_change');
+	const subject = files
+		? [say(rule.effect === 'allow' ? 'every file it changes' : 'any file it changes')]
+		: [say('its '), code(name)];
+	const values = templates(pattern);
+	if (!values) return [...subject, say(' matches '), code(pattern)];
+	return [
+		...subject,
+		say(' is '),
+		...join(
+			values.map((value) => [code(value)]),
+			'or'
+		)
+	];
+}
+
 function when(rule: RuleDraft, componentName: (slug: string) => string): Part[] {
-	const conditions: Part[][] = Object.entries(rule.args).map(([name, pattern]) => [
-		say('its '),
-		code(name),
-		say(' matches '),
-		code(pattern)
-	]);
+	const conditions = Object.entries(rule.args).map(([name, pattern]) => condition(rule, name, pattern));
 	const found: Part[] = [];
 	if (conditions.length) found.push(say(' when '), ...join(conditions, 'and'));
 	if (rule.components.length) {
@@ -115,8 +133,84 @@ function when(rule: RuleDraft, componentName: (slug: string) => string): Part[] 
 	return found;
 }
 
-const howOften = (limit: number) =>
-	`${limit === 1 ? 'once' : limit === 2 ? 'up to twice' : `up to ${limit} times`} on the same target in one incident`;
+const howOften = (limit: number, rule: Pick<RuleDraft, 'tools'>) =>
+	`${limit === 1 ? 'once' : limit === 2 ? 'up to twice' : `up to ${limit} times`}${countsTogether(rule) ? '' : ' on the same target'} in one incident`;
+
+/**
+ * What waits for a person whatever a rule says, unless the rule has a pattern for each of these arguments. The
+ * same list as in internal/policy/pins.go.
+ */
+const alwaysAsk = {
+	run_command: { class: 'dangerous', onHost: true, says: ['command', 'container'] },
+	docker_network_connect: { class: 'write', onHost: true, says: ['container', 'network'] },
+	propose_change: { class: 'write', onHost: false, says: ['repository', 'files'] }
+} as const satisfies Record<string, { class: ToolClass; onHost: boolean; says: readonly string[] }>;
+type AlwaysAsks = keyof typeof alwaysAsk;
+const asksAlways = (tool: string): tool is AlwaysAsks => Object.hasOwn(alwaysAsk, tool);
+
+/** Whether a rule says enough about one of these tools to stand in for the person who'd have to approve it. */
+export const standsIn = (rule: RuleDraft, tool: string) => !asksAlways(tool) || !toDo(rule, tool);
+
+/** What always needs a person is counted for the whole rule. Anything else counts for each target by itself. */
+export const countsTogether = (rule: Pick<RuleDraft, 'tools'>) => rule.tools.some(asksAlways);
+
+/** What a rule's limit counts, for whoever sets it. What needs a person counts together, or each new target would start at zero. */
+export function limitHelp({ tools }: Pick<RuleDraft, 'tools'>): string {
+	const together = tools.filter(asksAlways);
+	if (tools.length && together.length === tools.length)
+		return 'Counts everything that this rule lets run in one incident. Empty means no limit.';
+	const these = `${listed([...together, 'what a host doesn’t list'], Infinity)} ${together.length ? 'count' : 'counts'}`;
+	return `Counts each tool, host and target by itself, such as one container, in one incident. Only ${these} together, for the whole rule. Empty means no limit.`;
+}
+
+/** It's no command and no file, so a pattern that fits it says nothing about which ones it means. */
+const nonsense = 'x \';"\n$(y) && z | `w` > /~*?!#\\';
+function fitsAnything(pattern: string): boolean {
+	try {
+		return new RegExp(`^(?:${pattern})$`, 's').test(nonsense);
+	} catch {
+		return false; // The server reads patterns that JavaScript can't, and says so if it can't either.
+	}
+}
+
+/** What's still to do before a rule can let one of these tools run without a person. Undefined when nothing is. */
+function toDo(rule: RuleDraft, tool: AlwaysAsks): string | undefined {
+	const { onHost, says } = alwaysAsk[tool];
+	const named = rule.tools.includes(tool);
+	const globs = rule.tools.some(isGlob);
+	const unsaid = says.filter((name) => !Object.hasOwn(rule.args, name));
+	const wide = says.find((name) => (name === 'command' || name === 'files') && fitsAnything(rule.args[name] ?? ''));
+	const steps = [
+		!named && (globs ? 'name it under Tools instead of a pattern' : 'name it under Tools'),
+		named && globs && 'take the patterns out of Tools',
+		rule.classes.length > 0 && 'choose no kind of action',
+		(unsaid.length || (onHost && !rule.runners.length)) &&
+			`say the ${listed([...(onHost && !rule.runners.length ? ['hosts'] : []), ...unsaid], Infinity)}`,
+		wide && `say which ${wide} it means, because the pattern fits any`
+	].filter((step) => typeof step === 'string');
+	if (!steps.length) return undefined;
+	const all = steps.length < 2 ? steps.join('') : `${steps.slice(0, -1).join(', ')}, and ${steps.at(-1)}`;
+	const empty = unsaid.length ? ' Leave a pattern empty for “not given, or empty”.' : '';
+	return `${all.charAt(0).toUpperCase()}${all.slice(1)}.${empty}`;
+}
+
+/**
+ * What to do about a rule that allows a command, a connection to a network or a repository change without saying
+ * enough about it. It still asks for those then. Undefined when there's nothing to say.
+ */
+export function stillAsks(rule: RuleDraft, tools: readonly Pick<ToolSpec, 'name'>[]): string | undefined {
+	if (!mayAllow(rule)) return undefined;
+	const found = (Object.keys(alwaysAsk) as AlwaysAsks[]).filter(
+		(name) =>
+			aboutTool(rule, { name, class: alwaysAsk[name].class }) &&
+			(rule.tools.includes(name) || tools.some((tool) => tool.name === name)) &&
+			toDo(rule, name)
+	);
+	const [only] = found;
+	if (!only) return undefined;
+	if (found.length === 1) return `It still asks for ${only}. ${toDo(rule, only)}`;
+	return `It still asks for ${listed(found, Infinity)}. To let one of them run, make a rule that names it and says exactly what it may do.`;
+}
 
 /** Whether a rule lets something run unasked in any mode, which is when its limit counts. */
 export const mayAllow = (rule: Pick<RuleDraft, 'effect' | 'autonomousEffect'>) =>
@@ -131,12 +225,12 @@ export function ruleSentence(rule: RuleDraft, componentName: (slug: string) => s
 	const parts: Part[] = [];
 	if (rule.effect === 'allow') {
 		parts.push(say('It may '), ...what(rule, 'to'), ...scope, say(' without asking'));
-		parts.push(say(rule.maxPerIncident ? `, ${howOften(rule.maxPerIncident)}. After that it asks.` : '.'));
+		parts.push(say(rule.maxPerIncident ? `, ${howOften(rule.maxPerIncident, rule)}. After that it asks.` : '.'));
 	} else if (rule.effect === 'ask') parts.push(say('It has to ask before '), ...what(rule, 'ing'), ...scope, say('.'));
 	else parts.push(say('It may never '), ...what(rule, 'to'), ...scope, say('.'));
 
 	if (rule.autonomousEffect && rule.autonomousEffect !== rule.effect) {
-		const limit = rule.autonomousEffect === 'allow' && rule.maxPerIncident ? `, ${howOften(rule.maxPerIncident)}` : '';
+		const limit = rule.autonomousEffect === 'allow' && rule.maxPerIncident ? `, ${howOften(rule.maxPerIncident, rule)}` : '';
 		const then = { allow: "it doesn't ask", ask: 'it asks', deny: "it isn't allowed" }[rule.autonomousEffect];
 		parts.push(say(` In autonomous mode ${then}${limit}.`));
 	}

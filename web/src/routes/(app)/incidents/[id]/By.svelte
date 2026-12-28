@@ -2,8 +2,14 @@
 <script lang="ts">
 	import type { Actor } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
+	import { visible } from '#lib/format.ts';
 
-	let { actor }: { actor: Actor } = $props();
+	interface Props {
+		actor: Actor;
+		/** The name of the API client, where it's known. */
+		client?: string | undefined;
+	}
+	let { actor, client }: Props = $props();
 	const name = $derived.by(() => {
 		switch (actor.kind) {
 			case 'user':
@@ -11,7 +17,7 @@
 			case 'agent':
 				return 'the responder';
 			case 'token':
-				return 'a connected agent';
+				return client ? `“${visible(client)}”` : 'a connected agent';
 			case 'provider':
 				return 'a paging provider';
 			case 'system':

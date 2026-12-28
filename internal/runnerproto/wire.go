@@ -23,6 +23,8 @@ const (
 	// DidNotRun starts what's said about a call that certainly had no effect.
 	DidNotRun = "It didn't run"
 	NoShell   = DidNotRun + ". This image has no shell."
+	// NotAllowed starts what's said about a call that the host's own file refuses.
+	NotAllowed = "that is not allowed on this host"
 	// OutcomeUnknown and MayStillRun start what's said about a command that may have done
 	// something, or may still be at it.
 	OutcomeUnknown = "The outcome is unknown"
@@ -84,6 +86,8 @@ type Capabilities struct {
 	// Requests are the addresses it sends requests to. It's missing from a runner that can't
 	// send any, and empty from one that lists none.
 	Requests []string `json:"requests,omitzero"`
+	// Asks is what the file lists, from a runner that takes an approved call for anything else.
+	Asks *domain.HostList `json:"asks,omitempty"`
 }
 
 type Message struct {
@@ -167,7 +171,7 @@ func (c Call) signed(runnerID string) []byte {
 		values := sha256.Sum256(raw)
 		return fields("firstline-command-v2", runnerID, c.ID, c.Tool, string(c.Class), c.Revision, c.Reason, hex.EncodeToString(digest[:]), hex.EncodeToString(values[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
 	}
-	if domain.IsCommand(c.Tool) {
+	if domain.IsCommand(c.Tool) || c.Reason != "" {
 		return fields("firstline-command-v1", runnerID, c.ID, c.Tool, string(c.Class), c.Revision, c.Reason, hex.EncodeToString(digest[:]), c.Deadline.UTC().Format(time.RFC3339Nano))
 	}
 	class := string(c.Class)

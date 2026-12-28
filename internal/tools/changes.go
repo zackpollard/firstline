@@ -53,6 +53,30 @@ func setsVersion(diff string) bool {
 	return false
 }
 
+// changeFiles lists what a proposal would edit, for policy. An undo edits what the change did.
+func (s *Service) changeFiles(ctx context.Context, args json.RawMessage) ([]string, error) {
+	var a struct {
+		Undo  string
+		Edits []struct{ Path string }
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, err
+	}
+	files := []string{} // never nil, which would say that nothing is known about them
+	for _, e := range a.Edits {
+		files = append(files, e.Path)
+	}
+	if a.Undo != "" {
+		old, err := s.Store.Change(ctx, a.Undo)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, err
+		}
+		files = append(files, old.Files...)
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
+}
+
 func (s *Service) prepareChange(ctx context.Context, caller core.ToolCaller, p *prepared) error {
 	var a struct {
 		Repository, Title, Checks, Undo string
@@ -96,12 +120,7 @@ func (s *Service) prepareChange(ctx context.Context, caller core.ToolCaller, p *
 		return err
 	}
 	if d.Effect == domain.EffectDeny {
-		names := []string{}
-		for _, e := range a.Edits {
-			names = append(names, e.Path)
-		}
-		slices.Sort(names)
-		args["files"] = slices.Compact(names)
+		args["files"] = p.texts["files"]
 		p.args, err = canonical(args)
 		return err
 	}
@@ -133,6 +152,7 @@ func (s *Service) prepareChange(ctx context.Context, caller core.ToolCaller, p *
 		return domain.Invalid("edits", "%s", err)
 	}
 	c.Files = slices.Sorted(maps.Keys(patch.Files))
+	p.texts["files"] = c.Files
 	if setsVersion(patch.Diff) {
 		c.Warning = versionWarning
 	}
@@ -154,6 +174,13 @@ func (s *Service) saveChange(ctx context.Context, call domain.ToolCall, d *draft
 	}
 	c := d.change
 	c.ID = call.ID
+	if call.Status == domain.CallApproved {
+		c.Sentence = call.DecisionWhy + " Firstline will check the files again."
+		body := strings.TrimSpace(call.DecisionWhy + "\n" + c.Warning)
+		if err = s.note(ctx, domain.System, call, domain.TimelineApproval, domain.Visible(c.Title)+" — allowed by a rule", body); err != nil {
+			return err
+		}
+	}
 	c.PatchEnc, err = s.Box.SealJSON(c.ID, d.patch)
 	if err != nil {
 		return err

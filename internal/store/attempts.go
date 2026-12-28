@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -107,6 +108,10 @@ func (c attemptCall) words() (action, script string) {
 	}
 	if !domain.IsCommand(c.tool) || json.Unmarshal(v.Args, &a) != nil {
 		v.ShowRequest()
+		var b bytes.Buffer // some secrets only show by the name of their field
+		if masked, err := redact.JSON(v.Args); err == nil && json.Compact(&b, []byte(masked)) == nil {
+			v.Args = b.Bytes()
+		}
 		return redact.Secrets(v.ActionName(c.runner) + " " + v.ArgumentLines()), ""
 	}
 	if c.tool == "docker_network_connect" {

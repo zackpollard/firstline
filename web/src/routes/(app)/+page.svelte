@@ -7,6 +7,7 @@
 	import { duration, listed, plural, visible } from '#lib/format.ts';
 	import { deliveriesOf, headline, incidentOf, needs, reachUnknown } from '#lib/needs/needs.svelte.ts';
 	import { reachNews } from '#lib/needs/reach.ts';
+	import { whatIsSuggested } from '#lib/people/suggestions.ts';
 	import { lasted, mostPressing } from '#lib/room/incident.ts';
 	import OpenIncident from '#lib/room/OpenIncident.svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -30,6 +31,8 @@
 	const later = $derived(
 		session.can('responder') ? needs.later.filter((q) => slowClock.now - Date.parse(q.createdAt) < 7 * 24 * 3600_000) : []
 	);
+	/** Everybody can read them on the Policy page, but here it's only told to somebody who can answer. */
+	const suggested = $derived(session.can('admin') ? needs.suggestions : []);
 
 	const pages = $derived(shared.waiting.data?.pages ?? []);
 	/** Pages that got through to nobody. They come before everything else here, because then nobody is coming. */
@@ -238,8 +241,11 @@
 					</Section>
 				{/if}
 
-				{#if later.length}
-					<Section title="When you have time" help="The responder would like to know. Your answer helps it next time.">
+				{#if later.length || suggested.length}
+					<Section
+						title="When you have time"
+						{...later.length && { help: 'The responder would like to know. Your answer helps it next time.' }}
+					>
 						<ul class="divide-y divide-line border-y border-line">
 							{#each later as question (question.id)}
 								{const incident = $derived(incidentOf(question.incidentId))}
@@ -252,6 +258,14 @@
 										</p>{/if}
 								</li>
 							{/each}
+							{#if suggested.length}
+								<li class="py-2.5 wrap-anywhere">
+									{visible(whatIsSuggested(suggested))}
+									<a href={resolve('responder/policy')} class="link font-semibold whitespace-nowrap">
+										{suggested.length === 1 ? 'Look at it' : 'Look at them'}
+									</a>
+								</li>
+							{/if}
 						</ul>
 					</Section>
 				{/if}
