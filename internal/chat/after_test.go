@@ -163,6 +163,16 @@ func TestANoteLosesItsButton(t *testing.T) {
 		if p := app.last(); p.Kind != "question" || len(p.Buttons) != 0 || !strings.HasSuffix(p.Plain(), "the disk is 80% full.") {
 			t.Error(p)
 		}
+		clk.Advance(time.Minute)
+		i.Status, i.ResolvedAt, i.ActiveSince = domain.IncidentInvestigating, nil, clk.Now()
+		check(t, db.UpdateIncident(t.Context(), &i))
+		before := len(app.sent())
+		sees(t, s, r, app)
+		for _, p := range app.sent()[before:] {
+			if p.Kind == "question" {
+				t.Error("nobody took the note back", p)
+			}
+		}
 	})
 }
 
@@ -354,4 +364,35 @@ func TestWhatItLearned(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTakingBackAQuestionEditsItsMessage(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		s, r, i, app := fixture(t, db, clk, true)
+		ctx := t.Context()
+		run := domain.Run{IncidentID: i.ID, Status: domain.RunWaiting}
+		check(t, db.CreateRun(ctx, &run))
+		for _, options := range [][]string{{"Yes", "No"}, {domain.Noted}} {
+			q := domain.Question{IncidentID: i.ID, RunID: &run.ID, Body: "Is the disk new?", Options: options}
+			check(t, db.InsertQuestion(ctx, &q))
+			if q.IsNote() {
+				check(t, db.QuietQuestion(ctx, q.ID))
+			}
+			check(t, s.syncRoom(ctx, r))
+			if p := app.last(); p.Kind != "question" || len(p.Buttons) == 0 {
+				t.Fatal(p)
+			}
+			_, err := db.WithdrawQuestion(ctx, i.ID, q.ID)
+			check(t, err)
+			check(t, db.AppendTimeline(ctx, &domain.TimelineEntry{IncidentID: i.ID, Actor: domain.AgentActor(run.ID), Kind: domain.TimelineNote, Title: "Took back a question", Data: []byte(`{"questionId":"` + q.ID + `"}`)}))
+			if q.IsNote() {
+				clk.Advance(time.Second)
+				over(t, db, clk, &i)
+			}
+			sees(t, s, r, app)
+			if p := app.last(); p.Kind != "question" || len(p.Buttons) != 0 || !strings.Contains(p.Plain(), "Not needed any more.") {
+				t.Fatal(p)
+			}
+		}
+	})
 }

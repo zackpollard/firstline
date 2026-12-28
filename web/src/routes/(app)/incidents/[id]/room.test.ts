@@ -137,6 +137,16 @@ describe('the incident room', () => {
 		expect(screen.getByRole('article', { name: 'Approve storage__set_quota' })).toBeTruthy();
 	});
 
+	it('shows why an unanswered request was withdrawn', async () => {
+		demo = await signInToDemo();
+		const call = demo.world.db.toolCalls.find((c) => c.tool === 'storage__set_quota' && c.status === 'pending_approval')!;
+		call.status = 'cancelled';
+		call.output = 'The incident ended before anybody answered.';
+		render(RoomTest, { number: '142' });
+		expect(await screen.findByText(call.output)).toBeTruthy();
+		expect(screen.queryByRole('article', { name: 'Approve storage__set_quota' })).toBeNull();
+	});
+
 	it('approves similar calls with the patterns on screen', async () => {
 		await enter('usr_tom');
 		(await button('Approve similar')).click();

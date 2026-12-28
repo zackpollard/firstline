@@ -205,7 +205,7 @@ Resolving ends whatever was waiting on the incident. Each owner closes its own r
 
 - paging cancels live pages and raises nothing more for the incident, reminders included;
 - the responder withdraws open questions asked before the resolution, even if the incident has reopened by then, and ends the run as `done`. Quiet questions stay, but not notes, whose only answer is `Noted`;
-- tools cancels pending approvals.
+- tools cancels pending approvals. The `resolve_incident` tool checks first under `LockToolCalls`, locking pending calls in ID order before the checks and incident. It refuses while any wait unless `withdraw_requests` is true, in which case their withdrawal commits with resolution.
 
 **What only people can do.** A user setting severity, including on opening, locks it. Only a user may change it after that. Other actors receive `ErrConflict` naming the user who locked it and asking them to contact that user. Without a lock, non-users can change severity down to the current `domain.SeverityFor` floor and never set the lock. The responder's `set_component_status` tool calls `SetComponentImpact` and never writes `components.override_status`.
 
@@ -295,6 +295,8 @@ An acknowledgement buys `paging.remindMinutes` (default 30, 0 turns this off), c
 
 - the page was urgent, and the incident is open and not `monitoring` (reason `unresolved`; the new page can be acknowledged and lapse in the same way);
 - a question or approval it carried is still open (same reason and `refId`, once per question or approval).
+
+`withdraw_question` closes an open question or quiet note of the responder on this incident, including one from a previous run. It competes with an answer on the same row and publishes the same question event. Paging checks `PageRequestsSettled` for either outcome.
 
 **Questions in the middle of a fix.** `ask_human` passes `NotBefore`, two minutes after the last action ended or check recovered in the incident, unless the question is urgent or the incident has no checks. `Page` then only writes that time to `questions.page_at`. There's no page yet, so hours, leads, reminders and escalation apply as if the question were asked when the time comes. At that point the tick looks at the checks. If all of them have recovered, the question becomes quiet. Otherwise it pages, and what recovers later doesn't take that back. Every question has its own time, but anything that pages for the incident takes all of them along, and they don't wait any longer once the incident is urgent.
 

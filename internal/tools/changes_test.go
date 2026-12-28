@@ -574,7 +574,7 @@ func TestAChangeWhoseCallIsOver(t *testing.T) {
 				setupChange(t, e)
 				id := e.call(e.agent(), propose, proposal, domain.CallPendingApproval).CallID
 				if state == "waiting" {
-					must(t, e.s.DropToolCall(bg, id, domain.CallCancelled))
+					must(t, e.s.DropToolCall(bg, id, domain.CallCancelled, ""))
 				} else {
 					c, err := e.s.Change(bg, id)
 					must(t, err)
@@ -597,4 +597,56 @@ func TestAChangeWhoseCallIsOver(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResolvingWithPendingApprovals(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		setupChange(t, e)
+		change := e.call(e.agent(), propose, proposal, domain.CallPendingApproval).CallID
+		stopID := e.ask().CallID
+		wantRequests := func(text string) {
+			t.Helper()
+			for _, want := range []string{change, propose, "Restore probe", stopID, "docker_stop", "photos", "web-1"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in %s", want, text)
+				}
+			}
+		}
+		const resolve = `{"summary":"Recovered.","public_update":"All good."}`
+		const withdraw = `{"summary":"Recovered.","public_update":"All good.","withdraw_requests":true}`
+		out := e.call(e.agent(), "resolve_incident", resolve, domain.CallFailed)
+		wantRequests(out.Output)
+		for _, want := range []string{"would withdraw", "end your turn", "wait for an answer", "withdraw_requests: true"} {
+			if !strings.Contains(strings.ToLower(out.Output), want) {
+				t.Error(out.Output)
+			}
+		}
+		if i := e.current(); !i.Status.Open() || i.Summary != "" || e.row(change).Status != domain.CallPendingApproval || e.row(stopID).Status != domain.CallPendingApproval {
+			t.Fatal("refusal changed the incident or its approvals")
+		}
+		e.incidents.firing = "Disk"
+		e.fails("resolve_incident", withdraw, "still firing", true)
+		e.incidents.firing = ""
+		if c, err := e.s.Change(bg, change); err != nil || c.State != "waiting" || e.row(stopID).Status != domain.CallPendingApproval {
+			t.Fatal("a failed resolution lost a request", c.State, err)
+		}
+		out = e.call(e.agent(), "resolve_incident", withdraw, domain.CallSucceeded)
+		wantRequests(out.Output)
+		if e.current().Status != domain.IncidentResolved || !strings.Contains(out.Output, "withdrawn") {
+			t.Fatal(out.Output)
+		}
+		const why = "The incident ended before anybody answered."
+		if c, err := e.s.Change(bg, change); err != nil || c.State != "withdrawn" || c.Sentence != why {
+			t.Fatal(c.State, c.Sentence, err)
+		}
+		view := read[incidentView](e, e.agent(), "get_incident", "")
+		if len(view.Calls) != 2 {
+			t.Fatal(view.Calls)
+		}
+		for _, call := range view.Calls {
+			if call.Status != "cancelled" || call.Output != why || call.Ran != domain.RanNo {
+				t.Fatal(call)
+			}
+		}
+	})
 }

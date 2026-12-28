@@ -159,6 +159,12 @@ func TestAPageAboutAnApprovalHasNoSecret(t *testing.T) {
 			must(f.t, f.db.InsertToolCall(f.ctx, &c))
 			p, err := f.s.Page(f.ctx, domain.AgentActor("run"), core.PageRequest{IncidentID: f.i.ID, Kind: domain.ReasonApproval, RefID: c.ID})
 			must(f.t, err)
+			if c.Merges() {
+				notes := f.notes("")
+				if !strings.HasPrefix(notes[len(notes)-1].Body, "Asked an admin to approve") {
+					f.t.Error("the timeline still describes a pending request")
+				}
+			}
 			if strings.Contains(p.Body, "correct horse") || strings.Contains(p.Body, secret) || !strings.Contains(p.Body, "[redacted]") {
 				f.t.Error(p.Body)
 			}

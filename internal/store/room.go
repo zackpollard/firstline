@@ -141,6 +141,23 @@ func (s *Store) AnswerQuestion(ctx context.Context, questionID, answer, userID s
 	return err
 }
 
+// WithdrawQuestion takes back a responder's question. Older quiet notes have no run ID.
+// A caller of ask_human can offer "Noted" too, but leaves a question on the timeline.
+func (s *Store) WithdrawQuestion(ctx context.Context, incidentID, questionID string) (domain.Question, error) {
+	return one(ctx, s, scanQuestion, `UPDATE questions SET status = 'withdrawn', answered_at = ?
+		WHERE id = ? AND incident_id = ? AND status = 'open' AND (run_id IS NOT NULL OR
+			(quiet AND options = ? AND NOT EXISTS (SELECT 1 FROM timeline
+				WHERE incident_id = questions.incident_id AND kind = 'question' AND data LIKE ?)))
+		RETURNING `+questionCols, ms(s.clock.Now()), questionID, incidentID, asJSON([]string{domain.Noted}), `%"questionId":"`+questionID+`"%`)
+}
+
+// TookBack reports whether the responder took a question back, and didn't just leave it open until
+// the incident ended.
+func (s *Store) TookBack(ctx context.Context, q domain.Question) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM timeline WHERE incident_id = ? AND kind = 'note' AND data LIKE ?)`,
+		q.IncidentID, `%"questionId":"`+q.ID+`"%`)
+}
+
 // WithdrawStaleQuestions closes the open questions asked before their incident last
 // resolved, whether or not it reopened since. It returns the incident of each. A quiet
 // question stays, because its answer helps the next time. A note asks for nothing, and says

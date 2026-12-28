@@ -311,7 +311,7 @@ func (s *Service) showOutput(ctx context.Context, out *response) error {
 	out.answer = "Here is the latest output."
 	out.post.Title = "Last output"
 	n := len(calls) - 1
-	for n >= 0 && (calls[n].Output == "" || calls[n].Class == domain.ClassPlatform) { // those only answer the responder
+	for n >= 0 && (calls[n].Output == "" || calls[n].Class == domain.ClassPlatform || calls[n].Ran == domain.RanNo) { // those only answer the responder, or say why nothing ran
 		n--
 	}
 	if n < 0 {

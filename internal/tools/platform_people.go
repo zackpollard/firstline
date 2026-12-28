@@ -21,6 +21,10 @@ func (s *Service) peopleTools() []platformTool {
 			"Ask the people on call a question you need answered to go on, such as a decision or something only they know. After recovery this waits quietly, even when marked urgent. Use page_human for urgent risks. Otherwise it pages, up to two minutes later if you just changed something or a check just recovered, and the answer arrives as a message. Ask one thing at a time, with what you found and what you recommend. For approval of an action, just call the action: it asks by itself.",
 			`{"type":"object","properties":{"question":{"type":"string","minLength":1,"maxLength":2000},"options":{"type":"array","maxItems":6,"items":{"type":"string","minLength":1,"maxLength":200},"description":"Suggested answers. They can always write their own."},"urgent":{"type":"boolean","description":"Wake people outside their working hours. Only when waiting until morning would make things worse."},"urgent_reason":{"type":"string","minLength":1,"maxLength":500,"description":"Why it can't wait. Required when urgent is true."}},"required":["question"],"additionalProperties":false}`,
 			s.askHuman),
+		whileOpen("withdraw_question",
+			"Take back your open question or quiet note on this incident as soon as an answer wouldn't change anything. This includes questions from earlier runs. Get the ID from ask_human or get_incident.",
+			`{"type":"object","properties":{"question":{"type":"string","minLength":1,"description":"The question ID."},"why":{"type":"string","minLength":1,"maxLength":500,"description":"Why you no longer need an answer. This goes on the timeline."}},"required":["question","why"],"additionalProperties":false}`,
+			s.withdrawQuestion),
 		whileOpen("page_human",
 			"Page whoever is on call because a person is needed here: you're stuck, it's getting worse, or it needs hands you don't have. Put your findings in the summary first, so they can pick it up.",
 			`{"type":"object","properties":{"reason":{"type":"string","minLength":1,"maxLength":1000,"description":"Why a person is needed, in a sentence or two. They read this on their phone."},"urgent":{"type":"boolean","description":"Wake people outside their working hours. Say in the reason why it can't wait."}},"required":["reason"],"additionalProperties":false}`,
@@ -75,11 +79,15 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 	if err != nil {
 		return answer{}, err
 	}
+	hint := ""
+	if q.RunID != nil {
+		hint = " Use withdraw_question as soon as an answer wouldn't change anything."
+	}
 	if recovered {
 		if err = s.Store.QuietQuestion(ctx, q.ID); err != nil {
 			return answer{}, err
 		}
-		return confirm("Checks recovered. The question is waiting without a page. Use page_human for urgent risks.")
+		return confirm("Checks recovered. Question %s is waiting without a page. Use page_human for urgent risks.%s", q.ID, hint)
 	}
 	req := core.PageRequest{IncidentID: c.incident.ID, Kind: domain.ReasonQuestion, Text: text, RefID: q.ID, Urgent: a.Urgent}
 	if !a.Urgent {
@@ -98,9 +106,9 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 	if err != nil {
 		return answer{}, err
 	}
-	done := "The question is asked. The answer will arrive as a message, so carry on with what you can or end your turn."
+	done := "The answer will arrive as a message, so carry on with what you can or end your turn."
 	if c.call.RunID == nil {
-		done = "The question is asked. get_incident shows the answer."
+		done = "get_incident shows the answer."
 	}
 	switch {
 	case isHeld(page):
@@ -108,7 +116,43 @@ func (s *Service) askHuman(ctx context.Context, c platformCall, a askArgs) (answ
 	case page == nil:
 		done += " Something changed just now, so nobody is paged for up to two minutes. If every check has recovered by then, it waits without a page. Otherwise people hear about it then, or when their hours start. If it can't wait, page_human with urgent set."
 	}
-	return confirm("%s", done)
+	return confirm("Question %s was asked. %s%s", q.ID, done, hint)
+}
+
+type withdrawQuestionArgs struct {
+	Question string `json:"question"`
+	Why      string `json:"why"`
+}
+
+func (s *Service) withdrawQuestion(ctx context.Context, c platformCall, a withdrawQuestionArgs) (answer, error) {
+	why := plainText(a.Why)
+	if why == "" {
+		return answer{}, domain.Invalid("why", "say why you no longer need an answer")
+	}
+	q, err := s.Store.WithdrawQuestion(ctx, c.incident.ID, a.Question)
+	if errors.Is(err, domain.ErrNotFound) {
+		q, err := s.Store.Question(ctx, a.Question)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return answer{}, err
+		}
+		if q.IncidentID == c.incident.ID && q.Status != domain.QuestionOpen {
+			return answer{}, domain.Invalid("question", "This question was already %s.", q.Status)
+		}
+		return answer{}, domain.Invalid("question", "This isn't one of your open questions on this incident.")
+	}
+	if err != nil {
+		return answer{}, err
+	}
+	if _, err := s.Incidents.Note(ctx, c.call.Actor, c.incident.ID, core.TimelineNote{
+		Kind: domain.TimelineNote, Title: "Took back a question", Body: q.Body + "\n\n" + why,
+		Data: map[string]any{"questionId": q.ID, "toolCallId": c.call.ID},
+	}); err != nil {
+		return answer{}, err
+	}
+	if err := s.Publisher.Publish(ctx, core.EventQuestionChanged, c.incident.ID, q.ID, map[string]string{"status": string(q.Status)}); err != nil {
+		return answer{}, err
+	}
+	return confirm("Question %s was withdrawn.", q.ID)
 }
 
 type pageArgs struct {

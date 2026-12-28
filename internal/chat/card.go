@@ -161,9 +161,16 @@ func (p *pass) questions(ctx context.Context) error {
 			}
 		case q.AnsweredBy != "":
 			v.Body = append(v.Body, p.answered(ctx, q))
-		case q.IsNote(): // it still says what it said
+		case q.IsNote(): // one that ended with its incident still holds
+			back, err := p.DB.TookBack(ctx, q)
+			if err != nil {
+				return err
+			}
+			if back {
+				v.Body = append(v.Body, block{Text: "Not needed any more."})
+			}
 		default:
-			v.Body = append(v.Body, block{Text: "Withdrawn."})
+			v.Body = append(v.Body, block{Text: "Not needed any more."})
 		}
 		if err := p.ask(ctx, item, q.ID, v); err != nil {
 			return err

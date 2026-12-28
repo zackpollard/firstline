@@ -133,7 +133,11 @@ func (s *Service) expire(ctx context.Context, call domain.ToolCall) error {
 
 // cancel ends a pending call that nobody needs any more.
 func (s *Service) cancel(ctx context.Context, call domain.ToolCall, why refused) error {
-	_, err := s.drop(ctx, call, domain.CallCancelled, "It's no longer needed, because "+why.Error()+".")
+	reason := "It's no longer needed, because " + why.Error() + "."
+	if why == incidentResolved || why == incidentReopened {
+		reason = incidentEnded
+	}
+	_, err := s.drop(ctx, call, domain.CallCancelled, reason)
 	return err
 }
 
@@ -149,7 +153,8 @@ func (s *Service) replace(ctx context.Context, call domain.ToolCall, why refused
 
 // drop ends a pending call without a decision, and returns the name it goes by.
 func (s *Service) drop(ctx context.Context, call domain.ToolCall, status domain.ToolCallStatus, why string) (name string, err error) {
-	if err := s.Store.DropToolCall(ctx, call.ID, status); err != nil {
+	call.Output = cleanOutput(why)
+	if err := s.Store.DropToolCall(ctx, call.ID, status, call.Output); err != nil {
 		return "", err
 	}
 	call.Status = status
