@@ -120,7 +120,7 @@ it("doesn't say that an open incident waits for a quiet question", async () => {
 		db.toolCalls = db.toolCalls.filter((c) => c.status !== 'pending_approval');
 		for (const link of db.checkLinks) if (link.incidentId === 'inc_142') link.clearedAt = demo.world.now();
 	});
-	expect(await screen.findAllByText(/^Every check is fine/)).not.toHaveLength(0);
+	expect(await screen.findAllByText(/^No check fails any more/)).not.toHaveLength(0);
 	expect(screen.queryByText(/what the responder asked is dealt with/)).toBeNull();
 	expect(await screen.findAllByText('What else did you change?')).not.toHaveLength(0);
 });

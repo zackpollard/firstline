@@ -169,11 +169,11 @@ export function resolvesWhen(it: Resolution): string {
 	}
 	if (set) {
 		const works = it.byHand.length === 1 ? 'works' : 'work';
-		return `Every check is fine, but it stays open because someone set the impact on ${set} by hand. Clear that when ${set} ${works}, or resolve the incident yourself.`;
+		return `No check fails any more, but it stays open because someone set the impact on ${set} by hand. Clear that when ${set} ${works}, or resolve the incident yourself.`;
 	}
-	if (it.asking) return 'Every check is fine. It resolves by itself once what the responder asked is dealt with.';
-	if (it.working) return 'Every check is fine. It resolves by itself once the responder has finished.';
-	return `Every check is fine. It resolves by itself when that has lasted ${time}.`;
+	if (it.asking) return 'No check fails any more. It resolves by itself once what the responder asked is dealt with.';
+	if (it.working) return 'No check fails any more. It resolves by itself once the responder has finished.';
+	return `No check fails any more. It resolves by itself when that has lasted ${time}.`;
 }
 
 /**

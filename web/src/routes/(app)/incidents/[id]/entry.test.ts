@@ -76,6 +76,17 @@ describe('what the server wrote in the story', () => {
 		expect(said('settings', 'Summary changed', ada)).toMatchObject({ by: 'last' });
 	});
 
+	it('names the responder only once', () => {
+		const title = 'The responder cleared the check “photos-db port”';
+		const data = { checkId: 'chk', from: 'firing', to: 'unknown' };
+		expect(said('recovery', title, { kind: 'agent', id: 'run' }, data)).toEqual({ text: title });
+		const wrong = 'Check “photos-db port” was marked as incorrect';
+		expect(said('recovery', wrong, ada, data)).toEqual({ text: wrong, by: 'last' });
+		// Somebody else did these to it.
+		for (const text of ['The responder was stopped', 'The responder was put on the incident'])
+			expect(said('responder', text, ada)).toEqual({ text, by: 'last' });
+	});
+
 	it('names somebody who saw a page only once', () => {
 		// It used to say that they have it.
 		for (const seen of ['Ada saw the page, from the console', 'Ada has it, from the console'])

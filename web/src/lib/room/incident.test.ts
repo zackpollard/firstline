@@ -172,7 +172,7 @@ describe('resolvesWhen', () => {
 
 	it('says that an impact set by hand keeps it open, since no check will ever clear that', () => {
 		expect(resolvesWhen({ ...base, failing: 0, byHand: ['Photos'] })).toBe(
-			'Every check is fine, but it stays open because someone set the impact on Photos by hand. Clear that when Photos works, or resolve the incident yourself.'
+			'No check fails any more, but it stays open because someone set the impact on Photos by hand. Clear that when Photos works, or resolve the incident yourself.'
 		);
 		expect(resolvesWhen({ ...base, byHand: ['Photos', 'Files'] })).toBe(
 			'It resolves by itself once every check has been fine for 5 minutes and the impact that was set by hand on Photos and Files is cleared.'
