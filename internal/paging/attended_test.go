@@ -116,6 +116,23 @@ func TestAnUnansweredRequestIsPagedForAfterAll(t *testing.T) {
 	})
 }
 
+// The watchdog reports a page that nobody got. One that waits on purpose isn't one, until it's due.
+func TestAPageThatHoldsBackHasntFailed(t *testing.T) {
+	inAChat(t, func(s *scene) {
+		s.deals(s.u)
+		q, _ := s.asks(false)
+		s.failing(false)
+		s.hears(q)
+		s.after(0, 0, "she's asked in the chat")
+		s.clk.Advance(29 * time.Minute)
+		s.failing(false)
+		s.clk.Advance(time.Minute)
+		s.failing(true)
+		s.after(0, 1, "then she's paged")
+		s.failing(false)
+	})
+}
+
 // A chat that's broken, or slow, or whose bot was thrown out can't tell anybody.
 func TestARequestThatNeverGotToTheChatIsPagedFor(t *testing.T) {
 	inAChat(t, func(s *scene) {
