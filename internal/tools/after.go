@@ -67,11 +67,8 @@ func (s *Service) outlook(ctx context.Context, call domain.ToolCall) (string, er
 	if !failing {
 		return text + " No check is failing here, so look for yourself.", nil
 	}
-	if more := len(waiting) - waitingShown; more > 0 {
-		waiting = append(waiting[:waitingShown], fmt.Sprintf("- and %d more", more))
-	}
 	if len(waiting) > 0 {
-		text += " These checks haven't looked since:\n" + redact.Untrusted("checks", strings.Join(waiting, "\n")) + "\n"
+		text += " These checks haven't looked since:\n" + checkLines(waiting) + "\n"
 	} else {
 		text += " "
 	}
@@ -81,6 +78,14 @@ func (s *Service) outlook(ctx context.Context, call domain.ToolCall) (string, er
 		text += " If there's nothing to do but wait, end your turn: you'll hear when a check recovers, and at " + at + " you'll be asked to look again if one still fails."
 	}
 	return text, nil
+}
+
+// checkLines lists checks as data, because outsiders name them.
+func checkLines(lines []string) string {
+	if more := len(lines) - waitingShown; more > 0 {
+		lines = append(lines[:waitingShown], fmt.Sprintf("- and %d more", more))
+	}
+	return redact.Untrusted("checks", strings.Join(lines, "\n"))
 }
 
 // nextLook says when a check can report next. Most tools only report what changes.

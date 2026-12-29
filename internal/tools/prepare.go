@@ -71,7 +71,7 @@ func (p prepared) runnerName() string {
 
 // prepare finds the tool, takes out the arguments the registry added, and validates the rest.
 func (s *Service) prepare(ctx context.Context, caller core.ToolCaller, name string, raw json.RawMessage) (prepared, error) {
-	if name == "withdraw_question" && caller.Actor.Kind != domain.ActorAgent ||
+	if name == "withdraw_question" && caller.Actor.Kind != domain.ActorAgent || name == clearCheck && !clearsChecks(caller) ||
 		name == "record_change" && !canRecordChange(caller) || name == findKey && !searchesKeys(caller) || name == domain.SuggestRule && !suggestsRules(caller) {
 		return prepared{}, noSuchTool(name) // “Forbidden” would tell a run that it's over
 	}

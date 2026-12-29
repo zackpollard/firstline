@@ -30,6 +30,7 @@ type Deps struct {
 	Requests     *requests.Service
 	Box          *secretbox.Box
 	PublicURL    *url.URL
+	OwnPages     []*url.URL // where Firstline answers, and where its status page is published
 	Store        *store.Store
 	Publisher    core.Publisher
 	Policy       core.Policy
@@ -76,6 +77,9 @@ func (s *Service) List(ctx context.Context, caller core.ToolCaller) ([]domain.To
 			continue
 		}
 		if t.spec.Name == "record_change" && !canRecordChange(caller) {
+			continue
+		}
+		if t.spec.Name == clearCheck && !clearsChecks(caller) {
 			continue
 		}
 		if t.keys && !searchesKeys(caller) {

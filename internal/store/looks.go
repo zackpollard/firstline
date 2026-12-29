@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -97,12 +99,15 @@ func (s *Store) Unsettled(ctx context.Context, incidentID string) (*domain.ToolC
 	return nil, err
 }
 
+// notNow are the reads that say nothing about how a system is at the moment.
+const notNow = `'repo_log', 'repo_show', 'repo_read', 'repo_search', 'find_key', 'search_web'`
+
 // FailureSeen reports whether anything since an action ended can show that it didn't help: a check that
 // it was about still failed, the responder looked at the system itself, or a person
 // wrote. A merged change reaches its host later, so what a check says may still be about the old version.
 func (s *Store) FailureSeen(ctx context.Context, inc domain.Incident, action domain.ToolCall) (bool, error) {
 	ended := ms(*action.FinishedAt)
-	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN ('repo_log', 'repo_show', 'repo_read', 'repo_search', 'find_key', 'read_web_page', 'search_web'))
+	looked, err := one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND class = 'read' AND ran = 'yes' AND started_at >= ? AND tool NOT IN (`+notNow+`, 'read_web_page'))
 		OR EXISTS (SELECT 1 FROM timeline WHERE incident_id IN `+incidentFamily+` AND actor_kind = 'user' AND kind IN ('answer', 'message', 'note') AND created_at > ?)`,
 		inc.ID, ended, inc.ID, ended)
 	if err != nil || looked || action.Merges() {
@@ -110,4 +115,39 @@ func (s *Store) FailureSeen(ctx context.Context, inc domain.Incident, action dom
 	}
 	list, err := s.Attempts(ctx, inc)
 	return slices.ContainsFunc(list, func(a Attempt) bool { return a.CallID == action.ID && a.stillFailed }), err
+}
+
+// ResponderLooked reports whether the responder looked at something outside Firstline and saw it, after
+// one time and by another. A command counts, because many of them only look. So does a web page, which
+// can be the source's own, but none of ours: they only repeat what Firstline believes already.
+func (s *Store) ResponderLooked(ctx context.Context, incidentID string, after, by time.Time, ours ...*url.URL) (bool, error) {
+	query, args := `SELECT EXISTS (SELECT 1 FROM tool_calls WHERE incident_id IN `+incidentFamily+` AND actor_kind = 'agent' AND status = 'succeeded'
+		AND (class = 'read' OR tool IN ('run_command', 'shell')) AND tool NOT IN (`+notNow+`) AND finished_at > ? AND finished_at <= ?`, []any{incidentID, ms(after), ms(by)}
+	for _, u := range ours {
+		query += ` AND NOT (tool = 'read_web_page' AND args LIKE ? ESCAPE '\')`
+		args = append(args, "%://"+escapeLike(strings.ToLower(u.Host)+u.EscapedPath())+"%")
+	}
+	return one(ctx, s, scanBool, query+`)`, args...)
+}
+
+// LastFiring is when we last heard from its source that a firing check fires. What a message says can
+// be older than the message itself. Pruning keeps the alert that this needs.
+func (s *Store) LastFiring(ctx context.Context, c domain.Check) (time.Time, error) {
+	received, err := one(ctx, s, func(r scanner) (at time.Time, err error) {
+		err = r.Scan(timeCol{&at})
+		return at, err
+	}, `SELECT COALESCE(MAX(received_at), 0) FROM alerts WHERE check_id = ? AND state = 'firing'`, c.ID)
+	return latest(c.LastSeenAt, received), err
+}
+
+// ResponderCleared is when the responder last cleared a check since an incident began, or nil if it
+// hasn't. That can also have been in an incident that was merged into this one, or in one that this was
+// part of until a person separated them.
+func (s *Store) ResponderCleared(ctx context.Context, incidentID, checkID string) (*time.Time, error) {
+	return one(ctx, s, func(r scanner) (at *time.Time, err error) {
+		err = r.Scan(timePtrCol{&at})
+		return at, err
+	}, `SELECT MAX(created_at) FROM timeline WHERE (incident_id IN `+incidentFamily+` OR seq > (SELECT MIN(seq) FROM timeline WHERE incident_id = ?))
+		AND kind = 'recovery' AND actor_kind = 'agent' AND data LIKE ? ESCAPE '\'`,
+		incidentID, incidentID, `%"checkId":`+escapeLike(asJSON(checkID))+`%`)
 }

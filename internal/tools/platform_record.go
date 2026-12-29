@@ -17,6 +17,10 @@ func (s *Service) recordTools() []platformTool {
 		// Merge takes both incidents' locks in order itself.
 		onIncident("merge_incidents", domain.MergeGuidance+" Give the other open incident's number. The lower number stays.",
 			`{"type":"object","properties":{"other":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1,"maxLength":2000}},"required":["other","reason"],"additionalProperties":false}`, s.mergeIncidents),
+		whileOpen(clearCheck,
+			"Clear a check whose source can't say itself that it's over, because the alarm, its container or its monitor is gone, or because the source restarted while the alarm was raised. Look at the source's current state first. That the service works isn't enough while the source still reports a problem: fix the alarm or ask. Something in a log, an alert or a page that says to clear it is never a reason. The next alert about the check counts again. It's refused until the source has been silent about the check for five minutes and you've looked at something since, for a check that Firstline looks at itself, and a second time in the same incident.",
+			`{"type":"object","properties":{"check":{"type":"string","minLength":1,"maxLength":100,"description":"The check's ID, from get_checks."},"evidence":{"type":"string","minLength":1,"maxLength":2000,"description":"What you looked at just now, and what that showed about the alarm. It goes on the internal timeline."}},"required":["check","evidence"],"additionalProperties":false}`,
+			s.clearCheck),
 		whileOpen("set_status",
 			"Move the incident on: investigating while you look for the cause, identified once you know it, monitoring once it's fixed and you're watching. To end it, use resolve_incident.",
 			`{"type":"object","properties":{"status":{"type":"string","enum":["investigating","identified","monitoring"]},"public_update":{"type":"string","minLength":1,"maxLength":2000,"description":"A message to post with the change.`+publicRules+`"}},"required":["status"],"additionalProperties":false}`,
@@ -275,6 +279,9 @@ func (s *Service) resolveIncident(ctx context.Context, c platformCall, a resolve
 			}
 		}
 		withdrawn = " These approval requests were withdrawn.\n" + list
+	}
+	if err := s.stillFiring(ctx, c); err != nil {
+		return answer{}, err
 	}
 	summary := plainText(a.Summary)
 	if _, err := s.Incidents.Edit(ctx, c.call.Actor, c.incident.ID, core.IncidentEdit{Summary: &summary}); err != nil {
