@@ -209,6 +209,11 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 			return err
 		}
 		summary := count(len(recovered), "check") + " recovered. "
+		if left := unproven(recovered); left == len(recovered) {
+			summary = count(left, "check") + " stopped counting without a recovery. "
+		} else if left > 0 {
+			summary = fmt.Sprintf("%s recovered, and %d stopped counting without a recovery. ", count(len(recovered)-left, "check"), left)
+		}
 		if still == 0 {
 			summary += "Nothing on this incident is firing now. Check that it really works before you resolve."
 		} else {
@@ -216,6 +221,17 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 		}
 		return s.tellGroup(ctx, run, domain.MessageRecovery, recovered, summary)
 	})
+}
+
+// unproven counts the cleared checks that nothing said are fine: the responder or a person cleared one,
+// somebody muted it, or nobody watches it any more.
+func unproven(checks []member) (n int) {
+	for _, m := range checks {
+		if m.ClearedAt != nil && m.check.State != domain.CheckOK {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.MessageKind, group []member, summary string) error {

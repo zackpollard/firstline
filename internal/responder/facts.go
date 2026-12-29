@@ -102,33 +102,10 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	} else if i.ResolvedAt != nil {
 		recovered = *i.ResolvedAt
 	}
-	changes, err := db.Changes(ctx, recovered.Add(-30*time.Minute), recovered.Add(time.Millisecond), 20)
-	if err != nil {
-		return r, err
-	}
 	answers, err := db.QuietAnswers(ctx, i)
 	if err != nil {
 		return r, err
 	}
-
-	var f factText
-	fmt.Fprintf(&f.b, "%s\nOpened %s. Recovered %s. Owner: %s.\n", short(i.Title, nameLimit), clockTime(i.ActiveSince), clockTime(recovered), i.OwnerKind)
-	when := func(at, about time.Time) string {
-		if about.Before(i.ActiveSince) {
-			return "[before it opened again] " + clockTime(at)
-		}
-		return clockTime(at)
-	}
-	var names []string // what an output has to mention to be about this
-	for _, c := range i.Components {
-		comp, err := db.Component(ctx, c.ComponentID)
-		if err != nil {
-			return r, err
-		}
-		r.components = append(r.components, comp.Slug)
-		names = append(names, comp.Slug, comp.Name)
-	}
-	fmt.Fprintf(&f.b, "Components: %s\n", strings.Join(r.components, ", "))
 
 	var summaries []string
 	from := map[string]string{}
@@ -160,6 +137,48 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		slices.SortStableFunc(questions, func(x, y domain.Question) int { return y.CreatedAt.Compare(x.CreatedAt) })
 		slices.SortStableFunc(calls, func(x, y domain.ToolCall) int { return x.RequestedAt.Compare(y.RequestedAt) })
 	}
+	// Clearing a check on somebody's word isn't a recovery. What brought one came before the last check
+	// that did recover, and if none did, nothing has to have fixed it.
+	over, noRecovery := "Recovered "+clockTime(recovered), false
+	changesTitle, afterwards := "Changes shortly before recovery", "After recovery: "
+	if slices.ContainsFunc(entries, func(v domain.TimelineEntry) bool { return v.Dismissed() && !v.CreatedAt.Before(i.ActiveSince) }) {
+		last, err := db.LastRecovery(ctx, i.ID, i.ActiveSince)
+		if err != nil {
+			return r, err
+		}
+		noRecovery = last == nil
+		if noRecovery {
+			over = "No check recovered, and none has counted since " + clockTime(recovered)
+			changesTitle, afterwards = "Changes shortly before the checks stopped counting", "Afterwards: "
+		} else {
+			over = fmt.Sprintf("Recovered %s, and no check has counted since %s", clockTime(*last), clockTime(recovered))
+			recovered = *last
+		}
+	}
+	changes, err := db.Changes(ctx, recovered.Add(-30*time.Minute), recovered.Add(time.Millisecond), 20)
+	if err != nil {
+		return r, err
+	}
+
+	var f factText
+	fmt.Fprintf(&f.b, "%s\nOpened %s. %s. Owner: %s.\n", short(i.Title, nameLimit), clockTime(i.ActiveSince), over, i.OwnerKind)
+	when := func(at, about time.Time) string {
+		if about.Before(i.ActiveSince) {
+			return "[before it opened again] " + clockTime(at)
+		}
+		return clockTime(at)
+	}
+	var names []string // what an output has to mention to be about this
+	for _, c := range i.Components {
+		comp, err := db.Component(ctx, c.ComponentID)
+		if err != nil {
+			return r, err
+		}
+		r.components = append(r.components, comp.Slug)
+		names = append(names, comp.Slug, comp.Name)
+	}
+	fmt.Fprintf(&f.b, "Components: %s\n", strings.Join(r.components, ", "))
+
 	f.part("Merged incidents", 4000, summaries...)
 	var tried []string
 	acted, worked, last := false, false, i.ActiveSince
@@ -178,7 +197,11 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	told := false
 	var wrote time.Time // when a person last said something
 	for _, v := range entries {
-		text := fmt.Sprintf("%s %s%s\n%s", when(v.CreatedAt, v.About()), from[v.IncidentID], v.Title, v.Body)
+		title := v.Title
+		if v.Dismissed() {
+			title += ". Its source never said that it's fine, so this is no recovery, and it doesn't show that anything helped."
+		}
+		text := fmt.Sprintf("%s %s%s\n%s", when(v.CreatedAt, v.About()), from[v.IncidentID], title, v.Body)
 		old := v.About().Before(i.ActiveSince)
 		switch {
 		case v.Actor.Kind == domain.ActorUser:
@@ -193,8 +216,8 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 				r.evidence = append(r.evidence, evidence{"what a person wrote", v.Body})
 			}
 		case v.Kind == domain.TimelineNote && v.CreatedAt.After(recovered):
-			found = append(found, "After recovery: "+text)
-		case v.Kind == domain.TimelineNote:
+			found = append(found, afterwards+text)
+		case v.Kind == domain.TimelineNote, v.Dismissed():
 			found = append(found, text)
 		}
 	}
@@ -213,7 +236,7 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 		changed = append(changed, fmt.Sprintf("%s %s: %s", clockTime(v.OccurredAt), strings.Join(v.Components, ", "), short(v.Title, nameLimit)))
 		r.evidence = append(r.evidence, evidence{"a recorded change", v.Title})
 	}
-	f.part("Changes shortly before recovery", 1500, changed...)
+	f.part(changesTitle, 1500, changed...)
 	starts, unexplained := containerStarts(i, calls)
 	f.part("When containers started, as last looked up", 1500, starts...)
 
@@ -273,6 +296,8 @@ func (s *Service) reviewFacts(ctx context.Context, i domain.Incident) (reviewFac
 	}
 	switch {
 	case worked || told:
+	case noRecovery:
+		unknown = append(unknown, "If anything was broken, and what fixed it. No source reported a recovery, because its checks were cleared or marked as incorrect.")
 	case acted:
 		unknown = append(unknown, "What brought the recovery. No action here is known to have helped, and nobody wrote what did after the last one.")
 		ask = slices.Insert(ask, 0, "Nothing Firstline tried is known to have fixed this. What did?")
