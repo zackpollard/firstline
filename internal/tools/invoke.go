@@ -132,6 +132,11 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
+		if decision.Effect == domain.EffectAsk && p.spec.Name == clearCheck {
+			if p.history, err = s.askToClear(ctx, *incident, p.args); err != nil {
+				return err
+			}
+		}
 		if decision.Effect == domain.EffectAsk && p.limits.Asks() && !p.spec.Class.Acts() {
 			if n, err := s.Store.PendingReads(ctx, p.incidentID); err != nil {
 				return err

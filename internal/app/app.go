@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,7 +201,7 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	toolbox := tools.New(tools.Deps{
 		Requests: named, Pages: pages, SecretSpellings: c.Vault.SecretSpellings,
 		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
-		Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
+		OwnPages: []*url.URL{cfg.PublicURL, cfg.LiveStatusURL(), cfg.StatusPageURL()}, Conversation: conversation, Settings: c.Vault, Clock: clk, Log: log,
 	})
 	a.hub = runnerhub.New(runnerhub.Deps{Requests: named, Ready: toolbox.Ready, Store: s, Publisher: c.Bus, Subscriber: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, ReplicaID: a.replica})
 	runners.Runners, monitors.Runners = a.hub, a.hub

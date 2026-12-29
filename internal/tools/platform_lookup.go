@@ -44,7 +44,7 @@ func (s *Service) lookupTools() []platformTool {
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
-			"The checks behind this incident, with their state, when they last reported it, whether that was after the last action here ended, their labels, and their latest alerts as the monitoring tools sent them. One of Firstline's own also has when it looks next, its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
+			"The checks behind this incident, with their ID, their state, when they last reported it, whether that was after the last action here ended, their labels, and their latest alerts as the monitoring tools sent them. One of Firstline's own also has when it looks next, its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
 			`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"state":{"type":"string","enum":["firing","ok","unknown"]}},"additionalProperties":false}`, s.getChecks),
 		define("list_runners",
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
@@ -209,7 +209,11 @@ func componentViews(i domain.Incident, byID map[string]domain.Component) []compo
 	views := []componentView{}
 	for _, ic := range i.Components {
 		if c, ok := byID[ic.ComponentID]; ok {
-			views = append(views, componentView{Slug: c.Slug, Name: c.Name, Impact: string(ic.ImpactSoFar()), Root: ic.Root, Cleared: ic.RecoveredAt != nil, Public: c.Public, Critical: c.Critical})
+			v := componentView{Slug: c.Slug, Name: c.Name, Impact: string(ic.ImpactSoFar()), Root: ic.Root, Cleared: ic.RecoveredAt != nil, Public: c.Public, Critical: c.Critical}
+			if ic.Unproven {
+				v.Impact, v.Cleared = string(ic.EffectiveImpact()), false
+			}
+			views = append(views, v)
 		}
 	}
 	return views
@@ -386,6 +390,7 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		Payload string    `json:"payload,omitempty"`
 	}
 	type view struct {
+		ID    string    `json:"id"`
 		Name  string    `json:"name"`
 		State string    `json:"state"`
 		Since time.Time `json:"since"`
@@ -407,7 +412,7 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		if err != nil {
 			return answer{}, err
 		}
-		v := view{Name: k.Name, State: string(k.State), Since: k.StateSince, Reported: k.LastSeenAt, Cleared: j.ClearedAt, Impact: string(k.EffectiveImpact()), Summary: k.Summary, Labels: k.Labels, URL: k.URL, Alerts: []alertView{}}
+		v := view{ID: k.ID, Name: k.Name, State: string(k.State), Since: k.StateSince, Reported: k.LastSeenAt, Cleared: j.ClearedAt, Impact: string(k.EffectiveImpact()), Summary: k.Summary, Labels: k.Labels, URL: k.URL, Alerts: []alertView{}}
 		if last != nil {
 			v.SinceAction = new(last.FinishedAt != nil && k.LastSeenAt.After(*last.FinishedAt))
 		}

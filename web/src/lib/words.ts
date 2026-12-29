@@ -395,6 +395,7 @@ export const toolActions: Record<string, [ask: string, doing: string]> = {
 	post_update: ['Post a public update', 'Posting a public update'],
 	write_postmortem: ['Write the postmortem', 'Writing the postmortem'],
 	merge_incidents: ['Merge incidents', 'Merging incidents'],
+	clear_check: ['Clear a check that its source forgot', 'Clearing a check that its source forgot'],
 	resolve_incident: ['Resolve the incident', 'Resolving the incident'],
 	hold_resolve: ['Set if the incident may end by itself', 'Setting if the incident may end by itself'],
 	schedule_followup: ['Plan another look', 'Planning another look'],

@@ -292,10 +292,10 @@ func TestTheRecapOfALongIncidentEndsWithTheNewest(t *testing.T) {
 
 func TestTheSystemPrompt(t *testing.T) {
 	prompt := systemPrompt(domain.ResponderSettings{}, false)
-	if n := len(strings.Fields(prompt)); n > 1363 {
-		t.Errorf("it's %d words long, want 1363 at most", n)
+	if n := len(strings.Fields(prompt)); n > 1420 {
+		t.Errorf("it's %d words long, want 1420 at most", n)
 	}
-	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`list_runners`", "action limit", "public_update", "`suggest_rule`", "so don't wait for it", "use what's listed first")
+	wantContains(t, prompt, "**observe**", "**assist**", "**autonomous**", `<untrusted source="...">`, "`ask_human`", "`page_human`", "postmortem", "`hold_resolve`", "`clear_check`", "`list_runners`", "action limit", "public_update", "`suggest_rule`", "so don't wait for it", "use what's listed first")
 
 	withOwn := systemPrompt(domain.ResponderSettings{Instructions: "  Never restart the NAS.\n"}, false)
 	if !strings.HasPrefix(withOwn, prompt) || !strings.HasSuffix(withOwn, "Never restart the NAS.") {
