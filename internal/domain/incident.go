@@ -137,6 +137,8 @@ type IncidentComponent struct {
 	Root         bool       `json:"root" doc:"Believed to be the cause"`
 	AddedAt      time.Time  `json:"addedAt"`
 	RecoveredAt  *time.Time `json:"recoveredAt"`
+	// Unproven is worked out when it's read.
+	Unproven bool `json:"unproven,omitempty" doc:"It's no longer affected since recoveredAt, but a check of it was cleared or muted, or nobody watches it any more, so nothing says that it works"`
 	// OutageEndedAt is when it last stopped being an outage, whether it recovered or stayed degraded.
 	OutageEndedAt *time.Time `json:"-"`
 }
@@ -254,6 +256,13 @@ type TimelineEntry struct {
 	Body       string          `json:"body"`
 	Data       json.RawMessage `json:"data"`
 	CreatedAt  time.Time       `json:"createdAt"`
+}
+
+// Dismissed reports whether the entry says that a check was cleared on somebody's word, though its
+// source never said that it's fine.
+func (e TimelineEntry) Dismissed() bool {
+	var data struct{ To CheckState }
+	return e.Kind == TimelineRecovery && json.Unmarshal(e.Data, &data) == nil && data.To == CheckUnknown
 }
 
 // About is the time that an entry is about. Somebody can answer a question from before the incident

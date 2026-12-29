@@ -2835,6 +2835,10 @@
             "description": "Believed to be the cause",
             "type": "boolean"
           },
+          "unproven": {
+            "description": "It's no longer affected since recoveredAt, but a check of it was cleared or muted, or nobody watches it any more, so nothing says that it works",
+            "type": "boolean"
+          },
           "worstImpact": {
             "description": "The worst it got, kept after it recovers",
             "enum": [

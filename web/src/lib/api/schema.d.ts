@@ -3666,6 +3666,8 @@ export interface components {
             recoveredAt: string | null;
             /** @description Believed to be the cause */
             root: boolean;
+            /** @description It's no longer affected since recoveredAt, but a check of it was cleared or muted, or nobody watches it any more, so nothing says that it works */
+            unproven?: boolean;
             /**
              * @description The worst it got, kept after it recovers
              * @enum {string}

@@ -3,6 +3,7 @@ package incident
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -140,6 +141,34 @@ func (c *change) checkImpacts(byID map[string]domain.Component) {
 }
 
 func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Check) (*domain.Incident, error) {
+	return s.clearChecks(ctx, id, checkIDs(checks), func(*change) error { return nil })
+}
+
+// ForgetCheck clears one check that still counts, because its source can't say itself that it's over.
+// What follows is what a recovery brings. Only its own entry has the name of whoever cleared it.
+func (s *Service) ForgetCheck(ctx context.Context, by domain.Actor, id, checkID, evidence string) (*domain.Incident, error) {
+	if strings.TrimSpace(evidence) == "" {
+		return nil, domain.Invalid("evidence", "is required")
+	}
+	return s.clearChecks(ctx, id, nil, func(c *change) error {
+		i := slices.IndexFunc(c.checks, func(v domain.Check) bool { return v.ID == checkID })
+		if i < 0 {
+			return domain.ErrNotFound
+		}
+		v := &c.checks[i]
+		if !v.Counts() {
+			return domain.Conflict("check %s doesn't count any more", v.Name)
+		}
+		c.dismiss(*v, "The responder cleared the check “"+v.Name+"”", evidence)
+		c.entries[len(c.entries)-1].Actor = by
+		c.clear = append(c.clear, checkID)
+		v.State = domain.CheckUnknown // which the rest goes by
+		return nil
+	})
+}
+
+// clearChecks clears those of the given checks that don't count any more, after whatever first clears.
+func (s *Service) clearChecks(ctx context.Context, id string, checks []string, first func(*change) error) (*domain.Incident, error) {
 	return s.changeWithChecks(ctx, domain.System, id, 0, nil, func(ctx context.Context, c *change) error {
 		if !c.Status.Open() {
 			return domain.Conflict("the incident is resolved")
@@ -152,20 +181,23 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 		if err != nil {
 			return err
 		}
+		if err := first(c); err != nil {
+			return err
+		}
 		clear := map[string]bool{}
 		for _, link := range links {
-			clear[link.CheckID] = link.ClearedAt != nil
-		}
-		requested := map[string]bool{}
-		for _, v := range checks {
-			requested[v.ID] = true
+			clear[link.CheckID] = link.ClearedAt != nil || slices.Contains(c.clear, link.CheckID)
 		}
 		remaining := false
 		for _, v := range c.checks {
-			if requested[v.ID] && !clear[v.ID] && !v.Counts() {
+			if slices.Contains(checks, v.ID) && !clear[v.ID] && !v.Counts() {
 				c.clear = append(c.clear, v.ID)
 				clear[v.ID] = true
-				c.record(domain.TimelineRecovery, "Check “"+v.Name+"” recovered", "", map[string]any{"checkId": v.ID, "componentId": v.ComponentID})
+				title := "Check “" + v.Name + "” recovered"
+				if v.State != domain.CheckOK {
+					title = "Check “" + v.Name + "” no longer counts"
+				}
+				c.record(domain.TimelineRecovery, title, "", map[string]any{"checkId": v.ID, "componentId": v.ComponentID})
 			}
 			if !clear[v.ID] || v.Counts() {
 				remaining = true
@@ -191,6 +223,22 @@ func (s *Service) ClearChecks(ctx context.Context, id string, checks []domain.Ch
 	})
 }
 
+// dismiss forgets what a check's source said last, on somebody's word. That isn't a recovery, and
+// domain.TimelineEntry.Dismissed tells the two apart.
+func (c *change) dismiss(v domain.Check, title, body string) {
+	c.forget = append(c.forget, v.ID)
+	c.record(domain.TimelineRecovery, title, body, map[string]any{"checkId": v.ID, "from": v.State, "to": domain.CheckUnknown})
+}
+
+// unproven reports whether a check of the incident, or of one of its components, stopped counting
+// though its source never said that it's fine: somebody cleared or muted it, or nobody watches it any
+// more. Then nothing may be said to have recovered.
+func (c *change) unproven(componentID string) bool {
+	return slices.ContainsFunc(c.checks, func(v domain.Check) bool {
+		return !v.Counts() && v.State != domain.CheckOK && (componentID == "" || v.ComponentID != nil && *v.ComponentID == componentID)
+	})
+}
+
 // resolve refuses while attached checks count, unless a user overrides them.
 func (c *change) resolve(clearChecks []string) error {
 	reviewed := make(map[string]bool, len(clearChecks))
@@ -208,8 +256,7 @@ func (c *change) resolve(clearChecks []string) error {
 			firing = append(firing, v.Name)
 			continue
 		}
-		c.forget = append(c.forget, v.ID)
-		c.record(domain.TimelineRecovery, "Check “"+v.Name+"” was marked as incorrect", "", map[string]any{"checkId": v.ID, "from": v.State, "to": domain.CheckUnknown})
+		c.dismiss(v, "Check “"+v.Name+"” was marked as incorrect", "")
 	}
 	if len(firing) > 0 {
 		return domain.Conflict("it can't be resolved while checks are firing: %s", strings.Join(firing, ", "))

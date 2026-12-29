@@ -144,6 +144,9 @@ func (s *Service) automaticUpdate(ctx context.Context, c *change) error {
 	switch c.Status {
 	case domain.IncidentMonitoring:
 		body = "Affected services have recovered. We're keeping an eye on them."
+		if c.unproven("") {
+			body = "We don't see the problem any more. We're keeping an eye on it."
+		}
 		byID, err := s.components(ctx)
 		if err != nil {
 			return err
