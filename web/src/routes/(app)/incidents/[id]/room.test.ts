@@ -629,6 +629,50 @@ describe('the incident room', () => {
 		expect(screen.queryByRole('heading', { name: /need/ })).toBeNull();
 	});
 
+	it('says that the responder cleared a check, and what it saw', async () => {
+		demo = await signInToDemo();
+		const incident = demo.world.incident('142');
+		const data = { checkId: 'chk_gone', from: 'firing', to: 'unknown' };
+		const title = 'The responder cleared the check “photos-web”';
+		demo.world.note(
+			incident.id,
+			'recovery',
+			{ kind: 'agent', id: 'run' },
+			title,
+			'Its container is gone, and no alarm is left.',
+			data
+		);
+		render(RoomTest, { number: '142' });
+		const line = (await within(await screen.findByRole('log')).findByText(title, { exact: false })).closest('li')!;
+		expect(line.textContent).toContain('Its container is gone, and no alarm is left.');
+		expect(line.textContent).not.toMatch(/by the responder|recovered/i);
+	});
+
+	it.each(['monitoring', 'resolved'] as const)(
+		"doesn't say that a component recovered when its check was cleared, %s",
+		async (status) => {
+			demo = await signInToDemo();
+			const incident = demo.world.incident('142');
+			const at = demo.world.now();
+			demo.world.patch(demo.world.db.incidents, incident.id, {
+				status,
+				resolvedAt: status === 'resolved' ? at : null,
+				components: incident.components.map((c) => ({
+					...c,
+					...{ impact: 'none' as const, checkImpact: 'none' as const, manualImpact: null, recoveredAt: at, unproven: true }
+				}))
+			});
+			render(RoomTest, { number: '142' });
+			const heading = await screen.findByRole('heading', {
+				name: status === 'resolved' ? 'What was affected' : "What's affected"
+			});
+			const section = heading.closest('section')!;
+			expect(section.textContent).toMatch(/, cleared\s+just now/);
+			expect(section.textContent).not.toMatch(/recovered/i);
+			if (status === 'monitoring') expect(section.textContent).toContain('No longer affected');
+		}
+	);
+
 	it('still asks for someone when everybody was paged and nobody answered', async () => {
 		demo = await signInToDemo();
 		const { db } = demo.world;

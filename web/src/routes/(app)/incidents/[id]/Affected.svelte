@@ -42,12 +42,13 @@
 								isPublic(part.componentId) ? 'On the status page' : 'Internal',
 								!room.resolved && part.recoveredAt && was(part).toLowerCase(),
 								!part.recoveredAt && !part.manualImpact && part.impact !== 'none' && 'by its checks'
-							])}{#if part.recoveredAt && !room.incident.mergedInto}, recovered
+							])}{#if part.recoveredAt && !room.incident.mergedInto}, {part.unproven ? 'cleared' : 'recovered'}
 								<Time at={part.recoveredAt} />{/if}
 						</p>
 						{#if byHand(part)}<p class="text-sm text-ink-2">{byHand(part)}</p>{/if}
 					</div>
 					{#if room.resolved}<Status group="impact" value={hit(part)} label={was(part)} />
+					{:else if part.unproven}<Status group="impact" value="none" label="No longer affected" />
 					{:else if part.recoveredAt}<Status group="componentStatus" value="operational" label="Recovered" />
 					{:else}<Status group="impact" value={part.impact} />{/if}
 					{#if !room.resolved}

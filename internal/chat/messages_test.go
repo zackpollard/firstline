@@ -301,6 +301,8 @@ func TestStepsSayWhoDidThem(t *testing.T) {
 			"Kim approved restarting photos":                                     {Kind: domain.TimelineApproval, Actor: by, Title: "Approved docker_restart", Data: []byte(`{"toolCallId":"tcl_1"}`)},
 			"Kim saw the page, through Telegram":                                 {Kind: domain.TimelinePage, Actor: by, Title: "Kim saw the page, through Telegram"},
 			"Incident resolved by Kim":                                           {Kind: domain.TimelineResolved, Actor: by, Title: "Incident resolved", Body: "It works again."},
+			"The responder cleared the check “photos-web”":                       {Kind: domain.TimelineRecovery, Actor: domain.AgentActor("run"), Title: "The responder cleared the check “photos-web”", Body: "Its container is gone."},
+			"The responder was stopped by Kim":                                   {Kind: domain.TimelineResponder, Actor: by, Title: "The responder was stopped"},
 			"Someone is needed":                                                  {Kind: domain.TimelinePage, Actor: domain.System, Title: "Someone is needed", Body: "Uploads fail."},
 			"Restarting photos succeeded, started by Kim":                        {Kind: domain.TimelineTool, Actor: by, Title: "docker_restart succeeded", Data: []byte(`{"toolCallId":"tcl_1"}`)},
 		} {
