@@ -284,6 +284,32 @@ func TestWhatMayBeCleared(t *testing.T) {
 			a.looks()
 			a.cannot("photos-web", "Its source still reported it at 20 Dec 12:10:00 UTC")
 		},
+		// Two senders can have the same alarm, each with its own time.
+		"an older report again": func(_ *testing.T, a *alarms) {
+			first := a.check("photos-web").StateSince
+			a.saysOf("photos-web", domain.CheckFiring, a.clk.Now())
+			a.later(20 * time.Minute)
+			a.saysOf("photos-web", domain.CheckFiring, first)
+			a.looks()
+			a.cannot("photos-web", "Its source still reported it at 20 Dec 12:30:00 UTC")
+			a.later(5 * time.Minute)
+			a.looks()
+			a.clears("photos-web")
+			a.later(time.Minute)
+			a.saysOf("photos-web", domain.CheckFiring, first)
+			a.cannot("photos-web", "You cleared this check at 20 Dec 12:35:00 UTC, and its source reported it again at 20 Dec 12:36:00 UTC")
+		},
+		// It looked before the last report came in, and then that report is old enough to be forgotten.
+		"after its alerts were pruned": func(t *testing.T, a *alarms) {
+			a.looks()
+			held := a.clk.Now().Add(-5 * time.Minute)
+			a.later(10 * time.Minute)
+			a.saysOf("photos-web", domain.CheckFiring, held)
+			a.later(48 * time.Hour)
+			_, err := a.s.PruneAlerts(bg, a.clk.Now().Add(-24*time.Hour), a.clk.Now().AddDate(-1, 0, 0))
+			must(t, err)
+			a.cannot("photos-web", "since its source reported it at 20 Dec 12:20:00 UTC")
+		},
 		"no evidence": func(t *testing.T, a *alarms) {
 			a.looks()
 			id := a.check("photos-web").ID
