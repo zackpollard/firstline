@@ -254,5 +254,25 @@ func TestPruningAlertsOfOtherSources(t *testing.T) {
 		if left, err := s.Alerts(ctx, 10, c.ID); n != 1 || err != nil || len(left) != 0 {
 			t.Error(n, left, err)
 		}
+
+		// While it fires, one alert still says when we last heard so. It may tell of an earlier time.
+		c.State = domain.CheckFiring
+		must(t, s.ObserveCheckAt(ctx, &c, clk.Now()))
+		for _, key := range []string{"b", "c"} {
+			clk.Advance(time.Hour)
+			_, err := s.InsertAlert(ctx, &domain.Alert{SourceID: src.ID, CheckID: c.ID, IdempotencyKey: key, State: domain.CheckFiring, OccurredAt: clk.Now().Add(-2 * time.Hour)})
+			must(t, err)
+		}
+		heard := clk.Now()
+		clk.Advance(time.Hour)
+		n, err = s.PruneAlerts(ctx, clk.Now(), clk.Now().AddDate(-1, 0, 0))
+		must(t, err)
+		if at, err := s.LastFiring(ctx, c); n != 1 || err != nil || !at.Equal(heard) {
+			t.Error(n, at, err)
+		}
+		must(t, s.MarkCheckUnknown(ctx, c.ID, clk.Now()))
+		if n, err = s.PruneAlerts(ctx, clk.Now(), clk.Now().AddDate(-1, 0, 0)); n != 1 || err != nil {
+			t.Error("kept for a check that doesn't fire", n, err)
+		}
 	})
 }

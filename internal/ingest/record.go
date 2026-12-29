@@ -163,8 +163,11 @@ func (s *Service) observe(ctx context.Context, c *domain.Check, sig domain.Signa
 			SourceID: c.SourceID, CheckID: c.ID, IdempotencyKey: sig.IdempotencyKey, State: sig.State,
 			Title: cmp.Or(sig.Name, c.Name), Summary: sig.Summary, Payload: short(cmp.Or(sig.Payload, payload)), OccurredAt: sig.OccurredAt,
 		})
-		// A late repeat, or a message that was held up on the way.
-		if err != nil || !inserted || sig.OccurredAt.Before(last.OccurredAt) {
+		// A late repeat, or a message that was held up on the way, says nothing new. But if somebody cleared
+		// the check while it fired, any word from its source that it does brings it back.
+		late := !inserted || sig.OccurredAt.Before(last.OccurredAt)
+		back := sig.State == domain.CheckFiring && c.State == domain.CheckUnknown && last.State == domain.CheckFiring
+		if err != nil || late && !back {
 			return err
 		}
 	}

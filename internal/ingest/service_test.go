@@ -330,6 +330,53 @@ func TestSpellsAndReplays(t *testing.T) {
 	})
 }
 
+// Once somebody has cleared a check, it counts again whatever its source says about it firing, also when
+// that's older than the last thing it said.
+func TestAnOldAlertAfterAClear(t *testing.T) {
+	at := func(minutes int, state domain.CheckState) domain.Signal {
+		return domain.Signal{ExternalKey: "a", Name: "Web", State: state, OccurredAt: storetest.Start.Add(time.Duration(minutes) * time.Minute)}
+	}
+	for name, test := range map[string]struct {
+		source domain.CheckState // what it said last
+		clear  bool
+		late   domain.Signal
+		want   domain.CheckState
+	}{
+		"again":                     {domain.CheckFiring, true, at(-60, domain.CheckFiring), domain.CheckFiring},
+		"held up":                   {domain.CheckFiring, true, at(-55, domain.CheckFiring), domain.CheckFiring},
+		"that it was fine before":   {domain.CheckFiring, true, at(-55, domain.CheckOK), domain.CheckUnknown},
+		"nobody knows, says itself": {domain.CheckUnknown, false, at(-60, domain.CheckFiring), domain.CheckUnknown},
+		"after it recovered":        {domain.CheckOK, false, at(-60, domain.CheckFiring), domain.CheckOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				ctx := t.Context()
+				s := service(db, clk)
+				src, _, err := s.Create(ctx, domain.System, "webhook", "watch", nil)
+				must(t, err)
+				for _, sig := range []domain.Signal{at(-60, domain.CheckFiring), at(-50, domain.CheckFiring), at(-40, test.source)} {
+					must(t, s.Record(ctx, src.ID, "", []domain.Signal{sig}))
+				}
+				c, err := db.CheckByKey(ctx, src.ID, "a")
+				must(t, err)
+				if test.clear {
+					must(t, db.MarkCheckUnknown(ctx, c.ID, clk.Now()))
+				}
+				clk.Advance(time.Minute)
+				must(t, s.Record(ctx, src.ID, "", []domain.Signal{test.late}))
+				c, err = db.Check(ctx, c.ID)
+				must(t, err)
+				if c.State != test.want {
+					t.Error(c.State)
+				}
+				if heard, err := db.LastFiring(ctx, c); err != nil || test.late.State == domain.CheckFiring && !heard.Equal(clk.Now()) {
+					t.Error("last heard at", heard, err)
+				}
+			})
+		})
+	}
+}
+
 func TestUntimedTransitionsAndConcurrentFirstReport(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		ctx := t.Context()

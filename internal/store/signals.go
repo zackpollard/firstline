@@ -362,7 +362,8 @@ func (s *Store) insertCheckRules(ctx context.Context, rules []domain.CheckRule, 
 
 // Alerts ----------------------------------------------------------------------
 
-// InsertAlert logs an alert. It reports false when the source already sent it.
+// InsertAlert logs an alert. When the source already sent it, it reports false and only notes that it
+// came again now.
 func (s *Store) InsertAlert(ctx context.Context, a *domain.Alert) (inserted bool, err error) {
 	if a.ID == "" {
 		a.ID = id.New("alt")
@@ -371,7 +372,11 @@ func (s *Store) InsertAlert(ctx context.Context, a *domain.Alert) (inserted bool
 	n, err := s.exec(ctx, `INSERT INTO alerts (id, source_id, check_id, idempotency_key, state, title, summary, payload, occurred_at, received_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source_id, idempotency_key) DO NOTHING`,
 		a.ID, a.SourceID, a.CheckID, a.IdempotencyKey, string(a.State), a.Title, a.Summary, a.Payload, ms(a.OccurredAt), ms(a.ReceivedAt))
-	return n == 1, err
+	if err != nil || n == 1 {
+		return n == 1, err
+	}
+	_, err = s.exec(ctx, `UPDATE alerts SET received_at = ? WHERE source_id = ? AND idempotency_key = ?`, ms(a.ReceivedAt), a.SourceID, a.IdempotencyKey)
+	return false, err
 }
 
 // Alerts returns the newest alerts of the given checks, or of all checks when none are given.
@@ -387,10 +392,12 @@ func (s *Store) Alerts(ctx context.Context, limit int, checkIDs ...string) ([]do
 	}, `SELECT id, source_id, check_id, state, title, summary, payload, occurred_at, received_at FROM alerts`+where+` ORDER BY occurred_at DESC, id DESC LIMIT ?`, append(args, limit)...)
 }
 
-// PruneAlerts forgets old alerts. A monitor's own are kept until monitorsBefore, and so is the
-// last one before that, which says how the time since then began.
+// PruneAlerts forgets old alerts, except the one that says when we last heard that a check fires. A
+// monitor's own are kept until monitorsBefore, and so is the last one before that, which says how the
+// time since then began.
 func (s *Store) PruneAlerts(ctx context.Context, before, monitorsBefore time.Time) (int64, error) {
-	n, err := s.exec(ctx, `DELETE FROM alerts WHERE received_at < ? AND source_id <> ?`, ms(before), domain.BuiltinSourceID)
+	n, err := s.exec(ctx, `DELETE FROM alerts WHERE received_at < ? AND source_id <> ? AND NOT (state = 'firing' AND check_id IN (SELECT id FROM checks WHERE state = 'firing')
+		AND received_at = (SELECT MAX(received_at) FROM alerts later WHERE later.check_id = alerts.check_id AND later.state = 'firing'))`, ms(before), domain.BuiltinSourceID)
 	if err != nil {
 		return n, err
 	}
