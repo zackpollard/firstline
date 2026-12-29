@@ -81,6 +81,10 @@ type Incidents interface {
 	// null, it sets stable_since and moves the incident to monitoring unless it's already
 	// there. With no checks it only re-evaluates.
 	ClearChecks(ctx context.Context, incidentID string, checks []domain.Check) (*domain.Incident, error)
+	// ForgetCheck clears a check that still counts, on the word of whoever looked at its source. It's
+	// unknown until its source reports again, as when a user says that it's wrong. Otherwise it does what
+	// ClearChecks does. It's ErrConflict if the check doesn't count.
+	ForgetCheck(ctx context.Context, by domain.Actor, incidentID, checkID, evidence string) (*domain.Incident, error)
 	Merge(ctx context.Context, by domain.Actor, sourceID, keeperID, reason string) (*domain.Incident, error)
 	MergeRequested(ctx context.Context, by domain.Actor, sourceID, keeperID, reason string, requestedAt time.Time) (*domain.Incident, error)
 	Separate(ctx context.Context, by domain.Actor, id, reason string) (*domain.Incident, error)

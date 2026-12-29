@@ -185,7 +185,9 @@ func TestAttachAndRecover(t *testing.T) {
 			}
 		}
 		f.status(t, p.ID, domain.StatusOperational)
-		if u := f.updates(t, i.ID, 2)[0]; u.Body != "Affected services have recovered. We're keeping an eye on them." || u.Status != "monitoring" {
+		// One was muted and nobody watches the other any more, so nothing says that they work.
+		f.entry(t, i.ID, "Check “Photos API” no longer counts")
+		if u := f.updates(t, i.ID, 2)[0]; u.Body != "We don't see the problem any more. We're keeping an eye on it." || u.Status != "monitoring" {
 			t.Fatal(u)
 		}
 		clk.Advance(time.Minute)

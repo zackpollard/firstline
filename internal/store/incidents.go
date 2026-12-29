@@ -207,10 +207,13 @@ func (s *Store) fillIncidentBatch(ctx context.Context, list []domain.Incident) e
 	}
 	marks, args := in(ids)
 	rows, err := all(ctx, s, func(r scanner) (v row, err error) {
-		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.WorstImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt}, timePtrCol{&v.OutageEndedAt})
+		err = r.Scan(&v.incidentID, &v.ComponentID, &v.Impact, &v.ManualImpact, &v.WorstImpact, &v.Root, timeCol{&v.AddedAt}, timePtrCol{&v.RecoveredAt}, &v.Unproven, timePtrCol{&v.OutageEndedAt})
 		return v, err
-	}, `SELECT incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at, outage_ended_at FROM incident_components
-		WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
+	}, `SELECT incident_id, component_id, impact, manual_impact, worst_impact, root, added_at, recovered_at,
+		recovered_at IS NOT NULL AND EXISTS (SELECT 1 FROM incident_checks l JOIN incident_check_states v ON v.incident_id = l.incident_id AND v.check_id = l.check_id
+			WHERE l.incident_id = i.incident_id AND l.counted_component = i.component_id AND v.state = 'unknown'
+			AND v.at = (SELECT MAX(at) FROM incident_check_states WHERE incident_id = v.incident_id AND check_id = v.check_id)),
+		outage_ended_at FROM incident_components i WHERE incident_id IN `+marks+` ORDER BY root DESC, added_at, component_id`, args...)
 	if err != nil {
 		return err
 	}

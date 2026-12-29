@@ -171,6 +171,9 @@ func (c *change) impactEntry(before domain.IncidentComponent, after *domain.Inci
 	case to == domain.ImpactNone:
 		after.RecoveredAt = &c.now
 		title = name + " recovered"
+		if c.unproven(after.ComponentID) {
+			title = name + " is no longer affected"
+		}
 	case before.RecoveredAt != nil:
 		title = name + " is affected again"
 	case from == to && before.Impact != after.Impact:
