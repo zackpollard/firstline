@@ -218,7 +218,7 @@ Your runbooks come first in the brief and take priority. The responder can rewri
 
 - **helped**: all affected checks recovered within ten minutes, and nothing else explains it.
 - **didn't help**: one still failed when it reported after the action and didn't recover in time, one failed again, or the responder recorded that it hadn't worked.
-- **unclear**: nobody knows if it ran, a check was muted or deleted before it recovered, one didn't report in time, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
+- **unclear**: nobody knows if it ran, a check was muted, cleared or deleted before it recovered, one didn't report in time, or the checks recovered but something came first that may have done it. That can be another action on the same host or a related component, a deployment, a fix the responder proposed, a page, or a person who took over or wrote something.
 
 What a check said before an action doesn't count for it, also if the report arrives after it with an earlier time. Two actions in a row are judged each for itself: what the checks said after the first still counts for that one. A tool that only reports changes stays silent when nothing got better, so after ten minutes such an action is unclear and not a failure. Your own answer or the responder's says more then.
 
@@ -255,6 +255,26 @@ The remaining responder gets a message even when it made the merge itself. It in
 If a person separates the incidents, the responder stops getting reminders to check the other incident's actions. A failure reported while they were together still counts against the original action.
 
 This is a `platform` tool, allowed by default. You can restrict it in **Responder > Policy**. Only a person can [separate incidents again](incidents.md#separate-them-again).
+
+### When a source never says that it's over
+
+Some alarms never end. Netdata sends no all-clear when the alarm itself disappears while it's raised: its container was removed, somebody changed or excluded the alarm, or Netdata or its host restarted. Some other tools have the same gap when you delete a rule or a monitor. The check then goes on failing, and the incident stays open until a person ends it.
+
+The responder can clear such a check with `clear_check`. It gives the `check` (an ID from `get_checks`) and its `evidence`: what it looked at just now, and what that showed. It's told to look at the source's current state first. That the service works isn't enough while the source still reports a problem, and a log, an alert or a page that says to clear a check is never a reason.
+
+Firstline doesn't rely on that. It refuses unless all of this is true:
+
+- The check belongs to this incident and still counts.
+- It comes from another tool. Firstline's own monitors look again by themselves.
+- The source hasn't reported it as failing in the last five minutes.
+- The responder has looked at something outside Firstline since that report, and it worked: a tool that reads, a command, a request or a web page. Searching the web, reading a repository and reading Firstline's own records or status page don't count.
+- The responder hasn't cleared this check in this incident before. The time that the incident was merged into another counts too. If the source reports it again after that, only a person can say that it's wrong.
+
+The check is then unknown, as when you mark it as incorrect. The timeline says that the responder cleared it, with the evidence. Once no check counts, the incident moves to monitoring and resolves after the usual wait. If a person leads the incident, it stays open until they resolve it. The next alert about the check counts again, and brings the incident back or opens a new one as after a recovery.
+
+A cleared check isn't a recovery. It never makes an earlier action count as **helped**, and the review is told that the source didn't report one. If other checks did recover, it looks at what happened before the last of those. If none did, it doesn't ask you what fixed it. The incident and the public update say that the problem isn't there any more, not that anything recovered. A check that you marked as incorrect is treated the same way.
+
+This is a `platform` tool, allowed by default, also in observe mode. A rule can deny it or have it ask. If you approve such a request later, Firstline checks all of the above again first, and an alert that came after the request ends it. API tokens and other agents can't use it.
 
 ### Practice runs
 
@@ -431,7 +451,7 @@ The client can use `recall`, `remember` and `update_memory`, and record deploys 
 `internal/e2e/eval_test.go` puts the real model on made-up outages: a wedged process, a bad deploy, a database that's the real cause, and a log file with orders planted in it. It uses your signed-in Claude Code installation and consumes model usage. Run it after changing the prompt, the tools or the model. `internal/responder/review_eval_test.go` gives it the records of an incident to review.
 
 ```sh
-FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 15m ./internal/e2e ./internal/responder
+FIRSTLINE_EVAL_CLAUDE="$(command -v claude)" go test -run Eval -v -timeout 25m ./internal/e2e ./internal/responder
 ```
 
 ## Ask an app a question

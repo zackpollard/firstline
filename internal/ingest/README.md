@@ -2,6 +2,8 @@
 
 Send POST requests to the source URL shown at creation. Save it privately. Rotating the URL invalidates the previous one.
 
+A check fails until its source says that it's fine. Some tools say nothing when you delete a rule or a monitor while it fails. The incident then stays open until the responder has [looked and cleared the check](../../docs/responder.md#when-a-source-never-says-that-its-over), or until you resolve it and say that the check is wrong.
+
 The test buttons of Kuma, Healthchecks and Grafana only mark the source as seen. They open no incident, because nothing would ever resolve it.
 
 ## Uptime Kuma
@@ -43,6 +45,8 @@ custom_sender() {
 ```
 
 Netdata Cloud's own webhook doesn't work here. Its alerts don't say which node they're from.
+
+Netdata sends each change of an alarm once. It sends no all-clear when the alarm itself disappears while it's raised, because its container was removed, the alarm was changed or excluded, or Netdata or its host restarted. The responder can [clear such a check](../../docs/responder.md#when-a-source-never-says-that-its-over). Let it see what Netdata says now, for example by listing the container's logs for its runner or adding a [request](../../docs/responder.md#ask-an-app-a-question) that reads Netdata's current alarms.
 
 ## Anything else
 

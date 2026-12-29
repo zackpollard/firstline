@@ -21,6 +21,17 @@ If the agent is tricked, the most it can do is what the policy already allows wi
 
 [Merging incidents](incidents.md) moves firing checks to another open incident. The responder can do this by default, even in observe mode. A rule can deny `merge_incidents`. Approvals for one incident never transfer to another.
 
+[Clearing a check](responder.md#when-a-source-never-says-that-its-over) takes a check out of an incident when its source can't say itself that it's over. The responder can do this by default, even in observe mode, and the incident can then resolve without a person. A hostile log line may try to bring that about, so the limits don't depend on what the responder believes. The source has to be silent about the check for five minutes, and the responder has to have looked at something outside Firstline since. It can't clear one of Firstline's own monitors, or the same check twice in an incident. The next alert counts again.
+
+What Firstline can't tell is whether the responder looked at the right thing, or read it correctly. A tool that sends each alert only once stays silent while the problem goes on. If that worries you, let a person decide. In **Responder > Policy**, add a rule above the others for the tool `clear_check` that asks or denies. In a [config file](config-files.md#policy-rules), put it first:
+
+```yaml
+policyRules:
+  - name: Never clear a check
+    tools: [clear_check]
+    effect: deny
+```
+
 ### Rules instead of a person
 
 [A rule can allow](responder.md#rules-that-stand-in-for-a-person) a command, a network connection, a repository change or something a host doesn't list. It has to name the tool, the hosts and what it acts on, or it still asks. From then on nobody looks before it happens, so write it for a caller that has been tricked:
