@@ -21,7 +21,7 @@ Firstline watches what you run, by itself or through the monitoring you already 
 ## Try it
 
 ```sh
-docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:0.17.1
+docker run -d --name firstline -p 127.0.0.1:8080:8080 -v firstline:/data ghcr.io/zackpollard/firstline:0.18.0
 docker logs -f firstline
 ```
 
