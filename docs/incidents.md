@@ -4,6 +4,14 @@ An incident is where you follow a problem from the first failing check to recove
 
 Firstline groups related checks using the dependencies you set on components. Sometimes you only learn about a dependency during the outage. For example, uploads stop working and a separate incident opens when a scheduled export fails. Both need the same disk.
 
+## How an incident ends
+
+Once none of its checks fail, an incident moves to **Monitoring**. It resolves by itself after a few quiet minutes. It stays open while a person leads it, a question or an approval waits, somebody has put it on hold, or an impact set by hand is still there. One that somebody opened by hand waits for you to resolve it.
+
+You can also resolve it yourself. If a check still fails, Firstline refuses, unless you say that the check is wrong. The check then counts as unknown until its next alert. If that says that something is broken, the incident opens again or a new one does.
+
+Some tools never say that an alarm is over, for example because its container is gone. Then the [responder can clear the check](responder.md#when-a-source-never-says-that-its-over), once it has looked at the tool. The timeline shows what it saw. From there the incident goes on as after a recovery. It can do that once for each check in an incident. If the alarm comes back after that, only you can say that it's wrong.
+
 ## Merge two incidents
 
 Once you know they have the same cause, open the incident you want to close. Choose **Merge into…** from its menu, pick the incident to keep and say why. The [responder](responder.md#when-two-incidents-have-the-same-cause) can also merge incidents.

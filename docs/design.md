@@ -124,7 +124,7 @@ The core manages the incident and routes every tool call through one policy and 
 - **Platform tools, built in:**
   - `post_update`, `set_component_status`, `set_severity`.
   - `ask_human`, `propose_fix`, `page_human`, `suggest_rule`.
-  - `resolve_incident`, `write_postmortem`, `schedule_followup`, `mark_practice`.
+  - `resolve_incident`, `clear_check`, `write_postmortem`, `schedule_followup`, `mark_practice`.
 - **Web tools** run on the server. They read public pages and search for documentation through the engine. Claude Code searches in a separate process with only WebSearch enabled and no saved session. Both tools follow the same policy as other reads. An operator can [turn them off](responder.md#reading-documentation).
 - **Infrastructure tools,** run on runners:
   - `docker_list`, `docker_logs`, `docker_inspect`, `docker_restart`, `compose_up`, `http_check`.
