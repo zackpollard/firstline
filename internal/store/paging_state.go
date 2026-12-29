@@ -29,10 +29,15 @@ func (s *Store) PagingAlways(ctx context.Context, id string) (bool, error) {
 	return n > 0, err
 }
 
+// PagingFailing reports whether somebody should have been paged by now and wasn't. A first page that
+// waits while whoever is there is asked in their chat isn't late before it's due.
 func (s *Store) PagingFailing(ctx context.Context) (bool, error) {
+	now := ms(s.clock.Now())
 	return one(ctx, s, scanBool, `SELECT EXISTS (SELECT 1 FROM pages p WHERE status='active' AND NOT EXISTS
- (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id AND d.sent_at IS NOT NULL))
- OR EXISTS (SELECT 1 FROM questions WHERE `+questionWaits+` AND page_at <= ?)`, ms(s.clock.Now()))
+ (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id AND d.sent_at IS NOT NULL)
+ AND NOT (p.round=0 AND p.lead_user_id IS NOT NULL AND p.next_at IS NOT NULL AND p.next_at > ?
+  AND NOT EXISTS (SELECT 1 FROM page_deliveries d WHERE d.page_id=p.id)))
+ OR EXISTS (SELECT 1 FROM questions WHERE `+questionWaits+` AND page_at <= ?)`, now, now)
 }
 
 // PageNoted reports whether the timeline already has a note with this title about the page.
