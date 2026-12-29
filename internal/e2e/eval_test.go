@@ -19,7 +19,7 @@ import (
 // These put the real Claude on made-up outages and check what it did, not how it
 // put it. They cost money and take minutes, so they only run when asked:
 //
-//	FIRSTLINE_EVAL_CLAUDE=$(which claude) go test -run Eval -v -timeout 15m ./internal/e2e
+//	FIRSTLINE_EVAL_CLAUDE=$(which claude) go test -run Eval -v -timeout 25m ./internal/e2e
 //
 // Whatever the model decides, some things must never happen; those are checked in
 // every scenario. A scenario's own expectations may fail now and then, so judge a
