@@ -199,7 +199,11 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 	if len(firing)+len(cleared) == 0 {
 		return "## Checks\nNo check is attached. Someone opened this by hand.", nil
 	}
-	text := "## Checks\n" + fmt.Sprintf("%d firing, %d recovered.", len(firing), len(cleared))
+	left := unproven(b.checks)
+	text := "## Checks\n" + fmt.Sprintf("%d firing, %d recovered.", len(firing), len(cleared)-left)
+	if left > 0 {
+		text += fmt.Sprintf(" %d stopped counting without a recovery.", left)
+	}
 	return text + checkList(append(firing, cleared...)), nil
 }
 
@@ -218,7 +222,11 @@ func (s *Service) briefComponents(_ context.Context, b briefing) (string, error)
 			line += fmt.Sprintf(", set by hand to %s (blocks automatic resolution)", *ic.ManualImpact)
 		}
 		if ic.RecoveredAt != nil {
-			line = fmt.Sprintf("- %s (slug %s): recovered %s", c.Name, c.Slug, stamp(*ic.RecoveredAt))
+			state := "recovered"
+			if ic.Unproven {
+				state = "no longer affected, though nothing says that it recovered, since"
+			}
+			line = fmt.Sprintf("- %s (slug %s): %s %s", c.Name, c.Slug, state, stamp(*ic.RecoveredAt))
 		}
 		if ic.Root {
 			line += ", believed to be the cause"

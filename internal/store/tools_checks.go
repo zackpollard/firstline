@@ -17,6 +17,19 @@ func (s *Store) ChecksRecovered(ctx context.Context, incidentID string) (bool, e
 		FROM incident_checks ic JOIN checks c ON c.id = ic.check_id WHERE ic.incident_id = ?`, incidentID, incidentID)
 }
 
+// LastRecovery is when the last check of an incident recovered since a time, or nil if none did. One
+// that failed again or was cleared after that doesn't count. A check that moves to another incident or
+// runner has its state recorded once more, so it's the first record of a recovery that says when.
+func (s *Store) LastRecovery(ctx context.Context, incidentID string, since time.Time) (*time.Time, error) {
+	return one(ctx, s, func(r scanner) (at *time.Time, err error) {
+		err = r.Scan(timePtrCol{&at})
+		return at, err
+	}, `SELECT MAX(at) FROM (SELECT MIN(v.at) AS at FROM incident_check_states v WHERE v.incident_id IN `+incidentFamily+` AND v.state = 'ok' AND v.at >= ?
+		AND NOT EXISTS (SELECT 1 FROM incident_check_states w WHERE w.incident_id IN `+incidentFamily+` AND w.check_id = v.check_id AND w.state <> 'ok' AND w.at > v.at)
+		GROUP BY v.check_id) recovered`,
+		incidentID, ms(since), incidentID)
+}
+
 // LastChange is when an action last ended or a check last recovered, in an incident that has checks.
 // One that only stopped counting, because it was muted or isn't watched any more, didn't recover.
 func (s *Store) LastChange(ctx context.Context, incidentID string) (*time.Time, error) {
