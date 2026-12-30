@@ -11,9 +11,9 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Webhook from '@lucide/svelte/icons/webhook';
 	import { api, ApiError, call, type Channel } from '#lib/api/index.ts';
-	import { can, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import { byline, can, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { names, resource } from '#lib/data/index.ts';
-	import { visible } from '#lib/format.ts';
+	import { allVisible, visible } from '#lib/format.ts';
 	import { Button, confirm, Empty, Glyph, Loadable, Managed, Menu, Notice, Switch, Time, toast } from '#lib/ui/index.ts';
 	import ChannelDialog from './ChannelDialog.svelte';
 	import { channelBody, reach } from './channels.ts';
@@ -34,7 +34,7 @@
 		(signal) => call(api.GET('/api/v1/users/{id}/channels', { params: { path: { id: userId } }, signal })),
 		{ on: ['settings.changed'] }
 	);
-	const kinds = resource((signal) => call(api.GET('/api/v1/channels/kinds', { signal })));
+	const kinds = resource(async (signal) => allVisible(await call(api.GET('/api/v1/channels/kinds', { signal }))));
 
 	/** What a provider can ask for in its display data. */
 	const icons: Record<string, typeof Bell> = {
@@ -122,12 +122,14 @@
 					{const Icon = $derived(icons[provider?.display.icon ?? 'bell'] ?? Bell)}
 					{const kind = $derived(nameOf('channels', channel.kind))}
 					{const gone = $derived(missing('channels', channel.kind))}
+					{const by = $derived(byline(provider))}
 					<li class="flex flex-wrap items-center gap-x-5 gap-y-3 py-3.5">
 						<Icon class="size-5 shrink-0 text-ink-2 max-sm:hidden" />
 						<div class={['min-w-0 flex-1 basis-64', !channel.enabled && 'text-ink-3']}>
 							<p>
 								<span class="font-semibold">{channel.name}</span>
 								{#if channel.name !== kind && !can(provider, 'subscription')}<span class="text-ink-2">{kind}</span>{/if}
+								{#if by}<span class="text-sm text-ink-2">{by}</span>{/if}
 								{#if channel.id === mine}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">This device</span>{/if}
 								{#if channel.urgentOnly}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">
 										Urgent pages only
@@ -137,8 +139,7 @@
 							<p class="text-sm text-ink-2">
 								{#if gone}
 									<span class="inline-flex items-baseline gap-1.5 font-medium text-bad-text">
-										<Glyph shape="cross" class="translate-y-[0.1em] text-bad" />{gone} No page goes through it until a version that
-										has it runs.
+										<Glyph shape="cross" class="translate-y-[0.1em] text-bad" />{gone} No page goes through it until Firstline has it.
 									</span>
 								{:else if channel.lastError}
 									<span class="inline-flex items-baseline gap-1.5 font-medium text-bad-text">

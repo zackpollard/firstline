@@ -24,6 +24,7 @@
 	import RuleSentence from '#lib/config/RuleSentence.svelte';
 	import { names, resource, ruleList, shared } from '#lib/data/index.ts';
 	import { listed, plural, spokenDuration, visible } from '#lib/format.ts';
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -62,6 +63,7 @@
 	/** The version that the list on the page was made from. The server takes the list only while that's still its own. */
 	let basedOn = $state.raw<string>();
 	const onServer = $derived(rules.data?.version);
+	const onServerAs = (rule: Draft) => rules.data?.list.find((saved) => saved.id === rule.id);
 
 	const it = form({ rules: [] as Draft[] }, async (values) => {
 		const count = preview.changes.length;
@@ -138,11 +140,12 @@
 			.join(', ')} and {list.length - 4} more{/if}
 {/snippet}
 
-{#snippet about(i: number, rule: RuleValues)}
+{#snippet about(i: number, rule: RuleValues, saved: CheckRule | undefined)}
 	{const result = $derived(preview.rules[i])}
 	<span class="sign figures text-3xl leading-none">{i + 1}</span>
 	<div class="min-w-0">
 		<p class="max-w-prose"><RuleSentence {rule} sources={sources.data ?? []} /></p>
+		{#if saved}<FromPlugin from={saved} />{/if}
 		{#if result && checks.data}
 			<div class="mt-1 max-w-prose space-y-0.5 text-sm break-words text-ink-2">
 				{#if result.takes.length}
@@ -170,7 +173,7 @@
 			<li
 				class="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 border-b border-line py-4 md:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
 			>
-				{@render about(i, rule)}
+				{@render about(i, rule, rule)}
 				<div class="max-md:col-start-2 max-md:mt-1.5"><Managed /></div>
 			</li>
 		{/each}
@@ -179,7 +182,7 @@
 			<li
 				class="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-3 border-b border-line py-4 md:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
 			>
-				{@render about(number - 1, rule)}
+				{@render about(number - 1, rule, onServerAs(rule))}
 				{#if mayEdit}
 					<div class="flex items-center gap-0.5 max-md:col-start-2 max-md:mt-2 max-md:-ml-2.5 md:self-start">
 						<IconButton icon={ArrowUp} label="Move rule {number} up" disabled={i === 0} onclick={() => move(i, -1)} />

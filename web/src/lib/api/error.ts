@@ -105,6 +105,8 @@ function sentence(text: string): string {
 	// The server's messages about a field go on from its name: "isn't the setup token".
 	const trimmed = text.trim().replace(/^(?=(?:is|isn't|has|doesn't|must|can't|cannot|would)\b)/, 'this ');
 	if (!trimmed) return 'Something went wrong.';
+	// A place in somebody's file, such as `content.requests[0]`, keeps its spelling.
+	if (/^[a-z][\w.[\]-]*: /.test(trimmed)) return trimmed;
 	const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 	return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }

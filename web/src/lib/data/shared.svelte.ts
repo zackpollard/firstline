@@ -1,5 +1,6 @@
 import { loadMemories } from './memories.ts';
 import { api, call } from '#lib/api/index.ts';
+import { allVisible } from '#lib/format.ts';
 import { SharedResource } from './resource.svelte.ts';
 
 /**
@@ -35,6 +36,10 @@ export const shared = {
 		every: 1_000
 	}),
 	groups: new SharedResource((signal) => call(api.GET('/api/v1/groups', { signal })), { on: ['components.changed'] }),
+	/** What plugins add to the catalog. Ask `config/catalog.ts` instead, which has the rest too. */
+	integrations: new SharedResource(async (signal) => allVisible(await call(api.GET('/api/v1/integrations', { signal }))), {
+		on: ['settings.changed']
+	}),
 	runners: new SharedResource((signal) => call(api.GET('/api/v1/runners', { signal })), { on: ['runner.changed'] }),
 	users: new SharedResource((signal) => call(api.GET('/api/v1/users', { signal })), { on: ['settings.changed'] }),
 	settings: new SharedResource((signal) => call(api.GET('/api/v1/settings', { signal })), { on: ['settings.changed'] })

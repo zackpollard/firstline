@@ -10,6 +10,7 @@ export { default as Elapsed } from './Elapsed.svelte';
 export { default as Empty } from './Empty.svelte';
 export { default as Facts } from './Facts.svelte';
 export { default as Field } from './Field.svelte';
+export { default as FileInput } from './FileInput.svelte';
 export { default as Form } from './Form.svelte';
 export { default as Glyph } from './Glyph.svelte';
 export { default as IconButton } from './IconButton.svelte';

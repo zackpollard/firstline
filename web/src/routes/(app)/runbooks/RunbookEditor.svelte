@@ -34,7 +34,7 @@
 		saved = runbook
 			? await call(api.PUT('/api/v1/runbooks/{id}', { params: { path: { id: runbook.id } }, body }))
 			: await call(api.POST('/api/v1/runbooks', { body }));
-		toast.ok(`${saved.title} saved. The responder uses it from now on.`);
+		toast.ok(`${saved.title} saved. ${saved.draft ? "It's still a draft." : 'The responder uses it from now on.'}`);
 	});
 
 	let view = $state<'write' | 'read'>('write');

@@ -29,9 +29,8 @@
 
 	$effect(() => {
 		if (!name || !form) return;
-		const field = name;
-		form.shown.add(field);
-		return () => form.shown.delete(field);
+		form.shown.set(id, name);
+		return () => form.shown.delete(id);
 	});
 
 	provideField({

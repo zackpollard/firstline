@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import type { Source } from '#lib/api/index.ts';
-	import { nameOf } from '#lib/config/catalog.ts';
+	import { byline, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { NO_ADDRESS, setupFor } from '#lib/config/setup.ts';
 	import Steps from '#lib/config/Steps.svelte';
 	import { Button, CodeBlock, Markdown, Notice, Time } from '#lib/ui/index.ts';
@@ -22,6 +22,7 @@
 	}
 	let { source, url, before = null, refresh, onreplace, onclose }: Props = $props();
 
+	const by = $derived(byline(providerOf('sources', source.kind)));
 	const setup = $derived(setupFor(source.kind, url, source.config));
 	const heard = $derived(source.lastSeenAt && (!url || source.lastSeenAt !== before) ? source.lastSeenAt : undefined);
 </script>
@@ -41,7 +42,10 @@
 		</Notice>
 	{/if}
 
-	<section aria-label="Steps"><Steps steps={setup.steps} /></section>
+	<section aria-label="Steps">
+		{#if by}<p class="mb-4 text-sm text-ink-2">{by}, which also wrote these steps.</p>{/if}
+		<Steps steps={setup.steps} />
+	</section>
 
 	<section class="border-t-2 border-ink pt-3">
 		<h3 class="text-xl">Try it</h3>

@@ -1,5 +1,5 @@
 import { getContext, setContext, tick } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ApiError, explain } from '#lib/api/index.ts';
 
 /** What the kit's components need of a form, whatever its values are. */
@@ -9,7 +9,7 @@ export interface FormView {
 	readonly message: string | undefined;
 	readonly busy: boolean;
 	readonly dirty: boolean;
-	readonly shown: SvelteSet<string>;
+	readonly shown: SvelteMap<string, string>;
 	readonly unplaced: string[];
 	readonly submit: () => Promise<boolean>;
 }
@@ -35,8 +35,8 @@ export class FormState<V extends object> implements FormView {
 	message = $state<string>();
 	busy = $state(false);
 
-	/** Fields that show their own errors. The form shows the errors of any others. */
-	readonly shown = new SvelteSet<string>();
+	/** The fields that show their own errors, by the ID of the one on screen. The form shows the errors of any others. */
+	readonly shown = new SvelteMap<string, string>();
 
 	/** What was sent last, to tell which fields have changed since. */
 	#sent: V | undefined;
@@ -62,7 +62,8 @@ export class FormState<V extends object> implements FormView {
 
 	/** Errors that no field on screen is showing. */
 	get unplaced(): string[] {
-		return Object.entries(this.errors).flatMap(([field, text]) => (this.shown.has(field) ? [] : [`${field}: ${text}`]));
+		const shown = new Set(this.shown.values());
+		return Object.entries(this.errors).flatMap(([field, text]) => (shown.has(field) ? [] : [`${field}: ${text}`]));
 	}
 
 	/** Sends the values. Returns whether it worked. */

@@ -8,7 +8,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { resolve } from '$app/paths';
 	import { api, call, type Source } from '#lib/api/index.ts';
-	import { missing, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import { byline, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import { loadChecks, loadSources } from '#lib/config/load.ts';
 	import { plural, visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -108,7 +108,7 @@
 	/** Why nothing it sends counts, when this version can't read it. */
 	const unusable = (source: Source) => {
 		const why = missing('sources', source.kind);
-		return why && `${why} Its messages are refused until a version that has it runs, or you delete it.`;
+		return why && `${why} Its messages are refused until Firstline has it, or you delete it.`;
 	};
 
 	const menu = (source: Source): (MenuItem | 'line')[] => {
@@ -158,7 +158,11 @@
 		</span>
 	{/if}
 {/snippet}
-{#snippet kind(source: Source)}{nameOf('sources', source.kind)}{/snippet}
+{#snippet kind(source: Source)}
+	{const by = $derived(byline(providerOf('sources', source.kind)))}
+	{nameOf('sources', source.kind)}
+	{#if by}<span class="block text-sm text-ink-2">{by}</span>{/if}
+{/snippet}
 {#snippet heard(source: Source)}
 	{#if source.lastSeenAt}<Time at={source.lastSeenAt} />
 	{:else if !source.enabled || unusable(source)}Never

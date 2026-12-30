@@ -1,10 +1,7 @@
-import { can, choices, providerOf, providers, type ProviderField } from '#lib/config/catalog.ts';
+import { can, providerOf, providers, type ProviderField } from '#lib/config/catalog.ts';
 import type { PublishTarget, Settings } from '#lib/api/index.ts';
 
-export type TargetKind = PublishTarget['kind'];
 export type TargetField = Exclude<keyof PublishTarget, 'id' | 'kind' | 'enabled'>;
-
-export const targetKinds = choices<TargetKind>('targets');
 
 /** The settings of a kind, apart from the secret. An unknown one has none that could be shown. */
 export const targetFields = (kind: string) =>

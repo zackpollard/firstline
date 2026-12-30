@@ -36,7 +36,7 @@
 
 	const admin = $derived(session.can('admin'));
 	const engine = $derived(status.engines.find((e) => e.name === settings.engine));
-	const options = choices<ResponderSettings['engine']>('engines');
+	const options = choices('engines');
 	const provider = $derived(providerOf('engines', settings.engine));
 	const needsInstall = $derived(can(provider, 'install'));
 	const signIn = $derived(provider?.display.signIn);

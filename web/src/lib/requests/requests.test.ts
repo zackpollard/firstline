@@ -59,7 +59,7 @@ it('saves a request exactly as it was when nothing in it changes', async () => {
 	await pick(/^Stored secret/, 'spare');
 	await press('Save access');
 	await closed('Save access');
-	expect(catalog().secrets.map((s) => s.name)).toEqual(['storage_token', 'spare']);
+	expect(catalog().secrets.map((s) => s.name)).toEqual(['storage_token', 'plugin_heating_token', 'spare']);
 	expect(catalog().requests[0]).toEqual(before);
 });
 
@@ -123,6 +123,46 @@ it('tries a request that lists a value twice', async () => {
 	expect(await button('Send once')).toBeTruthy();
 });
 
+it('says what a refused login means and which key to look at', async () => {
+	demo = await signInToDemo();
+	const inner = globalThis.fetch;
+	const answer = (output: string) =>
+		vi.stubGlobal('fetch', async (request: Request) =>
+			request.url.endsWith('/try') ? Response.json({ output }) : inner(request)
+		);
+	catalog().requests[0]!.headers = { Authorization: 'Bearer {{secret.storage_token}}' };
+	render(Named);
+	await press('Try it');
+	answer('HTTP 401 in 12 ms\n{}');
+	await press('Send once');
+	await waitFor(() =>
+		expect(screen.getByRole('status').textContent).toMatch(/refused the login. Check storage_token under Secrets/)
+	);
+	answer('HTTP 200 in 401 ms\n{}');
+	await press('Send once');
+	await waitFor(() => expect(screen.getByRole('status').textContent).toContain('HTTP 200'));
+	expect(screen.getByRole('status').textContent).not.toContain('login');
+});
+
+it('goes to the request that a link leads to, once', async () => {
+	const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+	demo = await signInToDemo();
+	const { name } = catalog().requests[1]!;
+	location.hash = `#request-${name}`;
+	try {
+		render(Named);
+		await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+		expect((scroll.mock.contexts[0] as Element).querySelector('strong')?.textContent).toBe(name);
+		catalog().requests = structuredClone(catalog().requests);
+		demo.world.publish('settings.changed');
+		await new Promise((done) => setTimeout(done, 400));
+		expect(scroll).toHaveBeenCalledOnce();
+	} finally {
+		location.hash = '';
+		scroll.mockRestore();
+	}
+});
+
 it('never shows a late answer under another request', async () => {
 	demo = await signInToDemo();
 	const { waiting } = hold('/try');
@@ -136,7 +176,7 @@ it('never shows a late answer under another request', async () => {
 	await button('Send once');
 	waiting[0]!();
 	await settled();
-	expect(screen.getByRole('status').textContent).toBe('');
+	expect(screen.getByRole('status').textContent.trim()).toBe('');
 	await press('Send once');
 	await waitFor(() => expect(waiting.length).toBe(2));
 	waiting[1]!();

@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, ApiError, call, type PublishTarget } from '#lib/api/index.ts';
+	import { byline, choices, providerOf } from '#lib/config/catalog.ts';
 	import { slugify } from '#lib/format.ts';
 	import {
 		credentialOf,
@@ -9,8 +10,7 @@
 		engineSecrets,
 		secretNameFor,
 		targetBody,
-		targetFields,
-		targetKinds
+		targetFields
 	} from '#lib/people/publishing.ts';
 	import { Choice, Field, Form, form, Input, invalid, PasswordInput, Select, toast } from '#lib/ui/index.ts';
 
@@ -30,7 +30,7 @@
 	let keptAs: string | undefined;
 	const draft = form(
 		untrack(() => ({
-			...{ id: target?.id ?? '', kind: target?.kind ?? targetKinds[0]!.value, enabled: target?.enabled ?? true },
+			...{ id: target?.id ?? '', kind: target?.kind ?? choices('targets')[0]!.value, enabled: target?.enabled ?? true },
 			...{
 				path: target?.path ?? '',
 				endpoint: target?.endpoint ?? '',
@@ -87,6 +87,7 @@
 		}
 	);
 
+	const by = $derived(byline(providerOf('targets', draft.values.kind)));
 	const credential = $derived(credentialOf(draft.values.kind));
 	const wide: Record<string, string> = { medium: 'w-64!', short: 'w-48!' };
 	const keys = $derived([
@@ -103,8 +104,9 @@
 <Form of={draft} submit={target ? 'Save' : 'Add this place'} ondone={onclose} oncancel={onclose}>
 	{#if !target}
 		<Field name="id" label="Name" help="A short one, to tell places apart."><Input bind:value={draft.values.id} /></Field>
-		<Field name="kind" label="Publish to" group><Choice bind:value={draft.values.kind} options={targetKinds} /></Field>
+		<Field name="kind" label="Publish to" group><Choice bind:value={draft.values.kind} options={choices('targets')} /></Field>
 	{/if}
+	{#if by}<p class="text-sm text-ink-2">{by}. It gets what you enter here.</p>{/if}
 	{#each targetFields(draft.values.kind) as field (field.name)}
 		<Field name={field.name} label={field.label} optional={!field.required} help={field.help}>
 			<Input

@@ -6,8 +6,7 @@
 	import ProviderFields from '#lib/config/ProviderFields.svelte';
 	import Steps from '#lib/config/Steps.svelte';
 	import { channelConfig, startValues } from '#lib/people/channels.ts';
-	import { Field, Form, form, invalid, Markdown } from '#lib/ui/index.ts';
-	import FileInput from './FileInput.svelte';
+	import { Field, FileInput, Form, form, invalid, Markdown } from '#lib/ui/index.ts';
 
 	interface Props {
 		provider: Provider;
@@ -73,7 +72,7 @@
 				/>
 			</Field>
 		{:else}
-			<ProviderFields fields={provider.fields} bind:values={it.values} />
+			<ProviderFields {provider} fields={provider.fields} bind:values={it.values} />
 		{/if}
 	</Form>
 </div>
