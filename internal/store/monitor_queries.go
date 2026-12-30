@@ -11,13 +11,13 @@ import (
 	"github.com/zackpollard/firstline/internal/id"
 )
 
-const monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
-	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, unchecked_since, away_ms, last_error, last_latency_ms, created_at, updated_at`
+var monitorCols = `id, kind, name, check_id, config, COALESCE(slug, ''), runner_id, interval_seconds, timeout_seconds, failures_to_fire, failures,
+	token_hint, enabled, managed, compared_with, last_ok_at, last_run_at, next_run_at, cut_off_at, unchecked_since, away_ms, last_error, last_latency_ms, created_at, updated_at` + fromPlugin("monitor", "monitors")
 
 func scanMonitor(r scanner) (m domain.Monitor, err error) {
 	err = r.Scan(&m.ID, &m.Kind, &m.Name, &m.CheckID, jsonCol{&m.Config}, &m.Slug, &m.RunnerID, &m.IntervalSeconds, &m.TimeoutSeconds, &m.FailuresToFire, &m.Failures,
 		&m.TokenHint, &m.Enabled, &m.Managed, jsonCol{&m.ComparedWith}, timePtrCol{&m.LastOKAt}, timePtrCol{&m.LastRunAt}, timeCol{&m.NextRunAt}, timePtrCol{&m.CutOffAt},
-		timePtrCol{&m.UncheckedSince}, &m.AwayMS, &m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt})
+		timePtrCol{&m.UncheckedSince}, &m.AwayMS, &m.LastError, &m.LastLatencyMS, timeCol{&m.CreatedAt}, timeCol{&m.UpdatedAt}, &m.Plugin, &m.Paused)
 	m.Comparing = m.ComparedWith != nil
 	return
 }

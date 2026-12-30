@@ -4086,6 +4086,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "paused": {
+            "description": "That plugin is switched off, and this with it",
+            "type": "boolean"
+          },
+          "plugin": {
+            "description": "The ID of the plugin it came from",
+            "type": "string"
+          },
           "runnerId": {
             "description": "The runner that checks it. Null when Firstline does, and for a heartbeat",
             "type": [
@@ -5920,6 +5928,13 @@
             "description": "The last update brought it, so going back deletes it",
             "type": "boolean"
           },
+          "back": {
+            "description": "The app reports that send the earlier one after going back",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "before": {
             "description": "The title and the preview of the one in the installed file, if the copy was made from that and this is another version",
             "type": "string"
@@ -5959,7 +5974,8 @@
               "request",
               "runbook",
               "checkRule",
-              "toolServer"
+              "toolServer",
+              "monitor"
             ],
             "type": "string"
           },
@@ -5999,6 +6015,18 @@
           },
           "replaced": {
             "description": "The last update replaced it, so going back brings the earlier one",
+            "type": "boolean"
+          },
+          "request": {
+            "description": "The request in this file that the monitor needs",
+            "type": "string"
+          },
+          "requestSum": {
+            "description": "The digest of the request the monitor would send. Send this back to replace the monitor",
+            "type": "string"
+          },
+          "running": {
+            "description": "The monitor is on. Send this back to replace it",
             "type": "boolean"
           },
           "state": {
@@ -6045,7 +6073,8 @@
               "request",
               "runbook",
               "checkRule",
-              "toolServer"
+              "toolServer",
+              "monitor"
             ],
             "type": "string"
           },
@@ -6082,9 +6111,17 @@
               "request",
               "runbook",
               "checkRule",
-              "toolServer"
+              "toolServer",
+              "monitor"
             ],
             "type": "string"
+          },
+          "monitors": {
+            "description": "The app reports that send this request",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -6098,6 +6135,7 @@
           "title",
           "itemId",
           "changed",
+          "monitors",
           "kind",
           "name"
         ],
@@ -6414,7 +6452,8 @@
               "request",
               "runbook",
               "checkRule",
-              "toolServer"
+              "toolServer",
+              "monitor"
             ],
             "type": "string"
           },
@@ -6431,6 +6470,14 @@
           },
           "overwrite": {
             "description": "Replace it although somebody changed it here",
+            "type": "boolean"
+          },
+          "requestSum": {
+            "description": "The digest of the request as shown for the monitor",
+            "type": "string"
+          },
+          "running": {
+            "description": "The monitor was on when shown",
             "type": "boolean"
           },
           "suggested": {

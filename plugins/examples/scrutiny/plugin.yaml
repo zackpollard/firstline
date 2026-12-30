@@ -1,0 +1,45 @@
+format: 1
+id: scrutiny
+name: Scrutiny
+version: 1.0.0
+by: Firstline
+home: https://github.com/zackpollard/firstline/tree/main/plugins/examples/scrutiny
+
+content:
+  fields:
+    - name: url
+      label: Address
+      type: url
+      required: true
+      help: The address of Scrutiny, without /api.
+
+  requests:
+    - name: scrutiny-drives
+      description: >-
+        Lists the drives Scrutiny knows, with their serial numbers, status and last readings.
+        Status 0 is fine, 1 failed the drive's own check, 2 failed Scrutiny's and 3 failed both.
+      class: read
+      method: GET
+      url: "${url}/api/summary"
+      answer:
+        fields:
+          - { name: Success, path: success }
+          - { name: Drives, path: data.summary }
+
+  monitors:
+    - name: Drives in Scrutiny
+      kind: app
+      request: scrutiny-drives
+      intervalSeconds: 1800
+      timeoutSeconds: 20
+      expectStatus: ["200-299"]
+      read:
+        list: data.summary
+        only:
+          device.device_status: ["1", "2", "3"]
+          device.archived: ["false"]
+        id: [device.serial_number]
+        text: [device.device_name, device.model_name, device.serial_number]
+      help: |
+        Check the pool or array first. Find the drive by its serial number in ${url}.
+        See the runbook "A drive is failing".

@@ -7,6 +7,7 @@ export const heatingBook =
 const heating = {
 	format: 1,
 	id: 'heating',
+	needs: '0.24',
 	name: 'Heating',
 	version: '1.0.0',
 	by: 'Marlow Controls',
@@ -32,6 +33,16 @@ const heating = {
 				}
 			}
 		],
+		monitors: [
+			{
+				name: 'Heating faults',
+				kind: 'app',
+				request: 'heating-status',
+				intervalSeconds: 1800,
+				read: { list: 'boiler.faults', only: { active: ['true'] }, id: ['code'], text: ['message'] },
+				help: 'Check the pressure before you reset the boiler.'
+			}
+		],
 		runbooks: [
 			{
 				slug: 'heating-cold',
@@ -48,6 +59,7 @@ const newer = {
 	version: '1.1.0',
 	content: {
 		...heating.content,
+		monitors: [{ ...heating.content.monitors[0]!, intervalSeconds: 600 }],
 		requests: [
 			{
 				...heating.content.requests[0]!,
@@ -75,6 +87,7 @@ const newer = {
 const library = {
 	format: 1,
 	id: 'library',
+	needs: '0.24',
 	name: 'Photo library',
 	version: '2.0.0',
 	by: 'Harbour Lane Tools',
@@ -116,6 +129,16 @@ const library = {
 				title: 'The disk with the photos is full',
 				checks: ['Photos*'],
 				body: '1. Find out what grew: backups of the database, videos made for the browser, or the photos themselves.\n2. **Never delete anything in `upload/`.** Those are the originals.\n3. Thumbnails can be made again, but that takes hours. Leave that decision to a person.\n4. Uploads work again on their own once there is room.\n'
+			}
+		],
+		monitors: [
+			{
+				name: 'Paused photo queues',
+				kind: 'app',
+				request: 'library-queues',
+				intervalSeconds: 1800,
+				read: { only: { isPaused: ['true'] }, text: ['name'] },
+				help: 'Look for a failed job before you resume the queue.'
 			}
 		],
 		checkRules: [{ name: 'faces', matchName: '*search*', impact: 'degraded', graceSeconds: 300 }],

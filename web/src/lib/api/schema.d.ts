@@ -4523,6 +4523,10 @@ export interface components {
             name: string;
             /** Format: date-time */
             nextRunAt: string;
+            /** @description That plugin is switched off, and this with it */
+            paused?: boolean;
+            /** @description The ID of the plugin it came from */
+            plugin?: string;
             /** @description The runner that checks it. Null when Firstline does, and for a heartbeat */
             runnerId: string | null;
             /** @description A heartbeat with one can be reached with the ping key, at /ping/{key}/{slug} */
@@ -5102,6 +5106,8 @@ export interface components {
         PluginItem: {
             /** @description The last update brought it, so going back deletes it */
             added: boolean;
+            /** @description The app reports that send the earlier one after going back */
+            back?: string[];
             /** @description The title and the preview of the one in the installed file, if the copy was made from that and this is another version */
             before: string;
             /** @description Somebody changed the copy */
@@ -5117,7 +5123,7 @@ export interface components {
             /** @description The ID of the copy, or its name if it's a request */
             itemId: string;
             /** @enum {string} */
-            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            kind: "request" | "runbook" | "checkRule" | "toolServer" | "monitor";
             /** @description The app reports that send it by themselves, without asking. Send them back with a pick that adds or replaces it */
             monitors: string[];
             name: string;
@@ -5136,13 +5142,19 @@ export interface components {
             problem: string;
             /** @description The last update replaced it, so going back brings the earlier one */
             replaced: boolean;
+            /** @description The request in this file that the monitor needs */
+            request?: string;
+            /** @description The digest of the request the monitor would send. Send this back to replace the monitor */
+            requestSum?: string;
+            /** @description The monitor is on. Send this back to replace it */
+            running?: boolean;
             /** @enum {string} */
             state: "new" | "offered" | "same" | "newer";
             title: string;
         };
         PluginKept: {
             /** @enum {string} */
-            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            kind: "request" | "runbook" | "checkRule" | "toolServer" | "monitor";
             name: string;
             /** @description What the copy is called here */
             title: string;
@@ -5152,7 +5164,9 @@ export interface components {
             changed: boolean;
             itemId: string;
             /** @enum {string} */
-            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            kind: "request" | "runbook" | "checkRule" | "toolServer" | "monitor";
+            /** @description The app reports that send this request */
+            monitors: string[];
             name: string;
             /** @description What the copy is called here */
             title: string;
@@ -5259,12 +5273,16 @@ export interface components {
             /** @enum {string} */
             do: "add" | "replace" | "keep";
             /** @enum {string} */
-            kind: "request" | "runbook" | "checkRule" | "toolServer";
+            kind: "request" | "runbook" | "checkRule" | "toolServer" | "monitor";
             /** @description The app reports that send it, as they were shown */
             monitors?: string[];
             name: string;
             /** @description Replace it although somebody changed it here */
             overwrite?: boolean;
+            /** @description The digest of the request as shown for the monitor */
+            requestSum?: string;
+            /** @description The monitor was on when shown */
+            running?: boolean;
             /** @description Let its tools do what the plugin suggests. Otherwise each one counts as dangerous, and the policy decides about those */
             suggested?: boolean;
         };

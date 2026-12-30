@@ -33,7 +33,11 @@ func codeLines(f *file.File) []Line {
 			return "It " + what
 		})...)
 	}
-	return append(lines, Line{About: "It can't", Text: "Read other settings, secrets or files, act by itself or approve anything. " +
+	cannot := "Read other settings, secrets or files, act by itself or approve anything. "
+	if len(f.Content.Monitors) > 0 { // one that's on asks by itself
+		cannot = "Read other settings, secrets or files, or approve anything. "
+	}
+	return append(lines, Line{About: "It can't", Text: cannot +
 		"Its code only runs when somebody tests the login, or when a search, a request or a script needs it."})
 }
 

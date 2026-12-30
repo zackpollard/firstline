@@ -41,18 +41,19 @@ type File struct {
 }
 
 // Content is what somebody can pick from. Picked items become ordinary requests, runbooks, check
-// rules and tool servers.
+// rules, tool servers and monitors.
 type Content struct {
 	Fields      []Field      `json:"fields,omitempty"`
 	Requests    []Request    `json:"requests,omitempty"`
 	Runbooks    []Runbook    `json:"runbooks,omitempty"`
 	CheckRules  []CheckRule  `json:"checkRules,omitempty"`
 	ToolServers []ToolServer `json:"toolServers,omitempty"`
+	Monitors    []Monitor    `json:"monitors,omitempty"`
 }
 
 // Empty reports whether there's nothing to pick.
 func (c Content) Empty() bool {
-	return len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers) == 0
+	return len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers)+len(c.Monitors) == 0
 }
 
 const (
@@ -126,6 +127,20 @@ type ToolServer struct {
 	URL       string           `json:"url"`
 	Class     domain.ToolClass `json:"class,omitempty"`
 	ReadTools []string         `json:"readTools,omitempty"`
+}
+
+const MonitorsSince = "0.24"
+
+// Monitor names a request in the same file. Only the installer can turn it on.
+type Monitor struct {
+	Name            string             `json:"name"`
+	Kind            domain.MonitorKind `json:"kind"`
+	Request         string             `json:"request"`
+	IntervalSeconds int64              `json:"intervalSeconds"`
+	TimeoutSeconds  int64              `json:"timeoutSeconds,omitempty"`
+	ExpectStatus    []string           `json:"expectStatus,omitempty"`
+	Read            domain.AppRead     `json:"read"`
+	Help            string             `json:"help,omitempty" lines:"many"`
 }
 
 // Digest is how a file is told from any other one.

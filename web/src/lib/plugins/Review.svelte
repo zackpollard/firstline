@@ -17,6 +17,7 @@
 		fieldsFor,
 		fitsNow,
 		keyOf,
+		needsRequest,
 		kinds,
 		order,
 		orderFor,
@@ -91,7 +92,7 @@
 		...usable.map((s) => ({ value: s.name, label: `${s.name}, stored for ${listed(s.hosts!, 3)}` }))
 	]);
 
-	const shown = $derived(look.items.filter((item) => item.itemId === '' || canReplace(item)));
+	const shown = $derived(look.items.filter((item) => item.itemId === '' || item.state === 'newer'));
 	const same = $derived(look.items.filter((item) => !shown.includes(item)));
 	const count = $derived(countOf(look, wanted.values));
 	const fields = $derived(fieldsFor(look, wanted.values));
@@ -110,12 +111,14 @@
 		request: 'What it sends',
 		runbook: 'Read it',
 		checkRule: 'What it does',
+		monitor: 'What counts as a problem',
 		toolServer: 'What it connects to'
 	};
 	const starts: Record<PluginItem['kind'], string> = {
 		request: 'A request waits for your approval each time, until you change that.',
 		runbook: 'A runbook is a draft until somebody has read it and takes it over.',
 		checkRule: 'A check rule counts at once.',
+		monitor: 'An app report starts turned off. Open it afterwards to try it under Edit and turn it on.',
 		toolServer: 'A tool server starts switched off.'
 	};
 	const help = $derived(
@@ -138,7 +141,11 @@
 </script>
 
 {#snippet about(item: PluginItem)}
-	<Preview text={item.preview} label={titleOf(item)} what={what[item.kind]} />
+	{#if item.kind === 'monitor'}
+		<p class="mt-1.5 max-w-prose text-sm wrap-anywhere whitespace-pre-wrap text-ink-2">{visible(item.preview)}</p>
+	{:else}
+		<Preview text={item.preview} label={titleOf(item)} what={what[item.kind]} />
+	{/if}
 	{@render watch(item)}
 {/snippet}
 
@@ -202,7 +209,11 @@
 							<ul class="divide-y divide-line border-y border-line">
 								{#each items as item (item.name)}
 									{const choice = $derived(wanted.values.choices[keyOf(item)]!)}
+									{const needs = $derived(needsRequest(look, wanted.values, item))}
 									<li class="py-3.5">
+										{#if needs && !item.problem}<p class="mb-1 text-sm font-medium">
+												Pick the request {item.request} from this plugin first.
+											</p>{/if}
 										{#if canReplace(item)}
 											<Field
 												group
@@ -210,10 +221,15 @@
 												help={item.changed ? 'You or somebody else changed it here.' : 'Nobody changed it here.'}
 											>
 												<Choice
-													bind:value={choice.replace}
+													bind:value={() => !needs && choice.replace, (v) => (choice.replace = !!v)}
 													options={[
 														{ value: false, label: 'Keep the one you have' },
-														{ value: true, label: `Replace it with the one from ${versions.next}`, help: replacing[item.kind] }
+														{
+															value: true,
+															label: `Replace it with the one from ${versions.next}`,
+															help: replacing[item.kind],
+															disabled: needs
+														}
 													]}
 												/>
 											</Field>
@@ -223,7 +239,7 @@
 											{/if}
 											<Preview
 												folded
-												text={`${item.title}\n${item.preview}`}
+												text={`${item.kind === 'monitor' ? item.name : item.title}\n${item.preview}`}
 												label={titleOf(item)}
 												what="What it is in {versions.next}"
 											/>
@@ -231,8 +247,8 @@
 											{@render more(item)}
 										{:else}
 											<Checkbox
-												bind:checked={choice.add}
-												disabled={!canAdd(item)}
+												bind:checked={() => !needs && choice.add, (v) => (choice.add = !!v)}
+												disabled={!canAdd(item) || needs}
 												label={visible(titleOf(item))}
 												help={item.kind === 'request' ? visible(item.title) : ''}
 											>

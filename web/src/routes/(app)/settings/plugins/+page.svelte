@@ -22,7 +22,7 @@
 <PageTitle title="Plugins · Settings" />
 <Section
 	title="Plugins"
-	help="A plugin is one file that somebody shares, with requests, runbooks, check rules and tool servers for an app, or with code that adds a secret store. You see what's in it first, and pick what you want."
+	help="A plugin is one file that somebody shares, with requests, app reports, runbooks, check rules and tool servers for an app, or with code that adds a secret store. You see what's in it first, and pick what you want."
 >
 	{#snippet actions()}{#if plugins.data?.length}{@render add(false)}{/if}{/snippet}
 	{#if session.can('admin')}<div class="mb-6 max-w-2xl empty:hidden"><Lock /></div>{/if}
@@ -60,7 +60,7 @@
 					there, and what helps when it fails. Nothing happens without you. Each request waits for your approval, and the
 					responder can't see a runbook before you've read it. Firstline has
 					<a class="link" href={ownPlugins} target="_blank" rel="noopener noreferrer">some of its own</a>, such as the ones for
-					Immich and Home Assistant.
+					Immich, Home Assistant and Scrutiny.
 					{#snippet actions()}{@render add(true)}{/snippet}
 				</Empty>
 			{/if}

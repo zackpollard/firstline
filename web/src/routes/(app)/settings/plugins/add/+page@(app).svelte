@@ -133,7 +133,7 @@
 			</Notice>
 		{/if}
 		<p class="mt-6 text-sm text-ink-2">
-			Whoever made a plugin gives you its file. Firstline's own, such as the ones for Immich and Home Assistant, are
+			Whoever made a plugin gives you its file. Firstline's own, such as the ones for Immich, Home Assistant and Scrutiny, are
 			<a class="link" href={ownPlugins} target="_blank" rel="noopener noreferrer">on GitHub</a>. Open one there and choose
 			Download raw file, or copy the address of Raw.
 		</p>

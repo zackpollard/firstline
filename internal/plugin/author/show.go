@@ -55,7 +55,7 @@ func (p Plugin) Show(before *Plugin) string {
 		}
 	}
 
-	if len(p.Content.Requests)+len(p.Content.Runbooks)+len(p.Content.CheckRules)+len(p.Content.ToolServers) > 0 || before != nil && p.Code == "" {
+	if !p.Content.Empty() || before != nil && p.Code == "" {
 		say("\nWhat they can add")
 	}
 	earlier := map[content.Key]content.Item{}
@@ -64,7 +64,7 @@ func (p Plugin) Show(before *Plugin) string {
 			earlier[item.Key] = item
 		}
 	}
-	names := map[string]string{content.Request: "Request", content.Runbook: "Runbook", content.CheckRule: "Check rule", content.ToolServer: "Tool server"}
+	names := map[string]string{content.Request: "Request", content.Runbook: "Runbook", content.CheckRule: "Check rule", content.ToolServer: "Tool server", content.Monitor: "App report"}
 	for _, item := range content.Items(p.File) {
 		old, there := earlier[item.Key]
 		delete(earlier, item.Key)
@@ -76,7 +76,11 @@ func (p Plugin) Show(before *Plugin) string {
 		case old.Sum != item.Sum:
 			mark = "CHANGED "
 		}
-		say("  %s%s %s: %s", mark, names[item.Kind], item.Name, item.Title)
+		if item.Kind == content.Monitor {
+			say("  %s%s %s", mark, names[item.Kind], item.Name)
+		} else {
+			say("  %s%s %s: %s", mark, names[item.Kind], item.Name, item.Title)
+		}
 		for _, line := range strings.Split(strings.TrimRight(item.Preview, "\n"), "\n") {
 			say("%s", strings.TrimRight("    "+line, " "))
 		}

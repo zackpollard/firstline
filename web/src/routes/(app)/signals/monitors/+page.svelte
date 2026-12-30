@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import KeyRound from '@lucide/svelte/icons/key-round';
@@ -110,6 +111,7 @@
 
 {#snippet name({ monitor }: MonitorRow)}
 	<a href={resolve(`signals/monitors/${monitor.id}`)} class="link font-semibold">{visible(monitor.name)}</a>
+	<FromPlugin from={monitor} monitor />
 	{#if monitor.managed}<Managed />{/if}
 	<span class="block text-sm font-normal wrap-anywhere text-ink-2">
 		{#if monitor.kind === 'heartbeat'}{target(monitor)}{:else}<span class="font-mono">

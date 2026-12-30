@@ -1,0 +1,18 @@
+request: scrutiny-drives
+settings: { url: https://drives.example.invalid }
+answers:
+  - request: GET https://drives.example.invalid/api/summary
+    status: 200
+    json:
+      success: true
+      data:
+        summary:
+          drive-a:
+            device: { device_name: sdb, model_name: Finch, serial_number: FIN42, device_status: 1, archived: false, host_id: shelf, label: Bay 2 }
+            smart: { temp: 32, power_on_hours: 8021, collector_date: "2026-01-06T12:00:00Z" }
+returns:
+  Success: true
+  Drives:
+    drive-a:
+      device: { device_name: sdb, model_name: Finch, serial_number: FIN42, device_status: 1, archived: false, host_id: shelf, label: Bay 2 }
+      smart: { temp: 32, power_on_hours: 8021, collector_date: "2026-01-06T12:00:00Z" }

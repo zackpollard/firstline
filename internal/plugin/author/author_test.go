@@ -2,6 +2,7 @@ package author
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +266,67 @@ func TestCallWithoutCode(t *testing.T) {
 	lines, ok := p.Test(t.Context())
 	if ok || !strings.Contains(strings.Join(lines, "\n"), "FAILED tests/old.yaml: this plugin has no code") {
 		t.Error(lines)
+	}
+}
+
+// The real monitor compares what the app wrote, and looks at no more than so much of it.
+func TestRecordedMonitorAsItWouldRun(t *testing.T) {
+	const plain = "monitor: Drives in Scrutiny\nanswer:\n  status: 200\n  "
+	entries := func(n int, status string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "\n        d%d: { device: { device_name: d%d, model_name: m, serial_number: s%d, device_status: %s, archived: false } }", i, i, i, status)
+		}
+		return plain + "json:\n    data:\n      summary:" + b.String() + "\nproblems: []\n"
+	}
+	for test, want := range map[string]string{
+		entries(1, "1.0"): "line 7: ",
+		plain + `text: '{"data":{"summary":{"a":{"device":{"device_status":1.0,"archived":false,"serial_number":"s"}}}}}'` + "\nproblems: []\n": "",
+		entries(500, "0"): "",
+		entries(501, "0"): "the first 500 entries",
+		entries(51, "1"):  "keeps 50 problems",
+	} {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS("../../../plugins/examples/scrutiny")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tests", "new.yaml"), []byte(test), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		said := ""
+		if p, err := Open(dir); err != nil {
+			said = err.Error()
+		} else if lines, ok := p.Test(t.Context()); !ok {
+			said = strings.Join(lines, "\n")
+		}
+		if want == "" && said != "" || !strings.Contains(said, want) {
+			t.Errorf("%q isn't in %s", want, said)
+		}
+	}
+}
+
+func TestRecordedMonitor(t *testing.T) {
+	p := open(t, "../../../plugins/examples/scrutiny")
+	if p.Needs != "0.24" || !strings.Contains(p.Show(nil), "App report Drives in Scrutiny") {
+		t.Fatal(p.Show(nil))
+	}
+	original := p.Tests
+	p.Tests = original[:1]
+	if lines, ok := p.Test(t.Context()); !ok || !strings.Contains(strings.Join(lines, " "), "no test shows") {
+		t.Fatal(lines)
+	}
+	p.Tests = original
+	test := &p.Tests[1]
+	test.Problems[0], test.Problems[1] = test.Problems[1], test.Problems[0]
+	if lines, ok := p.Test(t.Context()); ok || !strings.Contains(strings.Join(lines, " "), "it finds") {
+		t.Fatal(lines)
+	}
+	test.Answer.Status = 400
+	if err := test.run(p.File); err == nil || !strings.Contains(err.Error(), "status 400") {
+		t.Fatal(err)
+	}
+	test.Problems = nil
+	if err := test.complete(); err == nil {
+		t.Fatal("missing problems counts as an empty list")
 	}
 }

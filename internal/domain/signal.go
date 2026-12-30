@@ -174,6 +174,7 @@ func (c MonitorConfig) Secrets() []string {
 }
 
 type Monitor struct {
+	FromPlugin
 	ID              string        `json:"id"`
 	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping,app"`
 	Name            string        `json:"name"`

@@ -289,14 +289,13 @@ func TestPluginContentLoads(t *testing.T) {
 			must(t, err)
 			out = strings.NewReplacer("${url}", "https://app.example.com", "${room}", "north", "{{secret.token}}", "{{secret.login}}", "{{secret.key}}", "{{secret.login}}").Replace(out)
 			parts := strings.Split(out, "\n# The rest goes into runbooks/")
-			for _, list := range []string{"requests", "checkRules"} {
+			for _, list := range []string{"requests", "checkRules", "monitors"} {
 				_, items, found := strings.Cut(parts[0], "\n"+list+":\n")
 				if !found {
-					t.Fatalf("%s has no %s:\n%s", name, list, out)
+					continue
 				}
-				if list == "requests" {
-					items, _, _ = strings.Cut(items, "\ncheckRules:")
-				}
+				items, _, _ = strings.Cut(items, "\ncheckRules:")
+				items, _, _ = strings.Cut(items, "\nmonitors:")
 				merged[list] += strings.TrimRight(items, "\n") + "\n"
 			}
 			for _, part := range parts[1:] {
@@ -305,7 +304,7 @@ func TestPluginContentLoads(t *testing.T) {
 				slugs, books = append(slugs, file), append(books, book)
 			}
 		}
-		text += "requests:\n" + merged["requests"] + "checkRules:\n" + merged["checkRules"]
+		text += "requests:\n" + merged["requests"] + "checkRules:\n" + merged["checkRules"] + "monitors:\n" + merged["monitors"]
 		must(t, os.MkdirAll(filepath.Join(f.dir, "runbooks"), 0700))
 		for i, slug := range slugs {
 			must(t, os.WriteFile(filepath.Join(f.dir, "runbooks", slug+".md"), []byte(books[i]), 0600))
@@ -317,6 +316,11 @@ func TestPluginContentLoads(t *testing.T) {
 		must(t, err)
 		rules, err := db.CheckRules(ctx)
 		must(t, err)
+		monitors, err := db.Monitors(ctx)
+		must(t, err)
+		if len(monitors) != 1 || monitors[0].Enabled || monitors[0].Config.Request != "scrutiny-drives" || monitors[0].Config.Read.List != "data.summary" {
+			t.Fatal(monitors)
+		}
 		n, r := 0, 0
 		fill := file.Filling{Values: map[string]string{"url": "https://app.example.com", "room": "north"}, Secrets: map[string]string{"token": "login", "key": "login"}}
 		for _, c := range offered {
@@ -369,6 +373,59 @@ func TestAPluginThatLeavesTheFilesForAWhile(t *testing.T) {
 		must(t, err)
 		if got, err := db.Runbook(ctx, book.ID); err != nil || got.Plugin != "acme" || !p.Managed {
 			t.Fatal(got, p.Managed, err)
+		}
+	})
+}
+
+func TestAdoptPluginMonitor(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		f := newFolder(t, fixture(db, clk))
+		must(t, db.EnsureBuiltinSource(ctx))
+		raw, err := os.ReadFile("../plugin/file/testdata/1/scrutiny-1.0.0.json")
+		must(t, err)
+		secrets := vault.New(db, f.d.Box, nil)
+		service := plugins.Service{Store: db, Clock: clk, Box: f.d.Box, Vault: secrets, Publisher: f.d.Publisher, Requests: requests.Service{DB: db, Clock: clk, Box: f.d.Box, Secrets: secrets}}
+		look, err := service.Look(ctx, raw, "upload")
+		must(t, err)
+		order := plugins.Order{File: string(raw), SHA256: look.SHA256, Agreement: look.Agreement, Values: map[string]string{"url": "https://drives.example.com"}}
+		for _, it := range look.Items {
+			if it.Kind != content.Runbook {
+				order.Picks = append(order.Picks, plugins.Pick{Key: it.Key, Do: plugins.Add})
+			}
+		}
+		_, err = service.Install(ctx, domain.System, order)
+		must(t, err)
+		ms, err := db.Monitors(ctx)
+		must(t, err)
+		if len(ms) != 1 || ms[0].Plugin != "scrutiny" {
+			t.Fatal(ms)
+		}
+		f.apply(`monitors:
+  - name: Drives in Scrutiny
+    kind: app
+    intervalSeconds: 900
+    config:
+      request: scrutiny-drives
+      read: {list: data.summary, text: [device.serial_number]}
+`)
+		from, err := db.FromPlugins(ctx, content.Monitor)
+		must(t, err)
+		if len(from) > 0 {
+			t.Fatal(from)
+		}
+		f.apply(nothing)
+		m, err := db.Monitor(ctx, ms[0].ID)
+		must(t, err)
+		if m.Managed || m.Plugin != "" || m.IntervalSeconds != 900 {
+			t.Fatal(m)
+		}
+		look, err = service.Look(ctx, raw, "upload")
+		must(t, err)
+		for _, it := range look.Items {
+			if it.Kind == content.Monitor && (it.ItemID != "" || it.Problem == "") {
+				t.Fatal(it)
+			}
 		}
 	})
 }

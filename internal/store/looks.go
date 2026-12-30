@@ -38,9 +38,9 @@ func (s *Store) DoubtChecks(ctx context.Context, incidentID string, at time.Time
 func (s *Store) LookAgain(ctx context.Context, incidentID string) ([]string, error) {
 	now := s.clock.Now()
 	// A problem's key starts with its monitor's id, which id.New writes without % or _.
-	due, err := all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors m WHERE m.enabled AND m.kind <> 'heartbeat' AND m.next_run_at > ? AND EXISTS (SELECT 1 FROM checks f WHERE f.incident_id = ? AND f.state = 'firing'
-			AND NOT f.muted AND f.source_id = ? AND (f.external_key IN (m.id, m.id || ':certificate') OR f.external_key LIKE m.id || ':problem:%'))
-		ORDER BY m.id`, ms(now), incidentID, domain.BuiltinSourceID)
+	due, err := all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors WHERE monitors.enabled AND monitors.kind <> 'heartbeat' AND monitors.next_run_at > ? AND EXISTS (SELECT 1 FROM checks f WHERE f.incident_id = ? AND f.state = 'firing'
+			AND NOT f.muted AND f.source_id = ? AND (f.external_key IN (monitors.id, monitors.id || ':certificate') OR f.external_key LIKE monitors.id || ':problem:%'))
+		ORDER BY monitors.id`, ms(now), incidentID, domain.BuiltinSourceID)
 	if err != nil {
 		return nil, err
 	}

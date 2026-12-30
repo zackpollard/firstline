@@ -1,4 +1,4 @@
-import { plural } from '../lib/format.ts';
+import { exactValue, listed, plural } from '../lib/format.ts';
 import { glob } from '../lib/glob.ts';
 import { ruleMatches } from '../lib/config/rules.ts';
 import type {
@@ -6,6 +6,9 @@ import type {
 	CheckRule,
 	Db,
 	McpServer,
+	Monitor,
+	MonitorBody,
+	MonitorConfig,
 	PluginDetail,
 	PluginField,
 	PluginItem,
@@ -60,6 +63,14 @@ interface Server {
 	class?: McpServer['class'];
 	readTools?: string[];
 }
+type Report = Pick<Monitor, 'name' | 'intervalSeconds'> & {
+	kind: 'app';
+	timeoutSeconds?: number;
+	request: string;
+	read: NonNullable<MonitorConfig['read']>;
+	expectStatus?: string[];
+	help?: string;
+};
 interface File {
 	format: number;
 	id: string;
@@ -75,6 +86,7 @@ interface File {
 		runbooks?: Book[];
 		checkRules?: Rule[];
 		toolServers?: Server[];
+		monitors?: Report[];
 	};
 }
 
@@ -123,6 +135,7 @@ const itemsOf = ({ content }: File) => [
 	...(content.checkRules ?? []).map((it) => ({
 		...{ kind: 'checkRule' as const, name: it.name, title: `Checks named ${it.matchName ?? '*'}`, it }
 	})),
+	...(content.monitors ?? []).map((it) => ({ kind: 'monitor' as const, name: it.name, title: it.name, it })),
 	...(content.toolServers ?? []).map((it) => ({ kind: 'toolServer' as const, name: it.slug, title: it.name, it }))
 ];
 type Offered = ReturnType<typeof itemsOf>[number];
@@ -134,6 +147,7 @@ const goesTo = (address: string) => /^\$\{\w+\}/.exec(address)?.[0] ?? new URL(a
 /** Whether somebody uses a copy by now, which isn't a change of it. */
 const setUp = (kind: string, copy: object) => {
 	const { runner, ask, draft, components, enabled } = copy as Partial<Request & Runbook & McpServer>;
+	if (kind === 'monitor') return !!enabled || !!(copy as Monitor).lastRunAt;
 	if (kind === 'request') return !!runner || ask === 'policy';
 	return kind === 'runbook' ? !draft || !!components?.length : kind === 'toolServer' && !!enabled;
 };
@@ -161,6 +175,23 @@ function previewOf(offered: Offered): string {
 				...(offered.it.impact ? [`The component is ${offered.it.impact} when one fails`] : []),
 				...(offered.it.graceSeconds ? [`A failure counts after ${plural(offered.it.graceSeconds / 60, 'minute')}`] : [])
 			].join('\n');
+		case 'monitor': {
+			const { request, intervalSeconds, read, help } = offered.it;
+			const quote = (parts: string[]) => listed(parts.map(exactValue), Infinity);
+			return [
+				`Sends ${request} every ${plural(intervalSeconds / 60, 'minute')} without asking, once you turn it on.`,
+				`Counts each entry in ${read.list ? exactValue(read.list) : 'the answer'}`,
+				...Object.entries(read.only ?? {}).map(
+					([name, values]) => `where ${exactValue(name)} is ${values.length > 1 ? 'one of ' : ''}${quote(values)}`
+				),
+				`Shows ${quote(read.text ?? [])}.`,
+				read.id?.length && `Recognises the same problem by ${quote(read.id)}.`,
+				read.link && `Links to ${exactValue(read.link)}.`,
+				help
+			]
+				.filter(Boolean)
+				.join('\n');
+		}
 		case 'toolServer':
 			return `${offered.it.url}\nThe plugin suggests for its tools: ${offered.it.class ?? 'nothing'}`;
 	}
@@ -174,6 +205,15 @@ function nowOf(kind: PluginKey['kind'], copy: object): string {
 		return `${it.description}\n${text.replace(/\n[^\n]*$/, '')}\nIts class is ${it.class}`;
 	}
 	if (kind === 'runbook') return `${(copy as Book).title}\n${previewOf({ kind, name: '', title: '', it: copy as Book })}`;
+	if (kind === 'monitor') {
+		const m = copy as Monitor;
+		return previewOf({
+			kind,
+			name: m.name,
+			title: m.name,
+			it: { ...m, ...m.config, kind: 'app', request: m.config.request!, read: m.config.read! }
+		});
+	}
 	if (kind === 'toolServer') return `${(copy as Server).name}\n${(copy as Server).url}`;
 	const rule = copy as Rule;
 	return `Checks named ${rule.matchName || '*'}\n${previewOf({ kind, name: '', title: '', it: rule })}`;
@@ -247,6 +287,7 @@ function linesOf({ id, content, provides }: File): Omit<PluginLine, 'new'>[] {
 		...n(content.requests, 'a named request', 'named requests'),
 		...n(content.runbooks, 'a runbook', 'runbooks'),
 		...n(content.checkRules, 'a check rule', 'check rules'),
+		...n(content.monitors, 'an app report', 'app reports'),
 		...n(content.toolServers, 'a connection to a tool server', 'connections to tool servers')
 	].join(', ');
 	const secrets = (content.fields ?? []).filter((f) => f.type === 'secret').map((f) => f.name);
@@ -282,18 +323,35 @@ function linesOf({ id, content, provides }: File): Omit<PluginLine, 'new'>[] {
 		...(content.checkRules?.length
 			? [{ about: 'Check rules', text: 'They count at once, after the rules you have. You see which checks each one is for.' }]
 			: []),
+		...(content.monitors?.length
+			? [
+					{
+						about: 'App reports',
+						text: 'They start turned off. Once you turn one on, it sends its request on a schedule without asking.'
+					}
+				]
+			: []),
 		...(content.toolServers?.length
 			? [{ about: 'Tool servers', text: "They're switched off and have no login. You decide what their tools may do." }]
 			: []),
 		{
 			about: "It can't",
-			text: "Run anything, read your settings, secrets or files, or act by itself. There's no code in it."
+			text: content.monitors?.length
+				? "Run anything, or read your settings, secrets or files. There's no code in it."
+				: "Run anything, read your settings, secrets or files, or act by itself. There's no code in it."
 		}
 	];
 }
 
 /** Adding, updating and removing plugins, close enough to the server that every state of the pages can be seen. */
-export function pluginOperations(world: World): Pick<Handlers, Mine> {
+export function pluginOperations(
+	world: World,
+	monitors: {
+		create(body: MonitorBody, user: User): Promise<Monitor>;
+		update(id: string, body: MonitorBody, user: User): Monitor | Promise<Monitor>;
+		remove(id: string, user: User): void | Promise<void>;
+	}
+): Pick<Handlers, Mine> {
 	const stamp = () => ({ createdAt: world.now(), updatedAt: world.now() });
 	const find = (id: string) => {
 		const plugin = world.db.plugins.find((p) => read(p.file).id === id);
@@ -312,6 +370,7 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 	/** A copy as it is now, or nothing once it's gone. */
 	const current = (db: Db, kind: string, id: string): object | undefined => {
 		if (kind === 'request') return db.catalog.requests.find((r) => r.name === id);
+		if (kind === 'monitor') return db.monitors.find((m) => m.id === id);
 		if (kind === 'runbook') return db.runbooks.find((r) => r.id === id);
 		if (kind === 'checkRule') return db.checkRules.find((r) => r.id === id);
 		return db.mcpServers.find((s) => s.id === id);
@@ -319,9 +378,10 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 	const part = (kind: string, it: object | undefined): string => {
 		if (!it) return '';
 		const wanted: Record<string, string[]> = {
-			request: ['method', 'url', 'headers', 'body', 'answer', 'description'],
+			request: ['name', 'method', 'url', 'headers', 'body', 'answer', 'description', 'class', 'args'],
 			runbook: ['slug', 'title', 'body', 'checks'],
 			checkRule: ['matchName', 'matchLabels', 'impact', 'graceSeconds'],
+			monitor: ['name', 'intervalSeconds', 'timeoutSeconds', 'config'],
 			toolServer: ['slug', 'name', 'url']
 		};
 		return JSON.stringify(wanted[kind]!.map((name) => (it as Record<string, unknown>)[name]));
@@ -331,6 +391,7 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		const taken =
 			(kind === 'request' && catalog.requests.some((r) => r.name === name)) ||
 			(kind === 'runbook' && runbooks.some((r) => r.slug === name)) ||
+			(kind === 'monitor' && world.db.monitors.some((m) => m.name === name)) ||
 			(kind === 'toolServer' && mcpServers.some((s) => s.slug === name));
 		return taken ? `There's something else called ${name} already.` : '';
 	};
@@ -362,6 +423,7 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 			};
 			const about = {
 				...{ kind: offered.kind, name: offered.name, title: offered.title, preview: previewOf(offered), notes: [] },
+				...(offered.kind === 'monitor' && { request: offered.it.request, running: !!(now as Monitor | undefined)?.enabled }),
 				fields: (file.content.fields ?? []).filter((f) => new RegExp(`[{.]${f.name}\\}`).test(source)).map((f) => f.name),
 				goes: 'url' in offered.it ? goesTo(offered.it.url) : '',
 				monitors: offered.kind === 'request' ? monitorsOf(world.db, copy && now ? copy.itemId : offered.name) : [],
@@ -372,6 +434,13 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 				const newer = copy.source !== source;
 				return {
 					...about,
+					...(about.running &&
+						newer && {
+							notes: [
+								'This monitor is on. If you replace it, it sends the request and reads the answer by the new rules at once, without asking.'
+							]
+						}),
+					...(offered.kind === 'monitor' && { title: (now as Monitor).name }),
 					...{ state: newer ? 'newer' : 'same', itemId: copy.itemId, changed, problem: '' },
 					draft: offered.kind === 'runbook' && !!(now as Runbook).draft,
 					before: newer && earlier.has(key) ? `${earlier.get(key)!.title}\n${previewOf(earlier.get(key)!)}` : '',
@@ -388,6 +457,25 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 				...fits
 			};
 		});
+		for (const item of items) {
+			if (!item.request) continue;
+			const request = items.find((r) => r.kind === 'request' && r.name === item.request);
+			const local = world.db.catalog.requests.find((r) => r.name === request?.itemId);
+			if (!local) continue;
+			if (request?.changed || (item.running && item.state === 'newer'))
+				item.notes.push(`Here the request ${local.name} sends ${local.method} ${local.url}.`);
+			if (item.running && item.state === 'newer') item.requestSum = await sha256(part('request', local));
+		}
+		// Going back gives the reports that the update replaced their earlier request.
+		const was = new Map(old?.before ? itemsOf(read(old.before.file)).map((o) => [keyOf(o), o.it as { request?: string }]) : []);
+		const going = items.filter((m) => m.kind === 'monitor' && (m.added || (m.replaced && !m.changed)));
+		for (const item of items) {
+			if (item.kind !== 'request' || !item.replaced) continue;
+			item.back = [
+				...item.monitors.filter((name) => !going.some((m) => m.title === name)),
+				...going.filter((m) => m.replaced && was.get(keyOf(m))?.request === item.name).map((m) => m.title)
+			];
+		}
 		const names = new Set(items.map(keyOf));
 		return {
 			...{ id: file.id, name: file.name, version: file.version, by: file.by ?? '', home: file.home ?? '', origin },
@@ -405,10 +493,13 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 			uses: usesOf(file),
 			cannotRun: file.provides && world.db.pluginLock.without && !world.db.pluginLock.allowed ? cannotRun : '',
 			left: Object.entries(old?.copies ?? {}).flatMap(([key, copy]) => {
-				const [kind, name] = key.split('/') as [PluginKey['kind'], string];
+				const [kind, name] = splitKey(key);
 				const now = current(world.db, kind, copy.itemId);
 				if (names.has(key) || !now) return [];
-				return [{ kind, name, title: calledHere(kind, now), itemId: copy.itemId, changed: part(kind, now) !== copy.made }];
+				const monitors = kind === 'request' ? monitorsOf(world.db, copy.itemId) : [];
+				return [
+					{ kind, name, title: calledHere(kind, now), itemId: copy.itemId, changed: part(kind, now) !== copy.made, monitors }
+				];
 			}),
 			...{
 				installed: before?.version ?? '',
@@ -435,7 +526,13 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		};
 	}
 
-	function write(plugin: DemoPlugin, offered: Offered, pick: NonNullable<PluginOrder['picks']>[number], id: string | undefined) {
+	async function write(
+		user: User,
+		plugin: DemoPlugin,
+		offered: Offered,
+		pick: NonNullable<PluginOrder['picks']>[number],
+		id: string | undefined
+	) {
 		const from = { plugin: read(plugin.file).id, ...(!plugin.enabled && { paused: true }) };
 		const fill = <T>(value: T): T =>
 			JSON.parse(
@@ -473,6 +570,23 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 					...{ graceSeconds, componentId: pick.componentId ?? null, muted: false, managed: false, ...stamp(), ...from }
 				});
 			}
+			case 'monitor': {
+				const old = db.monitors.find((m) => m.id === id);
+				const { kind, name, intervalSeconds, timeoutSeconds = 10, request, ...config } = fill(offered.it);
+				const local = plugin.copies[`request/${request}`]?.itemId;
+				if (!local) throw refuse('picks', `Pick the request ${request} from this plugin too.`);
+				const body = {
+					name,
+					kind,
+					intervalSeconds,
+					timeoutSeconds,
+					config: { ...config, request: local },
+					enabled: old?.enabled ?? false
+				};
+				const saved = old ? await monitors.update(old.id, body, user) : await monitors.create(body, user);
+				Object.assign(saved, from);
+				return saved.id;
+			}
 			case 'toolServer': {
 				const { slug, name, url, class: suggested, readTools = [] } = fill(offered.it);
 				const made: McpServer = {
@@ -506,6 +620,15 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		if (other)
 			next.copies = Object.fromEntries(Object.entries(next.copies).map(([key, copy]) => [key, { ...copy, added: false }]));
 		const picks = (order.picks ?? []).filter((pick) => pick.do !== 'keep');
+		for (const pick of picks) {
+			if (pick.kind !== 'monitor' || pick.do !== 'replace') continue;
+			const item = looked.items.find((it) => keyOf(it) === keyOf(pick));
+			if (!item?.running) continue;
+			if (!pick.running) throw new Refusal(409, `The monitor "${item.title}" is on now. Look at the plugin again.`);
+			if (picks.some((p) => p.kind === 'request' && p.name === item.request)) continue;
+			if (!item.requestSum || pick.requestSum !== item.requestSum)
+				throw new Refusal(409, `The request ${item.request} changed meanwhile. Look at the plugin again.`);
+		}
 		const wanted = new Set(picks.flatMap((pick) => looked.items.find((it) => keyOf(it) === keyOf(pick))?.fields ?? []));
 		for (const field of file.content.fields ?? []) {
 			if (!wanted.has(field.name)) continue;
@@ -545,7 +668,7 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 				if (copy) next.copies[key] = { ...copy, source };
 				continue;
 			}
-			const itemId = write(next, offered, pick, copy?.itemId);
+			const itemId = await write(user, next, offered, pick, copy?.itemId);
 			next.copies[key] = {
 				...{ itemId, source, made: part(offered.kind, current(world.db, offered.kind, itemId)) },
 				...((copy ? copy.added : other) && { added: true })
@@ -562,9 +685,10 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		return detail(plugin);
 	}
 
-	const drop = (kind: string, id: string) => {
+	const drop = async (user: User, kind: string, id: string) => {
 		const { db } = world;
 		if (kind === 'request') db.catalog = { ...db.catalog, requests: db.catalog.requests.filter((r) => r.name !== id) };
+		else if (kind === 'monitor') await monitors.remove(id, user);
 		else if (kind === 'runbook') db.runbooks = db.runbooks.filter((r) => r.id !== id);
 		else if (kind === 'checkRule') db.checkRules = db.checkRules.filter((r) => r.id !== id);
 		else db.mcpServers = db.mcpServers.filter((s) => s.id !== id);
@@ -584,6 +708,7 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 				const { plugin: _, paused: __, ...rest } = item;
 				return { ...(rest as T), ...from };
 			});
+		world.db.monitors = marked(world.db.monitors);
 		world.db.runbooks = marked(world.db.runbooks);
 		world.db.checkRules = marked(world.db.checkRules);
 		world.db.mcpServers = marked(world.db.mcpServers);
@@ -652,20 +777,20 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 			const kept: PluginKept[] = [];
 			const copies = { ...before.copies };
 			const old = new Map(itemsOf(read(before.file)).map((o) => [keyOf(o), o]));
-			for (const [key, copy] of Object.entries(now.copies)) {
-				const [kind, name] = key.split('/') as [PluginKey['kind'], string];
+			for (const [key, copy] of Object.entries(now.copies).sort(([a], [b]) => monitorsFirst(a, b))) {
+				const [kind, name] = splitKey(key);
 				const was = before.copies[key];
 				if (was?.made === copy.made) continue;
 				if (part(kind, current(world.db, kind, copy.itemId)) !== copy.made) kept.push(stays(kind, name, copy.itemId));
 				else if (was) {
-					write(before, old.get(key)!, { kind, name, do: 'replace' }, was.itemId);
+					await write(user, before, old.get(key)!, { kind, name, do: 'replace' }, was.itemId);
 					continue;
 				} else if (copy.added) {
 					const used = setUp(kind, current(world.db, kind, copy.itemId) ?? {})
 						? 'somebody has set it up since'
 						: sentBy(kind, copy.itemId);
 					if (!used) {
-						drop(kind, copy.itemId);
+						await drop(user, kind, copy.itemId);
 						continue;
 					}
 					kept.push(stays(kind, name, copy.itemId, used));
@@ -687,16 +812,16 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		},
 		removePlugin: async ({ path, query, user }) => {
 			const plugin = find(path.id);
-			if ((await sha256(plugin.file)) !== query.installed || plugin.at !== query.updated)
+			if ((await sha256(plugin.file)) !== query.installed || (plugin.switchedAt ?? plugin.at) !== query.updated)
 				throw new Refusal(409, `Somebody changed ${path.id} meanwhile. Look at it again.`);
 			const kept: PluginKept[] = [];
-			for (const key of query.delete ?? []) {
-				const [kind, name] = key.split('/') as [PluginKey['kind'], string];
+			for (const key of (query.delete ?? []).toSorted(monitorsFirst)) {
+				const [kind, name] = splitKey(key);
 				const copy = plugin.copies[key];
 				if (!copy) throw refuse('delete', `names ${name}, which didn't come from ${path.id}`);
 				if (part(kind, current(world.db, kind, copy.itemId)) !== copy.made) kept.push(stays(kind, name, copy.itemId));
 				else if (sentBy(kind, copy.itemId)) kept.push(stays(kind, name, copy.itemId, sentBy(kind, copy.itemId)));
-				else drop(kind, copy.itemId);
+				else await drop(user, kind, copy.itemId);
 			}
 			mark(path.id, {});
 			world.db.plugins = world.db.plugins.filter((p) => p !== plugin);
@@ -706,6 +831,11 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 	};
 }
 
+function splitKey(key: string): [PluginKey['kind'], string] {
+	const slash = key.indexOf('/');
+	return [key.slice(0, slash) as PluginKey['kind'], key.slice(slash + 1)];
+}
+const monitorsFirst = (a: string, b: string) => Number(b.startsWith('monitor/')) - Number(a.startsWith('monitor/'));
 /** The app reports that send a request by themselves. */
 const monitorsOf = (db: Db, name: string) =>
 	db.monitors.filter((m) => m.kind === 'app' && m.config.request === name).map((m) => m.name);
@@ -720,7 +850,7 @@ export const seedPlugin = (file: string, runbook: Runbook, at: string): { plugin
 		ask: 'always'
 	};
 	const { slug, title, body, checks } = runbook;
-	const { method, url, headers, answer, description } = request;
+	const { name, method, url, headers, answer, description } = request;
 	return {
 		request,
 		plugin: {
@@ -731,7 +861,7 @@ export const seedPlugin = (file: string, runbook: Runbook, at: string): { plugin
 				'request/heating-status': {
 					itemId: request.name,
 					source: JSON.stringify(asked.it),
-					made: JSON.stringify([method, url, headers, null, answer, description])
+					made: JSON.stringify([name, method, url, headers, null, answer, description, request.class, null])
 				},
 				'runbook/heating-cold': {
 					itemId: runbook.id,

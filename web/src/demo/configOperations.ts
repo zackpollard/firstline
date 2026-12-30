@@ -176,6 +176,11 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 
 	let pingKey: PingKey = { hint: '', createdAt: null, managed: false };
 
+	const pausedRequest = (name: string) =>
+		world.db.plugins.some(
+			(p) => !p.enabled && Object.entries(p.copies).some(([key, copy]) => key.startsWith('request/') && copy.itemId === name)
+		);
+	const paused = 'the plugin that brought its request is switched off';
 	/** Why an app report can't use the request it names, as the server says it. */
 	const usableRequest = (name: string): string => {
 		const request = world.db.catalog.requests.find((r) => r.name === name);
@@ -687,6 +692,7 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			const name = body.config.request ?? '';
 			// As the server does: the try itself is in the audit log, with the request it asked.
 			world.audit(me(user), 'monitor.try', 'monitor', world.id('try'), { request: name });
+			if (pausedRequest(name)) return { notAsked: paused, latencyMs: 0, report: null };
 			const request = world.db.catalog.requests.find((r) => r.name === name)!;
 			// A request sent from a runner that's away can't be asked.
 			if (request.runner) {
@@ -799,12 +805,16 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			return { url: `${ADDRESS}/hb/${value}` };
 		},
 		runMonitor: async ({ path }) => {
-			const { kind, enabled, uncheckedSince } = world.find(world.db.monitors, path.id);
+			const { kind, enabled, uncheckedSince, config, checkId } = world.find(world.db.monitors, path.id);
 			if (kind === 'heartbeat') throw refuse('kind', 'a heartbeat waits for pings and has nothing to run');
 			if (!enabled) throw new Refusal(409, 'this monitor is turned off');
 			await pause(700);
 			if (world.db.monitors.find((m) => m.id === path.id)?.runnerId === 'run_vega')
 				throw new Refusal(409, "vega isn't connected, so nothing checks this");
+			if (kind === 'app' && pausedRequest(config.request ?? '')) {
+				world.setCheck(checkId, 'unknown', paused);
+				return world.patch(world.db.monitors, path.id, { lastError: paused });
+			}
 			if (uncheckedSince) return world.find(world.db.monitors, path.id); // still nobody can look
 			const monitor = world.patch(world.db.monitors, path.id, {
 				lastRunAt: world.now(),

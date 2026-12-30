@@ -24,6 +24,7 @@ export const kinds: Record<ItemKind, { one: string; many: string; href: (item: {
 	},
 	runbook: { one: 'Runbook', many: 'Runbooks', href: ({ itemId }) => resolve(`runbooks/${itemId}`) },
 	checkRule: { one: 'Check rule', many: 'Check rules', href: () => resolve('signals/rules') },
+	monitor: { one: 'App report', many: 'App reports', href: ({ itemId }) => resolve(`signals/monitors/${itemId}`) },
 	toolServer: { one: 'Tool server', many: 'Tool servers', href: () => resolve('responder/tools') }
 };
 export const order = Object.keys(kinds) as ItemKind[];
@@ -104,7 +105,13 @@ export function startWith(look: Looked): Wanted {
 				!item.monitors.length &&
 				(step === 'install' || (step === 'update' && item.state === 'new')),
 			replace:
-				sure && step === 'update' && canReplace(item) && !item.changed && item.kind !== 'checkRule' && !item.monitors.length,
+				sure &&
+				step === 'update' &&
+				canReplace(item) &&
+				!item.running &&
+				!item.changed &&
+				item.kind !== 'checkRule' &&
+				!item.monitors.length,
 			componentId: '',
 			suggested: false
 		}
@@ -118,10 +125,17 @@ export function startWith(look: Looked): Wanted {
 	};
 }
 
+/** A report can only send the copy of its request from this plugin. */
+export function needsRequest(look: Looked, wanted: Wanted, item: PluginItem) {
+	if (!item.request) return false;
+	const request = look.items.find((r) => r.kind === 'request' && r.name === item.request);
+	return !request || (!here(request) && !(canAdd(request) && wanted.choices[keyOf(request)]?.add));
+}
+
 const taken = (look: Looked, wanted: Wanted) =>
 	look.items.filter((item) => {
 		const choice = wanted.choices[keyOf(item)];
-		return (canAdd(item) && choice?.add) || (canReplace(item) && choice?.replace);
+		return !needsRequest(look, wanted, item) && ((canAdd(item) && choice?.add) || (canReplace(item) && choice?.replace));
 	});
 
 /** How many things are ticked. */
@@ -164,7 +178,7 @@ export function orderFor(look: Looked, file: string, wanted: Wanted): PluginOrde
 	const fields = fieldsFor(look, wanted);
 	const picks = look.items.flatMap((item): NonNullable<PluginOrder['picks']> => {
 		const { kind, name } = item;
-		const choice = wanted.choices[keyOf(item)];
+		const choice = needsRequest(look, wanted, item) ? undefined : wanted.choices[keyOf(item)];
 		// The monitors that were shown, so that one that came since stops it.
 		const monitors = item.monitors.length ? { monitors: item.monitors } : {};
 		if (canReplace(item)) {
@@ -175,6 +189,8 @@ export function orderFor(look: Looked, file: string, wanted: Wanted): PluginOrde
 					name,
 					do: 'replace',
 					overwrite: item.changed,
+					...(item.running && { running: true }),
+					...(item.requestSum && { requestSum: item.requestSum }),
 					...monitors,
 					...(kind === 'toolServer' && { suggested: choice.suggested })
 				}
@@ -210,6 +226,7 @@ export const replacing: Record<ItemKind, string> = {
 	request: 'It asks for approval every time again.',
 	runbook: "It's a draft again until somebody takes it over, and the responder can't see it until then.",
 	checkRule: 'It counts at once. The source and the component that you gave it stay.',
+	monitor: 'It stays on or off as it is. How many failures count and the settings on its checks stay too.',
 	toolServer: "It's switched off again. If its address is another one, its login is gone."
 };
 

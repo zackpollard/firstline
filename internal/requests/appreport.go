@@ -142,7 +142,7 @@ func (s Service) ask(ctx context.Context, m domain.Monitor, audit *askAudit) (co
 		return core.AppAnswer{NotAsked: why}, nil
 	}
 	if v.Plugins[r.Name].Paused {
-		return core.AppAnswer{}, ErrPaused // before its secrets are read for nothing
+		return core.AppAnswer{}, Stopped("the plugin that brought its request is switched off") // before its secrets are read for nothing
 	}
 	out, _, err := v.plan(r, nil)
 	if err != nil {

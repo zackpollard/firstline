@@ -234,8 +234,11 @@ func (f *File) check(p *Problems) {
 	}
 	if f.Code != "" || len(f.Provides) > 0 {
 		f.provides(p)
-	} else if c := f.Content; len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers) == 0 {
+	} else if f.Content.Empty() {
 		p.add("content", "there's nothing in it that somebody could add")
+	}
+	if len(f.Content.Monitors) > 0 && (f.Needs == "" || Older(f.Needs+".0", MonitorsSince)) {
+		p.add("needs", "a plugin with a monitor needs Firstline %s", MonitorsSince)
 	}
 	f.Content.check(p)
 }
@@ -246,6 +249,7 @@ func (c Content) check(p *Problems) {
 	p.many("content.runbooks", len(c.Runbooks), maxItems)
 	p.many("content.checkRules", len(c.CheckRules), maxItems)
 	p.many("content.toolServers", len(c.ToolServers), maxItems)
+	p.many("content.monitors", len(c.Monitors), maxItems)
 	used := map[string]bool{}
 	seen := map[string]bool{}
 	for i, field := range c.Fields {
@@ -372,6 +376,36 @@ func (c Content) check(p *Problems) {
 		p.many(at+".readTools", len(s.ReadTools), maxGlobs)
 		for j, tool := range s.ReadTools {
 			p.glob(inList(at+".readTools", j), tool)
+		}
+	}
+	names = map[string]bool{}
+	for i, m := range c.Monitors {
+		at := inList("content.monitors", i)
+		p.filled(at+".name", m.Name, 100)
+		if names[m.Name] {
+			p.add(at+".name", "there's another monitor with this name")
+		}
+		names[m.Name] = true
+		if m.Kind != domain.MonitorApp {
+			p.add(at+".kind", "use app")
+		}
+		j := slices.IndexFunc(c.Requests, func(r Request) bool { return r.Name == m.Request })
+		if j < 0 {
+			p.add(at+".request", "name a request in this file")
+		} else if r := c.Requests[j]; len(r.Args) > 0 || r.Class != domain.ClassRead && r.Class != domain.ClassOperate {
+			p.add(at+".request", "choose a read or operate request without arguments")
+		}
+		p.fillable(at+".name", inText, m.Name, c, used)
+		p.fillable(at+".help", inText, m.Help, c, used)
+		p.many(at+".expectStatus", len(m.ExpectStatus), maxItems)
+		for _, path := range slices.Concat([]string{m.Read.List, m.Read.Link}, m.Read.ID, m.Read.Text) {
+			p.fixed(at+".read", path)
+		}
+		for _, key := range slices.Sorted(maps.Keys(m.Read.Only)) {
+			p.fixed(at+".read.only", key)
+			for _, value := range m.Read.Only[key] {
+				p.fixed(at+".read.only", value)
+			}
 		}
 	}
 	for i, field := range c.Fields {

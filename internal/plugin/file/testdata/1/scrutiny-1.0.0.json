@@ -1,0 +1,85 @@
+{
+  "format": 1,
+  "id": "scrutiny",
+  "name": "Scrutiny",
+  "version": "1.0.0",
+  "by": "Firstline",
+  "home": "https://github.com/zackpollard/firstline/tree/main/plugins/examples/scrutiny",
+  "needs": "0.24",
+  "content": {
+    "fields": [
+      {
+        "name": "url",
+        "label": "Address",
+        "type": "url",
+        "required": true,
+        "help": "The address of Scrutiny, without /api."
+      }
+    ],
+    "requests": [
+      {
+        "name": "scrutiny-drives",
+        "description": "Lists the drives Scrutiny knows, with their serial numbers, status and last readings. Status 0 is fine, 1 failed the drive's own check, 2 failed Scrutiny's and 3 failed both.",
+        "method": "GET",
+        "url": "${url}/api/summary",
+        "answer": {
+          "fields": [
+            {
+              "name": "Success",
+              "path": "success"
+            },
+            {
+              "name": "Drives",
+              "path": "data.summary"
+            }
+          ]
+        },
+        "class": "read"
+      }
+    ],
+    "runbooks": [
+      {
+        "slug": "scrutiny-drive",
+        "title": "A drive is failing",
+        "checks": [
+          "Drives in Scrutiny – *"
+        ],
+        "body": "1. Look at the pool or array first. Is another drive missing? Is a rebuild under way? Tell the person on call how many more drives it can lose and when the last good backup ran.\n2. Ask for `scrutiny-drives` and find the drive by its serial number. The letters in a name like sdb can move after a restart. Check the host and the label against the bay before anybody touches it.\n3. Open ${url} and compare the last few readings. Pending sectors and uncorrectable sectors that keep growing need attention now. An old count of reallocated sectors that hasn't moved can wait. Power-on hours alone don't say the drive is failing.\n4. Only a person replaces a drive. Leave it in the pool and tell them what you found.\n5. To say \"I know\", mute just this drive's check in Firstline. If the drive has gone, archive it in Scrutiny. The next report leaves it out.\n"
+      }
+    ],
+    "monitors": [
+      {
+        "name": "Drives in Scrutiny",
+        "kind": "app",
+        "request": "scrutiny-drives",
+        "intervalSeconds": 1800,
+        "timeoutSeconds": 20,
+        "expectStatus": [
+          "200-299"
+        ],
+        "read": {
+          "list": "data.summary",
+          "only": {
+            "device.archived": [
+              "false"
+            ],
+            "device.device_status": [
+              "1",
+              "2",
+              "3"
+            ]
+          },
+          "id": [
+            "device.serial_number"
+          ],
+          "text": [
+            "device.device_name",
+            "device.model_name",
+            "device.serial_number"
+          ]
+        },
+        "help": "Check the pool or array first. Find the drive by its serial number in ${url}.\nSee the runbook \"A drive is failing\".\n"
+      }
+    ]
+  }
+}

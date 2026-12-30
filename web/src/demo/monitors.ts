@@ -831,6 +831,8 @@ export function proposalsFrom(db: Db, kind: string): Api.Proposal[] {
  * The demo doesn't read answers itself; internal/appreport is the only reader, on the server.
  */
 export const triedAnswers: Record<string, Api.TryMonitorAnswer> = {
+	'heating-status': { latencyMs: 42, report: { entries: 2, leftOut: 0, unread: 0, problems: [{ text: 'Low pressure' }] } },
+	'library-queues': { latencyMs: 42, report: { entries: 5, leftOut: 0, unread: 0, problems: [{ text: 'Thumbnails' }] } },
 	'photos-status': {
 		latencyMs: 42,
 		report: {

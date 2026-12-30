@@ -11,14 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/requests/exchange"
 )
 
-// Recorded tries one named request, or one call of the code, on answers that the author recorded. Nothing is sent.
+// Recorded tries one named request, an app report or one call of the code, on answers that the author recorded. Nothing is sent.
 type Recorded struct {
 	Name string `json:"-"`
 	// Settings are what somebody would enter for the fields. For the code they're put over its example.
@@ -31,6 +33,11 @@ type Recorded struct {
 	// Request is the name of the one to try, and Args what the responder would fill in.
 	Request string            `json:"request"`
 	Args    map[string]string `json:"args"`
+
+	// A monitor reads the whole answer, before the request picks fields for the responder.
+	Monitor  string   `json:"monitor"`
+	Answer   *Answer  `json:"answer"`
+	Problems []string `json:"problems"`
 
 	// Call is a function of the code, such as lockers.fetch, and Input what it's given.
 	Call  string  `json:"call"`
@@ -97,13 +104,26 @@ func readTest(dir, name string) (Recorded, error) {
 		}
 		return t, errors.New("this can't be read as a test")
 	}
-	return t, t.complete()
+	if err := t.complete(); err != nil || t.Monitor == "" {
+		return t, err
+	}
+	return t, exactNumbers(dir, name)
 }
 
 // complete says what doesn't belong together.
 func (t Recorded) complete() error {
-	if (t.Request == "") == (t.Call == "") {
-		return errors.New("name either a request, or with call a function of the code, such as lockers.fetch")
+	if t.Monitor != "" {
+		if t.Request != "" || t.Call != "" || t.Args != nil || t.Returns != nil || t.Input != nil || !t.Now.IsZero() || t.State != nil || t.Problem != "" {
+			return errors.New("give the monitor an answer and the problems it should find")
+		}
+		if t.Answer == nil || t.Answers != nil || t.Problems == nil {
+			return errors.New("a monitor needs one answer under answer and a list of problems, even if it's empty")
+		}
+		t.Answers = []Answer{*t.Answer}
+	} else if t.Answer != nil || t.Problems != nil {
+		return errors.New("answer and problems are for a monitor")
+	} else if (t.Request == "") == (t.Call == "") {
+		return errors.New("name either a request, a monitor, or with call a function of the code, such as lockers.fetch")
 	}
 	for _, a := range t.Answers {
 		if a.Status < 100 || a.Status > 599 {
@@ -113,7 +133,7 @@ func (t Recorded) complete() error {
 			return errors.New("give the answer either json or text")
 		}
 	}
-	if t.Request != "" {
+	if t.Request != "" || t.Monitor != "" {
 		if len(t.Answers) != 1 {
 			return errors.New("give the request one answer under answers")
 		}
@@ -133,15 +153,56 @@ func (t Recorded) complete() error {
 
 // run returns what's wrong, or nil.
 func (t Recorded) run(f *file.File) error {
+	if t.Monitor != "" {
+		i := slices.IndexFunc(f.Content.Monitors, func(m file.Monitor) bool { return m.Name == t.Monitor })
+		if i < 0 {
+			return fmt.Errorf("there's no monitor called %s", file.Quote(t.Monitor))
+		}
+		m := f.Content.Monitors[i]
+		if t.Answer.Request != "" || t.Settings != nil {
+			t.Request = m.Request
+			if _, err := t.sent(f, *t.Answer); err != nil {
+				return err
+			}
+		}
+		if !(exchange.Request{ExpectStatus: m.ExpectStatus}).StatusAccepted(t.Answer.Status) {
+			return fmt.Errorf("the monitor doesn't take an answer with status %d", t.Answer.Status)
+		}
+		report, err := appreport.Read([]byte(t.Answer.body()), appreport.Rules(m.Read), nil)
+		if err != nil {
+			return err
+		}
+		if report.LeftOut+report.Unread > 0 {
+			return fmt.Errorf("the monitor only looks at the first %d entries and keeps %d problems, and this answer has more. Record a shorter one", appreport.MaxEntries, appreport.MaxProblems)
+		}
+		got := []string{}
+		for _, p := range report.Problems {
+			got = append(got, p.Text)
+		}
+		if !slices.Equal(got, t.Problems) {
+			var hide logins
+			return fmt.Errorf("it finds %s, expected %s", hide.oneLine(got), hide.oneLine(t.Problems))
+		}
+		return nil
+	}
+	answer := t.Answers[0]
+	request, err := t.sent(f, answer)
+	if err != nil {
+		return err
+	}
+	return t.answered(request.Answer, answer)
+}
+
+func (t Recorded) sent(f *file.File, answer Answer) (requests.Request, error) {
 	i := slices.IndexFunc(f.Content.Requests, func(r file.Request) bool { return r.Name == t.Request })
 	if i < 0 {
-		return fmt.Errorf("there's no request called %s", file.Quote(t.Request))
+		return requests.Request{}, fmt.Errorf("there's no request called %s", file.Quote(t.Request))
 	}
 	r := f.Content.Requests[i]
 	fill := file.Filling{Values: map[string]string{}, Secrets: map[string]string{}}
 	for name := range t.Settings {
 		if _, ok := f.Content.Field(name); !ok {
-			return fmt.Errorf("settings: there's no field called %s", file.Quote(name))
+			return requests.Request{}, fmt.Errorf("settings: there's no field called %s", file.Quote(name))
 		}
 	}
 	for _, name := range f.Content.RequestFields(r) {
@@ -149,20 +210,20 @@ func (t Recorded) run(f *file.File) error {
 		if field.Type == file.FieldSecret {
 			// Its value never gets near an answer, so a test doesn't need one.
 			if _, ok := t.Settings[name]; ok {
-				return fmt.Errorf("settings: leave out %s, because a test sends nothing", name)
+				return requests.Request{}, fmt.Errorf("settings: leave out %s, because a test sends nothing", name)
 			}
 			fill.Secrets[name] = name
 			continue
 		}
 		value, err := field.Value(t.Settings[name])
 		if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
-			return fmt.Errorf("settings: %s %s", name, invalid.Message)
+			return requests.Request{}, fmt.Errorf("settings: %s %s", name, invalid.Message)
 		}
 		fill.Values[name] = value
 	}
 	filled, err := fill.Request(r)
 	if err != nil {
-		return err
+		return requests.Request{}, err
 	}
 	args := t.Args
 	if args == nil {
@@ -171,15 +232,14 @@ func (t Recorded) run(f *file.File) error {
 	request := content.ToRequest(filled)
 	sent, err := content.Alone(request).Preview(request, args)
 	if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
-		return fmt.Errorf("args: %s", invalid.Message)
+		return requests.Request{}, fmt.Errorf("args: %s", invalid.Message)
 	} else if err != nil {
-		return err
+		return requests.Request{}, err
 	}
-	answer := t.Answers[0]
 	if first, _, _ := strings.Cut(sent, "\n"); first != answer.Request {
-		return fmt.Errorf("it sends %s, and the answer is for %s", first, domain.Visible(answer.Request))
+		return requests.Request{}, fmt.Errorf("it sends %s, and the answer is for %s", first, domain.Visible(answer.Request))
 	}
-	return t.answered(request.Answer, answer)
+	return request, nil
 }
 
 func (t Recorded) answered(pick requests.Answer, answer Answer) error {
@@ -230,6 +290,7 @@ func (p Plugin) Test(ctx context.Context) (lines []string, ok bool) {
 		p.testCode(ctx, &out)
 	}
 	tried := map[string]bool{}
+	monitored := map[string]bool{}
 	for _, t := range p.Tests {
 		if ctx.Err() != nil {
 			return out.lines, false
@@ -242,10 +303,16 @@ func (p Plugin) Test(ctx context.Context) (lines []string, ok bool) {
 		}
 		out.of(t.Name, t.run(p.File))
 		tried[t.Request] = true
+		monitored[t.Monitor] = true
 	}
 	for _, r := range p.Content.Requests {
 		if !tried[r.Name] && len(r.Answer.Fields) > 0 {
 			out.note(r.Name + " picks fields from an answer, and no test shows that its paths are right.")
+		}
+	}
+	for _, m := range p.Content.Monitors {
+		if !monitored[m.Name] {
+			out.note(m.Name + " reads problems from an answer, and no test shows that it finds the right ones.")
 		}
 	}
 	return out.lines, out.ok && ctx.Err() == nil

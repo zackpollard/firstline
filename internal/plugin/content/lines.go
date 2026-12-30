@@ -41,7 +41,7 @@ func and(parts []string) string {
 func fields(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
-		quoted[i] = file.Quote(name)
+		quoted[i] = domain.Quote(name)
 	}
 	return and(quoted)
 }
@@ -49,7 +49,11 @@ func fields(names []string) string {
 // Lines works out what a file brings from what's in it, and never from what it says about itself.
 func Lines(f *file.File) []Line {
 	if f.Code == "" {
-		return append(offers(f.Content), Line{About: "It can't", Text: "Run anything, read your settings, secrets or files, or act by itself. There's no code in it."})
+		cannot := "Run anything, read your settings, secrets or files, or act by itself."
+		if len(f.Content.Monitors) > 0 { // one that's on asks by itself
+			cannot = "Run anything, or read your settings, secrets or files."
+		}
+		return append(offers(f.Content), Line{About: "It can't", Text: cannot + " There's no code in it."})
 	}
 	lines := codeLines(f)
 	last := lines[len(lines)-1]
@@ -78,6 +82,7 @@ func offers(c file.Content) []Line {
 		{len(c.Requests), "a named request", "named requests"},
 		{len(c.Runbooks), "a runbook", "runbooks"},
 		{len(c.CheckRules), "a check rule", "check rules"},
+		{len(c.Monitors), "an app report", "app reports"},
 		{len(c.ToolServers), "a connection to a tool server", "connections to tool servers"},
 	} {
 		if x.n > 0 {
@@ -149,6 +154,9 @@ func offers(c file.Content) []Line {
 		}
 		lines = append(lines, Line{About: "Requests", Text: "Each asks for approval every time, until you change that. According to the plugin, " + and(says) + "."})
 	}
+	if len(c.Monitors) > 0 {
+		lines = append(lines, Line{About: "App reports", Text: "They start turned off. Once you turn one on, it sends its request on a schedule without asking."})
+	}
 	if len(c.Runbooks) > 0 {
 		lines = append(lines, Line{About: "Runbooks", Text: "A runbook tells the responder what to do. These are drafts that it can't see, until somebody has read them and takes them over."})
 	}
@@ -176,6 +184,6 @@ func Digest(lines []Line) string {
 
 // Compare orders items like a file does.
 func Compare(a, b Key) int {
-	kinds := []string{Request, Runbook, CheckRule, ToolServer}
+	kinds := []string{Request, Runbook, CheckRule, ToolServer, Monitor}
 	return cmp.Or(cmp.Compare(slices.Index(kinds, a.Kind), slices.Index(kinds, b.Kind)), cmp.Compare(a.Name, b.Name))
 }

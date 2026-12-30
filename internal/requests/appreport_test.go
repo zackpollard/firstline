@@ -164,7 +164,7 @@ func TestAskNotAskedWhileThePluginIsOff(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := appMonitor("Library", "status")
-		if answer, err := s.Ask(ctx, m); err != nil || answer.NotAsked != "the plugin it came from is switched off" || calls.Load() != 0 {
+		if answer, err := s.Ask(ctx, m); err != nil || answer.NotAsked != "the plugin that brought its request is switched off" || calls.Load() != 0 {
 			t.Fatalf("%+v %v, after %d calls", answer, err, calls.Load())
 		}
 		if err := s.Usable(ctx, m); err != nil {

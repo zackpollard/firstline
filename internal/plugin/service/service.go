@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -85,11 +86,13 @@ const (
 // Item is an item of a file, and what became of it here.
 type Item struct {
 	content.Item
-	State   string `json:"state" enum:"new,offered,same,newer"`
-	ItemID  string `json:"itemId" doc:"The ID of the copy, or its name if it's a request"`
-	Changed bool   `json:"changed" doc:"Somebody changed the copy"`
-	Draft   bool   `json:"draft" doc:"A runbook that nobody has taken over"`
-	Problem string `json:"problem" doc:"Why it can't be added"`
+	State      string `json:"state" enum:"new,offered,same,newer"`
+	ItemID     string `json:"itemId" doc:"The ID of the copy, or its name if it's a request"`
+	Changed    bool   `json:"changed" doc:"Somebody changed the copy"`
+	Running    bool   `json:"running,omitempty" doc:"The monitor is on. Send this back to replace it"`
+	RequestSum string `json:"requestSum,omitempty" doc:"The digest of the request the monitor would send. Send this back to replace the monitor"`
+	Draft      bool   `json:"draft" doc:"A runbook that nobody has taken over"`
+	Problem    string `json:"problem" doc:"Why it can't be added"`
 	// Before is what an earlier file said. Its title is there too, because the responder reads the one of a request.
 	Before string `json:"before" doc:"The title and the preview of the one in the installed file, if the copy was made from that and this is another version"`
 	Now    string `json:"now" doc:"What the copy says, if somebody changed it"`
@@ -97,6 +100,7 @@ type Item struct {
 	// For a request.
 	Monitors []string `json:"monitors" doc:"The app reports that send it by themselves, without asking. Send them back with a pick that adds or replaces it"`
 	Replaced bool     `json:"replaced" doc:"The last update replaced it, so going back brings the earlier one"`
+	Back     []string `json:"back,omitempty" doc:"The app reports that send the earlier one after going back"`
 	// For check rules.
 	Checks []string `json:"checks" doc:"Checks that a rule would be for now"`
 	Others int      `json:"others" doc:"Checks that it fits as well, but that follow an earlier rule or their own settings"`
@@ -113,9 +117,10 @@ type Made struct {
 // Left is a copy whose item isn't in the file any more.
 type Left struct {
 	content.Key
-	Title   string `json:"title" doc:"What the copy is called here"`
-	ItemID  string `json:"itemId"`
-	Changed bool   `json:"changed"`
+	Title    string   `json:"title" doc:"What the copy is called here"`
+	ItemID   string   `json:"itemId"`
+	Changed  bool     `json:"changed"`
+	Monitors []string `json:"monitors" doc:"The app reports that send this request"`
 }
 
 // Looked is what somebody sees before they agree to a file.
@@ -345,37 +350,36 @@ func (s *Service) Get(ctx context.Context, id string) (*Detail, error) {
 		}
 		d.Looked = *v
 	} else {
-		if d.Left, err = s.left(ctx, id); err != nil {
+		rows, err := s.Store.PluginItems(ctx, id)
+		if err != nil {
 			return nil, err
 		}
 		have, err := s.installed(ctx)
 		if err != nil {
 			return nil, err
 		}
+		d.Left = have.left(rows)
 		d.Uses = s.uses(have, id, o.grant.Lineage)
 	}
 	d.Origin = p.Origin
 	return d, nil
 }
 
-// left is what came from a plugin whose file can't be read any more.
-func (s *Service) left(ctx context.Context, id string) ([]Left, error) {
-	have, err := s.installed(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.Store.PluginItems(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+// left lists the copies that aren't in the file, or all of them if it can't be read.
+func (h *installed) left(rows []domain.PluginItem) []Left {
 	out := []Left{}
 	for _, row := range rows {
-		if sum, here := have.sum(row.Kind, row.ItemID); here && row.Kind != secretItem {
-			out = append(out, Left{Key: content.Key{Kind: row.Kind, Name: row.Name}, Title: have.title(row.Kind, row.ItemID), ItemID: row.ItemID, Changed: sum != row.SHA256})
+		if sum, here := h.sum(row.Kind, row.ItemID); here && row.Kind != secretItem {
+			item := Left{Key: content.Key{Kind: row.Kind, Name: row.Name}, Title: h.title(row.Kind, row.ItemID),
+				ItemID: row.ItemID, Changed: sum != row.SHA256, Monitors: []string{}}
+			if row.Kind == content.Request {
+				item.Monitors = h.unasked(row.ItemID)
+			}
+			out = append(out, item)
 		}
 	}
 	slices.SortFunc(out, func(a, b Left) int { return content.Compare(a.Key, b.Key) })
-	return out, nil
+	return out
 }
 
 // Source is the file as it was installed.
@@ -470,6 +474,8 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 		return nil, err
 	}
 	newer := have.newer(f, copied)
+	back := have.afterBack(copied)
+	fill := file.Filling{Values: g.Values}
 	for _, it := range content.Items(f) {
 		view := Item{Item: it, State: StateNew, Monitors: []string{}, Checks: []string{}}
 		if _, known := old[it.Key]; known {
@@ -480,7 +486,7 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 		sum, here := have.sum(it.Kind, row.ItemID)
 		if wasCopied && here {
 			view.ItemID, view.Changed, view.State = row.ItemID, sum != row.SHA256, StateSame
-			view.Added = before.canGoBack() && row.Previous == added && !have.setUp(it.Kind, row.ItemID) && have.sentBy(it.Kind, row.ItemID) == ""
+			view.Added = before.canGoBack() && row.Previous == added && !have.setUp(it.Kind, row.ItemID) && back.sentBy(it.Kind, row.ItemID) == ""
 			if view.Changed {
 				is, _ := have.copy(it.Kind, row.ItemID)
 				view.Now = content.Now(is)
@@ -495,7 +501,12 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 			}
 			if it.Kind == content.Request {
 				view.Monitors = have.unasked(row.ItemID)
+			}
+			if it.Kind == content.Request || it.Kind == content.Monitor {
 				view.Replaced = before.canGoBack() && replacedBy(row.Previous)
+				if view.Replaced && it.Kind == content.Request {
+					view.Back = back.unasked(row.ItemID)
+				}
 			}
 			if it.Kind == content.ToolServer && (view.State == StateNewer || view.Changed) {
 				view.Notes = append(view.Notes, allowed(have.servers[row.ItemID].Slug, f, it.Name, policy)...)
@@ -529,6 +540,9 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 				}
 			}
 		}
+		if it.Kind == content.Monitor {
+			have.reviewMonitor(&view, f, fill, v.Items)
+		}
 		if it.Kind == content.CheckRule && (view.State != StateSame || view.Changed) {
 			rule, at := ruleOf(f, it.Name), len(have.rules)
 			if old, i := have.rule(row.ItemID); i >= 0 {
@@ -538,12 +552,7 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 		}
 		v.Items = append(v.Items, view)
 	}
-	for key, row := range copied {
-		if sum, here := have.sum(key.Kind, row.ItemID); here && key.Kind != secretItem {
-			v.Left = append(v.Left, Left{Key: key, Title: have.title(key.Kind, row.ItemID), ItemID: row.ItemID, Changed: sum != row.SHA256})
-		}
-	}
-	slices.SortFunc(v.Left, func(a, b Left) int { return content.Compare(a.Key, b.Key) })
+	v.Left = have.left(slices.Collect(maps.Values(copied)))
 	return v, nil
 }
 
@@ -676,8 +685,8 @@ type installed struct {
 	runbooks map[string]domain.Runbook
 	rules    []domain.CheckRule
 	servers  map[string]domain.MCPServer
-	values   []string         // the secrets that have a value
-	reports  []domain.Monitor // the app reports, each of which sends a request by itself
+	values   []string // the secrets that have a value
+	monitors []domain.Monitor
 }
 
 // secretItem is the row of a secret that was entered for a plugin. It isn't an item of the file.
@@ -709,18 +718,20 @@ func (s *Service) installed(ctx context.Context) (*installed, error) {
 	if h.values, err = s.Vault.Names(ctx); err != nil {
 		return nil, err
 	}
-	h.reports, err = s.Store.Monitors(ctx)
-	h.reports = slices.DeleteFunc(h.reports, func(m domain.Monitor) bool { return m.Kind != domain.MonitorApp })
+	h.monitors, err = s.Store.Monitors(ctx)
 	return h, err
 }
 
 // sentBy says which app report uses a copy, or nothing. Without its request it couldn't ask any more.
 func (h *installed) sentBy(kind, id string) string {
-	i := slices.IndexFunc(h.reports, func(m domain.Monitor) bool { return m.Config.Request == id })
-	if kind != content.Request || i < 0 {
+	if kind != content.Request {
 		return ""
 	}
-	return "the monitor " + h.reports[i].Name + " uses it"
+	i := slices.IndexFunc(h.monitors, func(m domain.Monitor) bool { return m.Kind == domain.MonitorApp && m.Config.Request == id })
+	if i < 0 {
+		return ""
+	}
+	return "the monitor " + h.monitors[i].Name + " uses it"
 }
 
 // lost says which app report uses a request and why it couldn't use the next one, or nothing.
@@ -736,8 +747,8 @@ func (h *installed) lost(name string, next requests.Request) (used, why string) 
 // An update makes a request ask again before the responder sends it, but a monitor goes on with the new one.
 func (h *installed) unasked(name string) []string {
 	monitors := []string{}
-	for _, m := range h.reports {
-		if m.Config.Request == name {
+	for _, m := range h.monitors {
+		if m.Kind == domain.MonitorApp && m.Config.Request == name {
 			monitors = append(monitors, m.Name)
 		}
 	}
@@ -774,6 +785,9 @@ func (h *installed) rule(id string) (domain.CheckRule, int) {
 // copy is what an item became here, and whether it's still there.
 func (h *installed) copy(kind, id string) (any, bool) {
 	switch kind {
+	case content.Monitor:
+		m, at := h.monitor(id)
+		return m, at >= 0
 	case content.Request:
 		return h.request(id)
 	case content.Runbook:
@@ -805,6 +819,9 @@ func found[T any](m map[string]T, id string) (any, bool) {
 
 func (h *installed) title(kind, id string) string {
 	switch kind {
+	case content.Monitor:
+		m, _ := h.monitor(id)
+		return m.Name
 	case content.Runbook:
 		return h.runbooks[id].Title
 	case content.CheckRule:
@@ -820,6 +837,9 @@ func (h *installed) managed(kind, id string) bool {
 	switch kind {
 	case content.Request:
 		return h.requests.Managed["request/"+id]
+	case content.Monitor:
+		m, _ := h.monitor(id)
+		return m.Managed
 	case content.Runbook:
 		return h.runbooks[id].Managed
 	case content.CheckRule:
@@ -866,12 +886,13 @@ type previous struct {
 	Request *requests.Request `json:"request,omitempty"`
 	Runbook *domain.Runbook   `json:"runbook,omitempty"`
 	Rule    *domain.CheckRule `json:"rule,omitempty"`
+	Monitor *domain.Monitor   `json:"monitor,omitempty"`
 	Server  *domain.MCPServer `json:"server,omitempty"`
 }
 
 // replaced reports whether the copy itself was replaced, and not only the file that it came from.
 func (v previous) replaced() bool {
-	return v.Request != nil || v.Runbook != nil || v.Rule != nil || v.Server != nil
+	return v.Request != nil || v.Runbook != nil || v.Rule != nil || v.Server != nil || v.Monitor != nil
 }
 
 func (v previous) String() string {
@@ -897,6 +918,8 @@ func (h *installed) remember(row domain.PluginItem) (string, error) {
 		v.Runbook = &is
 	case domain.CheckRule:
 		v.Rule = &is
+	case domain.Monitor:
+		v.Monitor = &is
 	case domain.MCPServer:
 		v.Server = &is
 	}

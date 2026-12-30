@@ -133,6 +133,10 @@ func folder(dir string) (*Plugin, error) {
 	case !errors.Is(err, errNone):
 		note(Code, err)
 	}
+	// A packed file must already say this when it's read for the first time.
+	if monitors, _ := offers["monitors"].([]any); len(monitors) > 0 && manifest["needs"] == nil {
+		manifest["needs"] = file.MonitorsSince
+	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		note(Manifest, errors.New("there's a value in it that JSON doesn't have"))
@@ -327,4 +331,36 @@ func (a *anchors) Visit(n ast.Node) ast.Visitor {
 		return nil
 	}
 	return a
+}
+
+// exactNumbers refuses a number like 1.0, which YAML would pass on as 1. A monitor compares and shows it as the
+// app wrote it.
+func exactNumbers(dir, name string) error {
+	text, err := textOf(dir, name, file.MaxContent)
+	if err != nil {
+		return err
+	}
+	doc, err := parser.ParseBytes([]byte(text), 0)
+	if err != nil {
+		return err
+	}
+	var found rounded
+	if ast.Walk(&found, doc.Docs[0].Body); found.number != "" {
+		return fmt.Errorf("line %d: the monitor compares %s as the app wrote it, and json can't keep that. Give this answer under text", found.line, found.number)
+	}
+	return nil
+}
+
+type rounded struct {
+	line   int
+	number string
+}
+
+func (r *rounded) Visit(n ast.Node) ast.Visitor {
+	if f, ok := n.(*ast.FloatNode); ok && r.number == "" {
+		if raw, err := json.Marshal(f.Value); err != nil || string(raw) != f.Token.Value {
+			r.line, r.number = f.Token.Position.Line, f.Token.Value
+		}
+	}
+	return r
 }
