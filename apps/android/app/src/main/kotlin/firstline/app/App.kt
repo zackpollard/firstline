@@ -46,6 +46,7 @@ class App : Application() {
 
     /** What happens once a day, and whenever there's a reason for it. */
     suspend fun lookAfterServers(opened: Boolean = false) {
+        pages.tidy()
         try {
             phone.nextPushApp()?.let { servers.use(it) }
         } catch (_: Trouble) {

@@ -61,9 +61,10 @@ class Pages(
             } else {
                 val page = Page(state.next, state.registration(instance)?.server, message, at)
                 number = page.number
-                state.copy(next = state.next + 1, pages = state.add(page).kept(at))
+                state.copy(next = state.next + 1, pages = state.add(page))
             }
         }
+        tidy()
         number?.let { show(it).join() }
         val origin = message.arrivedUrl?.let { originOf(it, local) } ?: return
         val server = store.now.registration(instance)?.server?.let(store.now::server) ?: return
@@ -141,10 +142,22 @@ class Pages(
 
     /** Goes on with everything that isn't finished, after the app was stopped or its alarm rang. */
     fun resume(): List<Job> {
+        tidy()
         plan()
         return store.now.pages.filter { it.unfinished }.flatMap { page ->
             if (page.shown) follow(page.number) else listOf(show(page.number))
         }
+    }
+
+    /** Forgets what's too old or too much, also when nothing new arrives. A notification goes with its page, or its buttons would do nothing. */
+    fun tidy() {
+        var gone = emptySet<String>()
+        store.update { state ->
+            val kept = state.pages.kept(now())
+            gone = state.pages.map { it.tag }.toSet() - kept.map { it.tag }.toSet()
+            state.copy(pages = kept)
+        }
+        gone.filter { it in phone.showing() }.forEach(phone::remove)
     }
 
     // The same message can come a second time while the first one is on its way to the screen.

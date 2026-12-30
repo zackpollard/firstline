@@ -104,9 +104,16 @@ fun HomeScreen(model: Model) {
                 val open = model.checks.count { !it.good }
                 Way(Words.NIGHT, if (open == 0) Words.NOTHING_IN_THE_WAY else "${Words.inTheWay(open)}.") { model.go(Screen.Night) }
                 Way(Words.PAIR_ANOTHER, "Or with the same one, for somebody else.") { model.go(Screen.Scan) }
+                Privacy()
             }
         }
     }
+}
+
+@Composable
+fun Privacy() {
+    val context = LocalContext.current
+    Press("Privacy policy") { context.browse("https://github.com/zackpollard/firstline/blob/main/docs/privacy.md") }
 }
 
 @Composable

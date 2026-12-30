@@ -14,7 +14,7 @@ It runs on Android 12 and newer. Pages come through Google's push service withou
 
 The texts that people meet most are in `Words.kt`, and [`apps/contract/words.json`](../contract/words.json) has them for a test.
 
-The app's ID stands in [`gradle.properties`](gradle.properties) and nowhere else. **Choose it before the first release.** A phone takes an app with another ID for another app, so everybody would have to pair again.
+Keep the release ID in [gradle.properties](gradle.properties) for good. Debug builds add `.debug`, so you can install both. Each needs its own pairing.
 
 ## Building
 
@@ -24,10 +24,33 @@ With Java 21 and the Android SDK, in this folder:
 ./gradlew installDebug       # puts it on the phone or emulator that's connected
 ./gradlew testDebugUnitTest  # also tests it against the examples in apps/contract
 ./gradlew lintDebug          # has to find nothing
-./gradlew assembleRelease    # small, and unsigned
+./gradlew assembleRelease    # unsigned unless ANDROID_KEYS is set
 ```
 
-CI does the same.
+## Releases
+
+Local builds default to `dev` and build number 1. [android-version.sh](../../.github/scripts/android-version.sh) prints both Gradle properties for the current commit. A tag like `v0.25.0` gives `0.25.0`. Without a tag you get `dev-` and the short commit ID. The number counts seconds from 1 January 2026 UTC to the commit. Use a newer commit for each Play upload. A second build of the same commit has the same number.
+
+```sh
+../../.github/scripts/android-version.sh
+./gradlew assembleRelease -PversionName=0.25.0 -PversionCode=31406917
+```
+
+For a signed build, set `ANDROID_KEYS` in the environment or use `-PANDROID_KEYS=/path/to/folder`. Keep the folder outside the checkout. It holds the keystore and a private `key.properties` file. Set `storeFile` to the file name in that folder, and fill in `keyAlias`, `storePassword` and `keyPassword`. Keep passwords out of commands and logs.
+
+- [Android release](../../.github/workflows/android-release.yml) tests a published tag and attaches the verified APK and checksum. To run it again, give the full tag, including the `v`.
+- [Google Play internal test](../../.github/workflows/play.yml) runs by hand for the owner. Choose the same tag to get the same version. It runs `bundleRelease` with the separate upload key. For the first upload, tick the box to build only. Download the `play-bundle` artifact and upload the AAB in Play Console.
+
+[google_app.py](../../.github/scripts/google_app.py) uses Python 3 and OpenSSL. Set `GOOGLE_PLAY_KEY` to the whole service account JSON in the environment. Run these from the repository root.
+
+```sh
+python3 -B -m unittest discover -s .github/scripts
+python3 .github/scripts/google_app.py look
+python3 .github/scripts/google_app.py send app-release.aab internal
+python3 .github/scripts/google_app.py listing /path/to/screenshots
+```
+
+[store.sh](store.sh) uses ImageMagick 7 to draw the icon and feature graphic in [store/en-GB](store/en-GB). The listing command replaces the English (UK) text, icon, feature graphic and phone screenshots. Give it a folder with two to eight PNG screenshots in filename order.
 
 ## Trying it
 

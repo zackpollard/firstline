@@ -4,28 +4,38 @@ A pager for your phone. It shows Firstline's pages loudly, in silent mode too, a
 
 It needs Android 12 or newer, and a Firstline that the phone reaches over HTTPS. Keep a second channel beside it, because a phone can be empty, offline or in another room.
 
-There's no app for iPhones. [A phone that wakes you](phone.md) has what works there.
-
 ## Install it
 
-There's no finished build yet, here or in a store. You build it yourself, on a computer with Git, Java 21 and the Android SDK, which comes with [Android Studio](https://developer.android.com/studio).
+1. On your phone, open [Firstline releases on GitHub](https://github.com/zackpollard/firstline/releases). Under **Assets**, download the file called `firstline-android-<version>.apk`. Pick a release without **Pre-release** unless you want to try a test version.
+2. Open the download. If Android asks, go to **Settings** and turn on **Allow from this source** for the browser or file manager you used.
+3. Go back and press **Install**, then **Open**. You can turn **Allow from this source** off again.
 
-1. On the phone, turn on **USB debugging** in its [developer options](https://developer.android.com/studio/debug/dev-options).
-2. Connect the phone to the computer with a cable. Unlock it and allow the computer.
-3. On the computer:
+To update, install the next APK over this one. You stay paired. For help keeping up with releases, add `https://github.com/zackpollard/firstline` to [Obtainium](https://obtainium.imranr.dev/). Firstline doesn't install its own updates.
 
-   ```sh
-   git clone https://github.com/zackpollard/firstline
-   cd firstline/apps/android
-   ./gradlew installDebug
-   ```
+**If you built the app yourself**, Android treats the release as another app. Pair it again and test it before you [unpair the old copy](#take-a-phone-away). Scan the code in the new copy so the old one doesn't open the link.
 
-   If it can't find the SDK, set `ANDROID_HOME` to the SDK's folder.
-4. Turn **USB debugging** off again.
+Google Play is being tested, not open yet. The iPhone app isn't available yet.
 
-To update it, run `git pull` and `./gradlew installDebug` on the same computer. That computer signs the app with a key of its own, and a phone takes no update that's signed with another one. If you change computers, or once there's a finished build, remove the app first and pair the phone again.
+### Check the download
 
-[The app's own page](../apps/android/README.md) has more about building it.
+You can check the file on a computer before you install it. Download the APK and its `.apk.sha256` file into the same folder. Open a terminal there. Use the version you downloaded in place of `0.24.0`.
+
+```sh
+sha256sum -c firstline-android-0.24.0.apk.sha256
+apksigner verify --print-certs firstline-android-0.24.0.apk
+```
+
+The first check should say **OK**. That means the file matches the download on GitHub. On a Mac, use `shasum -a 256 -c` in place of `sha256sum -c`.
+
+The second check tells you who signed it. [apksigner](https://developer.android.com/tools/apksigner) comes with Android SDK Build Tools. Check that it succeeds and that the **certificate SHA-256 digest** matches this, ignoring capital letters.
+
+```
+63F4288A6D9AF8E09F2623BC6A5EB4C2238B0C50A2F930482B81972C6A9D73B4
+```
+
+If either check fails, don't install the file.
+
+[Privacy](privacy.md) explains what stays on your phone and what goes to your server.
 
 ## Pair it
 
@@ -55,7 +65,7 @@ Pages come through Google, so they arrive even where the phone can't reach your 
 - **A newer page about the same incident** takes the place of the older one, even if the older one arrives last.
 - **After a restart** no page arrives until you've unlocked the phone once.
 
-The app keeps what arrived for 30 days. If a page came late, it says how late.
+The app keeps the last 100 messages for up to 30 days. If a page came late, it says how late.
 
 ## Without Google
 
@@ -87,3 +97,24 @@ Pairing again with the same Firstline takes the place of the earlier pairing, al
 In the app, press your Firstline under **This phone**, then **Unpair**. If Firstline doesn't answer, you can press **Forget it anyway**, and then delete the phone's channel in the console yourself.
 
 **A lost phone:** delete its channel under **On call > Channels**, so it gets nothing more. Then open **Profile and paging** from the menu under your name, and sign the phone's browser out under **Where you're signed in**. Until you do, whoever can unlock the phone can use the console as you. They could also read the pages it already got, and acknowledge those that still wait.
+
+## Build it yourself
+
+You need a computer with Git, Java 21 and the Android SDK, which comes with [Android Studio](https://developer.android.com/studio).
+
+1. On the phone, turn on **USB debugging** in its [developer options](https://developer.android.com/studio/debug/dev-options).
+2. Connect the phone to the computer with a cable. Unlock it and allow the computer.
+3. On the computer:
+
+   ```sh
+   git clone https://github.com/zackpollard/firstline
+   cd firstline/apps/android
+   ./gradlew installDebug
+   ```
+
+   If it can't find the SDK, set `ANDROID_HOME` to the SDK's folder.
+4. Turn **USB debugging** off again.
+
+To update it, run `git pull` and `./gradlew installDebug` on the same computer. It signs the app with a key of its own. If you lose that key, unpair and remove your build before you install a new one.
+
+[The developer guide](../apps/android/README.md) has more about building it.

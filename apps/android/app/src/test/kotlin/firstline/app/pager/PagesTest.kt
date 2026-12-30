@@ -449,6 +449,32 @@ class PagesTest {
     }
 
     @Test
+    fun `a message is forgotten after 30 days, also when no other one comes`() = world { first ->
+        first.server { byAda }
+        first.pages.arrived("i", page("a"))
+        delay((29 * 24 * 60).minutes)
+        first.pages.tidy()
+        assertEquals(1, first.store.now.pages.size)
+        delay((2 * 24 * 60).minutes)
+        val second = first.restarted()
+        second.pages.resume()
+        assertEquals(0, second.store.now.pages.size)
+    }
+
+    @Test
+    fun `a notification goes with its page`() = world { w ->
+        w.server { waiting }
+        w.pages.arrived("i", page("old", incident = 1, title = "Mail is slow", loud = false))
+        w.pages.arrived("i", page("older", incident = 2, title = "Photos is down", loud = false))
+        assertEquals(setOf("Mail is slow", "Photos is down"), w.phone.screen.values.map { it.title }.toSet())
+        delay((20 * 24 * 60).minutes)
+        w.pages.arrived("i", page("newer", incident = 2, title = "Photos is still down", loud = false))
+        delay((11 * 24 * 60).minutes)
+        w.pages.tidy()
+        assertEquals("the newer page about that incident keeps its place", listOf("Photos is still down"), w.phone.screen.values.map { it.title })
+    }
+
+    @Test
     fun `opening an incident from an older page ends the newer one's sound for good`() = world { w ->
         w.server { waiting }
         w.pages.arrived("i", page("a"))

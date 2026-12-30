@@ -48,11 +48,11 @@ Firstline notices when a page doesn't arrive on a phone that usually says so, an
 
 A pager that's Firstline's own. A page sounds as an alarm: in silent mode too, and through Do Not Disturb once you allow it. It goes on for two minutes, or until you touch the notification. **Acknowledge** works on the lock screen without unlocking the phone, unless it's set to hide there what messages say.
 
-You have to build it yourself for now. [The Android app](android.md) says how to install it and how to pair your phone. The app lists by itself what would keep a page quiet on that phone, and takes you to each setting. Its channel has a **Night** button like the others.
+[The Android app](android.md) says how to install it and how to pair your phone. The app lists by itself what would keep a page quiet on that phone, and takes you to each setting. Its channel has a **Night** button like the others.
 
 Pages come through Google, which can't read them, or through an app that supports [UnifiedPush](https://unifiedpush.org), such as ntfy.
 
-**On an iPhone** there's no Firstline app. Use Pushover or ntfy with critical alerts to wake you, and Firstline itself on your home screen.
+The iPhone app isn't available yet.
 
 ## Try it at night
 

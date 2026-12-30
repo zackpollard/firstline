@@ -53,6 +53,7 @@ fun StartScreen(model: Model, state: State) = Page {
     Press(Words.SCAN, look = ButtonLook.Primary) { model.go(Screen.Scan) }
     Press(Words.TYPE) { model.go(Screen.Type) }
     Say("If Firstline is open on this phone, press **open it from here** beside the code.")
+    Privacy()
 }
 
 /** What went wrong. A screen reader says it as soon as it's there. */
