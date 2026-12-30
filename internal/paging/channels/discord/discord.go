@@ -32,18 +32,35 @@ func (d Channel) Send(ctx context.Context, m channels.Message) (channels.Result,
 	return channels.Result{}, channels.Post(ctx, d.Client, u.String(), map[string]any{"content": m.Fit(2000, channels.Characters, readable), "allowed_mentions": map[string][]string{"parse": {}}}, nil)
 }
 
-// formatting is what Discord could take for Markdown. A link has to stay as it is.
-var formatting = regexp.MustCompile("https?://\\S+|[\\\\*_~`|<>#\\[\\]]")
+// formatting is what Discord could take for Markdown. A link has to stay as it is. For Discord it ends
+// before a <, so what comes after that could be another one.
+var formatting = regexp.MustCompile("https?://[^\\s<]+|[\\\\*_~`|<>#\\[\\]]")
+
+// brackets is what could turn a text into a link even in a page without a script: the
+// backslash too, or \\[x\\](url) becomes one again. A link has to stay as it is.
+var brackets = regexp.MustCompile(`https?://[^\s<]+|[\\\[\]]`)
+
+// escapeMarks puts a backslash before each character the regexp found on its own; a longer
+// match is a link, which stays as it is.
+func escapeMarks(line string, re *regexp.Regexp) string {
+	return re.ReplaceAllStringFunc(line, func(s string) string {
+		if len(s) > 1 {
+			return s
+		}
+		return `\` + s
+	})
+}
 
 const bar = "│ " // starts each line of a script in an approval
 
 // readable is the whole message. If it has a script, that goes in a code block, because Discord hides
 // what's between two || and swallows pairs of * and _. Those in the text around it could also pair up
-// with one in the script, so they're escaped.
+// with one in the script, so they're escaped. Brackets and the backslash are escaped whether or not
+// there is a script: an app's text is never a link.
 func readable(m channels.Message) string {
 	text := m.Linked()
 	if !strings.Contains("\n"+text, "\n"+bar) {
-		return text
+		return escapeMarks(text, brackets)
 	}
 	var b strings.Builder
 	inScript := false
@@ -55,12 +72,7 @@ func readable(m channels.Message) string {
 		if inScript && strings.Contains(line, "```") {
 			line = strings.ReplaceAll(line, "``", "`\u200b`") // three would end the block
 		} else if !inScript {
-			line = formatting.ReplaceAllStringFunc(line, func(s string) string {
-				if len(s) > 1 {
-					return s
-				}
-				return `\` + s
-			})
+			line = escapeMarks(line, formatting)
 		}
 		b.WriteString(line + "\n")
 	}
