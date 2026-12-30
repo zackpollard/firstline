@@ -141,7 +141,9 @@ describe('toArguments', () => {
 
 it('offers the hosts that the schema lists', () => {
 	expect(hostsFor(logs)).toEqual(['atlas']);
-	expect(hostsFor(spec({}, [], 'storage__list'))).toBeUndefined();
+	for (const name of ['storage__list', 'request_restart', 'repo_read', 'read_web_page'])
+		expect(hostsFor(spec({ incident: {} }, [], name))).toBeUndefined();
+	expect(hostsFor(spec({ runner: { enum: [] } }))).toEqual([]);
 	expect(hostsFor(spec({ runner: {} }, [], 'script_x'))).toEqual([]);
 	const own = { runner: { type: 'string' }, firstline_runner: { enum: ['juno'] } };
 	expect(hostsFor(spec(own, [], 'script_x'))).toEqual(['juno']);
