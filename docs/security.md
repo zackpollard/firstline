@@ -163,6 +163,26 @@ A request can be [sent from a runner](runners.md#sending-a-named-request) instea
 
 An app report sends its request on a schedule, and nobody approves each call: only a request classed `read` or `operate` can back one, and whoever saves the monitor allows its calls. Saving needs the admin role and is in the audit log; the scheduled calls write no entry each. The answer is read where it arrives, so from a runner only the problems leave the host. What the app says is untrusted: shown as text, never as markup, and given to the responder inside the marks for outside data.
 
+## Plugins
+
+A plugin's file comes from a stranger, whoever it says it's by. There's no code in it, so nothing of it runs in Firstline. It can still mislead:
+
+- **A runbook is an instruction to the responder.** It's a draft that the responder can't see until a person takes it over, and that needs the version they've read. A replaced one is a draft again.
+- **A request uses your login.** It asks each time until an admin changes that, also after an update replaced it. An app report sends its request without asking, so an update that would replace that one names the monitor and doesn't tick it. Whether it only reads is what its author says. The page shows its method, address, headers and body. A key you enter is only allowed to go to the hosts of the requests you picked, and is stored under a name of its own, so a file can't choose one that Firstline goes by.
+- **A check rule can make a failure count for less.** It isn't ticked at first, in an update neither, the page lists the checks it would decide for, and it comes after all the rules you have. It can't mute a check.
+- **A tool server gets what the responder sends it.** It starts switched off and without a login, and its tools count as dangerous.
+- **An update goes by an ID that anybody can write.** The page says who made the plugin you have and where it came from. It warns, and ticks nothing, if the file says something else about its maker, or isn't a newer version. A copied name still fools it, so go by where you got the file.
+
+A draft is shown as it's written and not as a page, because Markdown can hold comments that no page shows and that the responder would read. What becomes of each value you enter is said in Firstline's own words, because a label can name one app while the value goes to another.
+
+What the responder reads of a plugin while it's installed, such as a request's description, is marked as text from outside. Characters that nobody can see are refused, so what's shown is what's there.
+
+Only a signed-in admin can look at a file, install, update or remove, and not an API token. What's installed is exactly the file that was shown. Firstline doesn't look for updates, and has no list of plugins that it vouches for. Compare the SHA-256 with what the author publishes.
+
+Whoever renames what came from a plugin changes nothing about that: it's still off with the plugin, and still marked as text from outside. After the plugin is removed, what's left is yours. It counts again even if the plugin was off, and its text isn't marked any more.
+
+When the server fetches a file from an address, that address can see it. An address in your own network works because an admin entered it. A redirect only leads to public ones. What's after the path in an address, or a login in front of its host, doesn't get into the log, the database or the console.
+
 ## Chat accounts and approvals
 
 A private chat ID identifies the account allowed to act as the channel owner. Check it before saving a manually entered number. Treat a Start link, or a code to send to the bot, like a sign-in link. It works once, for ten minutes, with the bot and Firstline user that requested it, and only from a private chat with the bot. After that there’s an hour to save the channel. The console makes the QR code locally. Only a digest of the code is kept. The bot credential is sealed while setup is pending.
@@ -182,7 +202,6 @@ A group can see incident details, questions, output and proposed actions. Use a 
 Anyone who controls the server and its signing key can send their own commands to a runner with `commands.host` or [`ask_for_the_rest`](#hosts-that-ask-for-the-rest) enabled, without waiting for a person. They get everything the runner user can access, including files, credentials and mounted sockets. **Mounting the Docker socket is as good as giving root access to the host.** A shell can use that socket even when the runner’s Docker tools are disabled. A clean environment and a time limit do not isolate a process. Use a dedicated account without sensitive mounts. Leave host commands off when the typed Docker action is enough.
 
 With `commands.containers`, whoever controls the server can run arbitrary scripts as the configured user inside each listed container. With `ask_for_the_rest` that's every container except the read-only ones. That user may be root and may have access to mounted host files, credentials or the Docker socket. Adding `commands.docker` and a network list also lets them connect those containers to listed networks. That may expose services across networks. Keep the network list short and mark protected containers read-only. Commands, claims and output can reach the incident history and the model. Never include credentials.
-
 
 A server operator can read secrets available to the server and change which runners receive them. A person controlling a runner or its target container can read a delivered value. Processes with permission to inspect that environment can too. Use dedicated, limited credentials. Approval cannot prevent an approved command from sending a secret away, writing it to disk, or printing it in a form masking misses. Never enable Docker request-body logging for a runner handling secrets.
 

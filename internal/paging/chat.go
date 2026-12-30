@@ -41,7 +41,10 @@ func LinkCode(text string) bool {
 func (c *Channels) bot(ctx context.Context, user string, in core.ChatSetup) (domain.Channel, channels.Chat, error) {
 	var none domain.Channel
 	e, ok := channels.Providers.Lookup(in.Kind)
-	if !ok || e.Display.Chat == nil {
+	if !ok {
+		return none, nil, domain.UnknownKind("paging channel", in.Kind, channels.Providers.With("chat"))
+	}
+	if e.Display.Chat == nil {
 		return none, nil, domain.ErrForbidden
 	}
 	cfg := maps.Clone(in.Config)

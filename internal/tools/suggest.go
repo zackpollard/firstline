@@ -207,7 +207,7 @@ func (s *Service) ruleOf(ctx context.Context, a suggestArgs) (rule domain.Policy
 		case t.platform != nil:
 			return rule, nil, domain.Invalid("tools", "%s is one of Firstline's own tools, which nobody has to approve", name)
 		case t.request != nil && t.request.request.Ask != "policy":
-			return rule, nil, domain.Invalid("tools", "%s asks every time, because an admin set it up like that", name)
+			return rule, nil, domain.Invalid("tools", "%s asks every time, until an admin lets it follow the rules", name)
 		case len(a.Tools) > 1 && t.ownRule():
 			return rule, nil, domain.Invalid("tools", "suggest a rule of its own for %s", name)
 		case len(found) > 0 && (len(found[0].runners) > 0) != (len(t.runners) > 0):

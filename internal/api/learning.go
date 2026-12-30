@@ -70,6 +70,9 @@ func (a *API) acceptExperience(ctx context.Context, in *ByIDSent[acceptBody]) (*
 	if err != nil {
 		return nil, err
 	}
+	if r.Draft {
+		return nil, domain.Conflict("%s is a draft from a plugin. Take it over first, or the responder won't see this line.", r.Title)
+	}
 	if strings.Contains(r.Body, in.Body.Line) {
 		return &r, nil
 	}

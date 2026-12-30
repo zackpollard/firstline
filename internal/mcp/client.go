@@ -67,7 +67,7 @@ func (c *Client) Tools(ctx context.Context) ([]domain.ToolSpec, error) {
 	lists := make([][]domain.ToolSpec, len(servers))
 	var wg sync.WaitGroup
 	for i, srv := range servers {
-		if srv.Enabled {
+		if srv.Counts() {
 			wg.Go(func() { lists[i], _ = c.toolsOf(ctx, srv) })
 		}
 	}
@@ -136,7 +136,7 @@ func (c *Client) Call(ctx context.Context, tool string, args json.RawMessage, ve
 		return core.RunnerResult{NotSent: true}, err
 	}
 	for _, srv := range servers {
-		if srv.Slug == slug && srv.Enabled {
+		if srv.Slug == slug && srv.Counts() {
 			if version != "" && version != store.ServerVersion(srv) {
 				return core.RunnerResult{NotSent: true}, errors.New("the tool server settings changed since approval")
 			}

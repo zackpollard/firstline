@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"path"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -21,19 +19,18 @@ type Admin struct{ c *Client }
 func (c *Client) Admin() *Admin { return &Admin{c: c} }
 
 var (
-	slugForm    = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*$`)
 	headerName  = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 	headerValue = regexp.MustCompile(`^[\t\x20-\x7e\x80-\x{10ffff}]*$`)
 )
 
-const (
-	maxSlug    = 32
-	maxHeaders = 20
-)
+const maxHeaders = 20
 
 // Put adds or changes a server. Headers that aren't given stay as they are.
 func (a *Admin) Put(ctx context.Context, by domain.Actor, s domain.MCPServer, headers *map[string]string) (*domain.MCPServer, error) {
-	address, err := validServer(s)
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	address, err := url.Parse(s.URL)
 	if err != nil {
 		return nil, err
 	}
@@ -130,32 +127,6 @@ func (a *Admin) Tools(ctx context.Context, serverID string) ([]domain.ToolSpec, 
 		return nil, domain.Invalid("", "%s can't be used: %v", srv.Name, err)
 	}
 	return specs, err
-}
-
-func validServer(s domain.MCPServer) (*url.URL, error) {
-	address, err := url.Parse(s.URL)
-	switch {
-	case !slugForm.MatchString(s.Slug) || len(s.Slug) > maxSlug:
-		return nil, domain.Invalid("slug", "must be up to %d lowercase letters and digits, with single underscores between them", maxSlug)
-	case s.Slug == "script" || strings.HasPrefix(s.Slug, "script_"):
-		return nil, domain.Invalid("slug", "can't start with script, which is how runners' scripts are named")
-	case strings.TrimSpace(s.Name) == "":
-		return nil, domain.Invalid("name", "is required")
-	case err != nil || address.Scheme != "http" && address.Scheme != "https" || address.Hostname() == "":
-		return nil, domain.Invalid("url", "must be an http or https address")
-	case address.User != nil:
-		return nil, domain.Invalid("url", "can't hold a password; put it in a header instead")
-	case !s.Class.Valid() || s.Class == domain.ClassPlatform:
-		return nil, domain.Invalid("class", "must be read, operate, write or dangerous")
-	case slices.ContainsFunc(s.ReadTools, badGlob):
-		return nil, domain.Invalid("readTools", "has a pattern that isn't valid")
-	}
-	return address, nil
-}
-
-func badGlob(glob string) bool {
-	_, err := path.Match(glob, "")
-	return err != nil || glob == ""
 }
 
 func validHeaders(headers map[string]string) error {

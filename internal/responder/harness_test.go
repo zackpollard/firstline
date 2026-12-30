@@ -113,7 +113,7 @@ func (h *harness) restart() {
 			Store: h.store, Publisher: h.events, Policy: policy.New(policy.Deps{Store: h.store, Clock: h.clock, Log: log}),
 			Incidents: incidents, Pager: h.pager, Settings: h.settings, Clock: h.clock, Log: log,
 		}),
-		Settings: h.settings, Clock: h.clock, Log: log, Engines: registry, MCPURL: "http://127.0.0.1/mcp", Host: "host-a",
+		Settings: h.settings, Clock: h.clock, Log: log, Engines: &registry, MCPURL: "http://127.0.0.1/mcp", Host: "host-a",
 	})
 }
 

@@ -1,0 +1,8 @@
+# Nothing is sent. This is an answer that you recorded, without anything private in it.
+request: example-name-status
+settings: { url: https://app.example.invalid }
+answers:
+  - request: GET https://app.example.invalid/api/status
+    status: 200
+    json: { version: 2.4.1, queues: [{ name: mail, waiting: 3 }, { name: images, waiting: 0 }] }
+returns: { Version: 2.4.1, Waiting jobs: [3, 0] }

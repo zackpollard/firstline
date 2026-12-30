@@ -130,7 +130,7 @@ func TestInstallTakesOnlyTheEngineThatWasAskedFor(t *testing.T) {
 	api.Capabilities = nil
 	registry.Register(api, installs("remote"))
 	d := h.service.d
-	d.Engines = registry
+	d.Engines = &registry
 	service := New(d)
 
 	must(t, service.Install(h.ctx, domain.System, "second"))

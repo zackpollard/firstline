@@ -1,0 +1,32 @@
+# firstline plugin test   checks this and runs tests/
+# firstline plugin show   shows what somebody sees when they install it
+# firstline plugin pack   makes the file to share
+format: 1
+id: example-name # stays the same for good, because updates go by it
+name: Example name
+version: 0.1.0
+by: "" # you
+home: "" # where people find out more, https://...
+
+content:
+  # What only the person who installs it knows. ${url} below stands for the address they enter, and
+  # {{secret.token}} for the token, which Firstline adds when it sends the request.
+  fields:
+    - { name: url, label: Address, type: url, required: true, help: "The one you open in a browser." }
+    - { name: token, label: API token, type: secret, required: true, help: "One that can only read is enough." }
+
+  # Questions that the responder can ask the app. Each asks for approval until the installer changes that.
+  requests:
+    - name: example-name-status
+      description: Says how Example name is doing. Start here when something about it is slow or fails.
+      class: read
+      method: GET
+      url: "${url}/api/status"
+      headers: { Authorization: "Bearer {{secret.token}}" }
+      # Only these parts of the answer are shown to the responder.
+      answer:
+        fields:
+          - { name: Version, path: version }
+          - { name: Waiting jobs, path: queues.*.waiting }
+
+# Each file in runbooks/ is a runbook. Its checks are patterns for the names of checks.

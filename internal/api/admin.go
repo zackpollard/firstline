@@ -25,6 +25,7 @@ type runbookBody struct {
 	Components []string `json:"components,omitempty"`
 	Checks     []string `json:"checks,omitempty"`
 
+	Draft     *bool      `json:"draft,omitempty" enum:"false" doc:"Send false to take a plugin's draft over. That needs updatedAt, and a person rather than a token."`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty" doc:"updatedAt of the runbook as you read it. If somebody saved it since, the answer is 409. Without it, you replace whatever is there."`
 }
 
@@ -82,7 +83,18 @@ func (a *API) registerKnowledge() {
 			return nil, domain.Invalid("slug", "use lowercase letters, numbers and single dashes")
 		}
 		r.Slug, r.Title, r.Body, r.Components, r.Checks = b.Slug, b.Title, b.Body, b.Components, b.Checks
-		return &r, a.save(ctx, "runbook.save", "runbook", func() string { return r.ID }, r.Title, r.Managed, func(ctx context.Context) error { return a.Store.PutRunbook(ctx, &r) })
+		action := "runbook.save"
+		if r.Draft && b.Draft != nil {
+			// From here on it tells the responder what to do, so somebody has to have read it.
+			if _, err := person(ctx); err != nil {
+				return nil, err
+			}
+			if b.UpdatedAt == nil {
+				return nil, domain.Invalid("updatedAt", "is needed to take a draft over, so that nobody takes over what they haven't read")
+			}
+			r.Draft, action = false, "runbook.adopt"
+		}
+		return &r, a.save(ctx, action, "runbook", func() string { return r.ID }, r.Title, r.Managed, func(ctx context.Context) error { return a.Store.PutRunbook(ctx, &r) })
 	}
 	handleEdit(a, domain.RoleResponder, tagKnowledge, http.MethodPost, "/runbooks", "createRunbook", "Add a runbook", func(ctx context.Context, in *Sent[runbookBody]) (*domain.Runbook, error) {
 		return put(ctx, domain.Runbook{}, in.Body)
@@ -156,7 +168,7 @@ func (a *API) registerAdmin() {
 		if err != nil {
 			return Settings{}, err
 		}
-		value, unknown, err := domain.SettingsSection(in.Section, in.Body)
+		value, unknown, err := domain.SettingsSection(in.Section, in.Body, kinds)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -166,7 +178,7 @@ func (a *API) registerAdmin() {
 			if err != nil {
 				return Settings{}, err
 			}
-			left := stored.Unknown()
+			left := stored.Unknown(kinds)
 			for _, u := range unknown {
 				if !slices.ContainsFunc(left, func(l *domain.UnknownKindError) bool { return *l == *u }) {
 					return Settings{}, u

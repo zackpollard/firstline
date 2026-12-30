@@ -1,0 +1,172 @@
+{
+  "format": 1,
+  "id": "home-assistant",
+  "name": "Home Assistant",
+  "version": "1.0.0",
+  "by": "Firstline",
+  "home": "https://github.com/zackpollard/firstline/tree/main/plugins/examples/home-assistant",
+  "content": {
+    "fields": [
+      {
+        "name": "url",
+        "label": "Address",
+        "type": "url",
+        "required": true,
+        "help": "The one you open in a browser, such as http://homeassistant.example:8123."
+      },
+      {
+        "name": "token",
+        "label": "Long-lived access token",
+        "type": "secret",
+        "required": true,
+        "help": "Make one under your profile in Home Assistant, Security. It can do everything that its user can, so make a user for Firstline. Checking the configuration and restarting need an administrator."
+      }
+    ],
+    "requests": [
+      {
+        "name": "home-assistant-status",
+        "description": "Says whether Home Assistant has finished starting, its version, and whether it's in recovery or safe mode.",
+        "method": "GET",
+        "url": "${url}/api/config",
+        "headers": {
+          "Authorization": "Bearer {{secret.token}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "State",
+              "path": "state"
+            },
+            {
+              "name": "Version",
+              "path": "version"
+            },
+            {
+              "name": "Recovery mode",
+              "path": "recovery_mode"
+            },
+            {
+              "name": "Safe mode",
+              "path": "safe_mode"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "home-assistant-entity",
+        "description": "Says the state of one entity and since when it has it. \"unavailable\" means that its integration can't reach it.",
+        "method": "GET",
+        "url": "${url}/api/states/{entity}",
+        "headers": {
+          "Authorization": "Bearer {{secret.token}}"
+        },
+        "args": {
+          "entity": {
+            "description": "The ID of the entity, such as sensor.freezer_temperature",
+            "pattern": "(automation|binary_sensor|button|climate|cover|event|fan|light|media_player|number|select|sensor|switch|update|water_heater)\\.[a-z0-9_]{1,200}"
+          }
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "State",
+              "path": "state"
+            },
+            {
+              "name": "Since",
+              "path": "last_changed"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "home-assistant-check-config",
+        "description": "Checks the configuration files without changing anything. Run this before any restart.",
+        "method": "POST",
+        "url": "${url}/api/config/core/check_config",
+        "headers": {
+          "Authorization": "Bearer {{secret.token}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Result",
+              "path": "result"
+            },
+            {
+              "name": "Errors",
+              "path": "errors"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "home-assistant-reload-integration",
+        "description": "Reloads the integration that an entity belongs to, which often brings unavailable devices back. Everything else goes on running. The other devices of that integration are gone for a few seconds.",
+        "method": "POST",
+        "url": "${url}/api/services/homeassistant/reload_config_entry",
+        "headers": {
+          "Authorization": "Bearer {{secret.token}}"
+        },
+        "body": {
+          "entity_id": "{entity}"
+        },
+        "args": {
+          "entity": {
+            "description": "An entity of the integration, such as sensor.freezer_temperature",
+            "pattern": "[a-z_]{1,50}\\.[a-z0-9_]{1,200}"
+          }
+        },
+        "class": "operate"
+      },
+      {
+        "name": "home-assistant-restart",
+        "description": "Restarts Home Assistant. No automation runs for a minute or more. It refuses if the configuration is broken. The answer may get lost, because it's what restarts.",
+        "method": "POST",
+        "url": "${url}/api/services/homeassistant/restart",
+        "headers": {
+          "Authorization": "Bearer {{secret.token}}"
+        },
+        "class": "operate"
+      }
+    ],
+    "runbooks": [
+      {
+        "slug": "home-assistant-devices-unavailable",
+        "title": "Devices are unavailable in Home Assistant",
+        "checks": [
+          "Home Assistant devices*",
+          "Zigbee*",
+          "Z-Wave*"
+        ],
+        "body": "Home Assistant itself runs in this state. The question is how much is gone at once.\n\n1. Look at a few entities with `home-assistant-entity`, and compare since when they're unavailable.\n   - **One device**: most likely its battery, its power or its distance. That's for a person at home.\n   - **Everything of one integration at the same minute**: what connects them is gone. For Zigbee and Z-Wave that's the stick and the program that talks to it. For devices in the network it's the access point, the switch or the maker's cloud.\n   - **Everything at once**: Home Assistant was restarted, or lost its own network.\n2. Look at that program or device first. When a USB stick has got another name after a restart of the host, the log says that it can't open the port.\n3. When the cause is gone and the devices don't come back, propose `home-assistant-reload-integration` with one of them. It's much smaller than a restart.\n4. Never open, close, unlock or switch anything to test it. Somebody may be standing there.\n"
+      },
+      {
+        "slug": "home-assistant-down",
+        "title": "Home Assistant doesn't answer",
+        "checks": [
+          "Home Assistant"
+        ],
+        "body": "1. Find out whether it's still starting. After an update it can take ten minutes until it answers, because it changes its database first. The log says so. Don't restart it in that time.\n2. If it answers, ask for `home-assistant-status`. **Recovery mode** means that it couldn't read its configuration: say which file and line the log names. **Safe mode** means that somebody started it without custom integrations.\n3. If the log names a custom integration in `custom_components/` right after an update of Home Assistant, that integration is the likely cause. Tell a person which one, and don't delete it.\n4. If the database is damaged or its disk is full, say so. Home Assistant can run without its history, but throwing the history away is for a person to decide.\n5. Before you propose a restart, check the configuration with `home-assistant-check-config`.\n"
+      }
+    ],
+    "checkRules": [
+      {
+        "name": "restarts",
+        "matchName": "Home Assistant",
+        "graceSeconds": 300
+      }
+    ],
+    "toolServers": [
+      {
+        "slug": "home_assistant",
+        "name": "Home Assistant",
+        "url": "${url}/api/mcp",
+        "class": "write"
+      }
+    ]
+  }
+}

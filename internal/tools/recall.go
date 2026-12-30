@@ -255,7 +255,7 @@ func (s *Service) neighbours(ctx context.Context, a recallArgs) (list []*neighbo
 			if n, err = s.neighbour(ctx, key); err != nil {
 				return nil, false, err
 			}
-			if n.memory != nil && n.memory.Status == "retired" && !a.IncludeRetired {
+			if n == nil || n.memory != nil && n.memory.Status == "retired" && !a.IncludeRetired {
 				n = nil
 			} else {
 				list = append(list, n)
@@ -270,6 +270,7 @@ func (s *Service) neighbours(ctx context.Context, a recallArgs) (list []*neighbo
 	return list, false, nil
 }
 
+// neighbour is nil for a runbook that isn't for the responder.
 func (s *Service) neighbour(ctx context.Context, key string) (*neighbour, error) {
 	switch {
 	case strings.HasPrefix(key, "mem_"):
@@ -280,6 +281,9 @@ func (s *Service) neighbour(ctx context.Context, key string) (*neighbour, error)
 		return &neighbour{id: key, title: inc.Title}, err
 	default:
 		book, err := s.Store.Runbook(ctx, key)
-		return &neighbour{id: key, title: book.Title}, err
+		if err != nil || !book.Counts() {
+			return nil, err
+		}
+		return &neighbour{id: key, title: book.Title}, nil
 	}
 }

@@ -64,11 +64,15 @@ func (s *Service) requestTools(ctx context.Context) ([]tool, error) {
 	}
 	var found []tool
 	for _, r := range settings.Requests {
+		from := settings.Plugins[r.Name]
+		if from.Paused {
+			continue
+		}
 		spec, err := settings.Spec(r)
 		if err != nil {
 			return nil, err
 		}
-		found = append(found, tool{spec: spec, request: &namedRequest{settings, r}})
+		found = append(found, tool{spec: spec, request: &namedRequest{settings, r}, plugin: from.Plugin})
 	}
 	return found, nil
 }

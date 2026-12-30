@@ -20,6 +20,7 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	plugins "github.com/zackpollard/firstline/internal/plugin/service"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -29,6 +30,7 @@ import (
 // the service that owns the data.
 type Deps struct {
 	Requests       *requests.Service
+	Plugins        *plugins.Service
 	Box            *secretbox.Box
 	TestRepository func(context.Context, domain.Repository) error
 	ConfigProblem  func() string
@@ -89,6 +91,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	cfg := huma.DefaultConfig("Firstline", "1")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "", "/api/schemas"
 	cfg.CreateHooks = nil // no $schema fields in responses
+	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
 	cfg.Transformers = append(cfg.Transformers, noNulls, noEcho, versionHeaders)
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		"session": {Type: "apiKey", In: "cookie", Name: "firstline_session"},
@@ -103,29 +106,27 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerRoom()
 	a.registerPaging()
 	a.registerRunners()
+	a.registerPlugins()
 	a.registerPolicy()
 	a.registerResponder()
 	a.registerRepositories()
+	a.registerIntegrations()
 	a.registerRequests()
 	a.registerKnowledge()
 	a.registerAdmin()
 	a.documentVersions()
 	schemas := a.OpenAPI().Components.Schemas.Map()
-	enum := func(schema, property string, values []any) {
-		field := schemas[schema].Properties[property]
-		field.Enum = values
-		field.PrecomputeMessages()
-	}
-	enum("SourceCreate", "kind", domain.SourceKinds())
-	enum("Source", "kind", append(domain.SourceKinds(), string(domain.SourceBuiltin)))
-	enum("Channel", "kind", domain.ChannelKinds())
-	enum("ChannelBody", "kind", domain.ChannelKinds())
-	enum("PageDelivery", "channelKind", domain.ChannelKinds())
-	enum("PublishTarget", "kind", domain.TargetKinds())
-	enum("ResponderSettings", "engine", domain.EngineKinds())
-	// Not an enum, because clients send all stores back to change anything, and one that another
-	// version left behind has to get through.
-	schemas["SecretStore"].Properties["kind"].Examples = domain.SecretStoreKinds()
+	// Not enums, because plugins add kinds while Firstline runs, and what another version left behind
+	// has to get through. The services say what's wrong with one that isn't there.
+	examples := func(schema, property string, values []any) { schemas[schema].Properties[property].Examples = values }
+	examples("SourceCreate", "kind", domain.SourceKinds())
+	examples("Source", "kind", append(domain.SourceKinds(), string(domain.SourceBuiltin)))
+	examples("Channel", "kind", domain.ChannelKinds())
+	examples("ChannelBody", "kind", domain.ChannelKinds())
+	examples("PageDelivery", "channelKind", domain.ChannelKinds())
+	examples("PublishTarget", "kind", domain.TargetKinds())
+	examples("ResponderSettings", "engine", domain.EngineKinds())
+	examples("SecretStore", "kind", domain.SecretStoreKinds())
 	// MarshalJSON also exposes the effective impact.
 	component := a.OpenAPI().Components.Schemas.Map()["IncidentComponent"]
 	component.Properties["impact"] = component.Properties["checkImpact"]

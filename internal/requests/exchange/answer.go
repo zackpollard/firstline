@@ -38,6 +38,24 @@ func (a Answer) clean(value any, exact redact.Exact) any {
 	return value
 }
 
+// Read gives what may be seen of the body of an answer, and the names of the fields it doesn't have.
+func (a Answer) Read(body string, exact redact.Exact) (string, []string) {
+	switch {
+	case a.Text:
+		text := redact.StoredText(exact.Mask(body))
+		if exact.Contains(text) {
+			return dropped, nil
+		}
+		if len(text) > 4096 {
+			text = strings.ToValidUTF8(text[:4096], "")
+		}
+		return text, nil
+	case len(a.Fields) > 0:
+		return a.pick(body, exact)
+	}
+	return "", nil
+}
+
 func (a Answer) pick(body string, exact redact.Exact) (string, []string) {
 	var root any
 	d := json.NewDecoder(strings.NewReader(body))

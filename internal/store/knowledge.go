@@ -10,27 +10,30 @@ import (
 	"github.com/zackpollard/firstline/internal/redact"
 )
 
-const runbookCols = `id, slug, title, body, components, checks, managed, created_at, updated_at`
+const runbookCols = `id, slug, title, body, components, checks, draft, managed, created_at, updated_at`
+
+var runbookSelect = `SELECT ` + runbookCols + fromPlugin("runbook", "runbooks") + ` FROM runbooks`
 
 func scanRunbook(r scanner) (v domain.Runbook, err error) {
-	err = r.Scan(&v.ID, &v.Slug, &v.Title, &v.Body, jsonCol{&v.Components}, jsonCol{&v.Checks}, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
+	err = r.Scan(&v.ID, &v.Slug, &v.Title, &v.Body, jsonCol{&v.Components}, jsonCol{&v.Checks}, &v.Draft, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt}, &v.Plugin, &v.Paused)
 	return v, err
 }
 
 func (s *Store) Runbooks(ctx context.Context) ([]domain.Runbook, error) {
-	return all(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks ORDER BY title, id`)
+	return all(ctx, s, scanRunbook, runbookSelect+` ORDER BY title, id`)
 }
 
 func (s *Store) Runbook(ctx context.Context, runbookID string) (domain.Runbook, error) {
-	return one(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks WHERE id = ?`, runbookID)
+	return one(ctx, s, scanRunbook, runbookSelect+` WHERE id = ?`, runbookID)
 }
 
 func (s *Store) RunbookBySlug(ctx context.Context, slug string) (domain.Runbook, error) {
-	return one(ctx, s, scanRunbook, `SELECT `+runbookCols+` FROM runbooks WHERE slug = ?`, slug)
+	return one(ctx, s, scanRunbook, runbookSelect+` WHERE slug = ?`, slug)
 }
 
 // RunbooksFor returns runbooks that name one of the component slugs, or whose
-// check globs match one of the check names.
+// check globs match one of the check names. Drafts, and those of a plugin that's switched off,
+// aren't for the responder.
 func (s *Store) RunbooksFor(ctx context.Context, componentSlugs, checkNames []string) ([]domain.Runbook, error) {
 	list, err := s.Runbooks(ctx)
 	if err != nil {
@@ -44,7 +47,7 @@ func (s *Store) RunbooksFor(ctx context.Context, componentSlugs, checkNames []st
 				return domain.Glob(glob, name)
 			})
 		})
-		if byComponent || byCheck {
+		if r.Counts() && (byComponent || byCheck) {
 			out = append(out, r)
 		}
 	}
@@ -57,10 +60,10 @@ func (s *Store) PutRunbook(ctx context.Context, v *domain.Runbook) error {
 		v.ID, v.CreatedAt = id.New("rbk"), now
 	}
 	v.UpdatedAt = now
-	_, err := s.exec(ctx, `INSERT INTO runbooks (`+runbookCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(ctx, `INSERT INTO runbooks (`+runbookCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, body = excluded.body, components = excluded.components,
-			checks = excluded.checks, managed = excluded.managed, updated_at = excluded.updated_at`,
-		v.ID, v.Slug, v.Title, v.Body, asJSON(v.Components), asJSON(v.Checks), v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt))
+			checks = excluded.checks, draft = excluded.draft, managed = excluded.managed, updated_at = excluded.updated_at`,
+		v.ID, v.Slug, v.Title, v.Body, asJSON(v.Components), asJSON(v.Checks), v.Draft, v.Managed, ms(v.CreatedAt), ms(v.UpdatedAt))
 	return err
 }
 

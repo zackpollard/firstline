@@ -32,14 +32,14 @@ func (v Settings) monitorRequest(m domain.Monitor) (Request, string) {
 		return Request{}, "there's no request called " + name
 	}
 	r := v.Requests[i]
-	if why := unusable(r); why != "" {
+	if why := ForMonitor(r); why != "" {
 		return Request{}, why
 	}
 	return r, ""
 }
 
-// unusable says why a request can't back a monitor: its class or its arguments.
-func unusable(r Request) string {
+// ForMonitor says why a request can't back a monitor, or nothing: its class or its arguments.
+func ForMonitor(r Request) string {
 	if r.Class == domain.ClassWrite {
 		return "the request " + r.Name + " has the class write, and a monitor only reads"
 	}
@@ -55,7 +55,7 @@ func unusable(r Request) string {
 func (v Settings) UsableRequests() map[string]bool {
 	out := map[string]bool{}
 	for _, r := range v.Requests {
-		out[r.Name] = unusable(r) == ""
+		out[r.Name] = ForMonitor(r) == ""
 	}
 	return out
 }
@@ -140,6 +140,9 @@ func (s Service) ask(ctx context.Context, m domain.Monitor, audit *askAudit) (co
 	r, why := v.monitorRequest(m)
 	if why != "" {
 		return core.AppAnswer{NotAsked: why}, nil
+	}
+	if v.Plugins[r.Name].Paused {
+		return core.AppAnswer{}, ErrPaused // before its secrets are read for nothing
 	}
 	out, _, err := v.plan(r, nil)
 	if err != nil {
@@ -506,7 +509,7 @@ func (s Service) ForRunnerReport(ctx context.Context, o Order, call, runner stri
 	if r.Runner != runner {
 		return nil, nil, ErrChanged
 	}
-	if why := unusable(r); why != "" {
+	if why := ForMonitor(r); why != "" {
 		return nil, nil, Stopped(why)
 	}
 	out, _, err := v.plan(r, o.Args)
@@ -561,8 +564,8 @@ func (s Service) RefuseMonitorsInUse(ctx context.Context, old, next Catalog) err
 		switch {
 		case had && !has:
 			return domain.Invalid("requests", "%s uses the request %s", m.Name, name)
-		case had && has && unusable(was) == "" && unusable(now) != "":
-			why := unusable(now)
+		case had && has && ForMonitor(was) == "" && ForMonitor(now) != "":
+			why := ForMonitor(now)
 			why = strings.TrimPrefix(why, "the request "+name+" ")
 			return domain.Invalid("requests", "%s uses the request %s: it %s", m.Name, name, why)
 		}

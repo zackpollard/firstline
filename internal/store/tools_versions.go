@@ -111,9 +111,12 @@ func (s *Store) BindRepository(ctx context.Context, call domain.ToolCall) error 
 // BindToolServer records which settings of a tool server a call was made with.
 func (s *Store) BindToolServer(ctx context.Context, call domain.ToolCall) error {
 	slug, _, _ := strings.Cut(call.Tool, "__")
-	server, err := one(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers WHERE slug=? AND enabled`, slug)
+	server, err := one(ctx, s, scanMCP, mcpSelect+` WHERE slug=? AND enabled`, slug)
 	if err != nil {
 		return err
+	}
+	if !server.Counts() {
+		return domain.ErrNotFound
 	}
 	version := ServerVersion(server)
 	if call.GrantID != "" {
@@ -247,7 +250,7 @@ func (s *Store) GrantChanged(ctx context.Context, g ToolGrant) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	m, err := one(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers WHERE slug=?`, slug)
+	m, err := one(ctx, s, scanMCP, mcpSelect+` WHERE slug=?`, slug)
 	if errors.Is(err, domain.ErrNotFound) {
 		return "the tool server was deleted", nil
 	}

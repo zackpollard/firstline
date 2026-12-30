@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -43,22 +44,33 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var dropped bool
-	err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
-		// The token or mapping may have changed while the body was arriving.
-		current, err := s.Store.LockSourceByHash(ctx, hash)
-		if err != nil {
+	// A parser can take its time, so it runs while nothing is locked. The source may change until it's
+	// done, or while the body was arriving. Then the message is read once more, with its new settings.
+	// Its kind never changes.
+	for {
+		signals, refused := decodeRequest(ctx, body, r.Header, src)
+		var current domain.Source
+		err = s.Store.RetryTx(ctx, func(ctx context.Context) error {
+			var err error
+			if current, err = s.Store.LockSourceByHash(ctx, hash); err != nil {
+				return err
+			}
+			switch {
+			case !current.Enabled || current.ID != src.ID:
+				return domain.ErrNotFound
+			case !bytes.Equal(current.Config, src.Config):
+				return nil
+			case refused != nil:
+				return refused
+			}
+			dropped, err = s.record(ctx, current, string(body), signals)
 			return err
+		})
+		if err != nil || bytes.Equal(current.Config, src.Config) {
+			break
 		}
-		if !current.Enabled || current.ID != src.ID {
-			return domain.ErrNotFound
-		}
-		signals, err := decodeRequest(ctx, body, r.Header, current)
-		if err != nil {
-			return err
-		}
-		dropped, err = s.record(ctx, current, string(body), signals)
-		return err
-	})
+		src = current
+	}
 	if err != nil {
 		s.failure(w, r, src.ID, err)
 		return

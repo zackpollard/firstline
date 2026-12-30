@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,6 +140,42 @@ func TestAskNotAsked(t *testing.T) {
 					t.Errorf("Report %+v, want nil", answer.Report)
 				}
 			})
+		}
+	})
+}
+
+// A request whose plugin is switched off isn't sent, and its secrets aren't read for nothing.
+func TestAskNotAskedWhileThePluginIsOff(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			fmt.Fprint(w, `[]`)
+		}))
+		defer server.Close()
+		s := &Service{DB: db, Secrets: vault.New(db, nil, nil), Clock: clk}
+		saveCatalog(t, ctx, s, Request{Name: "status", Description: "What is wrong", Method: "GET", URL: server.URL, Class: domain.ClassRead})
+		p := domain.Plugin{ID: "acme"}
+		if err := db.PutPlugin(ctx, &p); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PutPluginItem(ctx, domain.PluginItem{PluginID: "acme", Kind: "request", Name: "status", ItemID: "status"}); err != nil {
+			t.Fatal(err)
+		}
+		m := appMonitor("Library", "status")
+		if answer, err := s.Ask(ctx, m); err != nil || answer.NotAsked != "the plugin it came from is switched off" || calls.Load() != 0 {
+			t.Fatalf("%+v %v, after %d calls", answer, err, calls.Load())
+		}
+		if err := s.Usable(ctx, m); err != nil {
+			t.Fatal("the monitor couldn't be saved:", err)
+		}
+		p.Enabled = true
+		if err := db.PutPlugin(ctx, &p); err != nil {
+			t.Fatal(err)
+		}
+		if answer, err := s.Ask(ctx, m); err != nil || answer.NotAsked != "" || calls.Load() != 1 {
+			t.Fatalf("%+v %v, after %d calls", answer, err, calls.Load())
 		}
 	})
 }
