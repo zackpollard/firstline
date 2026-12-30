@@ -24,7 +24,7 @@ type Deps struct {
 	Settings  core.SettingsReader
 	Clock     clock.Clock
 	Log       *slog.Logger
-	Engines   integration.Registry[engines.Engine]
+	Engines   *integration.Registry[engines.Engine]
 	MCPURL    string
 	Host      string // names this machine, for session files
 }

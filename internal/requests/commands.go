@@ -73,7 +73,7 @@ func (s Service) CommandAccess(ctx context.Context, v Settings, runner string, a
 		}
 		d, err := kindOf(st.Kind)
 		if err != nil {
-			return none, Stopped("this version of Firstline can't read the store " + k.Store)
+			return none, Stopped("the store " + k.Store + " can't be read: " + err.Error())
 		}
 		if d.CheckKey(k.Key) != nil {
 			return none, Stopped(domain.Quote(k.Key) + " isn't a whole key of the store " + k.Store + ". " + d.Display.Key.Help)
@@ -154,6 +154,7 @@ func (s Service) CommandValues(ctx context.Context, call domain.ToolCall, runner
 	refs, _ := runnerproto.Bindings(a.String("secrets"))
 	values := map[string]string{}
 	opened := map[string]*openStore{}
+	defer s.closeAll(opened)
 	for variable, name := range refs {
 		if err := used(variable, name, name); err != nil {
 			return nil, err

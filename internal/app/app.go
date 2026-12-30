@@ -35,6 +35,7 @@ import (
 	"github.com/zackpollard/firstline/internal/mcp"
 	"github.com/zackpollard/firstline/internal/monitor"
 	"github.com/zackpollard/firstline/internal/paging"
+	plugins "github.com/zackpollard/firstline/internal/plugin/service"
 	"github.com/zackpollard/firstline/internal/policy"
 	_ "github.com/zackpollard/firstline/internal/providers" // everything it can work with
 	"github.com/zackpollard/firstline/internal/publish"
@@ -149,6 +150,9 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 
 // NewWithReader lets a game day serve its own documentation.
 func NewWithReader(ctx context.Context, cfg *config.Config, log *slog.Logger, pages *web.Reader) (*App, error) {
+	if err := HideMemory(); err != nil {
+		log.Warn("other processes of this user can read the server's memory", "error", err)
+	}
 	unlock, err := lockData(cfg)
 	if err != nil {
 		return nil, err
@@ -253,9 +257,23 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	a.chat = chatRooms
 	a.tickers = []core.Ticker{chatRooms, projector, maintenance, monitors, correlator, a.paging, toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
+	installed := &plugins.Service{
+		Store: s, Box: c.Box, Vault: c.Vault, Requests: *named, Servers: external.Admin(), Publisher: c.Bus, Clock: clk,
+		ApplyRules: func(ctx context.Context) error {
+			if err := a.sources.ApplyRules(ctx); err != nil {
+				return err
+			}
+			if err := incidents.RefreshComponents(ctx, nil); err != nil {
+				return err
+			}
+			return projector.Recompute(ctx)
+		},
+	}
+
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
 		Requests:      named,
+		Plugins:       installed,
 		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, MonitorConfig: a.files.Monitors, Box: c.Box, TestRepository: repos.Test,
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,

@@ -129,3 +129,22 @@ func TestOnlyHTTP(t *testing.T) {
 		t.Fatal("opened a file URL")
 	}
 }
+
+// Headers are kept while they're read, so whoever answers must not be able to send them without end.
+func TestHeadersOfAnAnswer(t *testing.T) {
+	for size, ok := range map[int]bool{60 << 10: true, 200 << 10: false} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			for n := 0; n < size; n += 1000 {
+				w.Header().Add("X-A", strings.Repeat("x", 990))
+			}
+		}))
+		res, err := Client(Options{}).Get(s.URL)
+		if err == nil {
+			res.Body.Close()
+		}
+		if (err == nil) != ok {
+			t.Errorf("%d KB of headers: %v", size>>10, err)
+		}
+		s.Close()
+	}
+}

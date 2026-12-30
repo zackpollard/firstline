@@ -62,13 +62,13 @@ type Request struct {
 //	         the fields have to be the ones of the webhook source.
 type Definition struct {
 	integration.Info
-	// Parse reads a message. It runs while the database waits, so it must not call anyone.
+	// Parse reads a message. It can run twice for one, so it must not have effects of its own.
 	// Errors from integration.Invalid go to the sender and to the log. They may name a field
 	// and must not repeat what's in it. Any other error is only said to be one.
 	Parse func(context.Context, Request) ([]Signal, error)
 	// Headers are the headers that Parse needs. It sees no others.
 	Headers []string
-	// Validate checks the settings, which are {} when there are none.
+	// Validate checks the settings, which are {} when there are none. The database waits for it.
 	Validate func(json.RawMessage) error
 	// Example is a real message, which Parse has to read with empty settings.
 	Example []byte

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -158,6 +159,20 @@ type AppRead struct {
 	Link string              `json:"link,omitempty"`
 }
 
+// SecretRef is how a header of a monitor names a stored secret.
+var SecretRef = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_]{1,64})\s*\}\}`)
+
+// Secrets names the stored secrets that the headers refer to.
+func (c MonitorConfig) Secrets() []string {
+	var names []string
+	for _, value := range c.Headers {
+		for _, ref := range SecretRef.FindAllStringSubmatch(value, -1) {
+			names = append(names, ref[1])
+		}
+	}
+	return names
+}
+
 type Monitor struct {
 	ID              string        `json:"id"`
 	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping,app"`
@@ -282,11 +297,12 @@ type CheckRule struct {
 	Managed      bool              `json:"managed"`
 	CreatedAt    time.Time         `json:"createdAt"`
 	UpdatedAt    time.Time         `json:"updatedAt"`
+	FromPlugin
 }
 
 // Matches reports whether the rule applies to a check.
 func (r CheckRule) Matches(c Check) bool {
-	if r.SourceID != nil && *r.SourceID != c.SourceID || r.MatchName != "" && !Glob(r.MatchName, c.Name) {
+	if r.Paused || r.SourceID != nil && *r.SourceID != c.SourceID || r.MatchName != "" && !Glob(r.MatchName, c.Name) {
 		return false
 	}
 	for name, glob := range r.MatchLabels {

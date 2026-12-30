@@ -7,7 +7,7 @@ import (
 )
 
 // ReplaceConsoleCheckRules leaves the file-owned prefix in place, even when
-// the console sends back a copy of it.
+// the console sends back a copy of it. The rules get their IDs.
 func (s *Store) ReplaceConsoleCheckRules(ctx context.Context, rules []domain.CheckRule) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
 		if err := s.LockConfigApply(ctx); err != nil {
@@ -25,18 +25,23 @@ func (s *Store) ReplaceConsoleCheckRules(ctx context.Context, rules []domain.Che
 				start = max(start, r.Position+1)
 			}
 		}
-		console := make([]domain.CheckRule, 0, len(rules))
-		for _, r := range rules {
+		console, at := make([]domain.CheckRule, 0, len(rules)), make([]int, 0, len(rules))
+		for i, r := range rules {
 			old := byID[r.ID]
 			if old.Managed {
 				continue
 			}
+			at = append(at, i)
 			r.ID, r.CreatedAt, r.Managed = old.ID, old.CreatedAt, false
 			console = append(console, r)
 		}
 		if _, err := s.exec(ctx, `DELETE FROM check_rules WHERE NOT managed`); err != nil {
 			return err
 		}
-		return s.insertCheckRules(ctx, console, start)
+		err = s.insertCheckRules(ctx, console, start)
+		for i, r := range console {
+			rules[at[i]].ID = r.ID
+		}
+		return err
 	})
 }

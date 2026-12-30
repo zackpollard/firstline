@@ -1,0 +1,8 @@
+request: immich-resume-queue
+settings: { url: https://photos.example.invalid }
+args: { queue: thumbnailGeneration }
+answers:
+  - request: PUT https://photos.example.invalid/api/queues/thumbnailGeneration
+    status: 200
+    json: { name: thumbnailGeneration, isPaused: false, statistics: { active: 4, completed: 0, failed: 0, delayed: 0, waiting: 408, paused: 0 } }
+returns: { Paused: false, Waiting: 408 }

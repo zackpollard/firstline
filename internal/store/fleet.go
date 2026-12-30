@@ -96,24 +96,26 @@ func (s *Store) ReplacePolicyRules(ctx context.Context, rules []domain.PolicyRul
 
 const mcpCols = `id, slug, name, url, headers_enc, class, read_tools, enabled, managed, last_error, created_at, updated_at`
 
+var mcpSelect = `SELECT ` + mcpCols + fromPlugin("toolServer", "mcp_servers") + ` FROM mcp_servers`
+
 func scanMCP(r scanner) (v domain.MCPServer, err error) {
-	err = r.Scan(&v.ID, &v.Slug, &v.Name, &v.URL, &v.HeadersEnc, &v.Class, jsonCol{&v.ReadTools}, &v.Enabled, &v.Managed, &v.LastError, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
+	err = r.Scan(&v.ID, &v.Slug, &v.Name, &v.URL, &v.HeadersEnc, &v.Class, jsonCol{&v.ReadTools}, &v.Enabled, &v.Managed, &v.LastError, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt}, &v.Plugin, &v.Paused)
 	return v, err
 }
 
 func (s *Store) MCPServers(ctx context.Context) ([]domain.MCPServer, error) {
-	return all(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers ORDER BY name`)
+	return all(ctx, s, scanMCP, mcpSelect+` ORDER BY name`)
 }
 
 func (s *Store) MCPServer(ctx context.Context, serverID string) (domain.MCPServer, error) {
-	return one(ctx, s, scanMCP, `SELECT `+mcpCols+` FROM mcp_servers WHERE id = ?`, serverID)
+	return one(ctx, s, scanMCP, mcpSelect+` WHERE id = ?`, serverID)
 }
 
 // MCPServerForChange reads a server and holds its row until the transaction ends.
 func (s *Store) MCPServerForChange(ctx context.Context, serverID string) (domain.MCPServer, error) {
-	query := `SELECT ` + mcpCols + ` FROM mcp_servers WHERE id = ?`
+	query := mcpSelect + ` WHERE id = ?`
 	if s.Replicated() {
-		query += ` FOR UPDATE`
+		query += ` FOR UPDATE OF mcp_servers`
 	}
 	return one(ctx, s, scanMCP, query, serverID)
 }

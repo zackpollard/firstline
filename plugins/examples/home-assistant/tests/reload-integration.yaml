@@ -1,0 +1,6 @@
+request: home-assistant-reload-integration
+settings: { url: https://home.example.invalid }
+args: { entity: light.hall }
+answers:
+  - request: POST https://home.example.invalid/api/services/homeassistant/reload_config_entry
+    status: 200

@@ -180,7 +180,7 @@ An incident can have three suggestions waiting. Every suggestion and answer is i
 
 **Where it goes.** Rules are read from the top, so the place matters. Firstline puts the new rule directly above the first one that makes the responder ask for all of this now. Rules that are only about a part of it stay above and go on deciding first. So "Ask before restarting the database" still asks after you approve "Restart any container on this host". If a rule denies it, it can't be suggested at all. That's how the default rule "Arbitrary commands" keeps commands out, until you put an "Ask first" rule for `run_command` above it.
 
-**What it can't suggest.** The incident has to have asked for something that the rule fits, and a person must not have said no to all of it. Wildcards for tools, `shell`, anything with a secret and Firstline's own tools are refused, and so are words such as `rm`, `destroy` or `passwd`. That list only catches mistakes. What protects you is that you read the rule before you approve it.
+**What it can't suggest.** The incident has to have asked for something that the rule fits, and a person must not have said no to all of it. Wildcards for tools, `shell`, anything with a secret, Firstline's own tools and named requests that ask every time are refused, and so are words such as `rm`, `destroy` or `passwd`. That list only catches mistakes. What protects you is that you read the rule before you approve it.
 
 If your rules come from files, there's nothing to approve in Firstline. [Copy the rule into the file](config-files.md#policy-rules) instead.
 
