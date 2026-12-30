@@ -204,6 +204,12 @@ func (a *API) registerSignals() {
 			if err := a.Store.ConfigureCheck(ctx, &c); err != nil {
 				return nil, err
 			}
+			// Whoever mutes a problem that's muted along with its monitor wants it to stay that way.
+			if muted := in.Body.Edit.Muted; muted != nil && *muted {
+				if err := a.Store.KeepMuted(ctx, c.ID); err != nil {
+					return nil, err
+				}
+			}
 			if err := a.Store.AppendAudit(ctx, actor(ctx), "check.configure", "check", c.ID, c.Name, in.Body.Edit); err != nil {
 				return nil, err
 			}

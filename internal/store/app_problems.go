@@ -8,6 +8,13 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
+// KeepMuted makes a problem's mute its own, so that unmuting its monitor leaves it. It's for one that is
+// muted already: ConfigureCheck does the same when the mute changes.
+func (s *Store) KeepMuted(ctx context.Context, checkID string) error {
+	_, err := s.exec(ctx, `UPDATE app_problems SET muted_with_monitor = FALSE WHERE check_id = ?`, checkID)
+	return err
+}
+
 const appProblemCols = `key, check_id, text, link, first_seen_at, last_seen_at, over_since, seen, muted_with_monitor`
 
 func scanAppProblem(r scanner) (p domain.AppProblem, err error) {

@@ -718,3 +718,38 @@ func TestTryMonitorBrowserGoesAway(t *testing.T) {
 		}
 	})
 }
+
+// Somebody who starts quietly mutes the monitor, looks at what it finds and mutes what they know about.
+// Those are muted already, with the monitor, and have to stay so when the monitor isn't any more.
+func TestAMutedProblemStaysMutedAfterItsMonitor(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		must(t, db.EnsureBuiltinSource(ctx))
+		c := newConsole(db, clk)
+		m := domain.Monitor{ID: "mon_library", Kind: domain.MonitorApp, Name: "Library health", Enabled: true, IntervalSeconds: 600, FailuresToFire: 2,
+			NextRunAt: clk.Now().Add(time.Hour), Config: domain.MonitorConfig{Request: "library-health"}}
+		own := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID, Name: m.Name, Configured: true}
+		must(t, db.CreateCheck(ctx, &own))
+		m.CheckID = own.ID
+		must(t, db.CreateMonitor(ctx, m, nil))
+		problem := func(key, text string) string {
+			check := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ProblemKey(key), Name: text, State: domain.CheckFiring, Configured: true}
+			must(t, db.CreateCheck(ctx, &check))
+			must(t, db.PutAppProblem(ctx, m.ID, domain.AppProblem{Key: key, CheckID: &check.ID, Text: text, FirstSeenAt: clk.Now(), LastSeenAt: clk.Now(), Seen: 2}))
+			return check.ID
+		}
+		known, unknown := problem("9f2c4a71e0b3d585", "Disk full"), problem("b7e19c04d2a8f653", "Tiles missing")
+		edit := func(id, change string) {
+			c.request(t, domain.RoleAdmin, "PATCH", "/checks", `{"ids":["`+id+`"],"edit":`+change+`}`, 200, nil)
+		}
+		edit(own.ID, `{"muted":true}`)
+		edit(known, `{"muted":true}`)
+		edit(unknown, `{"impact":"none"}`) // that's no word about its mute
+		edit(own.ID, `{"muted":false}`)
+		for id, want := range map[string]bool{known: true, unknown: false} {
+			if got, err := db.Check(ctx, id); err != nil || got.Muted != want {
+				t.Errorf("%s: muted is %v, want %v (%v)", got.Name, got.Muted, want, err)
+			}
+		}
+	})
+}
