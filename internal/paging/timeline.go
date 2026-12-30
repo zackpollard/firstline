@@ -2,6 +2,7 @@ package paging
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,4 +67,20 @@ func (s *Service) sentNote(ctx context.Context, p domain.Page) error {
 		Kind: domain.TimelinePage, Title: "Paged " + strings.Join(people, ", "), Data: data,
 	})
 	return err
+}
+
+// silentNote says who may not have got the step that's over, which can be why the next one came early.
+func (s *Service) silentNote(ctx context.Context, p domain.Page, r roster, now time.Time) error {
+	if by := silentSince(p); by.IsZero() || by.After(now) {
+		return nil
+	}
+	var people []string
+	for _, d := range p.Deliveries {
+		if u, ok := r.users[d.UserID]; ok && d.Step == p.Step && d.ArriveBy != nil {
+			people = append(people, domain.Visible(nameOf(u)))
+		}
+	}
+	slices.Sort(people)
+	return s.note(ctx, domain.System, p, "No sign that the page reached "+strings.Join(slices.Compact(people), ", "),
+		"A phone or browser that usually says when a page arrives hasn't. It may be off or have no connection.")
 }

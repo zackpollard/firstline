@@ -48,8 +48,8 @@ func (s *Store) ClaimPageDelivery(ctx context.Context, d domain.PageDelivery, no
 }
 
 func (s *Store) RecordPageDelivery(ctx context.Context, d domain.PageDelivery) error {
-	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,cancel_token_enc=?,error=?,sent_at=?,acked_at=?
- WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.CancelTokenEnc, d.Error, msPtr(d.SentAt), msPtr(d.AckedAt), d.ID, d.Attempts)
+	_, err := s.exec(ctx, `UPDATE page_deliveries SET status=?,next_attempt_at=?,provider_ref=?,cancel_token_enc=?,error=?,sent_at=?,arrive_by=?,acked_at=?
+ WHERE id=? AND attempts=? AND status IN ('sending','dropped')`, d.Status, msPtr(d.NextAttemptAt), d.ProviderRef, d.CancelTokenEnc, d.Error, msPtr(d.SentAt), msPtr(d.ArriveBy), msPtr(d.AckedAt), d.ID, d.Attempts)
 	return err
 }
 
@@ -98,9 +98,16 @@ func (s *Store) ClearPageRef(ctx context.Context, d domain.PageDelivery) error {
 
 // A late response about an old subscription must not disable its replacement.
 func (s *Store) PagingChannelResult(ctx context.Context, c domain.Channel, problem string, tested *time.Time, expired bool) error {
-	_, err := s.exec(ctx, `UPDATE channels SET last_error=?,tested_at=COALESCE(?,tested_at),
+	return s.Tx(ctx, func(ctx context.Context) error {
+		if expired { // one that its owner had switched off stays theirs
+			if _, err := s.exec(ctx, `UPDATE devices SET expired=TRUE WHERE channel_id IN (SELECT id FROM channels WHERE id=? AND config_enc=? AND enabled)`, c.ID, c.ConfigEnc); err != nil {
+				return err
+			}
+		}
+		_, err := s.exec(ctx, `UPDATE channels SET last_error=?,tested_at=COALESCE(?,tested_at),
  enabled=CASE WHEN ? THEN FALSE ELSE enabled END WHERE id=? AND config_enc=?`, problem, msPtr(tested), expired, c.ID, c.ConfigEnc)
-	return err
+		return err
+	})
 }
 
 // PagingWake is when the next send, step or hold is due, and nextPoll at the latest

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -29,23 +28,6 @@ const (
 	createLimit = 500
 )
 
-// limiter counts by the minute, in memory.
-type limiter struct {
-	mu     sync.Mutex
-	minute int64
-	counts map[string]int
-}
-
-func (l *limiter) allow(now time.Time, key string, limit int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if minute := now.Unix() / 60; l.counts == nil || l.minute != minute {
-		l.minute, l.counts = minute, map[string]int{}
-	}
-	l.counts[key]++
-	return l.counts[key] <= limit
-}
-
 // Handler takes what jobs report, at our own addresses and at those of Healthchecks.
 func (s *Service) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +38,7 @@ func (s *Service) Handler() http.Handler {
 		code, answer := http.StatusOK, "OK"
 		created, err := s.ping(w, r)
 		// Only requests that find nothing count here, so they can't take the place of real reports.
-		if errors.Is(err, domain.ErrNotFound) && !s.clients.allow(s.Clock.Now(), s.client(r), clientLimit) {
+		if errors.Is(err, domain.ErrNotFound) && !s.clients.Allow(s.Clock.Now(), s.client(r), clientLimit) {
 			err = errTooMany
 		}
 		switch {
@@ -167,7 +149,7 @@ func (s *Service) ping(w http.ResponseWriter, r *http.Request) (created bool, er
 	if err != nil {
 		return false, err
 	}
-	if !s.heartbeats.allow(s.Clock.Now(), m.ID, heartbeatLimit) {
+	if !s.heartbeats.Allow(s.Clock.Now(), m.ID, heartbeatLimit) {
 		return false, errTooMany
 	}
 	if !m.Enabled { // which isn't a reason for the job to fail

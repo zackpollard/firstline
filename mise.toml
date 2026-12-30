@@ -28,3 +28,8 @@ run = "CGO_ENABLED=0 go build -trimpath -o dist/firstline ./cmd/firstline"
 [tasks.postgres]
 description = "Start a throwaway Postgres for tests"
 run = "docker run --rm -d --name firstline-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql postgres:18-alpine -c fsync=off -c max_connections=400"
+
+[tasks.android]
+description = "Test, check and build the Android app. Needs Java 21 and the Android SDK"
+dir = "apps/android"
+run = "./gradlew testDebugUnitTest lintDebug assembleDebug"

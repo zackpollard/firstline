@@ -21,7 +21,7 @@ Leave **Approve from this chat** off unless you want to make decisions in Slack.
 - **A page in a channel mentions you.** That takes a linked account. Until then it mentions nobody, and rings only for those who get a notification for every message there.
 - **There are no silent messages in Slack.** What else comes in a channel mentions nobody. But in your private chat with the bot, each message makes a sound. Changes to a card never do.
 - **You follow a thread once you’ve written in it.** Slack then tells you about each new message there. To stop that, open the thread’s menu and turn off its notifications.
-- **[Pausing notifications](https://slack.com/help/articles/214908388-Pause-your-Slack-notifications) silences pages too.** Muting the channel leaves only a badge. Slack can also hold back notifications on your phone while you’re active on a computer. If a page has to wake you, add a second channel, such as a phone call.
+- **[Pausing notifications](https://slack.com/help/articles/214908388-Pause-your-Slack-notifications) silences pages too.** Muting the channel leaves only a badge. Slack can also hold back notifications on your phone while you’re active on a computer. If a page has to wake you, add a second channel, such as a phone call or [an app that sounds in silent mode](phone.md).
 
 ## In a channel
 

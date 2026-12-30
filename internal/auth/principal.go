@@ -3,6 +3,7 @@ package auth
 
 import (
 	"context"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -11,7 +12,9 @@ import (
 type Principal struct {
 	User      *domain.User
 	SessionID string
-	Token     *domain.APIToken
+	// SignInEnds is when a session is over, however often it's used.
+	SignInEnds *time.Time
+	Token      *domain.APIToken
 }
 
 // Actor is how the principal is named in timelines and the audit log.

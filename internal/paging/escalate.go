@@ -30,6 +30,54 @@ func anyInHours(steps []core.OnCallStep) bool {
 	})
 }
 
+func anyone(pages func(int) []domain.PageDelivery, from, to int) bool {
+	for step := from; step < to; step++ {
+		if len(pages(step)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// silentSince is when a device should have said that the current step's page arrived. It's zero
+// unless one that usually says so was sent the page, and nothing at all has said so. Whatever is
+// still being tried can reach the same person, so that has its time first.
+func silentSince(p domain.Page) (by time.Time) {
+	for _, d := range p.Deliveries {
+		if d.Round != p.Round || d.Step != p.Step {
+			continue
+		}
+		if d.ArrivedAt != nil || d.Status == domain.DeliveryPending || d.Status == domain.DeliverySending {
+			return time.Time{}
+		}
+		if d.ArriveBy != nil && d.ArriveBy.After(by) {
+			by = *d.ArriveBy
+		}
+	}
+	return by
+}
+
+// roundEnds is when the round is over by the policy, counted from what was sent in it. A step that came
+// early because a phone was silent changes nothing about that.
+func roundEnds(p domain.Page, policy domain.EscalationPolicy) (end time.Time) {
+	for step := firstStep(p); step <= p.Step; step++ {
+		var sent time.Time
+		for _, d := range p.Deliveries {
+			if d.Round == p.Round && d.Step == step && d.SentAt != nil {
+				sent = earlier(sent, *d.SentAt)
+			}
+		}
+		if sent.IsZero() {
+			continue
+		}
+		if sent.After(end) {
+			end = sent
+		}
+		end = end.Add(time.Duration(policy.Steps[max(step, 0)].WaitMinutes) * time.Minute)
+	}
+	return end
+}
+
 // A step with deliveries is frozen, even when a rota changes underneath it.
 // A future NextAt without deliveries is the pause after a failed round.
 func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.Time) (domain.Page, []domain.PageDelivery) {
@@ -42,10 +90,27 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 		p.Step, p.NextAt = first, nil
 	}
 	call := r.onCall(policy, p.LeadUserID, now)
+	urgent := p.Urgency == domain.UrgencyUrgent
+	toldLead := false // in this round, with everything that the page is about
+	// pages is what a step sends now, to everybody it reaches.
+	pages := func(step int) (queue []domain.PageDelivery) {
+		for _, person := range call.Steps[step-first].People {
+			if !urgent && !person.InHours || toldLead && p.LeadUserID != nil && person.UserID == *p.LeadUserID {
+				continue
+			}
+			for _, c := range r.channels[person.UserID] {
+				if c.UrgentOnly && !urgent {
+					continue
+				}
+				queue = append(queue, domain.PageDelivery{PageID: p.ID, UserID: person.UserID, ChannelID: &c.ID, ChannelKind: c.Kind, Step: step, Round: p.Round, CreatedAt: now, Status: domain.DeliveryPending, NextAttemptAt: &now})
+			}
+		}
+		return queue
+	}
 	// Every channel gets one try, but retrying a slow one must not keep the next person
 	// from hearing. This is the page to go back to if it turns out nobody is next.
 	var retrying *domain.Page
-	sentRound, toldLead := false, false
+	sentRound := false
 	for _, d := range p.Deliveries {
 		if d.Round == p.Round && d.SentAt != nil {
 			sentRound = true
@@ -56,6 +121,15 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 	for {
 		if p.Step >= len(policy.Steps) {
 			if sentRound {
+				// A step that came early for a silent phone may have reached nobody. The round still ends
+				// when it would have, or a page would run out while the phone is off for a moment.
+				if end := roundEnds(p, policy); now.Before(end) {
+					if retrying != nil {
+						return *retrying, nil
+					}
+					p.Step, p.NextAt = len(policy.Steps)-1, &end
+					return p, nil
+				}
 				p.RoundsLeft--
 				if p.RoundsLeft <= 0 {
 					if retrying != nil {
@@ -96,8 +170,17 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 			if !sent.IsZero() {
 				wait := policy.Steps[max(p.Step, 0)].WaitMinutes
 				due := sent.Add(time.Duration(wait) * time.Minute)
+				// A repeat never comes early, however silent the phones are. The rounds would be used up, and
+				// it would end sooner.
+				last := !anyone(pages, p.Step+1, len(policy.Steps))
+				if last {
+					due = roundEnds(p, policy)
+				}
 				if p.NextAt != nil {
 					due = *p.NextAt
+				}
+				if by := silentSince(p); !last && !by.IsZero() && by.Before(due) {
+					due = by
 				}
 				if now.Before(due) {
 					p.NextAt = &due
@@ -118,7 +201,6 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 		if p.Status == domain.PageActive && p.NextAt != nil && now.Before(*p.NextAt) {
 			return p, nil
 		}
-		urgent := p.Urgency == domain.UrgencyUrgent
 		if !urgent && call.HeldUntil != nil {
 			if retrying != nil {
 				return *retrying, nil
@@ -133,18 +215,7 @@ func escalate(p domain.Page, policy domain.EscalationPolicy, r roster, now time.
 			sentRound, toldLead = false, false
 		}
 		p.Status, p.NextAt = domain.PageActive, nil
-		var queue []domain.PageDelivery
-		for _, person := range call.Steps[p.Step-first].People {
-			if !urgent && !person.InHours || toldLead && person.UserID == *p.LeadUserID {
-				continue
-			}
-			for _, c := range r.channels[person.UserID] {
-				if c.UrgentOnly && !urgent {
-					continue
-				}
-				queue = append(queue, domain.PageDelivery{PageID: p.ID, UserID: person.UserID, ChannelID: &c.ID, ChannelKind: c.Kind, Step: p.Step, Round: p.Round, CreatedAt: now, Status: domain.DeliveryPending, NextAttemptAt: &now})
-			}
-		}
+		queue := pages(p.Step)
 		if len(queue) > 0 {
 			return p, queue
 		}
