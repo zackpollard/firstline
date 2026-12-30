@@ -2,14 +2,18 @@ package monitor
 
 import (
 	"cmp"
+	"errors"
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/probe"
@@ -32,21 +36,37 @@ func setDefaults(m *domain.Monitor) {
 		if c.Resolver != "" && portless {
 			c.Resolver = net.JoinHostPort(c.Resolver, "53")
 		}
+	case domain.MonitorApp:
+		c.Help = strings.TrimSpace(c.Help)
 	}
 }
 
-func validate(m *domain.Monitor) error {
+// validate checks a monitor's settings as saving does, name included.
+func validate(m *domain.Monitor) error { return validateNamed(m, true) }
+
+// validateNamed checks a monitor's settings. needName is false for a try before saving:
+// somebody tries before they think of a name.
+func validateNamed(m *domain.Monitor, needName bool) error {
 	setDefaults(m)
-	if strings.TrimSpace(m.Name) == "" {
+	if needName && strings.TrimSpace(m.Name) == "" {
 		return domain.Invalid("name", "is required")
+	}
+	low := int64(10)
+	if m.Kind == domain.MonitorApp {
+		low = 300
 	}
 	if scheduled := m.Kind == domain.MonitorHeartbeat && m.Config.Schedule != ""; scheduled && m.IntervalSeconds != 0 {
 		return domain.Invalid("intervalSeconds", "leave it out when there's a schedule")
-	} else if !scheduled && (m.IntervalSeconds < 10 || m.IntervalSeconds > 2678400) {
-		return domain.Invalid("intervalSeconds", "must be between 10 and 2678400")
+	} else if !scheduled && (m.IntervalSeconds < low || m.IntervalSeconds > 2678400) {
+		return domain.Invalid("intervalSeconds", "must be between %d and 2678400", low)
 	}
-	if m.TimeoutSeconds < 1 || m.TimeoutSeconds > 60 {
-		return domain.Invalid("timeoutSeconds", "must be between 1 and 60")
+	maxTimeout := int64(60)
+	if m.Kind == domain.MonitorApp {
+		// An app that tests ten sign-ins one after another needs longer than a probe does.
+		maxTimeout = 300
+	}
+	if m.TimeoutSeconds < 1 || m.TimeoutSeconds > maxTimeout {
+		return domain.Invalid("timeoutSeconds", "must be between 1 and %d", maxTimeout)
 	}
 	if m.FailuresToFire < 1 || m.FailuresToFire > 20 {
 		return domain.Invalid("failuresToFire", "must be between 1 and 20")
@@ -58,6 +78,17 @@ func validate(m *domain.Monitor) error {
 		return domain.Invalid("slug", "use up to 100 small letters, numbers, dashes and underscores")
 	}
 	c := &m.Config
+	if m.Kind != domain.MonitorApp {
+		// A named request and what to read out of its answer are an app report's own settings.
+		switch {
+		case c.Request != "":
+			return domain.Invalid("config.request", "only an app report has one")
+		case c.Read != nil:
+			return domain.Invalid("config.read", "only an app report has one")
+		case c.Help != "":
+			return domain.Invalid("config.help", "only an app report has one")
+		}
+	}
 	if m.RunnerID != nil {
 		if err := validateFromRunner(m.Kind, c); err != nil {
 			return err
@@ -93,8 +124,10 @@ func validate(m *domain.Monitor) error {
 		if c.Hostname == "" || strings.ContainsAny(c.Hostname, " /\r\n\t") || strings.Contains(c.Hostname, ":") && net.ParseIP(c.Hostname) == nil {
 			return domain.Invalid("config.hostname", "expected a name or an address without a port")
 		}
+	case domain.MonitorApp:
+		return validateApp(c)
 	default:
-		return domain.Invalid("kind", "expected heartbeat, http, tcp, dns or ping")
+		return domain.Invalid("kind", "expected heartbeat, http, tcp, dns, ping or app")
 	}
 	return nil
 }
@@ -104,6 +137,8 @@ func validateFromRunner(kind domain.MonitorKind, c *domain.MonitorConfig) error 
 	switch {
 	case kind == domain.MonitorHeartbeat:
 		return domain.Invalid("runnerId", "a heartbeat isn't checked from anywhere, because its job reports here")
+	case kind == domain.MonitorApp:
+		return domain.Invalid("runnerId", "the named request says where it runs")
 	case len(c.Headers) > 0:
 		return domain.Invalid("config.headers", "a check from a runner can't send headers yet")
 	case kind == domain.MonitorHTTP && c.Method != "GET" && c.Method != "HEAD":
@@ -171,6 +206,74 @@ func validateHTTP(c *domain.MonitorConfig) error {
 			}
 		}
 	}
+	for _, status := range c.ExpectStatus {
+		if _, _, ok := probe.StatusRange(status); !ok {
+			return domain.Invalid("config.expectStatus", "expected a status code or range such as 200-299")
+		}
+	}
+	return nil
+}
+
+var requestName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// validateApp checks the settings only an app report has. Whether the named request exists is
+// left to the requests themselves, so a monitor can be written before its request is.
+func validateApp(c *domain.MonitorConfig) error {
+	if c.Request == "" {
+		return domain.Invalid("config.request", "is required")
+	}
+	if len(c.Request) > 100 || !requestName.MatchString(c.Request) {
+		return domain.Invalid("config.request", "use up to 100 small letters, numbers and single dashes between them")
+	}
+	if c.Read == nil {
+		return domain.Invalid("config.read.text", "is required")
+	}
+	if err := appreport.Rules(*c.Read).Validate(); err != nil {
+		var field *appreport.FieldError
+		if errors.As(err, &field) {
+			return domain.Invalid("config.read."+field.Field, "%s", err)
+		}
+		return domain.Invalid("config.read", "%s", err)
+	}
+	read := c.Read
+	switch {
+	case len(read.Only) > 20:
+		return domain.Invalid("config.read.only", "at most 20 fields in only")
+	case len(read.ID) > 20:
+		return domain.Invalid("config.read.id", "at most 20 fields in id")
+	case len(read.Text) > 20:
+		return domain.Invalid("config.read.text", "at most 20 fields in text")
+	}
+	// Paths and values stay short enough to compare and join without bound.
+	tooLong := func(s string) bool { return utf8.RuneCountInString(s) > 200 }
+	type namedPath struct{ field, path string }
+	paths := []namedPath{{"config.read.list", read.List}, {"config.read.link", read.Link}}
+	for _, p := range read.ID {
+		paths = append(paths, namedPath{"config.read.id", p})
+	}
+	for _, p := range read.Text {
+		paths = append(paths, namedPath{"config.read.text", p})
+	}
+	for name, values := range read.Only {
+		if len(values) > 50 {
+			return domain.Invalid("config.read.only", "at most 50 values for one only field")
+		}
+		paths = append(paths, namedPath{"config.read.only", name})
+		for _, v := range values {
+			if tooLong(v) {
+				return domain.Invalid("config.read.only", "a value is at most 200 characters")
+			}
+		}
+	}
+	for _, p := range paths {
+		if tooLong(p.path) {
+			return domain.Invalid(p.field, "a path is at most 200 characters")
+		}
+	}
+	if utf8.RuneCountInString(c.Help) > 2000 {
+		return domain.Invalid("config.help", "at most 2000 characters")
+	}
+	// Some apps answer 400 together with the list when something is wrong.
 	for _, status := range c.ExpectStatus {
 		if _, _, ok := probe.StatusRange(status); !ok {
 			return domain.Invalid("config.expectStatus", "expected a status code or range such as 200-299")

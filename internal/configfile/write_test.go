@@ -2,6 +2,7 @@ package configfile
 
 import (
 	"errors"
+	"log/slog"
 	"net/url"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	probes "github.com/zackpollard/firstline/internal/monitor"
 	_ "github.com/zackpollard/firstline/internal/providers"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 )
@@ -61,6 +63,26 @@ func TestMonitorsAsTheFilesHaveThem(t *testing.T) {
 		add(domain.Monitor{Name: "Nightly backup", Kind: domain.MonitorHeartbeat, Enabled: true, Config: domain.MonitorConfig{Schedule: "0 3 * * *", Timezone: "Europe/London", IgnoreUnfinished: new(true)}}, core.CheckSettings{})
 		add(domain.Monitor{Name: "nightly-backup", Kind: domain.MonitorHeartbeat, Enabled: true, IntervalSeconds: 60}, core.CheckSettings{})
 		add(domain.Monitor{Name: "Sync", Slug: "sync", Kind: domain.MonitorHeartbeat, Enabled: true, IntervalSeconds: 60, Config: domain.MonitorConfig{HeartbeatGrace: 5}}, core.CheckSettings{})
+		// An app report with text that YAML would read as something else, and a help of several lines.
+		// Its request is saved first: a monitor can't be made without the request it names.
+		named := &requests.Service{DB: db, Clock: clk, Log: slog.New(slog.DiscardHandler)}
+		_, err = named.Save(ctx, domain.System, requests.Settings{}, requests.Catalog{
+			Requests: []requests.Request{{
+				Name: "library-test-connections", Description: "Test the app's sign-ins", Method: "POST",
+				URL: "https://library.example/test-connections", Class: domain.ClassOperate,
+			}},
+		})
+		must(t, err)
+		add(domain.Monitor{Name: "Library sign-ins", Kind: domain.MonitorApp, Enabled: true, IntervalSeconds: 86400, Config: domain.MonitorConfig{
+			Request: "library-test-connections",
+			Read: &domain.AppRead{
+				Only: map[string][]string{"isValid": {"false"}, "a: b": {"1.0"}},
+				ID:   []string{"id"},
+				Text: []string{"validationFailures.errorMessage"},
+				Link: "wikiUrl",
+			},
+			Help: "Sign in at the provider.\nMake a new session and paste it into the app's settings.",
+		}}, core.CheckSettings{})
 		for _, text := range awkward {
 			add(web(text, domain.MonitorConfig{URL: "http://a.example/", ExpectBody: text, Headers: map[string]string{"X-Text": text}}), core.CheckSettings{})
 		}
@@ -127,9 +149,28 @@ func TestTheTextForOneMonitor(t *testing.T) {
 	photos := domain.Component{Slug: "photos", Name: "Photos"}
 	must(t, db.PutComponent(ctx, &photos))
 	s := probes.New(probes.Deps{Store: db, Clock: clk, Publisher: bus.New(db, nil), PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}})
+	named := &requests.Service{DB: db, Clock: clk, Log: slog.New(slog.DiscardHandler)}
+	_, err := named.Save(ctx, domain.System, requests.Settings{}, requests.Catalog{
+		Requests: []requests.Request{{
+			Name: "library-test-connections", Description: "Test the app's sign-ins", Method: "POST",
+			URL: "https://library.example/test-connections", Class: domain.ClassOperate,
+		}},
+	})
+	must(t, err)
 	backup, _, err := s.Create(ctx, domain.System, domain.Monitor{Name: "Backup", Kind: domain.MonitorHeartbeat, Enabled: true, IntervalSeconds: 86400, Config: domain.MonitorConfig{HeartbeatGrace: 600}}, core.CheckSettings{ComponentID: &photos.ID})
 	must(t, err)
 	made, err := s.Import(ctx, domain.System, "kuma", []core.MonitorImport{{Key: "1", TheirName: "Photos", Name: "Photos", Kind: domain.MonitorHTTP, IntervalSeconds: 60, Enabled: true, Config: domain.MonitorConfig{URL: "https://photos.example/", Method: "GET"}}})
+	must(t, err)
+	app, _, err := s.Create(ctx, domain.System, domain.Monitor{Name: "Library sign-ins", Kind: domain.MonitorApp, Enabled: true, IntervalSeconds: 86400, Config: domain.MonitorConfig{
+		Request: "library-test-connections",
+		Read: &domain.AppRead{
+			Only: map[string][]string{"isValid": {"false"}},
+			ID:   []string{"id"},
+			Text: []string{"validationFailures.errorMessage"},
+			Link: "wikiUrl",
+		},
+		Help: "Sign in at the provider.",
+	}}, core.CheckSettings{})
 	must(t, err)
 	files := New(fixture(db, clk))
 	for want, ids := range map[string][]string{
@@ -153,6 +194,23 @@ monitors:
     config:
       url: https://photos.example/
 `: {made[0].Monitor.ID},
+		`monitors:
+  - name: Library sign-ins
+    kind: app
+    intervalSeconds: 86400
+    config:
+      request: library-test-connections
+      read:
+        only:
+          isValid:
+            - "false"
+        id:
+          - id
+        text:
+          - validationFailures.errorMessage
+        link: wikiUrl
+      help: Sign in at the provider.
+`: {app.ID},
 	} {
 		if got, err := files.Monitors(ctx, ids); err != nil || got != want {
 			t.Errorf("%v\n%s", err, got)

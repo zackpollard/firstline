@@ -8,18 +8,46 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/probe"
 )
 
-// look checks a monitor's address, from its runner if it has one.
-func (s *Service) look(ctx context.Context, m domain.Monitor) (domain.ProbeResult, error) {
+// look checks a monitor's address, from its runner if it has one. An app report instead asks the
+// app, and reads the problems out of the answer it gets.
+func (s *Service) look(ctx context.Context, m domain.Monitor) (domain.ProbeResult, *appreport.Report, error) {
+	if m.Kind == domain.MonitorApp {
+		return s.ask(ctx, m)
+	}
 	if m.RunnerID == nil {
-		return s.probe(ctx, m), nil
+		return s.probe(ctx, m), nil, nil
 	}
 	setDefaults(&m)
-	return s.Runners.Probe(ctx, m)
+	r, err := s.Runners.Probe(ctx, m)
+	return r, nil, err
+}
+
+// ask puts the monitor's named request to the app. The answer is read where it arrives, so the
+// report comes back ready; a refusal or an unreadable answer is a problem of the look.
+func (s *Service) ask(ctx context.Context, m domain.Monitor) (domain.ProbeResult, *appreport.Report, error) {
+	answer, err := s.Apps.Ask(ctx, m)
+	if err != nil {
+		return domain.ProbeResult{}, nil, err
+	}
+	result := domain.ProbeResult{LatencyMS: answer.LatencyMS}
+	switch {
+	case answer.NotAsked != "":
+		result.NotChecked = answer.NotAsked
+	case answer.Problem != "":
+		result.Problem = answer.Problem
+	case answer.Report == nil:
+		// An answer with nothing in it is not a good look, whoever gave it.
+		result.NotChecked = "the ask gave no answer"
+	default:
+		return result, answer.Report, nil
+	}
+	return result, nil, nil
 }
 
 func (s *Service) probe(ctx context.Context, m domain.Monitor) domain.ProbeResult {

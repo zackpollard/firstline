@@ -206,7 +206,7 @@ func (a *apply) saveMonitor(ctx context.Context, old, m domain.Monitor, c domain
 }
 
 func (a *apply) dropMonitor(ctx context.Context, m domain.Monitor) error {
-	history, err := a.Store.MonitorInIncidents(ctx, m.ID, m.CertificateKey())
+	history, err := a.Store.MonitorTreeInIncidents(ctx, m.ID)
 	if err != nil {
 		return err
 	}

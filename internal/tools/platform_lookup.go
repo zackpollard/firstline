@@ -27,6 +27,7 @@ const (
 	historyShown  = 20
 	historyDays   = 7
 	windowsShown  = 20
+	problemsShown = 20             // an app report's problems that are there now, in get_checks
 	noticePeriod  = 24 * time.Hour // around an incident, for planned maintenance
 )
 
@@ -44,7 +45,7 @@ func (s *Service) lookupTools() []platformTool {
 			`{"type":"object","properties":{"component":{"type":"string","minLength":1,"maxLength":100,"description":"The component's slug, from list_components."}},"required":["component"],"additionalProperties":false}`,
 			s.getComponent),
 		onIncident("get_checks",
-			"The checks behind this incident, with their ID, their state, when they last reported it, whether that was after the last action here ended, their labels, and their latest alerts as the monitoring tools sent them. One of Firstline's own also has when it looks next, its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
+			"The checks behind this incident, with their ID, their state, when they last reported it, whether that was after the last action here ended, their labels, and their latest alerts as the monitoring tools sent them. One of Firstline's own also has when it looks next, its uptime in percent, how long it took to answer, and what a job said in its last runs, with the end of its output. For an app report it also has the problems it names, and `help`, which the people who run this wrote: follow that like a runbook. A monitor's details stand on its first row only; the other rows name the check whose row has them. Firing checks come first, newest joins first within each group. Returns up to 50. Increase offset by the number returned to see more.",
 			`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"state":{"type":"string","enum":["firing","ok","unknown"]}},"additionalProperties":false}`, s.getChecks),
 		define("list_runners",
 			"The hosts you can run tools on, whether each is connected, and the tools it offers.",
@@ -389,6 +390,16 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		Summary string    `json:"summary,omitempty"`
 		Payload string    `json:"payload,omitempty"`
 	}
+	// appReportView says where a problem's check comes from. The app's text and link are data like
+	// the rest of the answer; the sentence is Firstline's own words.
+	type appReportView struct {
+		Sentence string `json:"sentence"`
+		Link     string `json:"link,omitempty"`
+		// OutOfDate says the app didn't answer or nobody can look at it, so what it said may be out
+		// of date. It stands on every problem's row, so a row without the monitor's details still
+		// says so.
+		OutOfDate bool `json:"outOfDate,omitempty"`
+	}
 	type view struct {
 		ID    string    `json:"id"`
 		Name  string    `json:"name"`
@@ -404,9 +415,19 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		Labels  map[string]string `json:"labels,omitempty"`
 		URL     string            `json:"url,omitempty"`
 		Alerts  []alertView       `json:"alerts"`
-		Monitor *monitorView      `json:"monitor,omitempty"`
+		// Monitor is the full description of the monitor behind the check, on the first row of
+		// each monitor only. MonitorDetailsOn names the check whose row has it on the others.
+		Monitor          *monitorView `json:"monitor,omitempty"`
+		MonitorDetailsOn string       `json:"monitorDetailsOn,omitempty"`
+		// AppReport is set when an app reported this check about itself, through its app report.
+		AppReport *appReportView `json:"appReport,omitempty"`
 	}
 	views := []view{}
+	// seenMonitors maps a monitor's ID to the ID of the check whose row has its details, and
+	// outOfDate caches whether what the monitor's app said may be out of date, so every problem's
+	// row can say so.
+	seenMonitors := map[string]string{}
+	outOfDate := map[string]bool{}
 	for _, j := range joined {
 		k, err := s.Store.Check(ctx, j.CheckID)
 		if err != nil {
@@ -423,7 +444,39 @@ func (s *Service) getChecks(ctx context.Context, c platformCall, args checksArgs
 		for _, a := range alerts {
 			v.Alerts = append(v.Alerts, alertView{At: a.OccurredAt, State: string(a.State), Title: a.Title, Summary: a.Summary, Payload: short(a.Payload, 1500)})
 		}
-		if v.Monitor, err = s.monitorOf(ctx, k); err != nil {
+		mon, problem, err := s.Store.AppReportOfCheck(ctx, k)
+		if err != nil {
+			return answer{}, err
+		}
+		if mon != nil {
+			// An app report's monitor has many checks on the incident: its details stand on the
+			// first row only, and the others name that row.
+			if first, seen := seenMonitors[mon.ID]; seen {
+				v.MonitorDetailsOn = first
+			} else {
+				seenMonitors[mon.ID] = k.ID
+				if v.Monitor, err = s.monitorOf(ctx, k, mon); err != nil {
+					return answer{}, err
+				}
+				if v.Monitor != nil {
+					outOfDate[mon.ID] = v.Monitor.OutOfDate
+				}
+			}
+			if _, isProblem := k.ProblemMonitorID(); isProblem {
+				sentence := "An app reported this about itself, through the app report " + mon.Name + "."
+				if k.ExternalKey == mon.ProblemKey(domain.MoreKey) {
+					// What an answer left out is Firstline's count, not the app's own words.
+					sentence = "Firstline counted this: the app report " + mon.Name + " listed more problems than it keeps."
+				}
+				v.AppReport = &appReportView{
+					Sentence:  sentence,
+					OutOfDate: outOfDate[mon.ID],
+				}
+				if problem != nil {
+					v.AppReport.Link = short(problem.Link, 300)
+				}
+			}
+		} else if v.Monitor, err = s.monitorOf(ctx, k, mon); err != nil {
 			return answer{}, err
 		}
 		views = append(views, v)
@@ -457,19 +510,46 @@ type monitorView struct {
 	DayMS   *int64    `json:"averageResponseMsLastDay,omitempty"`
 	MonthMS *int64    `json:"averageResponseMsLast30Days,omitempty"`
 	Runs    []jobView `json:"lastRuns,omitempty"`
+	// Request is the named request an app report asks, Help is what the owner wrote for its
+	// problems, and Problems are the ones there now, 20 at most. OutOfDate says the app didn't
+	// answer or nobody can look at it, so the problems may be out of date.
+	Request   string        `json:"request,omitempty"`
+	Help      string        `json:"help,omitempty"`
+	OutOfDate bool          `json:"outOfDate,omitempty"`
+	Problems  []problemView `json:"problems,omitempty"`
 }
 
-// monitorOf describes the monitor behind one of Firstline's own checks, or is nil.
-func (s *Service) monitorOf(ctx context.Context, c domain.Check) (*monitorView, error) {
+// problemView is one problem an app reported, as get_checks lists it.
+type problemView struct {
+	Text string `json:"text"`
+	Link string `json:"link,omitempty"`
+}
+
+// monitorOf describes the monitor behind one of Firstline's own checks, or is nil. appMon is the
+// app monitor the check belongs to, when AppReportOfCheck found one; a problem's check is its
+// monitor's, which the key alone used not to find.
+func (s *Service) monitorOf(ctx context.Context, c domain.Check, appMon *domain.Monitor) (*monitorView, error) {
 	if c.SourceID != domain.BuiltinSourceID {
 		return nil, nil
 	}
-	m, err := s.Store.Monitor(ctx, c.ExternalKey)
-	if errors.Is(err, domain.ErrNotFound) { // the check for a certificate
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	var m domain.Monitor
+	var err error
+	if appMon != nil {
+		m = *appMon
+	} else {
+		monitorID := c.ExternalKey
+		if id, ok := c.ProblemMonitorID(); ok {
+			monitorID = id
+		} else if strings.Contains(c.ExternalKey, ":") {
+			return nil, nil // a certificate's or a runner's connection, as before
+		}
+		m, err = s.Store.Monitor(ctx, monitorID)
+		if errors.Is(err, domain.ErrNotFound) { // the check for a certificate
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	v := &monitorView{Kind: string(m.Kind), LastMS: m.LastLatencyMS, CutOffAt: m.CutOffAt, UncheckedSince: m.UncheckedSince, LastError: m.LastError}
 	switch {
@@ -485,6 +565,36 @@ func (s *Service) monitorOf(ctx context.Context, c domain.Check) (*monitorView, 
 			v.From = "a runner that was removed"
 		} else if err != nil {
 			return nil, err
+		}
+	}
+	if m.Kind == domain.MonitorApp {
+		v.Request = m.Config.Request
+		v.Help = strings.TrimSpace(m.Config.Help)
+		// The monitor's own check fires when the app didn't answer, and nobody can look at it while
+		// UncheckedSince is set: either way its problems may be out of date. That stands on the
+		// monitor's own check and on each of its problems.
+		own, err := s.Store.Check(ctx, m.CheckID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, err
+		}
+		v.OutOfDate = (err == nil && own.State == domain.CheckFiring) || m.UncheckedSince != nil
+		problems, err := s.Store.AppProblems(ctx, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range problems {
+			if p.OverSince != nil || p.CheckID == nil {
+				continue
+			}
+			// Only problems that count are listed: muting is how the owner says "leave it".
+			chk, err := s.Store.Check(ctx, *p.CheckID)
+			if err != nil || !chk.Counts() {
+				continue
+			}
+			if len(v.Problems) == problemsShown {
+				break
+			}
+			v.Problems = append(v.Problems, problemView{Text: p.Text, Link: short(p.Link, 300)})
 		}
 	}
 	if v.Uptime, err = s.Store.MonitorUptime(ctx, m); err != nil {

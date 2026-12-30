@@ -80,6 +80,17 @@ func (v monitor) monitor() domain.Monitor {
 	if len(v.Config.ExpectStatus) == 0 {
 		v.Config.ExpectStatus = nil
 	}
+	if r := v.Config.Read; r != nil {
+		if len(r.Only) == 0 {
+			r.Only = nil
+		}
+		if len(r.ID) == 0 {
+			r.ID = nil
+		}
+		if len(r.Text) == 0 {
+			r.Text = nil
+		}
+	}
 	m := domain.Monitor{
 		Kind: v.Kind, Name: v.Name, Config: v.Config, Slug: v.Slug, IntervalSeconds: v.Interval, TimeoutSeconds: v.Timeout,
 		FailuresToFire: v.Failures, Enabled: enabled(v.Enabled),

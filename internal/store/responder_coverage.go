@@ -70,5 +70,6 @@ func (s *Store) RunProgress(ctx context.Context, run domain.Run) (int64, error) 
 
 func (s *Store) FiringIncidentChecks(ctx context.Context, incidentID string) ([]domain.Check, error) {
 	return all(ctx, s, scanCheck, `SELECT `+checkCols+` FROM checks WHERE state='firing'
- AND id IN (SELECT check_id FROM incident_checks WHERE incident_id=? AND cleared_at IS NULL)`, incidentID)
+ AND id IN (SELECT check_id FROM incident_checks WHERE incident_id=? AND cleared_at IS NULL)
+ ORDER BY name, id`, incidentID)
 }

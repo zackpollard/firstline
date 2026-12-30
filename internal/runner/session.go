@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -292,9 +293,22 @@ func (c *client) start(parent context.Context, call runnerproto.Call, ended <-ch
 			defer stop(nil)
 			defer c.commands.Delete(call.ID)
 		}
-		wait := min(call.Deadline.Sub(c.clock.Now()), runnerproto.Timeout(call.Tool))
-		ctx, cancel := context.WithTimeout(parent, wait)
-		defer cancel()
+		left := func() time.Duration { return call.Deadline.Sub(c.clock.Now()) }
+		// whole and appTime are an app report's own time and that time plus room for the
+		// answer to travel back; zero for calls that aren't an app report. An app report
+		// carries its own timeout, up to 300 seconds; the fixed cap would cut it short.
+		// The request itself still stops at its own timeout.
+		var whole, appTime time.Duration
+		if call.Tool == runnerproto.RequestTool {
+			var head struct {
+				Read           json.RawMessage `json:"read"`
+				TimeoutSeconds int64           `json:"timeoutSeconds"`
+			}
+			if json.Unmarshal(call.Args, &head) == nil && head.Read != nil && head.TimeoutSeconds > 0 {
+				whole = time.Duration(head.TimeoutSeconds) * time.Second
+				appTime = whole + 5*time.Second
+			}
+		}
 		result := runnerproto.Result{ID: call.ID, IsError: true, Output: runnerproto.NotRun("the host was busy with other calls until the deadline")}
 		executed := false
 		over := func() bool {
@@ -306,18 +320,58 @@ func (c *client) start(parent context.Context, call runnerproto.Call, ended <-ch
 				return false
 			}
 		}
-		select {
-		case c.slots <- struct{}{}:
-			defer func() { <-c.slots }()
-			if !over() && ctx.Err() == nil && call.Deadline.After(c.clock.Now()) {
-				result, executed = c.execute(ctx, call), true
+		// clockAhead refuses an app report that can't get its whole time before the
+		// deadline: the host was busy with other calls, or its clock is ahead. That is
+		// not the app's fault, so it is refused rather than answered with a problem.
+		clockAhead := func() bool {
+			if appTime == 0 || left() >= whole {
+				return false
 			}
-		case <-ended:
-			over()
-		case <-ctx.Done():
+			result.Output = runnerproto.NotRun("the host was busy with other calls, or its clock is wrong")
+			return true
+		}
+		wait := min(left(), runnerproto.Timeout(call.Tool))
+		slots := c.slots
+		if appTime > 0 {
+			// The wait for a free slot lasts until the call's deadline. The app's time
+			// starts when the slot is taken, so waiting isn't charged to the app. App
+			// reports have slots of their own, so that slow apps don't hold up the
+			// responder's calls, as probes don't.
+			wait = left()
+			slots = c.reports
+		}
+		ctx, cancel := context.WithTimeout(parent, wait)
+		defer cancel()
+		if !clockAhead() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+				runCtx := ctx
+				if appTime > 0 {
+					if clockAhead() {
+						break
+					}
+					// The app's time starts now, when the slot is taken.
+					appCtx, appCancel := context.WithTimeout(parent, min(appTime, left()))
+					defer appCancel()
+					runCtx = appCtx
+				}
+				if !over() && runCtx.Err() == nil && call.Deadline.After(c.clock.Now()) {
+					result, executed = c.execute(runCtx, call), true
+				}
+			case <-ended:
+				over()
+			case <-ctx.Done():
+			}
 		}
 		if !executed && stop != nil && errors.Is(ctx.Err(), context.Canceled) {
 			result.Output = runnerproto.NotRun(whyStopped(ctx))
+		}
+		if !executed && appTime > 0 && parent.Err() != nil {
+			// A report that never ran says the runner was stopped while it waited for a
+			// slot, whichever of the wait's ends fired first: not a host that was busy.
+			// Calls that aren't reports keep their text.
+			result.Output = runnerproto.NotRun("the runner was stopped while it waited")
 		}
 		if err := c.state.record(result); err != nil {
 			c.log.Error("Cannot save a result. It will be lost if the runner restarts before delivering it", "call", call.ID, "error", err)

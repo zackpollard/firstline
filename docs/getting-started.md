@@ -24,7 +24,7 @@ Add the things *those* depend on as well, such as the host or the database, and 
 
 ## 3. Say what checks it
 
-Under **Signals > Monitors**, add what Firstline should watch: web addresses, ports, machines that answer a ping, DNS names, and jobs that report when they've run. Say which component each belongs to. That's all the monitoring you need, and [Monitoring](monitoring.md) has the rest of it.
+Under **Signals > Monitors**, add what Firstline should watch: web addresses, ports, machines that answer a ping, DNS names, jobs that report when they've run, and what apps say about themselves. Say which component each belongs to. That's all the monitoring you need, and [Monitoring](monitoring.md) has the rest of it.
 
 Coming from Uptime Kuma or Healthchecks? [Bring everything over at once](monitoring.md#moving-from-another-tool). It runs beside the old tool until you've compared the two.
 

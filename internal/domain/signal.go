@@ -108,6 +108,7 @@ const (
 	MonitorTCP       MonitorKind = "tcp"
 	MonitorDNS       MonitorKind = "dns"
 	MonitorPing      MonitorKind = "ping"
+	MonitorApp       MonitorKind = "app"
 )
 
 // DefaultFailures is how many failures in a row fire a monitor when its settings don't
@@ -140,12 +141,26 @@ type MonitorConfig struct {
 	Timezone       string            `json:"timezone,omitempty" example:"Europe/London" doc:"The schedule's time zone. UTC if left out"`
 	HeartbeatGrace int64             `json:"heartbeatGraceSeconds,omitempty" doc:"Extra time before a missing heartbeat fires, and how long a run may take. With a schedule it's an hour if left out"`
 	// IgnoreUnfinished is what an upgrade sets, so nil keeps what's stored.
-	IgnoreUnfinished *bool `json:"ignoreUnfinished,omitempty" doc:"Don't fire for a run that has started and not finished within the grace"`
+	IgnoreUnfinished *bool    `json:"ignoreUnfinished,omitempty" doc:"Don't fire for a run that has started and not finished within the grace"`
+	Request          string   `json:"request,omitempty" doc:"The named request to call, for an app report"`
+	Read             *AppRead `json:"read,omitempty" doc:"How to read the problems out of the answer, for an app report"`
+	Help             string   `json:"help,omitempty" doc:"What to do about a problem, shown with it, for an app report"`
+}
+
+// AppRead says where the problems are in an app's answer. Its fields are those of
+// appreport.Rules, in the same order, so that the monitor package can turn one into the
+// other without copying; domain itself doesn't import appreport.
+type AppRead struct {
+	List string              `json:"list,omitempty"`
+	Only map[string][]string `json:"only,omitempty"`
+	ID   []string            `json:"id,omitempty"`
+	Text []string            `json:"text,omitempty"`
+	Link string              `json:"link,omitempty"`
 }
 
 type Monitor struct {
 	ID              string        `json:"id"`
-	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping"`
+	Kind            MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping,app"`
 	Name            string        `json:"name"`
 	CheckID         string        `json:"checkId"`
 	Config          MonitorConfig `json:"config"`
@@ -187,6 +202,16 @@ func (c Check) EffectiveImpact() Impact {
 // connection or what can't be checked. The key of a monitor's own check is the monitor's ID.
 func (c Check) Derived() bool {
 	return c.SourceID == BuiltinSourceID && strings.Contains(c.ExternalKey, ":")
+}
+
+// ProblemMonitorID is the ID of the monitor a problem's check belongs to, read from the check's
+// external key. The second result is false for a check that isn't Firstline's own — a webhook's
+// check can have any key — or for a key that only looks like a problem's.
+func (c Check) ProblemMonitorID() (string, bool) {
+	if c.SourceID != BuiltinSourceID {
+		return "", false
+	}
+	return ProblemMonitorID(c.ExternalKey)
 }
 
 // Counts reports whether the check affects components and incidents at all.

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -25,6 +26,36 @@ var (
 	fieldPath  = regexp.MustCompile(`^([a-zA-Z0-9_-]+|\*)(\.([a-zA-Z0-9_-]+|\*))*$`)
 	hostName   = regexp.MustCompile(`^[a-z0-9_.-]{1,253}$`)
 )
+
+// validStatus reports whether a status code or range is written as probe.StatusRange reads it.
+func validStatus(status string) bool {
+	low, high, both := strings.Cut(status, "-")
+	if !both {
+		high = low
+	}
+	a, err1 := strconv.Atoi(low)
+	b, err2 := strconv.Atoi(high)
+	return err1 == nil && err2 == nil && a >= 100 && a <= b && b <= 599
+}
+
+// StatusAccepted reports whether a status code is one the request counts as an answer.
+func (r Request) StatusAccepted(code int) bool {
+	if len(r.ExpectStatus) == 0 {
+		return code >= 200 && code < 300
+	}
+	for _, status := range r.ExpectStatus {
+		low, high, both := strings.Cut(status, "-")
+		if !both {
+			high = low
+		}
+		a, err1 := strconv.Atoi(low)
+		b, err2 := strconv.Atoi(high)
+		if err1 == nil && err2 == nil && code >= a && code <= b {
+			return true
+		}
+	}
+	return false
+}
 
 // Request is what to send, with placeholders for the arguments and the secrets, and what may come
 // back. A runner gets it like this. Arguments and secrets go in together, because an argument can
@@ -37,6 +68,14 @@ type Request struct {
 	Args    map[string]string `json:"args,omitempty"`
 	Secrets []string          `json:"secrets,omitempty"` // the names of those it uses, in order
 	Answer  Answer            `json:"answer"`
+	// Read, when set, reads the answer as an app report instead of picking what Answer says.
+	// Answer plays no part then. An older runner refuses the field and says it didn't run.
+	Read *appreport.Rules `json:"read,omitempty"`
+	// ExpectStatus lists the status codes that count as an answer, such as "200-299" or "400".
+	// Empty is 200-299. It plays no part without Read.
+	ExpectStatus []string `json:"expectStatus,omitempty"`
+	// TimeoutSeconds is how long the app has to answer. Zero is Limit. It plays no part without Read.
+	TimeoutSeconds int64 `json:"timeoutSeconds,omitempty"`
 }
 
 // Body is JSON text. The console sends every request back when it saves one, and a browser
@@ -77,15 +116,30 @@ func (r Request) Fill(values map[string]string) (Filled, error) {
 	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}, r.Method) {
 		return p, errors.New("choose GET, POST, PUT, PATCH, DELETE or HEAD")
 	}
-	if r.Answer.Text && len(r.Answer.Fields) > 0 || r.Answer.Limit < 0 || r.Answer.Limit > 100 {
+	if r.Read != nil {
+		// An app report reads the whole answer; what Answer picks plays no part.
+		if err := r.Read.Validate(); err != nil {
+			return p, err
+		}
+		for _, status := range r.ExpectStatus {
+			if !validStatus(status) {
+				return p, errors.New("expected a status code or range such as 200-299")
+			}
+		}
+		if r.TimeoutSeconds < 0 || r.TimeoutSeconds > 300 {
+			return p, errors.New("the timeout is at most 300 seconds")
+		}
+	} else if r.Answer.Text && len(r.Answer.Fields) > 0 || r.Answer.Limit < 0 || r.Answer.Limit > 100 {
 		return p, errors.New("choose text or fields and a limit of up to 100 items")
 	}
 	labels := map[string]bool{}
-	for _, f := range r.Answer.Fields {
-		if !fieldPath.MatchString(f.Path) || f.Name == "" || labels[f.Name] {
-			return p, errors.New("give each field a unique name and a dot-separated path")
+	if r.Read == nil {
+		for _, f := range r.Answer.Fields {
+			if !fieldPath.MatchString(f.Path) || f.Name == "" || labels[f.Name] {
+				return p, errors.New("give each field a unique name and a dot-separated path")
+			}
+			labels[f.Name] = true
 		}
-		labels[f.Name] = true
 	}
 	u, err := url.Parse(r.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" || strings.ContainsAny(u.Host, "{}") || strings.Contains(r.URL, "#") || strings.Contains(r.URL, "{{") {

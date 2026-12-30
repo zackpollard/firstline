@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -70,9 +72,9 @@ func (s *Store) CreateMonitor(ctx context.Context, m domain.Monitor, hash *strin
 	return err
 }
 
-// monitorMuted follows a change of a monitor's check: its certificate's does the same, and one that's
-// back is no longer compared with another tool's. A probe that's under way doesn't count any
-// more, because it could still make the certificate's check as it was before.
+// monitorMuted follows a change of a monitor's check: its certificate's and its problems' do the
+// same, and one that's back is no longer compared with another tool's. A probe that's under way
+// doesn't count any more, because it could still make the certificate's check as it was before.
 func (s *Store) monitorMuted(ctx context.Context, monitorID string, muted bool) error {
 	now := ms(s.clock.Now())
 	n, err := s.exec(ctx, `UPDATE monitors SET compared_with = CASE WHEN ? THEN compared_with END, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END
@@ -80,7 +82,23 @@ func (s *Store) monitorMuted(ctx context.Context, monitorID string, muted bool) 
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = s.exec(ctx, `UPDATE checks SET muted = ? WHERE source_id = ? AND external_key = ?`, muted, domain.BuiltinSourceID, domain.Monitor{ID: monitorID}.CertificateKey())
+	if _, err := s.exec(ctx, `UPDATE checks SET muted = ? WHERE source_id = ? AND external_key = ?`, muted, domain.BuiltinSourceID, domain.Monitor{ID: monitorID}.CertificateKey()); err != nil {
+		return err
+	}
+	// Problem checks follow too, but unmuting reaches only those the monitor muted itself: one
+	// that somebody muted by itself stays muted.
+	if muted {
+		if _, err := s.exec(ctx, `UPDATE app_problems SET muted_with_monitor = TRUE WHERE monitor_id = ? AND check_id IN (SELECT id FROM checks WHERE source_id = ? AND NOT muted)`,
+			monitorID, domain.BuiltinSourceID); err != nil {
+			return err
+		}
+		_, err = s.exec(ctx, `UPDATE checks SET muted = TRUE WHERE id IN (SELECT check_id FROM app_problems WHERE monitor_id = ? AND check_id IS NOT NULL)`, monitorID)
+		return err
+	}
+	if _, err := s.exec(ctx, `UPDATE checks SET muted = FALSE WHERE id IN (SELECT check_id FROM app_problems WHERE monitor_id = ? AND muted_with_monitor AND check_id IS NOT NULL)`, monitorID); err != nil {
+		return err
+	}
+	_, err = s.exec(ctx, `UPDATE app_problems SET muted_with_monitor = FALSE WHERE monitor_id = ?`, monitorID)
 	return err
 }
 
@@ -95,7 +113,7 @@ func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 		m.Enabled, m.RunnerID, m.Enabled, m.RunnerID, ms(m.UpdatedAt), m.ID); err != nil {
 		return err
 	}
-	checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
+	checks, err := s.LockMonitorChecks(ctx, m.ID)
 	if err != nil {
 		return err
 	}
@@ -111,10 +129,33 @@ func (s *Store) UpdateMonitor(ctx context.Context, m domain.Monitor) error {
 		}
 		delete(checks, m.CertificateKey())
 	}
+	// Problem checks follow a rename, and keep the text they were made with, taken from the name
+	// they have: the row's text may have moved on since.
+	problems, err := s.AppProblems(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	for _, p := range problems {
+		c, ok := checks[m.ProblemKey(p.Key)]
+		if p.CheckID == nil || !ok || c.Labels["monitor"] == m.Name {
+			continue
+		}
+		name := m.ProblemName(strings.TrimPrefix(c.Name, c.Labels["monitor"]+domain.NameSeparator))
+		if p.Key == domain.MoreKey {
+			name = m.MoreProblemsName()
+		}
+		if _, err := s.exec(ctx, `UPDATE checks SET name = ?, labels = ? WHERE id = ?`, name, asJSON(m.ProblemLabels()), c.ID); err != nil {
+			return err
+		}
+	}
 	if m.Enabled {
 		return nil
 	}
 	if _, err := s.exec(ctx, `UPDATE monitor_runs SET state = 'unknown' WHERE monitor_id = ? AND state = 'running'`, m.ID); err != nil {
+		return err
+	}
+	// Problems that never counted are forgotten; their checks turn unknown like the certificate's.
+	if _, err := s.exec(ctx, `DELETE FROM app_problems WHERE monitor_id = ? AND check_id IS NULL`, m.ID); err != nil {
 		return err
 	}
 	for _, c := range checks {
@@ -132,6 +173,12 @@ func (s *Store) DropDerivedCheck(ctx context.Context, c domain.Check, at time.Ti
 	if err != nil {
 		return err
 	}
+	return s.DropDerivedCheckKnown(ctx, c, at, history)
+}
+
+// DropDerivedCheckKnown is DropDerivedCheck with the answer about an incident's record already
+// given, so that a caller that drops several checks asks once for all of them.
+func (s *Store) DropDerivedCheckKnown(ctx context.Context, c domain.Check, at time.Time, history bool) error {
 	if history {
 		return s.MarkCheckUnknown(ctx, c.ID, at)
 	}
@@ -141,7 +188,7 @@ func (s *Store) DropDerivedCheck(ctx context.Context, c domain.Check, at time.Ti
 // DeleteMonitor removes a monitor with its checks.
 func (s *Store) DeleteMonitor(ctx context.Context, m domain.Monitor) error {
 	return s.Tx(ctx, func(ctx context.Context) error {
-		checks, err := s.LockChecksByKey(ctx, domain.BuiltinSourceID, []string{m.ID, m.CertificateKey()})
+		checks, err := s.LockMonitorChecks(ctx, m.ID)
 		if err != nil {
 			return err
 		}
@@ -154,12 +201,66 @@ func (s *Store) DeleteMonitor(ctx context.Context, m domain.Monitor) error {
 	})
 }
 
+// LockMonitorChecks returns the monitor's own check and the derived ones it has, its certificate's
+// and its problems', by external key, and holds them in ID order like everything that changes
+// several checks at once.
+func (s *Store) LockMonitorChecks(ctx context.Context, monitorID string) (map[string]domain.Check, error) {
+	ids, err := all(ctx, s, scanString, `SELECT id FROM checks WHERE source_id = ? AND (external_key = ? OR external_key LIKE ? ESCAPE '\') ORDER BY id`,
+		domain.BuiltinSourceID, monitorID, escapeLike(monitorID)+":%")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]domain.Check, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		marks, args := in(batch)
+		checks, err := all(ctx, s, scanCheck, `SELECT `+checkCols+` FROM checks WHERE id IN `+marks+` ORDER BY id`+s.signalRowLock(), args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range checks {
+			out[c.ExternalKey] = c
+		}
+	}
+	return out, nil
+}
+
+// MonitorTreeInIncidents reports whether the monitor's own check or one of its derived checks is
+// part of an incident's record. Deleting the monitor would take that away.
+func (s *Store) MonitorTreeInIncidents(ctx context.Context, monitorID string) (bool, error) {
+	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks i JOIN checks c ON c.id = i.check_id
+		WHERE c.source_id = ? AND (c.external_key = ? OR c.external_key LIKE ? ESCAPE '\'))`,
+		domain.BuiltinSourceID, monitorID, escapeLike(monitorID)+":%")
+}
+
+// MonitorCheckIDs returns the IDs of the monitor's own check and its derived ones, by their keys:
+// a check that an incident's record kept outlives its row, so the rows can't be asked.
+func (s *Store) MonitorCheckIDs(ctx context.Context, monitorID string) ([]string, error) {
+	return all(ctx, s, scanString, `SELECT id FROM checks WHERE source_id = ? AND (external_key = ? OR external_key LIKE ? ESCAPE '\') ORDER BY id`,
+		domain.BuiltinSourceID, monitorID, escapeLike(monitorID)+":%")
+}
+
 // MonitorInIncidents reports whether a check with one of these keys is part of an incident's
 // record. Deleting it would take that away.
 func (s *Store) MonitorInIncidents(ctx context.Context, keys ...string) (bool, error) {
 	marks, args := in(keys)
 	return one(ctx, s, scanBool, `SELECT EXISTS(SELECT 1 FROM incident_checks i JOIN checks c ON c.id = i.check_id WHERE c.source_id = ? AND c.external_key IN `+marks+`)`,
 		append([]any{domain.BuiltinSourceID}, args...)...)
+}
+
+// MonitorChecksInIncidents returns the IDs of the monitor's own and derived checks that an
+// incident's record has, so that a caller that drops several of them asks once for all.
+func (s *Store) MonitorChecksInIncidents(ctx context.Context, monitorID string) (map[string]bool, error) {
+	ids, err := all(ctx, s, scanString, `SELECT DISTINCT i.check_id FROM incident_checks i JOIN checks c ON c.id = i.check_id
+		WHERE c.source_id = ? AND (c.external_key = ? OR c.external_key LIKE ? ESCAPE '\')`,
+		domain.BuiltinSourceID, monitorID, escapeLike(monitorID)+":%")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }
 
 func (s *Store) RenameMonitorCheck(ctx context.Context, checkID, name string) error {

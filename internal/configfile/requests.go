@@ -2,7 +2,11 @@ package configfile
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/requests"
@@ -59,6 +63,8 @@ func (a *apply) namedRequests(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// What a monitor could use before this apply, judged against after it in checkAppReports.
+	a.requestUsableBefore = old.UsableRequests()
 	before := len(a.plan)
 	next := old.Catalog
 	for i, x := range a.stores {
@@ -107,4 +113,69 @@ func (a *apply) namedRequests(ctx context.Context) error {
 	}
 	_, err = s.Save(ctx, domain.System, old, next)
 	return err
+}
+
+// checkAppReports judges the app monitors once the whole file is applied. A monitor in the
+// files has to be able to use its request. Any other monitor that's switched on fails the apply
+// only when this apply takes its usable request away, which includes one this apply gives back
+// to the console; one that's switched off and not in the files never does. A request skipped
+// because its secret is missing leaves its monitor to be NotAsked when it's asked. All problems
+// are reported together, in the order of the monitors' names, each naming its place in the file.
+func (a *apply) checkAppReports(ctx context.Context) error {
+	s := a.requestService()
+	problems, err := s.MonitorProblems(ctx)
+	if err != nil {
+		return err
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	// A request that's skipped because its secret is missing doesn't make the file fail.
+	skipped := map[string]bool{}
+	for _, x := range a.requests {
+		if x.skip {
+			skipped[x.v.Name] = true
+		}
+	}
+	all, err := a.Store.Monitors(ctx)
+	if err != nil {
+		return err
+	}
+	byName := index(all, func(m domain.Monitor) string { return m.Name })
+	monitors := index(a.files.monitors, func(x item[monitor]) string { return x.v.Name })
+	requests := index(a.files.requests, func(x item[requests.Request]) string { return x.v.Name })
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(problems)) {
+		why := problems[name]
+		m := byName[name]
+		if skipped[m.Config.Request] {
+			continue
+		}
+		// Say whose monitor it is, as RefuseMonitorsInUse does, so that two monitors on
+		// one request don't give the same line twice.
+		if rest, ok := strings.CutPrefix(why, "the request "+m.Config.Request+" "); ok {
+			why = fmt.Sprintf("%s uses the request %s: it %s", m.Name, m.Config.Request, rest)
+		} else {
+			why = fmt.Sprintf("%s uses the request %s: %s", m.Name, m.Config.Request, why)
+		}
+		if x, ok := monitors[name]; ok {
+			// In the files: it has to be usable, named at its own place.
+			errs = append(errs, fmt.Errorf("%s:%d: %s", x.pos.file, x.pos.line, why))
+			continue
+		}
+		if !m.Enabled {
+			continue // switched off and not in the files: never fails the apply
+		}
+		if !a.requestUsableBefore[m.Config.Request] {
+			continue // this apply didn't take its usable request away
+		}
+		// Switched on and not in the files: this apply took its usable request away. Name the
+		// request's place in the file, or the monitor when the file doesn't name the request.
+		if x, ok := requests[m.Config.Request]; ok {
+			errs = append(errs, fmt.Errorf("%s:%d: %s", x.pos.file, x.pos.line, why))
+		} else {
+			errs = append(errs, fmt.Errorf("%s", why))
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -176,6 +176,10 @@ type apply struct {
 	users      map[string]string
 	rotas      map[string]string
 	hashes     map[string]string
+	// requestUsableBefore says which requests a monitor could use before this apply, by name.
+	// A monitor that's on and not in the files fails the apply only when this apply takes its
+	// usable request away.
+	requestUsableBefore map[string]bool
 }
 
 const adoptionKey = "configfile.adopted"
@@ -191,15 +195,16 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 			return fmt.Errorf("%s defines nothing, which is also what a failed mount looks like. To remove everything the files created, leave one file that says components: []", dir)
 		}
 		a = &apply{
-			Service:    s,
-			files:      f,
-			adopted:    map[string]bool{},
-			runners:    map[string]string{},
-			groups:     map[string]string{},
-			components: map[string]string{},
-			sources:    map[string]string{},
-			users:      map[string]string{},
-			rotas:      map[string]string{},
+			Service:             s,
+			files:               f,
+			adopted:             map[string]bool{},
+			runners:             map[string]string{},
+			groups:              map[string]string{},
+			components:          map[string]string{},
+			sources:             map[string]string{},
+			users:               map[string]string{},
+			rotas:               map[string]string{},
+			requestUsableBefore: map[string]bool{},
 		}
 		if err := s.Store.LockConfigApply(ctx); err != nil {
 			return err
@@ -240,7 +245,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err != nil {
 			return err
 		}
-		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.sectionsAndSettings} {
+		for _, fn := range []func(context.Context) error{a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.checkAppReports, a.sectionsAndSettings} {
 			if err := fn(ctx); err != nil {
 				return err
 			}

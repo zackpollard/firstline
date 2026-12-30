@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/redact"
 )
@@ -281,12 +282,37 @@ var ErrRunnerGone = errors.New("the runner isn't connected here")
 // RunnerAnswerTime is how much longer than the check itself its answer may take.
 const RunnerAnswerTime = 5 * time.Second
 
+// AppReportOverhead is what an app report needs beside the app's own time: reading the
+// secrets, the queue and the answer's travel. The call's deadline, the context that waits
+// for it and the claim of the run are all built on it, so the claim always lasts longest
+// and the monitor isn't due again while its ask is still running.
+const AppReportOverhead = 30 * time.Second
+
 // RunnerProbes looks at the addresses of monitors from the hosts connected to this replica.
 type RunnerProbes interface {
 	Connected() (runnerIDs []string)
 	// Probe asks the monitor's runner once. Without an answer the result says so in NotChecked,
 	// unless the connection ended: then it fails with ErrRunnerGone.
 	Probe(ctx context.Context, m domain.Monitor) (domain.ProbeResult, error)
+}
+
+// AppReports asks an app what's wrong with it, by the named request of a monitor.
+type AppReports interface {
+	Ask(ctx context.Context, m domain.Monitor) (AppAnswer, error)
+	// TryAsk asks once for the console's try, before the monitor is saved. Unlike Ask, the
+	// use of the request's secrets is recorded in the audit log as by, under call, because
+	// no saved monitor allows the call.
+	TryAsk(ctx context.Context, by domain.Actor, call string, m domain.Monitor) (AppAnswer, error)
+	// Usable says why a monitor can't use the request it names, as a domain.Invalid for config.request.
+	Usable(ctx context.Context, m domain.Monitor) error
+}
+
+// AppAnswer is what came of asking. Only one of NotAsked, Problem and Report says something.
+type AppAnswer struct {
+	NotAsked  string            // why nobody could ask, such as a runner that's away. Nothing is known then
+	Problem   string            // why there's no answer to read: the app refused, or took too long
+	Report    *appreport.Report // the problems read out of the answer, where it arrived
+	LatencyMS int64
 }
 
 // ToolSource offers the tools of operator-connected MCP servers. Names are <slug>__<tool>.

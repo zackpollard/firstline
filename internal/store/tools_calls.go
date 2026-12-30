@@ -150,10 +150,13 @@ func (s *Store) DropToolCallRunnerOutput(ctx context.Context, callID string) err
 }
 
 // SweepRunnerOutput clears results that arrived after their tool call had been settled
-// without them.
+// without them, and finished rows without a tool call whose deadline passed more than a
+// minute ago: an answer that comes after its ask gave up has nobody left to read it.
 func (s *Store) SweepRunnerOutput(ctx context.Context) error {
-	_, err := s.exec(ctx, `UPDATE runner_calls SET output = '' WHERE status = 'done' AND output <> ''
-		AND EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = runner_calls.id AND c.status <> 'running')`)
+	_, err := s.exec(ctx, `UPDATE runner_calls SET output = '' WHERE status = 'done' AND output <> '' AND (
+		EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = runner_calls.id AND c.status <> 'running')
+		OR (NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.id = runner_calls.id) AND deadline_at < ?))`,
+		ms(s.clock.Now().Add(-time.Minute)))
 	return err
 }
 

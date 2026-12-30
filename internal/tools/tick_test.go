@@ -249,15 +249,48 @@ func TestAnAnswerIsKeptWhenLeadershipEnds(t *testing.T) {
 func TestAnOutputThatArrivesAfterSettlingIsCleared(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		settled := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded)
-		for _, id := range []string{settled.CallID, "tcl_unrelated"} {
-			e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, created_at, deadline_at) VALUES (?, ?, 't', '{}', 'done', 'late', 0, 0)`, id, e.web1.ID)
-		}
+		e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, created_at, deadline_at) VALUES (?, ?, 't', '{}', 'done', 'late', 0, 0)`, settled.CallID, e.web1.ID)
+		// One whose ask is still open keeps its answer.
+		e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, created_at, deadline_at) VALUES (?, ?, 't', '{}', 'done', 'late', 0, ?)`, "tcl_unrelated", e.web1.ID, e.clk.Now().Add(time.Hour).UnixMilli())
 		e.tick()
 		if output, _, _, err := e.s.ToolCallRunnerResult(bg, settled.CallID); output != "" || err != nil {
 			t.Fatalf("%q %v", output, err)
 		}
 		if output, _, _, err := e.s.ToolCallRunnerResult(bg, "tcl_unrelated"); output != "late" || err != nil {
 			t.Fatalf("%q %v", output, err)
+		}
+	})
+}
+
+// An answer that comes after its ask gave up has nobody left to read it. The sweep clears a
+// finished row without a tool call once its deadline is more than a minute past, and leaves
+// one whose deadline is still ahead, still within the minute, or that a running call waits on.
+func TestAnAnswerAfterItsAskGaveUpIsSwept(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		now := e.clk.Now()
+		// A running call still waits on its row, however long past the row's deadline is.
+		deadline := now.Add(time.Hour)
+		running := &domain.ToolCall{IncidentID: &e.incident.ID, RunID: &e.run.ID, Actor: domain.AgentActor(e.run.ID), Tool: "docker_restart", Class: domain.ClassOperate,
+			Args: []byte(`{"container":"photos"}`), RunnerID: &e.web1.ID, Decision: domain.EffectAllow, Status: domain.CallRunning, StartedAt: &now, DeadlineAt: &deadline}
+		must(t, e.s.InsertToolCall(bg, running))
+		rows := map[string]struct {
+			at   time.Time
+			want string
+		}{
+			"tcl_long_past":  {now.Add(-time.Minute - time.Millisecond), ""},
+			"tcl_one_minute": {now.Add(-time.Minute), "late"},
+			"tcl_recent":     {now.Add(-30 * time.Second), "late"},
+			"tcl_ahead":      {now.Add(time.Hour), "late"},
+			running.ID:       {now.Add(-time.Hour), "late"},
+		}
+		for id, row := range rows {
+			e.exec(`INSERT INTO runner_calls (id, runner_id, tool, args, status, output, created_at, deadline_at) VALUES (?, ?, 't', '{}', 'done', 'late', 0, ?)`, id, e.web1.ID, row.at.UnixMilli())
+		}
+		e.tick()
+		for id, row := range rows {
+			if output, _, _, err := e.s.ToolCallRunnerResult(bg, id); output != row.want || err != nil {
+				t.Errorf("%s: output %q, want %q (%v)", id, output, row.want, err)
+			}
 		}
 	})
 }

@@ -1541,6 +1541,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitors/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask an app once what's wrong, with settings that aren't saved
+         * @description Needs the admin role.
+         */
+        post: operations["tryMonitor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/monitors/use": {
         parameters: {
             query?: never;
@@ -1597,6 +1617,26 @@ export interface paths {
          * @description Needs the viewer role.
          */
         get: operations["getMonitorHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitors/{id}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an app says is wrong with itself
+         * @description Needs the viewer role.
+         */
+        get: operations["getMonitorProblems"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2894,6 +2934,37 @@ export interface components {
             name: string;
             path: string;
         };
+        AppProblem: {
+            /** @description The check the problem counts as. Null until it counts */
+            checkId: string | null;
+            /** Format: date-time */
+            firstSeenAt: string;
+            /** @description The same for the same problem in the next answer */
+            key: string;
+            /**
+             * Format: date-time
+             * @description When a readable answer last had it
+             */
+            lastSeenAt: string;
+            /** @description An address to read more, or empty */
+            link: string;
+            /**
+             * Format: date-time
+             * @description When a readable answer without it ended it. Null while it's there
+             */
+            overSince: string | null;
+            /** @description What the app said is wrong */
+            text: string;
+        };
+        AppRead: {
+            id?: string[];
+            link?: string;
+            list?: string;
+            only?: {
+                [key: string]: string[];
+            };
+            text?: string[];
+        };
         ApproveRuleBody: {
             /** @description The rule as you'd rather have it. It has to allow, and to name each of its tools. */
             rule?: components["schemas"]["RuleBody"];
@@ -3929,7 +4000,7 @@ export interface components {
              */
             intervalSeconds: number;
             /** @enum {string} */
-            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
+            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping" | "app";
             /** @description What went wrong last, or why it isn't being checked */
             lastError: string;
             /** Format: int64 */
@@ -3972,11 +4043,11 @@ export interface components {
             failuresToFire?: number;
             /**
              * Format: int64
-             * @description At least 10, and left out for a heartbeat with a schedule
+             * @description At least 10, or 300 for an app report, and left out for a heartbeat with a schedule
              */
             intervalSeconds?: number;
             /** @enum {string} */
-            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping";
+            kind: "heartbeat" | "http" | "tcp" | "dns" | "ping" | "app";
             name: string;
             /** @description The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has */
             runnerId?: string;
@@ -3984,6 +4055,7 @@ export interface components {
             slug?: string;
             /**
              * Format: int64
+             * @description 60 for the other kinds; an app report may take up to 300
              * @default 10
              */
             timeoutSeconds: number;
@@ -4015,13 +4087,19 @@ export interface components {
              * @description Extra time before a missing heartbeat fires, and how long a run may take. With a schedule it's an hour if left out
              */
             heartbeatGraceSeconds?: number;
+            /** @description What to do about a problem, shown with it, for an app report */
+            help?: string;
             /** @description Name to look up for DNS, or a name or address to ping */
             hostname?: string;
             /** @description Don't fire for a run that has started and not finished within the grace */
             ignoreUnfinished?: boolean;
             method?: string;
             noRedirects?: boolean;
+            /** @description How to read the problems out of the answer, for an app report */
+            read?: components["schemas"]["AppRead"];
             recordType?: string;
+            /** @description The named request to call, for an app report */
+            request?: string;
             resolver?: string;
             /**
              * @description When a heartbeat's job runs, as five cron fields or a word such as @daily. It takes the place of intervalSeconds
@@ -5165,6 +5243,67 @@ export interface components {
             scriptTimeoutMs?: number;
             targetArg?: string;
         };
+        TryMonitorAnswer: {
+            /** Format: int64 */
+            latencyMs: number;
+            /** @description Why nobody could ask, such as a runner that's away */
+            notAsked?: string;
+            /** @description Why there's no answer to read: the app refused, or took too long */
+            problem?: string;
+            report: components["schemas"]["TryMonitorReport"] | null;
+        };
+        TryMonitorBody: {
+            /** @description Accepted as creating a monitor does, and ignored: nothing is saved */
+            check?: components["schemas"]["CheckSettings"];
+            config: components["schemas"]["MonitorConfig"];
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest
+             */
+            failuresToFire?: number;
+            /**
+             * Format: int64
+             * @description At least 10, or 300 for an app report, and left out for a heartbeat with a schedule
+             */
+            intervalSeconds?: number;
+            kind: string;
+            name?: string;
+            /** @description The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has */
+            runnerId?: string;
+            /** @description For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has */
+            slug?: string;
+            /**
+             * Format: int64
+             * @description 60 for the other kinds; an app report may take up to 300
+             * @default 10
+             */
+            timeoutSeconds: number;
+        };
+        TryMonitorProblem: {
+            /** @description An address to read more, or empty */
+            link?: string;
+            text: string;
+        };
+        TryMonitorReport: {
+            /**
+             * Format: int64
+             * @description How many entries of the list were looked at, whether they counted or not
+             */
+            entries: number;
+            /**
+             * Format: int64
+             * @description How many more problems there were than are shown
+             */
+            leftOut: number;
+            /** @description The problems found, in the order of the answer */
+            problems: components["schemas"]["TryMonitorProblem"][];
+            /**
+             * Format: int64
+             * @description How many entries weren't looked at
+             */
+            unread: number;
+        };
         TryRequestBody: {
             args: {
                 [key: string]: string;
@@ -5276,6 +5415,8 @@ export type Alert = components['schemas']['Alert'];
 export type Answer = components['schemas']['Answer'];
 export type AnswerBody = components['schemas']['AnswerBody'];
 export type AnswerField = components['schemas']['AnswerField'];
+export type AppProblem = components['schemas']['AppProblem'];
+export type AppRead = components['schemas']['AppRead'];
 export type ApproveRuleBody = components['schemas']['ApproveRuleBody'];
 export type Argument = components['schemas']['Argument'];
 export type AskedBefore = components['schemas']['AskedBefore'];
@@ -5458,6 +5599,10 @@ export type TimelineEntry = components['schemas']['TimelineEntry'];
 export type TokenCreate = components['schemas']['TokenCreate'];
 export type ToolCall = components['schemas']['ToolCall'];
 export type ToolSpec = components['schemas']['ToolSpec'];
+export type TryMonitorAnswer = components['schemas']['TryMonitorAnswer'];
+export type TryMonitorBody = components['schemas']['TryMonitorBody'];
+export type TryMonitorProblem = components['schemas']['TryMonitorProblem'];
+export type TryMonitorReport = components['schemas']['TryMonitorReport'];
 export type TryRequestBody = components['schemas']['TryRequestBody'];
 export type Update = components['schemas']['Update'];
 export type Uptime = components['schemas']['Uptime'];
@@ -8595,6 +8740,39 @@ export interface operations {
             };
         };
     };
+    tryMonitor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TryMonitorBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TryMonitorAnswer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     useMonitors: {
         parameters: {
             query?: never;
@@ -8713,6 +8891,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MonitorHistory"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getMonitorProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppProblem"][];
                 };
             };
             /** @description Error */

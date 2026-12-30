@@ -424,7 +424,15 @@ func (h *Hub) sendRequest(parent context.Context, c *connection, key ed25519.Pri
 		return
 	}
 	call := runnerproto.Call{ID: row.ID, Tool: row.Tool, Class: domain.ClassPlatform, Deadline: row.DeadlineAt}
-	if call.Args, call.Values, err = h.d.Requests.ForRunner(ctx, order, row.ID, c.runner.Name); err != nil {
+	if order.Read != nil {
+		// A monitor's ask for an app report: the rules and the limits go into the
+		// request, and no secret use is recorded for a scheduled call.
+		order.Version = order.ReportVersion
+		if call.Args, call.Values, err = h.d.Requests.ForRunnerReport(ctx, order, row.ID, c.runner.Name); err != nil {
+			refuse(err)
+			return
+		}
+	} else if call.Args, call.Values, err = h.d.Requests.ForRunner(ctx, order, row.ID, c.runner.Name); err != nil {
 		refuse(err)
 		return
 	}

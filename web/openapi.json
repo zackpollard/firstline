@@ -203,6 +203,90 @@
         ],
         "type": "object"
       },
+      "AppProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "checkId": {
+            "description": "The check the problem counts as. Null until it counts",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "firstSeenAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "key": {
+            "description": "The same for the same problem in the next answer",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "description": "When a readable answer last had it",
+            "format": "date-time",
+            "type": "string"
+          },
+          "link": {
+            "description": "An address to read more, or empty",
+            "type": "string"
+          },
+          "overSince": {
+            "description": "When a readable answer without it ended it. Null while it's there",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "What the app said is wrong",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "checkId",
+          "text",
+          "link",
+          "firstSeenAt",
+          "lastSeenAt",
+          "overSince"
+        ],
+        "type": "object"
+      },
+      "AppRead": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "link": {
+            "type": "string"
+          },
+          "list": {
+            "type": "string"
+          },
+          "only": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "text": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "ApproveRuleBody": {
         "additionalProperties": false,
         "properties": {
@@ -3823,7 +3907,8 @@
               "http",
               "tcp",
               "dns",
-              "ping"
+              "ping",
+              "app"
             ],
             "type": "string"
           },
@@ -3943,7 +4028,7 @@
             "type": "integer"
           },
           "intervalSeconds": {
-            "description": "At least 10, and left out for a heartbeat with a schedule",
+            "description": "At least 10, or 300 for an app report, and left out for a heartbeat with a schedule",
             "format": "int64",
             "maximum": 2678400,
             "minimum": 0,
@@ -3955,7 +4040,8 @@
               "http",
               "tcp",
               "dns",
-              "ping"
+              "ping",
+              "app"
             ],
             "type": "string"
           },
@@ -3975,8 +4061,9 @@
           },
           "timeoutSeconds": {
             "default": 10,
+            "description": "60 for the other kinds; an app report may take up to 300",
             "format": "int64",
-            "maximum": 60,
+            "maximum": 300,
             "minimum": 1,
             "type": "integer"
           }
@@ -4033,6 +4120,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "help": {
+            "description": "What to do about a problem, shown with it, for an app report",
+            "type": "string"
+          },
           "hostname": {
             "description": "Name to look up for DNS, or a name or address to ping",
             "type": "string"
@@ -4047,7 +4138,15 @@
           "noRedirects": {
             "type": "boolean"
           },
+          "read": {
+            "$ref": "#/components/schemas/AppRead",
+            "description": "How to read the problems out of the answer, for an app report"
+          },
           "recordType": {
+            "type": "string"
+          },
+          "request": {
+            "description": "The named request to call, for an app report",
             "type": "string"
           },
           "resolver": {
@@ -7933,6 +8032,147 @@
           "description",
           "class",
           "schema"
+        ],
+        "type": "object"
+      },
+      "TryMonitorAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "latencyMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "notAsked": {
+            "description": "Why nobody could ask, such as a runner that's away",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why there's no answer to read: the app refused, or took too long",
+            "type": "string"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TryMonitorReport",
+                "description": "The problems read out of the answer. Null when there's no answer to read"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latencyMs",
+          "report"
+        ],
+        "type": "object"
+      },
+      "TryMonitorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/CheckSettings",
+            "description": "Accepted as creating a monitor does, and ignored: nothing is saved"
+          },
+          "config": {
+            "$ref": "#/components/schemas/MonitorConfig"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failuresToFire": {
+            "description": "Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest",
+            "format": "int64",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "intervalSeconds": {
+            "description": "At least 10, or 300 for an app report, and left out for a heartbeat with a schedule",
+            "format": "int64",
+            "maximum": 2678400,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "runnerId": {
+            "description": "The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has",
+            "type": "string"
+          },
+          "slug": {
+            "description": "For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "timeoutSeconds": {
+            "default": 10,
+            "description": "60 for the other kinds; an app report may take up to 300",
+            "format": "int64",
+            "maximum": 300,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "config"
+        ],
+        "type": "object"
+      },
+      "TryMonitorProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "description": "An address to read more, or empty",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "TryMonitorReport": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "description": "How many entries of the list were looked at, whether they counted or not",
+            "format": "int64",
+            "type": "integer"
+          },
+          "leftOut": {
+            "description": "How many more problems there were than are shown",
+            "format": "int64",
+            "type": "integer"
+          },
+          "problems": {
+            "description": "The problems found, in the order of the answer",
+            "items": {
+              "$ref": "#/components/schemas/TryMonitorProblem"
+            },
+            "type": "array"
+          },
+          "unread": {
+            "description": "How many entries weren't looked at",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "problems",
+          "entries",
+          "leftOut",
+          "unread"
         ],
         "type": "object"
       },
@@ -13496,6 +13736,56 @@
         ]
       }
     },
+    "/api/v1/monitors/try": {
+      "post": {
+        "description": "Needs the admin role.",
+        "operationId": "tryMonitor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TryMonitorBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TryMonitorAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Ask an app once what's wrong, with settings that aren't saved",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
     "/api/v1/monitors/use": {
       "post": {
         "description": "Needs the admin role.",
@@ -13712,6 +14002,60 @@
           }
         ],
         "summary": "What a built-in check saw",
+        "tags": [
+          "Signals"
+        ]
+      }
+    },
+    "/api/v1/monitors/{id}/problems": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "getMonitorProblems",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppProblem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "What an app says is wrong with itself",
         "tags": [
           "Signals"
         ]

@@ -337,3 +337,130 @@ func TestGetChecksSaysWhatHasReportedSince(t *testing.T) {
 		}
 	})
 }
+
+// A problem's check is looked at by its monitor, so the outlook says when that monitor looks
+// rather than that nobody does.
+func TestAnActionSaysWhenAMonitorLooksAtItsProblem(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		m := e.watching("web", func(m *domain.Monitor) { m.Kind = domain.MonitorApp })
+		e.attach(domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID + domain.ProblemSuffix + "abc", Name: "web: Disk full"})
+		text := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded).ForModel("tool")
+		wants(t, text, "- web: Disk full: Firstline is looking now")
+		if strings.Contains(text, "Disk full: Firstline looks every minute") {
+			t.Errorf("the problem's check has no monitor:\n%s", text)
+		}
+	})
+}
+
+// An app report is looked at by itself after an action, so the responder is told not to wait for
+// its next scheduled look or ask anyone to check it.
+func TestAnActionSaysAnAppReportIsLookedAtOnce(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		m := e.watching("library", func(m *domain.Monitor) {
+			m.Kind = domain.MonitorApp
+			m.Config.Request = "library-health"
+		})
+		e.attach(domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID + domain.ProblemSuffix + "9f2c4a71e0b3d585", Name: "library: Disk full", Summary: "Disk full"})
+		text := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded).ForModel("tool")
+		const sentence = "An app report is looked at by itself after an action, so don't ask anyone to check it."
+		wants(t, text, sentence)
+		if n := strings.Count(text, sentence); n != 1 {
+			t.Errorf("the sentence appears %d times, want once:\n%s", n, text)
+		}
+	})
+}
+
+// An app report that was asked a moment ago isn't asked again at once, so its own time is the one
+// that's given.
+func TestAnActionSaysWhenAnAppReportIsAskedAgain(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		m := e.watching("library", func(m *domain.Monitor) {
+			m.Kind = domain.MonitorApp
+			m.Config.Request = "library-health"
+		})
+		asked := e.clk.Now().Add(-time.Minute)
+		e.exec(`UPDATE monitors SET last_run_at = ? WHERE id = ?`, asked.UnixMilli(), m.ID)
+		e.attach(domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID + domain.ProblemSuffix + "9f2c4a71e0b3d585", Name: "library: Disk full", Summary: "Disk full"})
+		text := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded).ForModel("tool")
+		wants(t, text, "library: Disk full: Firstline looks at "+asked.Add(15*time.Minute).UTC().Format(time.TimeOnly), "so don't ask anyone to check it")
+		if strings.Contains(text, "at the time above") {
+			t.Error(text)
+		}
+	})
+}
+
+// The sentence about looking once promises a look, so it stands only while every app report
+// behind the failing checks can be looked at: the monitor is on, and UncheckedSince is nil.
+func TestAnActionPromisesALookOnlyWhenOneCanHappen(t *testing.T) {
+	// Both the old and the new words end the same way; a text that promises a look says so.
+	const promise = "ask anyone to check it"
+	appReport := func(e *env, name string, change ...func(*domain.Monitor)) domain.Monitor {
+		return e.watching(name, append([]func(*domain.Monitor){func(m *domain.Monitor) {
+			m.Kind = domain.MonitorApp
+			m.Config.Request = "library-health"
+		}}, change...)...)
+	}
+	problem := func(e *env, m domain.Monitor) {
+		e.attach(domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID + domain.ProblemSuffix + "9f2c4a71e0b3d585", Name: m.Name + ": Disk full", Summary: "Disk full"})
+	}
+	// unchecked marks the monitor as one nobody can look at; CreateMonitor doesn't write the column.
+	unchecked := func(e *env, m domain.Monitor) {
+		e.exec(`UPDATE monitors SET unchecked_since = ? WHERE id = ?`, e.clk.Now().UnixMilli(), m.ID)
+	}
+	outlook := func(e *env) string {
+		return e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded).ForModel("tool")
+	}
+
+	t.Run("nobody can look", func(t *testing.T) {
+		each(t, func(t *testing.T, e *env) {
+			m := appReport(e, "library")
+			unchecked(e, m)
+			problem(e, m)
+			if text := outlook(e); strings.Contains(text, promise) {
+				t.Errorf("nobody can look at the monitor, yet the text promises a look:\n%s", text)
+			}
+		})
+	})
+	t.Run("switched off", func(t *testing.T) {
+		each(t, func(t *testing.T, e *env) {
+			m := appReport(e, "library", func(m *domain.Monitor) { m.Enabled = false })
+			problem(e, m)
+			if text := outlook(e); strings.Contains(text, promise) {
+				t.Errorf("the monitor is switched off, yet the text promises a look:\n%s", text)
+			}
+		})
+	})
+	t.Run("one of two cannot look", func(t *testing.T) {
+		each(t, func(t *testing.T, e *env) {
+			a := appReport(e, "library")
+			b := appReport(e, "library-tokens")
+			unchecked(e, b)
+			problem(e, a)
+			problem(e, b)
+			if text := outlook(e); strings.Contains(text, promise) {
+				t.Errorf("one of the two app reports cannot be looked at, yet the text promises a look:\n%s", text)
+			}
+		})
+	})
+	t.Run("both can look", func(t *testing.T) {
+		each(t, func(t *testing.T, e *env) {
+			a := appReport(e, "library")
+			b := appReport(e, "library-tokens")
+			problem(e, a)
+			problem(e, b)
+			if text := outlook(e); !strings.Contains(text, promise) {
+				t.Errorf("both app reports can be looked at, yet the text promises nothing:\n%s", text)
+			}
+		})
+	})
+}
+
+func TestAnActionSaysNothingAboutAppReportsForOtherMonitors(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		e.watching("web")
+		text := e.call(e.agent(), "docker_restart", restart, domain.CallSucceeded).ForModel("tool")
+		if strings.Contains(text, "ask anyone to check it") {
+			t.Errorf("a web monitor is not an app report:\n%s", text)
+		}
+	})
+}

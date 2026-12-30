@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
@@ -21,8 +22,10 @@ type Deps struct {
 	Sink      core.SignalSink
 	Publisher core.Publisher
 	// Secrets fills {{secret.name}} in HTTP headers.
-	Secrets   core.Secrets
-	Runners   core.RunnerProbes
+	Secrets core.Secrets
+	Runners core.RunnerProbes
+	// Apps asks an app what's wrong with it, for an app report.
+	Apps      core.AppReports
 	Clock     clock.Clock
 	Log       *slog.Logger
 	PublicURL *url.URL
@@ -34,10 +37,22 @@ type Deps struct {
 
 type Service struct {
 	Deps
+	// Checks the server makes itself share 32 slots. App reports have 16 of their own, so
+	// that slow apps — also ones that only wait for a slot on their runner — stop no web check.
 	slots               chan struct{}
+	appSlots            chan struct{}
 	clients, heartbeats limiter
 	bodyTime            time.Duration
 	fileLimit           int64
+	// TryWait is how long trying a monitor before it's saved may wait at most; empty means
+	// tryWait. A test shortens it so the wait doesn't have to be waited out.
+	TryWait time.Duration
+	// tryMu guards the tries running now: which requests are being tried, and how many in all.
+	tryMu    sync.Mutex
+	trying   map[string]int
+	tryTotal int
+	// asking has the app reports being asked now, by monitor ID.
+	asking sync.Map
 	// Only Tick uses these. Its context ends with this replica's time as leader, so a new
 	// one gives heartbeats their head start again.
 	term         <-chan struct{}
@@ -47,7 +62,7 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, slots: make(chan struct{}, 32), bodyTime: 10 * time.Second, fileLimit: fileLimit}
+	return &Service{Deps: d, slots: make(chan struct{}, 32), appSlots: make(chan struct{}, 16), bodyTime: 10 * time.Second, fileLimit: fileLimit}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }
@@ -68,6 +83,11 @@ func (s *Service) Create(ctx context.Context, by domain.Actor, m domain.Monitor,
 func (s *Service) create(ctx context.Context, by domain.Actor, m domain.Monitor, settings core.CheckSettings, token string) (*domain.Monitor, error) {
 	if err := validate(&m); err != nil {
 		return nil, err
+	}
+	if s.Apps != nil {
+		if err := s.Apps.Usable(ctx, m); err != nil {
+			return nil, err
+		}
 	}
 	if settings.Impact != nil && !settings.Impact.Valid() {
 		return nil, domain.Invalid("impact", "expected none, degraded or outage")
@@ -200,6 +220,11 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, in domain.Monitor
 		}
 		if err := validate(&in); err != nil {
 			return err
+		}
+		if s.Apps != nil {
+			if err := s.Apps.Usable(ctx, in); err != nil {
+				return err
+			}
 		}
 		if in.RunnerID != nil && (m.RunnerID == nil || *in.RunnerID != *m.RunnerID) {
 			if err := s.runnerExists(ctx, in.RunnerID); err != nil {

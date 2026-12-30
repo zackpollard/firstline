@@ -35,7 +35,7 @@ func service(t *testing.T, db *store.Store, clk *clock.Fake) *Service {
 	publisher := bus.New(db, log)
 	sink := ingest.New(ingest.Deps{Store: db, Clock: clk, Publisher: publisher, Projector: projector{}, Settings: vault.New(db, nil, nil), Log: log})
 	must(t, sink.EnsureBuiltin(t.Context()))
-	return New(Deps{Store: db, Clock: clk, Log: log, Sink: sink, Publisher: publisher, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}})
+	return New(Deps{Store: db, Clock: clk, Log: log, Sink: sink, Publisher: publisher, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}, Apps: new(fakeApps)})
 }
 
 func must(t *testing.T, err error) {

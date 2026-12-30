@@ -62,7 +62,8 @@ func (a *API) registerRequests() {
 			protected(v.Managed, "store", v.Stores, next.Stores, func(r requests.SecretStore) string { return r.Name }) {
 			return requests.Catalog{}, domain.ErrManaged
 		}
-		out, err := a.Requests.Save(ctx, actor(ctx), v, next)
+		// An app monitor loses its request when the request leaves or becomes unusable.
+		out, err := a.Requests.SaveChecked(ctx, actor(ctx), v, next)
 		if err == nil {
 			err = a.Publisher.Publish(ctx, core.EventSettingsChanged, "", "", nil)
 		}

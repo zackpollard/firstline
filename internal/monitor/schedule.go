@@ -33,7 +33,7 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	var due []domain.Monitor
+	var due, appDue []domain.Monitor
 	var errs []error
 	for _, m := range list {
 		at := m.NextRunAt
@@ -44,11 +44,16 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 		}
 		if !at.After(now) {
 			at = now.Add(interval(m))
-			if m.Kind == domain.MonitorHeartbeat {
+			switch m.Kind {
+			case domain.MonitorHeartbeat:
 				if at, err = s.overdue(ctx, m, on, now); err != nil {
 					errs = append(errs, fmt.Errorf("heartbeat %s: %w", m.ID, err))
 				}
-			} else {
+			case domain.MonitorApp:
+				// An app report can take as long as the app does, or only wait for a slot
+				// on its runner, so it must not hold a slot every other check needs.
+				appDue = append(appDue, m)
+			default:
 				due = append(due, m)
 			}
 		}
@@ -63,13 +68,22 @@ func (s *Service) Tick(ctx context.Context) (time.Time, error) {
 	}
 	errs = append(errs, s.watchRunners(ctx, on, now)...)
 	s.launch(ctx, s.slots, due)
+	s.launch(ctx, s.appSlots, appDue)
 	// A probe that fails or outlasts its interval sets its next run when it ends, and nothing
 	// announces that. Monitors that found no free slot are still due too.
-	if soon := now.Add(time.Second); (len(due) > 0 || len(s.slots) > 0) && soon.Before(next) {
+	if soon := now.Add(time.Second); (len(due)+len(appDue) > 0 || len(s.slots) > 0 || len(s.appSlots) > 0) && soon.Before(next) {
 		next = soon
 	}
 	return next, errors.Join(errs...)
 }
+
+// superseded wraps a conflict that another claim or an edit caused: the result doesn't count, and
+// that is expected, so the launch says nothing about it. Whoever asked for the look still gets the
+// conflict it is.
+type superseded struct{ err error }
+
+func (s superseded) Error() string { return s.err.Error() }
+func (s superseded) Unwrap() error { return s.err }
 
 // launch probes the due monitors in as many free slots as there are. Workers claim
 // just before dialing, so a lost leader leaves queued monitors due.
@@ -88,8 +102,11 @@ func (s *Service) launch(ctx context.Context, slots chan struct{}, due []domain.
 					if ctx.Err() != nil {
 						return
 					}
-					if _, err := s.run(ctx, m); err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrConflict) {
-						s.Log.Error("Could not record monitor result", "monitor", m.ID, "error", err)
+					if _, err := s.run(ctx, m); err != nil && ctx.Err() == nil {
+						var sup superseded
+						if !errors.As(err, &sup) {
+							s.Log.Error("Could not record monitor result", "monitor", m.ID, "error", err)
+						}
 					}
 				}
 			}()
@@ -113,9 +130,13 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 	if m.RunnerID != nil {
 		return s.askRunner(ctx, m)
 	}
+	slots := s.slots
+	if m.Kind == domain.MonitorApp {
+		slots = s.appSlots
+	}
 	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -123,11 +144,25 @@ func (s *Service) RunNow(ctx context.Context, monitorID string) (*domain.Monitor
 }
 
 func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, error) {
+	if m.Kind == domain.MonitorApp {
+		// An ask can take minutes, and its request can do something. Check now, an action or an edit
+		// makes the monitor due again meanwhile, so it stays due until the first ask is over.
+		if _, busy := s.asking.LoadOrStore(m.ID, true); busy {
+			return nil, superseded{domain.Conflict("This monitor is already being checked.")}
+		}
+		defer s.asking.Delete(m.ID)
+	}
 	now := s.Clock.Now()
 	// Hold the claim until the result must have committed, or the next run would discard it. The
 	// usual cadence returns with the result. A restart or an edit can lose that, so the claim
 	// mustn't last longer, or what's looked at once a day would wait for tomorrow.
 	claimed := now.Add(time.Duration(m.TimeoutSeconds)*time.Second + core.RunnerAnswerTime + commitTime)
+	if m.Kind == domain.MonitorApp {
+		// An app report needs more beside the app's own time than a probe's answer does,
+		// and the claim must outlast the whole ask, or the monitor is due again while the
+		// ask is still running and the request goes out twice.
+		claimed = now.Add(time.Duration(m.TimeoutSeconds)*time.Second + core.AppReportOverhead + commitTime)
+	}
 	if claimed.Equal(m.NextRunAt) {
 		claimed = claimed.Add(time.Millisecond)
 	}
@@ -136,9 +171,9 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		return nil, err
 	}
 	if !ok {
-		return nil, domain.Conflict("This monitor is already being checked.")
+		return nil, superseded{domain.Conflict("This monitor is already being checked.")}
 	}
-	result, err := s.look(ctx, m)
+	result, report, err := s.look(ctx, m)
 	end := s.Clock.Now()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -174,6 +209,13 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 		if err := s.Store.AddProbe(ctx, m.ID, end, took); err != nil {
 			return err
 		}
+		if report != nil {
+			heard, err := s.problems(ctx, m, *report, end)
+			if err != nil {
+				return err
+			}
+			signals = append(signals, heard...)
+		}
 		certificate, err := s.certificate(ctx, m, result.Certificate, end)
 		if err != nil {
 			return err
@@ -186,16 +228,26 @@ func (s *Service) run(ctx context.Context, m domain.Monitor) (*domain.Monitor, e
 	return &m, nil
 }
 
+// uncheckedRetry is how long an app report that nobody could ask waits at most for its
+// next look: little enough that one missed look never reaches longUnchecked, when
+// "Monitors that can't be checked" goes off, and that a report refused for want of a
+// slot on its runner retries before the others are due again, so it gets its turn.
+const uncheckedRetry = 2 * time.Minute
+
 // nextProbe looks again sooner after the first failure and once it fires, so that an outage shows
 // early and its end too. The same goes for an address that nobody could look at. That stops after
 // five minutes, but what keeps somebody from looking can be put right at any time, so it never
-// waits longer than that.
+// waits longer than that, and an app report not even that long.
 func nextProbe(m domain.Monitor, began, ended time.Time) time.Time {
 	next, wait := began.Add(interval(m)), m.RetryAfter()
 	soon := m.Failures == 1 || m.Failures >= m.FailuresToFire && m.Failures < m.FailuresToFire+int(5*time.Minute/wait)
 	if m.UncheckedSince != nil {
 		soon = m.UncheckedFor(ended) < longUnchecked
-		if latest := ended.Add(longUnchecked); latest.Before(next) {
+		retry := longUnchecked
+		if m.Kind == domain.MonitorApp {
+			retry = uncheckedRetry
+		}
+		if latest := ended.Add(retry); latest.Before(next) {
 			next = latest
 		}
 	}
@@ -235,7 +287,7 @@ func (s *Service) finish(ctx context.Context, m domain.Monitor, claimed time.Tim
 		return nil, err
 	}
 	if !ok {
-		return nil, domain.Conflict("This monitor was edited or checked again in the meantime, so this result doesn't count.")
+		return nil, superseded{domain.Conflict("This monitor was edited or checked again in the meantime, so this result doesn't count.")}
 	}
 	// Without a time or key, every run of the same state counts as one alert.
 	return []domain.Signal{{ExternalKey: m.ID, Name: m.Name, State: state, Summary: m.LastError}}, nil

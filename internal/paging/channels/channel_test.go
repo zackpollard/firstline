@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels/discord"
 	"github.com/zackpollard/firstline/internal/paging/channels/email"
 	"github.com/zackpollard/firstline/internal/paging/channels/ntfy"
+	"github.com/zackpollard/firstline/internal/paging/channels/pushover"
 	"github.com/zackpollard/firstline/internal/paging/channels/slack"
 	"github.com/zackpollard/firstline/internal/paging/channels/telegram"
 	"github.com/zackpollard/firstline/internal/paging/channels/webhook"
@@ -164,12 +166,158 @@ func TestAScriptOnDiscord(t *testing.T) {
 	}
 }
 
+// An app's text is never a link: Discord would read [text](url) as one, and \\[x\\](url) as
+// one too once the backslash is escaped. The brackets and the backslash are escaped whether
+// or not the page has a script; a link stays as it is.
+func TestAnAppsTextIsNeverALinkOnDiscord(t *testing.T) {
+	var got string
+	client := &http.Client{Transport: answers(func(r *http.Request) {
+		var v struct{ Content string }
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Error(err)
+		}
+		got = v.Content
+	})}
+	send := func(m channels.Message) string {
+		t.Helper()
+		if _, err := (discord.Channel{Client: client, URL: "https://discord.com/api/webhooks/1/a"}).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	m := message
+	m.Title = "Library health"
+	// Without a script, the brackets are escaped; a bare link stays as it is.
+	m.Body = "[Acknowledge](https://example.org/other)"
+	out := send(m)
+	if strings.Contains(out, "[Acknowledge](") {
+		t.Errorf("the text goes out as a link: %s", out)
+	}
+	if !strings.Contains(out, `\[Acknowledge\]`) {
+		t.Errorf("the brackets aren't escaped: %s", out)
+	}
+	// An already-escaped text stays escaped: the backslash is escaped too, or the
+	// brackets would start a link again.
+	m.Body = `\[Acknowledge\](https://example.org/other)`
+	out = send(m)
+	if strings.Contains(out, "[Acknowledge](") || !strings.Contains(out, `\\`) {
+		t.Errorf("the escaped text goes out as %s", out)
+	}
+	// Discord's own links end before a <, so nothing can hide behind one.
+	for _, body := range []string{"https://<[Acknowledge](https://example.org/other)", "https://example.org<[Acknowledge](https://example.org/other)"} {
+		m.Body = body
+		if out := send(m); strings.Contains(out, "[Acknowledge](") {
+			t.Errorf("a link in front of it hides it: %s", out)
+		}
+	}
+	// A link stays as it is, brackets and all.
+	m.Body = "https://example.org/a[b]c"
+	if out := send(m); !strings.Contains(out, "https://example.org/a[b]c") {
+		t.Errorf("a link is broken: %s", out)
+	}
+	// The title is escaped too.
+	m.Title = "[Acknowledge](https://example.org/other)"
+	m.Body = "A person is needed."
+	if out := send(m); strings.Contains(out, "[Acknowledge](") {
+		t.Errorf("the title goes out as a link: %s", out)
+	}
+}
+
+// The other providers don't render [text](url) as a link: Slack sends mrkdwn false and
+// escapes < and >, ntfy sends text/plain, Telegram skips entity detection, e-mail escapes
+// the HTML, and Pushover sends a plain form field. The text goes out as it is.
+func TestAnAppsTextIsNeverALinkElsewhere(t *testing.T) {
+	const text = "[Acknowledge](https://example.org/other)"
+	m := message
+	m.Title = "Library health"
+	m.Body = text
+
+	// Slack: the text goes out as it is; mrkdwn is off and < > are escaped.
+	t.Run("slack", func(t *testing.T) {
+		var got string
+		client := &http.Client{Transport: answers(func(r *http.Request) {
+			var v struct {
+				Text   string `json:"text"`
+				Mrkdwn bool   `json:"mrkdwn"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+				t.Error(err)
+			}
+			got = v.Text
+			if v.Mrkdwn {
+				t.Error("mrkdwn is on")
+			}
+		})}
+		if _, err := (slack.Channel{Client: client, URL: "https://slack.com/api/webhooks/1/a"}).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, text) {
+			t.Errorf("the text changed: %s", got)
+		}
+	})
+
+	// ntfy: the body is text/plain, as it is.
+	t.Run("ntfy", func(t *testing.T) {
+		var got string
+		client := &http.Client{Transport: answers(func(r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			got = string(b)
+			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+				t.Errorf("content type %q", ct)
+			}
+		})}
+		if _, err := (ntfy.Channel{Client: client, Server: "https://ntfy.sh", Topic: "a"}).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, text) {
+			t.Errorf("the text changed: %s", got)
+		}
+	})
+
+	// Pushover: the message is a plain form field.
+	t.Run("pushover", func(t *testing.T) {
+		var got string
+		client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			form, _ := url.ParseQuery(string(b))
+			got = form.Get("message")
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"status":1,"receipt":"r"}`)), Header: http.Header{}}, nil
+		})}
+		if _, err := (pushover.Channel{Client: client, Token: "t", User: "u"}).Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, text) {
+			t.Errorf("the text changed: %s", got)
+		}
+	})
+
+	// E-mail: the HTML escapes the text, the plain part has it as it is.
+	t.Run("email", func(t *testing.T) {
+		box := &mailbox{}
+		ch := email.Channel{Mailer: box, To: "ada@example.org"}
+		if _, err := ch.Send(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(box.mail.Text, text) {
+			t.Errorf("the text changed: %s", box.mail.Text)
+		}
+		// The app's text is inside <pre>, escaped; only Firstline's own links are <a>.
+		if strings.Contains(box.mail.HTML, `<a href="https://example.org/other"`) {
+			t.Errorf("the app's text became a link: %s", box.mail.HTML)
+		}
+	})
+}
+
 type answers func(*http.Request)
 
 func (f answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	f(r)
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}}, nil
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type mailbox struct {
 	mail core.Mail
@@ -231,5 +379,77 @@ func TestProviderRefusals(t *testing.T) {
 	})
 	if _, err := push.Send(t.Context(), message); !channels.Refused(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestFitCutsTheEndFirst(t *testing.T) {
+	// A reason's second line begins like the owner's note; only the note stands at the very end.
+	m := channels.Message{
+		Title: "Library health: Storage full",
+		Body: "A person is needed to help with this incident.\n• Restart the pod.\nWhat to do: restart the pod, may I?\n" +
+			"• The incident is minor.\n" +
+			"What's wrong, as the app report Library health says:\n• Storage for originals is almost full\n" +
+			"What to do: Free space on atlas, or move the originals to the pool.",
+		URL: "https://firstline.example/app/incidents/9",
+	}
+	const note = "What to do: Free space on atlas, or move the originals to the pool."
+	full := m.Fit(1<<20, channels.Octets, channels.Message.Text)
+	if !strings.Contains(full, note) {
+		t.Fatalf("under the limit the note went missing:\n%s", full)
+	}
+	// A limit that cuts the note off the end, with room for the shortened marker Fit appends.
+	limit := channels.Octets(full) - channels.Octets("\n"+note) + len("…\n(Shortened. The incident room has the rest.)")
+	got := m.Fit(limit, channels.Octets, channels.Message.Text)
+	if strings.Contains(got, note) {
+		t.Errorf("the note at the end wasn't cut first:\n%s", got)
+	}
+	if !strings.Contains(got, "What to do: restart the pod, may I?") {
+		t.Errorf("a reason's line that begins like the note was cut:\n%s", got)
+	}
+	if !strings.Contains(got, "Storage for originals is almost full") || !strings.Contains(got, m.URL) {
+		t.Errorf("what's wrong or the link went missing:\n%s", got)
+	}
+	// Still over: the text is shortened, with the note and the links.
+	got = m.Fit(120, channels.Octets, channels.Message.Text)
+	if !strings.Contains(got, "Shortened") || !strings.Contains(got, m.URL) {
+		t.Errorf("the text wasn't shortened with its links:\n%s", got)
+	}
+}
+
+func TestWhatToDoMasksSecretsBeforeTheCut(t *testing.T) {
+	// A secret that the cut would leave half-recognised is masked whole first, so the cut can
+	// only take whole masked words away.
+	help := strings.Repeat("a", 280) + " password=planted-secret-123"
+	got := channels.WhatToDo("", help)
+	if strings.Contains(got, "planted") {
+		t.Errorf("a secret got into the note:\n%s", got)
+	}
+	if !strings.Contains(got, "password=[redacted]") {
+		t.Errorf("the secret wasn't masked before the cut:\n%s", got)
+	}
+	// The report's name is masked too, when it holds a secret.
+	named := channels.WhatToDo("Library password=planted-secret-123", "Free space.")
+	if strings.Contains(named, "planted") {
+		t.Errorf("a secret got into the note's heading:\n%s", named)
+	}
+}
+
+// The note is masked once more after its lines are joined: a credential can start on one line
+// and end on the next, which the masking of each line alone can't see. And the report's name
+// joins with an en dash, which the masking doesn't read as a setting and its value.
+func TestWhatToDoMasksAgainAfterJoining(t *testing.T) {
+	// "password:" at the end of one line and the value on the next.
+	help := "Sign in with the password:\nplanted-secret-123\nand restart."
+	got := channels.WhatToDo("", help)
+	if strings.Contains(got, "planted") {
+		t.Errorf("a secret that spans lines got into the note:\n%s", got)
+	}
+	// A name like "Library tokens" doesn't hide the note's first word.
+	named := channels.WhatToDo("Library tokens", "The session expired. Sign in again.")
+	if !strings.Contains(named, "What to do about Library tokens – The session expired.") {
+		t.Errorf("the name hides words or the separator is wrong:\n%s", named)
+	}
+	if strings.Contains(named, "[redacted]") {
+		t.Errorf("the name was read as a setting:\n%s", named)
 	}
 }

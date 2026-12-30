@@ -88,6 +88,7 @@ type App struct {
 // everything exists.
 type lateConversation struct{ core.Conversation }
 type lateRunners struct{ core.Runners }
+type lateAppReports struct{ core.AppReports }
 
 // Core is the part of the app that commands such as `apply` need too.
 type Core struct {
@@ -169,7 +170,7 @@ func NewWithReader(ctx context.Context, cfg *config.Config, log *slog.Logger, pa
 
 func (a *App) build(c *Core, pages *web.Reader) {
 	cfg, log, clk, s := a.cfg, a.log, a.clock, c.Store
-	conversation, runners := &lateConversation{}, &lateRunners{}
+	conversation, runners, apps := &lateConversation{}, &lateRunners{}, &lateAppReports{}
 	mailer := mail.New(cfg.SMTP, clk)
 	statusURL := cfg.LiveStatusURL()
 
@@ -180,7 +181,7 @@ func (a *App) build(c *Core, pages *web.Reader) {
 
 	client := func(r *http.Request) string { return auth.ClientNetwork(r, cfg.TrustedProxies) }
 	a.sources = ingest.New(ingest.Deps{Store: s, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL})
-	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Client: client, DataDir: cfg.DataDir})
+	monitors := monitor.New(monitor.Deps{Store: s, Sink: a.sources, Publisher: c.Bus, Secrets: c.Vault, Clock: clk, Log: log, PublicURL: cfg.PublicURL, Client: client, DataDir: cfg.DataDir, Apps: apps})
 	if err := monitors.RemoveUploads(); err != nil {
 		log.Error("Could not remove an uploaded file", "error", err)
 	}
@@ -198,6 +199,7 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	external := mcp.NewClient(mcp.ClientDeps{Store: s, Publisher: c.Bus, Box: c.Box, Clock: clk, Log: log})
 	repos := repository.New(s, c.Box, clk, cfg.DataDir)
 	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Runners: runners, Clock: clk, Log: log}
+	apps.AppReports = named
 	toolbox := tools.New(tools.Deps{
 		Requests: named, Pages: pages, SecretSpellings: c.Vault.SecretSpellings,
 		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,

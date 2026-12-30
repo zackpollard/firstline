@@ -161,6 +161,8 @@ Firstline drops unselected fields and masks the key before shortening an answer,
 
 A request can be [sent from a runner](runners.md#sending-a-named-request) instead. The host's owner decides which addresses it may go to, whatever the server asks for. Whoever breaks into the server can send those apps any method, header and body, so list only apps for which that's acceptable. The runner's owner can read the secrets that such a request uses. A secret's entry has to allow both the address and the runner. The runner masks the answer before it's kept or sent back, and the server masks it again. A listed name is trusted to resolve to the right place, except that it can't lead to a loopback, link-local or cloud metadata address.
 
+An app report sends its request on a schedule, and nobody approves each call: only a request classed `read` or `operate` can back one, and whoever saves the monitor allows its calls. Saving needs the admin role and is in the audit log; the scheduled calls write no entry each. The answer is read where it arrives, so from a runner only the problems leave the host. What the app says is untrusted: shown as text, never as markup, and given to the responder inside the marks for outside data.
+
 ## Chat accounts and approvals
 
 A private chat ID identifies the account allowed to act as the channel owner. Check it before saving a manually entered number. Treat a Start link, or a code to send to the bot, like a sign-in link. It works once, for ten minutes, with the bot and Firstline user that requested it, and only from a private chat with the bot. After that there’s an hour to save the channel. The console makes the QR code locally. Only a digest of the code is kept. The bot credential is sealed while setup is pending.

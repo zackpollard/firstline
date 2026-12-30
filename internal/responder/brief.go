@@ -2,6 +2,7 @@ package responder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -46,6 +47,17 @@ func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain
 			return err
 		}
 	}
+	// Record which monitors' helps the brief carried, so a problem that joins later doesn't
+	// bring the same note again.
+	reports, err := s.appReportsFor(ctx, checks)
+	if err != nil {
+		return err
+	}
+	for _, h := range appHelpsFor(checks, reports) {
+		if err := s.d.Store.TellCheck(ctx, run.ID, appHelpKey(h.monitor), 0, 1); err != nil {
+			return err
+		}
+	}
 	for _, m := range windows {
 		key, mark := windowMark(m)
 		if err := s.d.Store.TellCheck(ctx, run.ID, key, 0, mark); err != nil {
@@ -54,6 +66,9 @@ func (s *Service) sendBrief(ctx context.Context, set domain.Settings, run domain
 	}
 	return s.tell(ctx, domain.Message{IncidentID: inc.ID, RunID: &run.ID, Kind: domain.MessageBrief, RefID: ownerRef(inc), Body: body, MemoryIDs: shown})
 }
+
+// appHelpKey is the cursor key that records that a run has had a monitor's help.
+func appHelpKey(monitorID string) string { return "apphelp:" + monitorID }
 
 // briefing is everything the brief's sections draw on.
 type briefing struct {
@@ -68,6 +83,45 @@ type briefing struct {
 	affected   []string // component slugs
 	checkNames []string
 	past       []domain.Incident
+	appReports map[string]appReport // by check ID, for the checks of app reports
+}
+
+// appReport is what an app report says about one of its checks: the monitor behind it and, for
+// a problem's check, the problem's row. A monitor that's gone has no report. outOfDate is whether
+// what the app said before may be out of date: the monitor's own check fires (the last looks got
+// no answer that can be read), or nobody can look at the monitor at the moment.
+type appReport struct {
+	monitor   domain.Monitor
+	problem   *domain.AppProblem // nil for the monitor's own check, or a row that's gone
+	isProblem bool               // a problem's check, not the monitor's own
+	isMore    bool               // the check that counts what an answer left out: Firstline counted it
+	outOfDate bool
+}
+
+// line says, in the check's own line, where it comes from. The app's text and link stay inside
+// the marks the line is quoted in; the sentence is Firstline's own words about that.
+func (r appReport) line() string {
+	if !r.isProblem {
+		line := "It asks the named request " + short(r.monitor.Config.Request, nameLimit) + "."
+		if r.outOfDate {
+			line += " It got no answer that can be read, so the app's problems may be out of date."
+		}
+		return line
+	}
+	var line string
+	if r.isMore {
+		// What an answer left out is Firstline's count, not the app's own words.
+		line = "Firstline counted this: the app report " + short(r.monitor.Name, nameLimit) + " listed more problems than it keeps."
+	} else {
+		line = "An app reported this about itself, through the app report " + short(r.monitor.Name, nameLimit) + "."
+	}
+	if r.outOfDate {
+		line += " Since then it got no answer that can be read, so this may be out of date."
+	}
+	if r.problem != nil && r.problem.Link != "" {
+		line += "\n  Link: " + short(r.problem.Link, 300)
+	}
+	return line
 }
 
 // brief writes the first message, the most useful parts first.
@@ -125,12 +179,60 @@ func (s *Service) gather(ctx context.Context, b *briefing) error {
 	for _, c := range b.checks {
 		b.checkNames = append(b.checkNames, c.check.Name)
 	}
+	if err := s.gatherAppReports(ctx, b); err != nil {
+		return err
+	}
 	for _, ic := range b.inc.Components {
 		if c, ok := b.components[ic.ComponentID]; ok {
 			b.affected = append(b.affected, c.Slug)
 		}
 	}
 	return nil
+}
+
+// gatherAppReports resolves the app report behind each of the incident's checks, so the brief
+// can say what an app said about itself and what the owner wrote for it. A check whose monitor
+// is gone has no report, and nothing fails because of that.
+func (s *Service) gatherAppReports(ctx context.Context, b *briefing) error {
+	reports, err := s.appReportsFor(ctx, b.checks)
+	if err != nil {
+		return err
+	}
+	b.appReports = reports
+	return nil
+}
+
+// appReportsFor resolves the app report behind each check, by check ID. outOfDate is whether what
+// the app said before may be out of date: the monitor's own check fires, or nobody can look at it.
+func (s *Service) appReportsFor(ctx context.Context, checks []member) (map[string]appReport, error) {
+	out := map[string]appReport{}
+	stale := map[string]bool{}
+	for _, m := range checks {
+		c := m.check
+		_, isProblem := c.ProblemMonitorID()
+		mon, problem, err := s.d.Store.AppReportOfCheck(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		if mon == nil {
+			continue
+		}
+		outOfDate, ok := stale[mon.ID]
+		if !ok {
+			// The monitor's own check fires when the app didn't answer, and nobody can look at it
+			// while UncheckedSince is set: either way what it said before may be out of date, on
+			// its own check and on each of its problems.
+			own, err := s.d.Store.Check(ctx, mon.CheckID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return nil, err
+			}
+			outOfDate = (err == nil && own.State == domain.CheckFiring) || mon.UncheckedSince != nil
+			stale[mon.ID] = outOfDate
+		}
+		out[c.ID] = appReport{monitor: *mon, problem: problem, isProblem: isProblem,
+			isMore: isProblem && c.ExternalKey == mon.ProblemKey(domain.MoreKey), outOfDate: outOfDate}
+	}
+	return out, nil
 }
 
 func (s *Service) briefHead(ctx context.Context, b briefing) (string, error) {
@@ -193,6 +295,9 @@ func (s *Service) briefChecks(ctx context.Context, b briefing) (string, error) {
 		}
 		if c.URL != "" {
 			line += "\n  Link: " + short(c.URL, 300)
+		}
+		if report, ok := b.appReports[c.ID]; ok {
+			line += "\n  " + report.line()
 		}
 		firing = append(firing, line)
 	}
@@ -334,22 +439,78 @@ func (s *Service) briefChanges(ctx context.Context, b briefing) (string, error) 
 
 func (s *Service) briefRunbooks(ctx context.Context, b briefing) (string, error) {
 	books, err := s.d.Store.RunbooksFor(ctx, b.affected, b.checkNames)
-	if err != nil || len(books) == 0 {
+	if err != nil {
 		return "", err
 	}
-	parts := []string{"## Runbooks\nWritten by the people who run this. Follow them unless what you see says otherwise."}
+	helps := appHelps(b)
+	if len(books) == 0 && len(helps) == 0 {
+		return "", nil
+	}
+	var parts []string
 	left := runbookBudget
-	for _, r := range books {
-		r.Body = redact.Secrets(r.Body)
-		head := fmt.Sprintf("### %s (%s)\n", oneLine(r.Title), r.Slug)
-		if len(r.Body) > left {
-			parts = append(parts, head+"Too long to include. Read it before you act on what it covers.")
-			continue
+	if len(books) > 0 {
+		parts = append(parts, "## Runbooks\nWritten by the people who run this. Follow them unless what you see says otherwise.")
+		for _, r := range books {
+			r.Body = redact.Secrets(r.Body)
+			head := fmt.Sprintf("### %s (%s)\n", oneLine(redact.Secrets(r.Title)), r.Slug)
+			if len(r.Body) > left {
+				parts = append(parts, head+"Too long to include. Read it before you act on what it covers.")
+				continue
+			}
+			left -= len(r.Body)
+			parts = append(parts, head+strings.TrimSpace(r.Body))
 		}
-		left -= len(r.Body)
-		parts = append(parts, head+strings.TrimSpace(r.Body))
+	}
+	if len(helps) > 0 {
+		parts = append(parts, "## What the owner wrote for this\nWritten by the people who run this, for an app report's problems. Follow it unless what you see says otherwise.")
+		for _, h := range helps {
+			head := fmt.Sprintf("### %s\n", oneLine(h.name))
+			if len(h.text) > left {
+				parts = append(parts, head+fmt.Sprintf("Too long to include. `get_checks` shows the whole note on check %s, which the people who run this wrote: follow it like a runbook. Read it before you act on what it covers.", h.check))
+				continue
+			}
+			left -= len(h.text)
+			parts = append(parts, head+strings.TrimSpace(h.text))
+		}
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+// appHelp is what the owner wrote for one app report's problems, and the check whose get_checks
+// answer shows the whole of it.
+type appHelp struct {
+	monitor string // the monitor's ID, for recording that a run has had this note
+	name    string
+	check   string
+	text    string
+}
+
+// appHelps is what the owner wrote for the app reports whose problems are firing on this
+// incident, once per monitor, in the order their checks come. It shares the runbooks' room.
+func appHelps(b briefing) []appHelp {
+	return appHelpsFor(b.checks, b.appReports)
+}
+
+// appHelpsFor is appHelps for a list of checks and their resolved app reports.
+func appHelpsFor(checks []member, reports map[string]appReport) []appHelp {
+	var helps []appHelp
+	seen := map[string]bool{}
+	for _, m := range checks {
+		if m.ClearedAt != nil {
+			continue
+		}
+		report, ok := reports[m.check.ID]
+		if !ok || !report.isProblem {
+			continue
+		}
+		help := strings.TrimSpace(report.monitor.Config.Help)
+		if help == "" || seen[report.monitor.ID] {
+			continue
+		}
+		seen[report.monitor.ID] = true
+		helps = append(helps, appHelp{monitor: report.monitor.ID, name: redact.Secrets(report.monitor.Name), check: m.check.ID, text: redact.Secrets(help)})
+	}
+	return helps
 }
 
 func (s *Service) briefSimilar(ctx context.Context, b briefing) (string, error) {

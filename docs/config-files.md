@@ -173,6 +173,56 @@ settings:
 - `certWarnDays: 0` switches off the warning about a certificate.
 - `ignoreUnfinished: true` keeps a heartbeat from firing for a run that starts and doesn't finish in time. Those made with 0.10.0 or older have it already, and keep it until you write `false`.
 
+An app report asks a [named request](#named-requests) and turns the problems in its answer into checks; [monitoring](monitoring.md#what-an-app-says-about-itself) says what the fields mean. The two examples from there, with their requests:
+
+```yaml
+components:
+  - slug: library
+    name: Library
+requests:
+  - name: library-health
+    description: What is wrong with the Library?
+    class: read
+    method: GET
+    url: "https://library.example.org/api/health"
+  - name: library-test-connections
+    description: Do the Library's sign-ins work?
+    class: operate
+    method: POST
+    url: "https://library.example.org/api/test-connections"
+monitors:
+  - name: Library health
+    kind: app
+    component: library
+    intervalSeconds: 600
+    config:
+      request: library-health
+      read:
+        list: issues
+        only: {severity: [warning, error]}
+        id: [id]
+        text: [message]
+        link: wiki
+      help: |
+        Free up space on the storage host, or move the originals to the pool.
+  - name: Library sign-ins
+    kind: app
+    component: library
+    intervalSeconds: 86400
+    timeoutSeconds: 300
+    config:
+      request: library-test-connections
+      expectStatus: ["200-299", "400"]
+      read:
+        only: {isValid: ["false"]}
+        id: [id]
+        text: [validationFailures.errorMessage]
+      help: |
+        Sign in at the provider, make a new session and paste it into the app's settings.
+```
+
+An apply fails, and changes nothing, when it would leave an app monitor without a request it can use: a monitor in the files has to be usable, with a request that exists, is class `read` or `operate` and has no arguments. A switched-on monitor that isn't in the files fails the apply only when this apply takes its usable request away, including one that this apply gives back to the console; one that's switched off never does. If the request itself is skipped because its secret can't be used, the apply works. A request of that name that was there before stays in use. Without one, the monitor says that nobody could ask.
+
 ## Policy rules
 
 `policyRules` is the list under **Responder > Policy**, in the order you write it. [The responder's page](responder.md#policy) says what rules do.

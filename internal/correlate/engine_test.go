@@ -215,3 +215,36 @@ func TestZeroGraceAndResolutionInSameTickAsChange(t *testing.T) {
 		f.only(domain.IncidentResolved)
 	})
 }
+
+// Problems of one monitor that begin together belong to one incident, and those of two monitors
+// don't, because their origin is their monitor.
+func TestProblemsOfOneMonitorGroupTogether(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.must(f.db.EnsureBuiltinSource(f.ctx))
+		now := f.clk.Now()
+		mk := func(monitorID, key string) domain.Check {
+			c := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: monitorID + domain.ProblemSuffix + key,
+				Name: monitorID + ": " + key, State: domain.CheckFiring, StateSince: now, BadSince: &now,
+				ReportedImpact: domain.ImpactDegraded, Configured: true}
+			f.must(f.db.CreateCheck(f.ctx, &c))
+			return c
+		}
+		a := mk("mon_1", "aaa")
+		b := mk("mon_1", "bbb")
+		c := mk("mon_2", "ccc")
+		f.tick(0)
+		f.list(0) // the grace hasn't passed
+		f.tick(61 * time.Second)
+		f.list(2)
+		ra, rb, rc := f.check(a.ID), f.check(b.ID), f.check(c.ID)
+		if ra.IncidentID == nil || rb.IncidentID == nil || rc.IncidentID == nil {
+			f.t.Fatalf("%v %v %v", ra.IncidentID, rb.IncidentID, rc.IncidentID)
+		}
+		if *ra.IncidentID != *rb.IncidentID {
+			f.t.Errorf("two problems of one monitor opened %s and %s", *ra.IncidentID, *rb.IncidentID)
+		}
+		if *ra.IncidentID == *rc.IncidentID {
+			f.t.Errorf("two monitors' problems opened one incident %s", *ra.IncidentID)
+		}
+	})
+}

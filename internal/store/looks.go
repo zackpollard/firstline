@@ -36,22 +36,48 @@ func (s *Store) DoubtChecks(ctx context.Context, incidentID string, at time.Time
 // few minutes, as they do after something first fails. A probe that's under way began before now, so
 // its result won't count. It returns the checks that this is about.
 func (s *Store) LookAgain(ctx context.Context, incidentID string) ([]string, error) {
-	due, err := all(ctx, s, scanPair, `SELECT m.id, c.id FROM monitors m JOIN checks c ON c.id = m.check_id
-		WHERE m.enabled AND m.kind <> 'heartbeat' AND m.next_run_at > ? AND EXISTS (SELECT 1 FROM checks f WHERE f.incident_id = ? AND f.state = 'firing'
-			AND NOT f.muted AND f.source_id = ? AND f.external_key IN (m.id, m.id || ':certificate'))
-		ORDER BY m.id`, ms(s.clock.Now()), incidentID, domain.BuiltinSourceID)
+	now := s.clock.Now()
+	// A problem's key starts with its monitor's id, which id.New writes without % or _.
+	due, err := all(ctx, s, scanMonitor, `SELECT `+monitorCols+` FROM monitors m WHERE m.enabled AND m.kind <> 'heartbeat' AND m.next_run_at > ? AND EXISTS (SELECT 1 FROM checks f WHERE f.incident_id = ? AND f.state = 'firing'
+			AND NOT f.muted AND f.source_id = ? AND (f.external_key IN (m.id, m.id || ':certificate') OR f.external_key LIKE m.id || ':problem:%'))
+		ORDER BY m.id`, ms(now), incidentID, domain.BuiltinSourceID)
 	if err != nil {
 		return nil, err
 	}
 	var checks []string
-	for _, v := range due {
+	for _, m := range due {
+		if m.Kind == domain.MonitorApp {
+			// An app report keeps its pace: the look moves to now, but never to less than 15 minutes
+			// after the last one ran, never later than it already was, and failures stay as they are.
+			next := now
+			if m.LastRunAt != nil && m.LastRunAt.Add(15*time.Minute).After(next) {
+				next = m.LastRunAt.Add(15 * time.Minute)
+			}
+			if !next.Before(m.NextRunAt) {
+				// The look may not come any sooner, but a probe that's under way began before the
+				// action, so its result mustn't count: invalidate its claim without moving the
+				// schedule, as a mute does.
+				if _, err := s.exec(ctx, `UPDATE monitors SET updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END WHERE id = ? AND enabled`, ms(now), ms(now), m.ID); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			n, err := s.exec(ctx, `UPDATE monitors SET next_run_at = ? WHERE id = ? AND enabled AND next_run_at = ?`, ms(next), m.ID, ms(m.NextRunAt))
+			if err != nil {
+				return nil, err
+			}
+			if n > 0 {
+				checks = append(checks, m.CheckID)
+			}
+			continue
+		}
 		n, err := s.exec(ctx, `UPDATE monitors SET next_run_at = ?, failures = CASE WHEN failures > failures_to_fire THEN failures_to_fire ELSE failures END
-			WHERE id = ? AND enabled`, ms(s.clock.Now()), v[0])
+			WHERE id = ? AND enabled`, ms(now), m.ID)
 		if err != nil {
 			return nil, err
 		}
 		if n > 0 {
-			checks = append(checks, v[1])
+			checks = append(checks, m.CheckID)
 		}
 	}
 	return checks, nil

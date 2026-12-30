@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/core"
@@ -205,7 +206,7 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 				return err
 			}
 		}
-		if err := s.tellGroup(ctx, run, domain.MessageAlert, firing, count(len(firing), "check")+" started firing, or got worse, on this incident."); err != nil {
+		if err := s.tellGroup(ctx, run, domain.MessageAlert, firing, count(len(firing), "check")+" started firing, or got worse, on this incident.", told); err != nil {
 			return err
 		}
 		summary := count(len(recovered), "check") + " recovered. "
@@ -219,7 +220,7 @@ func (s *Service) tellChecks(ctx context.Context, run domain.Run, inc domain.Inc
 		} else {
 			summary += fmt.Sprintf("%d still firing.", still)
 		}
-		return s.tellGroup(ctx, run, domain.MessageRecovery, recovered, summary)
+		return s.tellGroup(ctx, run, domain.MessageRecovery, recovered, summary, nil)
 	})
 }
 
@@ -234,7 +235,7 @@ func unproven(checks []member) (n int) {
 	return n
 }
 
-func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.MessageKind, group []member, summary string) error {
+func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.MessageKind, group []member, summary string, told map[string]int64) error {
 	if len(group) == 0 {
 		return nil
 	}
@@ -242,11 +243,41 @@ func (s *Service) tellGroup(ctx context.Context, run domain.Run, kind domain.Mes
 	if err != nil {
 		return err
 	}
+	// For the checks that started firing, an app report's problems bring what the brief has:
+	// the sentence about the report, the link, and the owner's note outside the marks.
+	var reports map[string]appReport
+	if kind == domain.MessageAlert {
+		if reports, err = s.appReportsFor(ctx, group); err != nil {
+			return err
+		}
+	}
 	var list []string
 	for _, c := range group {
-		list = append(list, c.line(names))
+		line := c.line(names)
+		if report, ok := reports[c.check.ID]; ok && report.isProblem {
+			line += "\n  " + report.line()
+		}
+		list = append(list, line)
 	}
-	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: summary + checkList(list)}
+	body := summary + checkList(list)
+	if kind == domain.MessageAlert {
+		// The owner's note goes outside the marks, like a runbook, once per monitor and only
+		// when this run hasn't had it yet.
+		var helps []string
+		for _, h := range appHelpsFor(group, reports) {
+			if _, sent := told[appHelpKey(h.monitor)]; sent {
+				continue
+			}
+			helps = append(helps, fmt.Sprintf("### %s\n%s", oneLine(h.name), strings.TrimSpace(h.text)))
+			if err := s.d.Store.TellCheck(ctx, run.ID, appHelpKey(h.monitor), 0, 1); err != nil {
+				return err
+			}
+		}
+		if len(helps) > 0 {
+			body += "\n\nWhat the owner wrote for this:\nWritten by the people who run this, for an app report's problems. Follow it unless what you see says otherwise.\n" + strings.Join(helps, "\n\n")
+		}
+	}
+	m := domain.Message{IncidentID: run.IncidentID, RunID: &run.ID, Kind: kind, Body: body}
 	if len(group) == 1 {
 		m.RefID = group[0].CheckID
 	}

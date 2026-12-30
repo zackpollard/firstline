@@ -255,3 +255,129 @@ func TestWhetherAFailureWasSeen(t *testing.T) {
 		}
 	})
 }
+
+// A failing problem check has its monitor look again. An app report keeps its pace, though: the
+// look moves to now, but never to less than 15 minutes after the last one ran, never later than it
+// already was, and failures stay as they are.
+func TestAnAppReportLooksAgainWithinItsPace(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		must(t, s.EnsureBuiltinSource(ctx))
+		now := clk.Now()
+		inc := domain.Incident{Title: "x", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor, OpenedAt: now, ActiveSince: now}
+		must(t, s.CreateIncident(ctx, &inc))
+		at := func(t time.Time) *time.Time { return &t }
+		makeMon := func(id string, kind domain.MonitorKind, lastRun *time.Time, next time.Time, failures int) domain.Monitor {
+			k := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: id, Name: id, Configured: true}
+			must(t, s.CreateCheck(ctx, &k))
+			m := domain.Monitor{ID: id, Kind: kind, Name: id, CheckID: k.ID, Enabled: true, IntervalSeconds: 3600, FailuresToFire: 2, Failures: failures, NextRunAt: next, CreatedAt: now, UpdatedAt: now}
+			must(t, s.CreateMonitor(ctx, m, nil))
+			m.LastRunAt = lastRun
+			ok, err := s.FinishMonitor(ctx, m, next)
+			must(t, err)
+			if !ok {
+				t.Fatal("finish")
+			}
+			return m
+		}
+		failingProblem := func(m domain.Monitor) {
+			k := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: m.ID + ":problem:abc", Name: "p", State: domain.CheckFiring, ReportedImpact: domain.ImpactDegraded}
+			must(t, s.CreateCheck(ctx, &k))
+			must(t, s.LinkCheck(ctx, k.ID, inc.ID))
+		}
+		reload := func(id string) domain.Monitor {
+			m, err := s.Monitor(ctx, id)
+			must(t, err)
+			return m
+		}
+
+		m1 := makeMon("mon_1", domain.MonitorApp, at(now.Add(-10*time.Minute)), now.Add(time.Hour), 7)
+		failingProblem(m1)
+		m2 := makeMon("mon_2", domain.MonitorApp, at(now.Add(-20*time.Minute)), now.Add(time.Hour), 0)
+		failingProblem(m2)
+		m3 := makeMon("mon_3", domain.MonitorApp, at(now.Add(-10*time.Minute)), now.Add(2*time.Minute), 0)
+		failingProblem(m3)
+		m4 := makeMon("mon_4", domain.MonitorApp, nil, now.Add(time.Hour), 0)
+		failingProblem(m4)
+		m5 := makeMon("mon_5", domain.MonitorApp, at(now.Add(-time.Hour)), now.Add(time.Hour), 0) // no failing problem
+		m7 := makeMon("mon_7", domain.MonitorApp, at(now.Add(-10*time.Minute)), now.Add(time.Hour), 0)
+		failingProblem(m7)
+		muted, err := s.CheckByKey(ctx, domain.BuiltinSourceID, m7.ID+":problem:abc")
+		must(t, err)
+		muted.Muted = true
+		must(t, s.ConfigureCheck(ctx, &muted))
+
+		got, err := s.LookAgain(ctx, inc.ID)
+		must(t, err)
+		if want := []string{m1.CheckID, m2.CheckID, m4.CheckID}; !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		if want := now.Add(5 * time.Minute); !reload(m1.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_1 next run at %s, want %s", reload(m1.ID).NextRunAt, want)
+		}
+		if m := reload(m1.ID); m.Failures != 7 {
+			t.Errorf("mon_1 failures moved to %d", m.Failures)
+		}
+		if want := now; !reload(m2.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_2 next run at %s, want %s", reload(m2.ID).NextRunAt, want)
+		}
+		if want := now.Add(2 * time.Minute); !reload(m3.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_3 moved later than it was: %s", reload(m3.ID).NextRunAt)
+		}
+		if want := now; !reload(m4.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_4 next run at %s, want %s", reload(m4.ID).NextRunAt, want)
+		}
+		if want := now.Add(time.Hour); !reload(m5.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_5 moved without a failing problem: %s", reload(m5.ID).NextRunAt)
+		}
+		if want := now.Add(time.Hour); !reload(m7.ID).NextRunAt.Equal(want) {
+			t.Errorf("mon_7 moved for a muted problem: %s", reload(m7.ID).NextRunAt)
+		}
+	})
+}
+
+// An app report whose next look may not come any sooner still has a probe that's under way
+// invalidated: it began before the action, so its result mustn't count as seen after it. The
+// schedule doesn't move.
+func TestAnAppReportLookAgainInvalidatesAClaim(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, s *store.Store, clk *clock.Fake) {
+		ctx := t.Context()
+		must(t, s.EnsureBuiltinSource(ctx))
+		now := clk.Now()
+		inc := domain.Incident{Title: "x", Status: domain.IncidentTriggered, Severity: domain.SeverityMinor, OpenedAt: now, ActiveSince: now}
+		must(t, s.CreateIncident(ctx, &inc))
+		k := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_1", Name: "mon_1", Configured: true}
+		must(t, s.CreateCheck(ctx, &k))
+		m := domain.Monitor{ID: "mon_1", Kind: domain.MonitorApp, Name: "mon_1", CheckID: k.ID, Enabled: true, IntervalSeconds: 3600, FailuresToFire: 2, NextRunAt: now.Add(2 * time.Minute), CreatedAt: now, UpdatedAt: now}
+		must(t, s.CreateMonitor(ctx, m, nil))
+		// The last look ran 10 minutes ago, so the soonest the next may come is 5 minutes from
+		// now, later than the 2 minutes it already waits: the look may not come any sooner.
+		lastRun := now.Add(-10 * time.Minute)
+		m.LastRunAt = &lastRun
+		if ok, err := s.FinishMonitor(ctx, m, m.NextRunAt); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		p := domain.Check{SourceID: domain.BuiltinSourceID, ExternalKey: "mon_1:problem:abc", Name: "p", State: domain.CheckFiring, ReportedImpact: domain.ImpactDegraded}
+		must(t, s.CreateCheck(ctx, &p))
+		must(t, s.LinkCheck(ctx, p.ID, inc.ID))
+
+		// A probe has claimed the monitor and is under way.
+		claimed := now.Add(30 * time.Second)
+		if ok, err := s.ClaimMonitor(ctx, m, claimed); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		checks, err := s.LookAgain(ctx, inc.ID)
+		must(t, err)
+		if slices.Contains(checks, m.CheckID) {
+			t.Errorf("the look moved sooner: %v", checks)
+		}
+		stored, err := s.Monitor(ctx, m.ID)
+		must(t, err)
+		if !stored.NextRunAt.Equal(claimed) {
+			t.Errorf("the schedule moved: %s, want %s", stored.NextRunAt, claimed)
+		}
+		if ok, err := s.FinishMonitor(ctx, m, claimed); ok || err != nil {
+			t.Errorf("a probe from before the action still counts: %v, %v", ok, err)
+		}
+	})
+}
