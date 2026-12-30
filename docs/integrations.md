@@ -180,7 +180,7 @@ These know a provider by name, each for a reason:
 
 | Where | Why |
 | --- | --- |
-| "This device" and "Pair a phone" in the console, `/channels/webpush-key`, `/channels/pairing`, `/device/`, the server's push keys | Only the browser or phone that gets the pages can ask for permission and give out its address, and it needs the server's key first. [The apps](apps.md) have a contract of their own. |
+| "This device" and "Pair a phone" in the console, `/channels/webpush-key`, `/channels/pairing`, `/device/`, the server's push keys | Only the browser or phone that gets the pages can ask for permission and give out its address, and it needs the server's key first. [Both apps](apps.md) use Web Push. The iPhone app gets its address from [the relay](apps.md#the-relay). |
 | The GitHub connection: its pages, its API, the `githubApp` settings and "The GitHub App" in the repository form | It's one app for reading repositories and starting workflows, with its own key and sign-in at GitHub. The settings are stored and in the API. `internal/githubapp` and `internal/repository` also use how the `github` package reads GitHub's answers. |
 | `ANTHROPIC_API_KEY`, `FIRSTLINE_CLAUDE_BIN`, `FIRSTLINE_CLAUDE_VERSION`, `firstline claude` | People's deployments use these names, and signing in needs a terminal on the server. |
 | `sonnet` as the usual model | It's the default of a setting that all engines share. |

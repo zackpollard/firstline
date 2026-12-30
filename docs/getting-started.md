@@ -40,6 +40,8 @@ In your profile, set your time zone and the hours you want to be paged for ordin
 
 Under **On call**, add a way to reach you and send a test. Pushover and ntfy are the loudest, but both only sound on a silent phone once you've turned that on. [A phone that wakes you](phone.md) has the steps, and a test for the night. With Pushover, or a bot in [Telegram](telegram.md), [Slack](slack.md) or [Discord](discord.md), you can acknowledge from the message even when Firstline can't be reached from the internet. In Pushover that goes for every page but one that can wait.
 
+You can also build [the Android app](android.md) and pair it under **On call > Channels**. The iPhone app is being tested. It isn't available yet.
+
 ## 5. Put the responder to work
 
 Under **Responder**:

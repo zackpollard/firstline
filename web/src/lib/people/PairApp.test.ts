@@ -48,6 +48,12 @@ it('shows a code until the phone is there', async () => {
 	expect(onnight).toHaveBeenCalledWith(expect.objectContaining({ id: 'chn_3' }));
 });
 
+it('recognises a paired iPhone too', async () => {
+	const { rerender } = await open([]);
+	await rerender({ channels: [phone('chn_1', 'My phone', 'ios')] });
+	expect(screen.getByRole('status').textContent).toContain('My phone is paired');
+});
+
 it('shows what to type for a phone that cannot scan', async () => {
 	await open([]);
 	expect(screen.getByText('https://firstline.example.com')).toBeTruthy();

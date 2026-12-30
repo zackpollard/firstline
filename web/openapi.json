@@ -2017,7 +2017,8 @@
             "description": "Empty for a browser",
             "enum": [
               "",
-              "android"
+              "android",
+              "ios"
             ],
             "type": "string"
           },

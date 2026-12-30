@@ -137,3 +137,19 @@ Set on each host that runs `firstline runner`. Only the enrolment token also acc
 | `FIRSTLINE_RUNNER_DOCKER_SOCKET` | found under the host root | Path of the Docker socket, for rootless Docker or Podman. |
 | `FIRSTLINE_RUNNER_ALLOW_HTTP` | `false` | Let the runner connect without TLS. Everything it sends can then be read on the network in between. |
 | `FIRSTLINE_RUNNER_HOST_ROOT` | `/` | Where the host's filesystem is mounted, when the runner is in a container. |
+
+## Relay
+
+Only the publisher of the iPhone app needs to [run a relay](relay.md). The command `firstline relay` needs its own HTTPS address. It uses neither a database nor `FIRSTLINE_PUBLIC_URL`. Each setting can come from a file, as with the server.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FIRSTLINE_RELAY_URL` | | The address where phones and servers reach it, such as `https://push.example.com`, with no path. It's part of every address it gives out. |
+| `FIRSTLINE_RELAY_SECRET` | | Seals those addresses. At least 32 characters. With another one, every phone has to register again. |
+| `FIRSTLINE_RELAY_APP` | | The app's bundle ID. |
+| `FIRSTLINE_RELAY_APPLE_TEAM` | | The ID of your team at Apple, ten characters. |
+| `FIRSTLINE_RELAY_APPLE_KEY_ID` | | The ID of your key for Apple's push service, ten characters. |
+| `FIRSTLINE_RELAY_APPLE_KEY` | | That key: the content of the `.p8` file. `FIRSTLINE_RELAY_APPLE_KEY_FILE` names the file. |
+| `FIRSTLINE_RELAY_LISTEN` | `:8080` | Address and port to listen on. |
+
+`FIRSTLINE_TRUSTED_PROXIES`, `FIRSTLINE_LOG_LEVEL` and `FIRSTLINE_LOG_FORMAT` work as for the server.

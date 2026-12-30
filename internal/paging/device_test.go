@@ -139,6 +139,22 @@ func (p *phone) says(address any, status int) map[string]any {
 	return v
 }
 
+func TestPageToAnIPhone(t *testing.T) {
+	each(t, func(f *fixture) {
+		p := f.phone()
+		body := strings.Replace(p.request(p.code(f.u), "/iphone"), `"android"`, `"ios"`, 1)
+		p.key = p.ask("POST", "/device/pair", body, 201)["key"].(string)
+		f.request(true)
+		f.tick()
+		p.says(p.last()["arrivedUrl"], 204)
+		list, err := f.s.Channels().ForUser(f.ctx, f.u.ID)
+		must(f.t, err)
+		if len(list) != 1 || list[0].Device.Platform != "ios" || list[0].Device.ArrivedAt == nil {
+			f.t.Fatal(list)
+		}
+	})
+}
+
 func TestPairing(t *testing.T) {
 	each(t, func(f *fixture) {
 		t, p, grace := f.t, f.phone(), f.user("Grace", domain.RoleViewer)

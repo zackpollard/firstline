@@ -1,0 +1,6 @@
+.build/
+DerivedData/
+*.xcarchive/
+Kit/Package.resolved
+/Firstline.xcodeproj/
+/Local.xcconfig

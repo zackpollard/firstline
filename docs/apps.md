@@ -1,21 +1,24 @@
-# What an app says to Firstline
+# The apps
 
-This file is the contract between Firstline and an app on a phone. The [Android app](android.md) is built from it alone, and so could another one be. When something here and the code disagree, that's a bug in one of them.
+This file is the contract between Firstline, the apps for Android and iPhone, and the relay that brings pages to iPhones. When something here and the code disagree, that's a bug in one of them.
 
-An app is a pager. It shows a page loudly, acknowledges it, lists the last ones and opens the console in the browser for everything else. It never sees a password or a session, and can't approve anything.
+There's an [Android app](android.md) to build and install. The iPhone app is being tested. It isn't available yet.
+
+The apps are pagers. They show a page loudly, acknowledge it, list the last ones and open the console in the browser for everything else. An app never sees a password or a session, and can't approve anything.
 
 - [Versions](#versions)
 - [How it goes together](#how-it-goes-together)
 - [Pairing](#pairing)
 - [Talking to the server](#talking-to-the-server): [server](#get-deviceserver), [pair](#post-devicepair), [channel](#get-devicechannel), [new address](#put-devicechannel), [unpair](#delete-devicechannel), [test](#post-devicetest)
 - [What to do with an answer](#what-to-do-with-an-answer)
-- [The push address](#the-push-address): [renewing it](#renewing-it), [Android](#android)
+- [The push address](#the-push-address): [renewing it](#renewing-it), [Android](#android), [iPhone](#iphone)
 - [The push message](#the-push-message)
 - [Showing it](#showing-it)
 - [What the phone has to allow](#what-the-phone-has-to-allow)
 - [Acknowledging](#acknowledging)
 - [It arrived](#it-arrived)
 - [Staying paired](#staying-paired)
+- [The relay](#the-relay)
 - [Old and new](#old-and-new)
 - [The web page](#the-web-page)
 - [What the phone keeps](#what-the-phone-keeps)
@@ -40,15 +43,14 @@ This is version **1**. Old apps meet new servers and the other way round for yea
  console ─────────────────────▶ app
                                  │ 2. asks for a push address
                                  ▼
-                      a push service, such as Google's
+                      Google's push service, or the relay for an iPhone
                                  │ 3. address
              4. pair: code, address, keys
  Firstline ◀──────────────────── app
      │  5. page, sealed for this phone
-     └──────▶ push service ──────▶ app
-     ▲  6. "it arrived", and later │
-     │     "acknowledged"           │
-     └──────────────────────────────┘
+     └──────▶ push service or relay ──────▶ app
+     ▲  6. "it arrived", then "acknowledged" │
+     └───────────────────────────────────────┘
 ```
 
 Firstline talks to a phone by [Web Push](https://www.rfc-editor.org/rfc/rfc8030), as it does to browsers. An app is one more subscriber, and in the console it's a channel like "This device", with its own name. All that Firstline knows about the way there is an address and two keys. A different way to a phone never needs a change to the server.
@@ -87,11 +89,11 @@ A debug build may also take `http://localhost`, with any port, for a server on t
 4. It gets [a push address](#the-push-address) with that key, and makes a pair of keys for sealing.
 5. [`POST /device/pair`](#post-devicepair) with the code, the address and the public key.
 6. It saves the `key` from the answer, together with the server's address, before it does anything else. If the phone can't save anything, it finds that out before step 5, so the code isn't used up.
-7. [`POST /device/test`](#post-devicetest), and waits for the test. It says "It works" when the test is there, and asks whether it was loud. After 30 seconds without it, it says that nothing arrived. Either way it shows [what this phone doesn't allow yet](#what-the-phone-has-to-allow).
+7. [`POST /device/test`](#post-devicetest), and waits for the test. It says "It works" when the phone could show the test, and asks whether it was loud. After 30 seconds without it, it says that nothing arrived. Either way it shows [what this phone doesn't allow yet](#what-the-phone-has-to-allow).
 
 A phone can be paired with several servers. Each has its own push address, its own keys and its own `key`. The app knows by the address or the keys which server a message is from. With more than one, every notification says the server's host name too.
 
-**Pairing again** with a server the phone already has, maybe for another person: the app pairs with a new push address and new keys. Once that worked, it removes the old channel with [`DELETE /device/channel`](#delete-devicechannel) and the old `key`, and gives the old address back. If the server says `conflict`, because a page still waits there, it tries again at the next daily check. Without this, the phone would get both people's pages.
+**Pairing again** with a server the phone already has, maybe for another person: the app pairs with a new push address and new keys. Once that worked, it removes the old channel with [`DELETE /device/channel`](#delete-devicechannel) and the old `key`, and on Android gives the old address back. If the server says `conflict`, because a page still waits there, it tries again at the next daily check. Without this, the phone would get both people's pages.
 
 **When the answer gets lost.** If `POST /device/pair` ends without an answer, the code may have been used. The app tries the same request again after 2 and 5 seconds. If the server then says `code`, the app asks for a new code. It keeps its push address and its keys for that: Firstline recognises the address, gives the existing channel a new `key` and doesn't make a second one.
 
@@ -102,7 +104,7 @@ A phone can be paired with several servers. Each has its own push address, its o
 - Give up after 10 seconds without an answer, and after 20 for a test, because Firstline waits for the push service itself then.
 - Don't follow redirects. A redirect here is somebody's sign-in page, and counts as [no answer from Firstline](#what-to-do-with-an-answer).
 - Requests marked with *key* need `Authorization: Bearer dev_…`, the `key` from pairing. The key only works for this phone's own channel. No other request may carry it.
-- No cookies, and nothing that identifies the phone beyond what's here. `User-Agent` is `Firstline/1.0 (android)`, with the app's version. What the system puts there by itself names the phone's model.
+- No cookies, and nothing that identifies the phone beyond what's here. `User-Agent` is `Firstline/1.0 (android)` or `Firstline/1.0 (ios)`, with the app's version. What the system puts there by itself names the phone's model.
 
 All answers have `Cache-Control: no-store`. Every error has this form:
 
@@ -145,8 +147,8 @@ The first thing an app asks. It needs no key.
 | --- | --- |
 | `v` | The version the app speaks. Missing counts as 1. |
 | `code` | From the link |
-| `name` | What the channel is called in the console, where people can change it. The name of the phone is best. The app lets people change it before it pairs. One line, cut after 64 characters. "Phone" when it's missing. |
-| `platform` | `android`. Anything else counts as unknown. |
+| `name` | What the channel is called in the console, where people can change it. The name of the phone is best. iOS only tells an app "iPhone", so the app lets people change it before it pairs. One line, cut after 64 characters. "Phone" when it's missing. |
+| `platform` | `android` or `ios`. Anything else counts as unknown. |
 | `version` | The app's version, cut after 32 characters |
 | `subscription.endpoint` | The [push address](#the-push-address) |
 | `subscription.keys.p256dh` | The phone's public key: P-256, uncompressed, 65 bytes in base64url without padding |
@@ -215,15 +217,15 @@ Errors: 400 `invalid`, 401 `unpaired`, 409 `conflict`, 429 `too_many`, 500 `serv
 
 ### DELETE /device/channel
 
-*Key.* Removes the channel in Firstline. **200** with `{}`. After that the app gives its push address back and forgets this server.
+*Key.* Removes the channel in Firstline. **200** with `{}`. After that the app forgets this server. On Android it also gives its push address back.
 
 Errors: 401 `unpaired`, 409 `conflict` while a page that went to this phone is waiting, 429 `too_many`, 500 `server`.
 
-After a 401 there's nothing left to remove, so the app forgets the server as after a 200. If the server can't be reached, the app offers to forget it anyway, and says that the phone also has to be removed in Firstline. It gives back its push address, and Firstline notices with the next message that it's gone. The app keeps `key` and tells the server again with each daily check, until it hears that the phone is gone.
+After a 401 there's nothing left to remove, so the app forgets the server as after a 200. If the server can't be reached, the app offers to forget it anyway, and says that the phone also has to be removed in Firstline. Both apps keep `key` and ask the server to remove the channel once a day until it confirms. On Android the app gives back its push address, and Firstline notices with the next message that it's gone. On an iPhone all servers share the phone's token, so there's nothing to give back. The iPhone app recognises what still comes from there and shows it [without a sound](#showing-it).
 
 ### POST /device/test
 
-*Key, no body.* Sends a test to this phone. **200** with the state means that the push service took it. Whether it arrives, the phone sees for itself. The test is a [push message](#the-push-message) with `final: true`, as loud as an urgent page. People can also send one from the console, now or two hours ahead. The app shows it like any other.
+*Key, no body.* Sends a test to this phone. **200** with the state means that the push service took it. Whether it arrives, the phone sees for itself. A test is a [push message](#the-push-message) with both `final: true` and `loud: true`. A quiet update from the same server never counts as a test. People can also send one from the console, now or two hours ahead. The app shows it like any other.
 
 Errors: 401 `unpaired`, 429 `too_many`, 500 `server`, 502 `push` when it couldn't be sent. `message` says why.
 
@@ -269,7 +271,7 @@ Firstline signs each message with its push key, by RFC 8292, and seals it for th
 ### Renewing it
 
 - If only `endpointHash` is different, the address is fine and Firstline has another one. The app sends the one it has.
-- Otherwise it gets a new address with the `pushKey` from the answer, and sends that. The old one stays for another hour, because a message can be on its way to it. Then the app gives it back.
+- Otherwise it gets a new address with the `pushKey` from the answer, and sends that. The old one stays for another hour, because a message can be on its way to it. Then the Android app gives it back. On an iPhone there's nothing to give back.
 - What the `PUT` answers doesn't start this again before the hour is over.
 
 If no new address can be had, the app keeps the old one and tries again as [above](#what-to-do-with-an-answer), even if the server itself is fine. It says so where people see it, because pages may not arrive until then. One server that doesn't answer doesn't keep the others from getting their new address.
@@ -286,6 +288,16 @@ The app uses [UnifiedPush](https://unifiedpush.org), which is made for this: `or
 - Google drops an address that wasn't used for 270 days. The [daily check](#staying-paired) registers again when the last registration is older than 30 days. That keeps an address in use, or brings a new one.
 
 Checked on 24 December 2026, at Google's own pages: Google now calls registration tokens deprecated and [wants apps to move to installation IDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids). It gives no end date for tokens, accepts both, and lists neither web push nor registering with a VAPID key among what ends. Chrome uses the same addresses for the web. The embedded distributor talks to Play services itself and has none of Google's code in it. So the direct way stays. If Google closes it, a UnifiedPush app still works, without a change here or on the server.
+
+### iPhone
+
+Only the developer of an app can send through Apple, so the address is one at [the relay](#the-relay).
+
+- The app asks iOS for its device token at every start (`registerForRemoteNotifications`). It sends the token to the relay with the server's `pushKey`, and gets the address back.
+- One address for each server, all with the same token.
+- It registers again, and sends the new address to the server, when the token changes, when `pushKey` changes, when the permission for critical alerts changes, and when the app comes with another relay than before.
+- The app makes the two keys for each server itself: a P-256 key for ECDH and 16 random bytes. They're in the keychain, in the group that the app shares with its notification service extension, readable after the first unlock (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). With a stricter setting, a page at night could only be shown without its text.
+- The address of the relay is part of the app, in one place. Somebody who builds the app for themselves puts their own there.
 
 ## The push message
 
@@ -355,25 +367,36 @@ The three addresses count as missing unless they begin with `https://` (or `http
 - Firstline fills every message up to **2,800 bytes** sealed, so its length says nothing. That holds up to 2,697 bytes of JSON. If a page is longer, only `body` is cut, and says at its end that it was.
 - An app takes up to **4,096 bytes** sealed, which is the most that push services do. A later Firstline may use that where it fits.
 - Push services keep a message for an hour (`TTL: 3600`). A phone that was off longer never gets it.
-- `Urgency: high` goes with every page, a quieter one too, and with a test. That's what wakes an Android phone in deep sleep. Only a message that's `final` and not `loud` goes without it, and may wait until the phone is next used.
+- `Urgency: high` goes with every page, a quieter one too, and with a test. That's what wakes an Android phone in deep sleep, and what the relay goes by. Only a message that's `final` and not `loud` goes without it, and may wait until the phone is next used.
 
-**What Firstline does when it can't send.** After 408, 425, 429, a 5xx or no answer it tries three more times, 5, 10 and 20 seconds apart, or later if `Retry-After` says so. Other errors aren't tried again. A 410 switches the channel off, with a `problem` that the app sees at its next check. So does a 404, but only from the push services of Google, Mozilla, Apple and Microsoft: elsewhere a 404 is also what a proxy says while the push service behind it restarts. In every case the person's other channels go out at the same time as always, and the next step follows.
+**What Firstline does when it can't send.** After 408, 425, 429, a 5xx or no answer it tries three more times, 5, 10 and 20 seconds apart, or later if `Retry-After` says so. Other errors aren't tried again. A 410 switches the channel off, with a `problem` that the app sees at its next check. So does a 404, but only from the push services of Google, Mozilla, Apple and Microsoft: elsewhere a 404 is also what a proxy says while a relay restarts. In every case the person's other channels go out at the same time as always, and the next step follows.
 
 ## Showing it
 
 These rules are in the contract because the server counts on them.
 
-- **Loud** means the loudest the phone allows: on Android the alarm volume, through Do Not Disturb if the person allowed that. Not loud means a normal notification with the normal sound. On Android those are two categories of the app, so that people can set each by itself.
-- **How long it sounds.** On Android a loud page repeats its sound until somebody acknowledges, opens or removes it, and for two minutes at most. The phone doesn't hear by itself that somebody else has acknowledged, so while it sounds, the app asks `GET ackUrl` every 15 seconds and stops when the page is acknowledged or ended. Everything that's `final` sounds once.
-- **The same message twice.** A push service can deliver a message more than once. The same `ackUrl`, or without one the same `arrivedUrl`, is the same message: show it once, and report it once. Every message has an `arrivedUrl` of its own, tests too. One with neither is always shown.
+- **Loud** means the loudest the phone allows: on Android the alarm volume, through Do Not Disturb if the person allowed that. On the iPhone it means a critical alert if Apple and the person allow it. Otherwise the notification is time-sensitive. Not loud means a normal notification with the normal sound. On Android those are two categories of the app, so that people can set each by itself.
+- **How long it sounds.** On Android a loud page repeats its sound until somebody acknowledges, opens or removes it, and for two minutes at most. The phone doesn't hear by itself that somebody else has acknowledged, so while it sounds, the app asks `GET ackUrl` every 15 seconds and stops when the page is acknowledged or ended. On the iPhone a sound plays once. So does everything that's `final`.
+- **The same message twice.** A push service can deliver a message more than once. The same `ackUrl`, or without one the same `arrivedUrl`, is the same message: show it once, and report it once. Every message has an `arrivedUrl` of its own, tests too. One with neither is always shown. On the iPhone the extension can't leave a message out, so it hands over the second one without a sound.
 - **The same incident again.** A newer message with the same `url` from the same server, compared without what comes after `#`, replaces the older notification, and is as loud as it says. Firstline repeats a page that nobody acknowledges, and each repeat has an `ackUrl` of its own. Without a `url`, a message replaces nothing.
-- **An older one that comes later.** Push services don't keep the order. `sentAt` says which is newer, not when it arrived. If a newer message about the incident is there already, the older one only goes into the list: it makes no sound, and the newer one keeps its place and its sound. It's reported like any other. Two with the same `sentAt` replace each other as they come.
+- **An older one that comes later.** Push services don't keep the order. `sentAt` says which is newer, not when it arrived. If a newer message about the incident is there already, the older one only goes into the list: it makes no sound, and the newer one keeps its place and its sound. It's reported like any other. Two with the same `sentAt` replace each other as they come. On the iPhone the extension hands the older one over without a sound, and the app takes it away when it runs.
 - **An old message.** If `sentAt` is more than two minutes ago, the page may be long over. The app asks `GET ackUrl` first, for at most 5 seconds. If the page is acknowledged or ended, it's shown quietly, with what became of it. In every other case, also without an answer, it's as loud as it says. If the phone's clock is wrong, all this costs is one request.
 - **Text is text.** A title or body never becomes a link, an image or markup. Control characters are left out, except line breaks in the body, and so are the marks that turn the direction of text around. Alerts can contain anything.
 - **The buttons.** *Acknowledge* when there's an `ackUrl`. It works on the lock screen without unlocking. *Open*, or a tap, opens `url` in the browser, never in a web view, because the browser has the session and the passkeys. The phone has to be unlocked for that. Nothing is approved in the app, so there's no button for it, even if a page asks for an approval.
-- **The list** in the app keeps what arrived in the last 30 days, at most 100 messages, with the time of `sentAt`. If a message arrived more than a minute after that, it shows both times: that's how people see in the morning that their phone slept through a test. When the list opens, the app asks `GET ackUrl` for the pages of the last day that it doesn't know to be over, and shows *Acknowledge* beside those that still wait. A message that couldn't be read is there as "Firstline needs you", with "Something came that this phone couldn't read. Open Firstline to see whether it needs you."
-- **After a restart,** until the phone is unlocked for the first time, an Android app doesn't run. Nothing arrives and nothing is reported, so the next step comes early. The app needn't do anything about that.
-- **When nothing can be saved,** because the storage is full or the key store fails, a page is still shown, sounds and can be acknowledged. The app keeps it in memory, tries to save it again with every change, and says that this phone can't save anything.
+- **The list** in the app keeps what arrived in the last 30 days, up to 100 messages, with the time of `sentAt`. If more arrive, a page stays while it sounds or the phone is trying to acknowledge it. If a message arrived more than a minute after that, it shows both times: that's how people see in the morning that their phone slept through a test. When the list opens, the app asks `GET ackUrl` for the pages of the last day that it doesn't know to be over, and shows *Acknowledge* beside those that still wait. A message that couldn't be read is there as "Firstline needs you", with "Something came that this phone couldn't read. Open Firstline to see whether it needs you."
+- **After a restart,** until the phone is unlocked for the first time, an Android app doesn't run. Nothing arrives and nothing is reported, so the next step comes early. The app needn't do anything about that. An iPhone shows the fixed text, because the keys can't be read yet. The sealed message stays with the notification, so once the phone is unlocked, the app opens it from there and puts it into the list.
+- **When nothing can be saved,** because the storage is full or the key store fails, a page is still shown, sounds and can be acknowledged. An Android app keeps it in memory, tries to save it again with every change, and says that this phone can't save anything. An iPhone app opens it from the notification.
+
+**On the iPhone** the notification service extension does this. What Apple brings has [a fixed text](#what-apple-gets), and the extension replaces it.
+
+- It tries the keys of each paired server until one opens the message. If none does, it puts "Firstline needs you" and "Open it to see why." there itself, whatever text came with it. So nobody but a paired server can put words on the screen this way.
+- It sets the category with the *Acknowledge* button when there's an `ackUrl`, and groups notifications about the same incident. The thread ID is a hash of the pairing ID and the incident address without the part from `#` on.
+- When `loud` is false it sets the interruption level to active and the sound to the default one. The relay can't tell, and [marks every page as loud](#what-apple-gets). The extension lets a loud message sound unless the page is over, a newer one arrived first or this one already came.
+- It writes the message into the list, which is in a container that it shares with the app.
+- What it leaves in the notification for the app is the name of the page in the list and the sealed message, and the app takes nothing else from there. A notification that iOS shows without the extension has whatever the relay put there. So the app never opens or calls an address from a notification, only one from a message that a paired server sealed.
+- A message from a server that somebody [forgot](#delete-devicechannel) comes without a sound and stays out of the list. It says that the phone has to be deleted in Firstline to stop them.
+- iOS gives it about 30 seconds and little memory. It hands over the content after 8 at the latest, whatever else is unfinished, and in `serviceExtensionTimeWillExpire` with what it has.
+- It can't remove an older notification reliably. The app does that when it runs, going by the same thread ID: a server can't take away the pages of another one.
 
 ## What the phone has to allow
 
@@ -381,7 +404,7 @@ A phone doesn't say that it would keep a page quiet. So the app looks for that w
 
 | Where | What has to be so | Otherwise |
 | --- | --- | --- |
-| Any | Notifications are allowed, for the app and for both categories of messages | Nothing is seen |
+| Both | Notifications are allowed, for the app and for both categories of messages | Nothing is seen |
 | Android | The app has access to Do Not Disturb, and the category for loud pages may go through it | A page is quiet during Do Not Disturb |
 | Android | Do Not Disturb lets alarms sound (`PRIORITY_CATEGORY_ALARMS`). The app can only look it up with that access. | A page shows during Do Not Disturb, but makes no sound |
 | Android | The volume of alarms isn't zero | A page makes no sound |
@@ -389,8 +412,10 @@ A phone doesn't say that it would keep a page quiet. So the app looks for that w
 | Android | The app's battery use isn't **Restricted** (`isBackgroundRestricted`) | A page can come late or not at all |
 | Android | Something brings the messages. If that's another app than Play services, Android lets it work in deep sleep (`isIgnoringBatteryOptimizations`). | Without one, no page comes. If it has to sleep, a page can come late or not at all. |
 | Android | The app can save what it has to remember | After a restart it knows neither its pages nor maybe its pairing |
+| iPhone | Sounds, the lock screen and time-sensitive notifications are on | A page is easy to miss, and a Focus holds it back |
+| iPhone | Critical alerts are allowed, once the app may ask for them | A silent iPhone stays silent |
 
-What an app can't look up, it says in words, such as a battery saver of the phone's maker. If notifications are off, that's a warning nobody can overlook, because this phone is no pager then. The rest can be put aside, and comes back when the setting changes. None of this goes to the server.
+What an app can't look up, it says in words: a Focus that doesn't let it through, or a battery saver of the phone's maker. If notifications are off, that's a warning nobody can overlook, because this phone is no pager then. The rest can be put aside, and comes back when the setting changes. None of this goes to the server.
 
 ## Acknowledging
 
@@ -433,7 +458,7 @@ A `status` that the app doesn't know counts as `waiting`.
 - It never says "Acknowledged" before a 200 says so. Until then it's "Acknowledging…", and after 15 seconds "Not acknowledged yet: no connection to Firstline".
 - When it gives up, it says so with a loud notification: "Not acknowledged. Firstline can't be reached, and goes on paging." It offers to try again and to open `url`.
 - After that it stops, on the screen too: the list says "Not acknowledged" and has the button again. Nothing may look as if somebody were still trying when nobody is, even if the system stopped the tries.
-- The system may stop the app before that. On Android, use expedited work that waits for a network.
+- The system may stop the app before that. On the iPhone, schedule that notification before the first try and withdraw it after a 200 or 410, and send with a background `URLSession`. On Android, use expedited work that waits for a network.
 
 ## It arrived
 
@@ -442,7 +467,7 @@ As soon as it has shown a message, the app sends `POST` to its `arrivedUrl`, wit
 What Firstline does with it: once a phone has reported for the first time, Firstline counts on it. If a page went out to it and no phone or browser in that step of the escalation has reported after a minute, the next step begins right then, and not after its usual wait. It only ever makes Firstline page the next person sooner, and never uses up the rounds of the policy faster. A phone that never reports, for example because it can't reach the server from outside, is treated as before. The console shows when something last arrived.
 
 - Report what the person can notice, and nothing else. If notifications are off, for the app or for the category the page was shown in, don't report. Then the next step comes sooner, which is what should happen.
-- Report every message with an `arrivedUrl`, tests too, and each only once it's on the screen.
+- Report every message with an `arrivedUrl`, tests too, and each only once it's on the screen. On the iPhone the extension reports right before it hands over the content, and waits for the answer 3 seconds at most.
 - Reporting doesn't mean that anybody saw it. It never acknowledges.
 - Show the page first. Nothing about the report may hold it up, and nothing about it is shown to the person.
 
@@ -462,6 +487,95 @@ If the check hasn't worked for three days, the app says when it last did, in the
 
 **When the app was reinstalled**, or the phone replaced, the keys are gone. It has to be paired again. The old channel in Firstline switches itself off when the push service says that its address is gone, and its owner deletes it.
 
+## The relay
+
+Apple only takes notifications from the developer of an app. The relay is a small server, run by whoever publishes the iPhone app, that stands between any number of Firstline servers and Apple. [Running a relay](relay.md) is for that person.
+
+It keeps no list of phones. The address it gives a phone holds the phone's token and the server's key, sealed with the relay's own secret. To a Firstline server it's one more push service.
+
+The relay sees which server sends to which phone, when it sends and whether the message can wait. It can't read the message.
+
+### POST /register
+
+From the app to the relay. No key.
+
+```json
+{
+  "v": 1,
+  "token": "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34",
+  "key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+  "critical": false,
+  "sandbox": false
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `token` | The device token from iOS in hexadecimal. Don't count on its length: the relay takes 8 to 256 bytes. |
+| `key` | `pushKey` of the server that may use the address. No other can. |
+| `critical` | Whether this phone allows critical alerts: `criticalAlertSetting` is `enabled`. False when it's missing. |
+| `sandbox` | True for a build installed from Xcode, whose token is from Apple's sandbox. False for TestFlight and the App Store. |
+
+**201**
+
+```json
+{ "v": 1, "endpoint": "https://push.example.com/p/v1.Zm9yLXRoZS1kb2NzLW9ubHk" }
+```
+
+`endpoint` goes into `subscription.endpoint`. It's a few hundred characters long, and each registration gives another one. The old ones keep working for as long as the token does.
+
+| Error | When | What the app does |
+| --- | --- | --- |
+| 400 `invalid` | The token or the key isn't one | Shows `message` |
+| 429 `too_many` | More than 60 an hour from one network | Tries again after `Retry-After` seconds |
+| 500 `server`, any other 5xx, none, or not from the relay | | Tries again, as with the server |
+
+Without a relay there's no pairing, and the app says that the relay can't be reached and not that Firstline can't.
+
+### POST /p/{address}
+
+From Firstline to the relay: a web push by RFC 8030, with `TTL`, `Content-Encoding: aes128gcm` and `Authorization: vapid …`. The app never calls it.
+
+| Answer | When | What Firstline does |
+| --- | --- | --- |
+| 201 | Apple took it | Waits for "it arrived" |
+| 400 `invalid` | No TTL, or not sealed | Gives up this message |
+| 403 `address` | The address isn't from this relay, or its secret has changed | Gives up this message. The app sees a `problem` and registers again. |
+| 403 `signature` | Another server, a signature for another relay, one that has expired or is valid for longer than a day | Gives up this message |
+| 403 `app` | The token belongs to another app than the relay's | Gives up this message |
+| 410 `gone` | The app was removed, or the token is no longer good. For a token that Apple called wrong, the relay says so by itself for the rest of the day. | Switches the channel off until the app comes back with a new address |
+| 413 `too_large` | More than Apple takes: 4,096 bytes with everything around it, so about 2,900 sealed | Gives up this message |
+| 429 `too_many` | Over the limit for the day, or Apple says it's too much for this phone. With `Retry-After`. | Tries again |
+| 502 `relay` | Apple refuses the relay itself, for example because its key was revoked | Tries again, then the next channel |
+| 503 `apple` | Apple has trouble or doesn't answer within 8 seconds | Tries again, then the next channel |
+
+A relay with the wrong secret answers 403. That leaves the channels on.
+
+**Limits.** 500 messages a day to one phone from one server, and 5,000 more with `Urgency: high`. The two are counted apart, so nothing that can wait uses up what a page needs. A new address for the same phone doesn't start the count again.
+
+### What Apple gets
+
+```json
+{
+  "aps": {
+    "alert": { "title": "Firstline needs you", "body": "Open it to see why." },
+    "mutable-content": 1,
+    "interruption-level": "critical",
+    "sound": { "critical": 1, "name": "page.caf", "volume": 1 }
+  },
+  "firstline": { "v": 1, "sealed": "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27…" }
+}
+```
+
+- `sealed` is the message in base64url without padding.
+- `alert` is what the phone shows when the extension can't run or can't unseal it, for example before the first unlock after a restart.
+- It's `critical` when the message has `Urgency: high` and the phone registered with `critical: true`. Otherwise `interruption-level` is `time-sensitive` and `sound` is `"page.caf"`. A page that isn't `loud` has that urgency too, or it could come too late. So if the phone can't unseal it, it's loud, and otherwise the extension makes it quieter.
+- The app has a sound with the name `page.caf` in its bundle, shorter than 30 seconds. Without it, iOS plays the default one.
+- Priority 10, push type `alert`, no collapse ID. It expires with the message's TTL.
+- Apple keeps only the newest notification for a phone that's off. The app doesn't count on having seen every one.
+
+**Critical alerts** need an entitlement from Apple. Until then the app uses time-sensitive notifications. When Apple grants it, the app gets the entitlement and asks people for the permission. It then registers with `critical: true`, and nothing changes on the relay or the server. Until then the app says that a silent iPhone stays silent, and how to let time-sensitive notifications through a Focus.
+
 ## Old and new
 
 | | What happens |
@@ -475,6 +589,7 @@ If the check hasn't worked for three days, the app says when it last did, in the
 | A server from before the app | It can't show a code, so no app ever meets it. Such a version doesn't start with a newer database, so going back to it means a backup from before the update, and that doesn't know this phone. Its answers aren't Firstline's form for apps, so all of them are `again`, and the app keeps the pairing. Once Firstline is updated again, it says `unpaired`, and the phone has to be paired again. |
 | A new app sends a field the server doesn't know | The server ignores it. |
 | A new app sends a `platform` the server doesn't know | The channel works, and the console doesn't name the platform. |
+| A relay that's older or newer than the app or the server | The same rules. Unknown fields are ignored, and a payload always has `firstline.sealed`. |
 
 ## The web page
 
@@ -511,19 +626,19 @@ The console in a browser is a subscriber too. Its service worker reads the same 
 }
 ```
 
-It only goes to addresses at `push.apple.com`, and only once that browser has reported that something arrived. A service worker from an older Firstline can't read it, and doesn't report either. No app ever gets it.
+It only goes to addresses at `push.apple.com`, and only once that browser has reported that something arrived. A service worker from an older Firstline can't read it, and doesn't report either. No app ever gets it: an iPhone app has its address at the relay.
 
 ## What the phone keeps
 
-For each server: its address, the push address, the two keys, `key`, the owner's and the channel's name, and the last messages. The keys and `key` are in the Android Keystore, or in a file sealed with a key from there. None of it goes into a backup, because a second phone with the same keys would be a pager that nobody knows about. Nothing of it is logged.
+For each server: its address, the push address, the two keys, `key`, the owner's and the channel's name, and the last messages. The keys and `key` are in the Android Keystore or the iPhone's keychain, or in a file sealed with a key from there. None of it goes into a backup, because a second phone with the same keys would be a pager that nobody knows about. Nothing of it is logged.
 
-A phone that's lost can show the pages it got and acknowledge those that still wait. It can also read new ones, until somebody deletes its channel in the console. The app can't open the console, approve anything or see another page. A browser on that phone can while it's signed in. [Security](security.md#the-app-on-a-phone) has the whole picture.
+A phone that's lost can show the pages it got and acknowledge those that still wait. It can also read new ones, until somebody deletes its channel in the console. The app can't open the console, approve anything or see another page. A browser on that phone can while it's signed in. [Security](security.md#the-apps-and-the-relay) has the whole picture.
 
-The app's ID stands in one place. The link's scheme stays `firstline` whatever the ID is.
+Each app has its own ID. The iPhone app sets it in [Firstline.xcconfig](../apps/ios/Firstline.xcconfig). The link's scheme stays `firstline` whatever the ID is.
 
 ## Examples for tests
 
-[`apps/contract`](../apps/contract) has examples as JSON. The tests of the server and the app read the same files. A change to one side that breaks the contract fails there.
+[`apps/contract`](../apps/contract) has examples as JSON. The tests of the server, the relay and both apps read the same files. A change to one side that breaks the contract fails there.
 
 | File | What's in it | What a test checks |
 | --- | --- | --- |
@@ -531,16 +646,19 @@ The app's ID stands in one place. The link's scheme stays `firstline` whatever t
 | `messages.json` | List of `name`, `text` (what was unsealed) and `shows` | Reading `text` gives `shows`. `null` there means missing. An unreadable one gives the fixed text, loud. |
 | `sealed.json` | List of `name`, the phone's keys as `private` (32 bytes), `public` and `auth`, the body of a push as `sealed`, and `text`. All binary values are base64url without padding. | Unsealing gives `text`, or fails when `text` is `null`. The first is the example of RFC 8291. |
 | `answers.json` | `phone` with the `endpoint` and `pushKey` this phone has, and `answers`: `name`, `request`, `status`, `body` (JSON) or `text` (anything else), and `does` | What the app decides to do is `does`, a word from the tables above. Those whose name begins with "not from" are only for the apps. |
-| `words.json` | What an app says in the same place as another one would, by name. `{server}`, `{name}`, `{time}`, `{length}` and `{number}` stand for what the app puts there. | The app says it in the same words. This one isn't for the server, and its texts may change. |
+| `relay.json` | `answers`, the same with what the app `sends`, and `notifications`: `critical`, the `payload` that Apple brings, the phone's keys and `text` | The app builds `sends`, decides on `does`, and gets `text` out of `payload` |
+| `words.json` | What both apps say in the same place, by name. `{server}`, `{name}`, `{time}`, `{length}` and `{number}` stand for what the app puts there. | The app says it in the same words. This one isn't for the server, and its texts may change if both apps do. |
 
-The app reads them from `../contract`, relative to `apps/android`. New examples are added at the end. An old one is never changed to suit new code.
+Kotlin reads them from `../contract` relative to `apps/android`, Swift from `../contract` relative to `apps/ios`. New examples are added at the end. An old one is never changed to suit new code.
 
 ### With a real server
 
-Start Firstline on your computer. It's at `http://localhost:8080` by default, which a debug build takes. `adb reverse tcp:8080 tcp:8080` makes that address work on an Android phone or emulator that's connected to it. Show a code under **Pair a phone**, copy the link instead of scanning it, and open it there:
+For an iPhone, follow [Publishing the iPhone app](publish-iphone.md#6-build-it-and-try-it-on-your-phone). You need a real phone and a relay.
+
+For Android, start Firstline on your computer. It's at `http://localhost:8080` by default, which a debug build takes. `adb reverse tcp:8080 tcp:8080` makes that address work on an Android phone or emulator that's connected to it. Show a code under **Pair a phone**, copy the link instead of scanning it, and open it there:
 
 ```sh
 adb shell "am start -a android.intent.action.VIEW -d 'firstline://pair?code=…&server=http%3A%2F%2Flocalhost%3A8080&v=1'"
 ```
 
-Pages go out through Google's real push service. An emulator needs Play services for that, or a UnifiedPush app. **Send a test** and a test incident with **Page someone** bring every kind of page but the one that isn't loud. For that, set hours in your profile that include now and leave some of the week free, and page without **Urgent**.
+Pages go out through Google's or Apple's real push service. An emulator needs Play services for that, or a UnifiedPush app. **Send a test** and a test incident with **Page someone** bring every kind of page but the one that isn't loud. For that, set hours in your profile that include now and leave some of the week free, and page without **Urgent**.

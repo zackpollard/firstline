@@ -133,18 +133,7 @@ func Load(lookup Lookup) (*Config, error) {
 		r.fail("STATUS_HOST", "must be a host name on its own, such as status.example.com")
 	}
 	c.StatusURL = r.statusURL(c)
-	for _, p := range strings.Fields(strings.ReplaceAll(r.str("TRUSTED_PROXIES", ""), ",", " ")) {
-		prefix, err := netip.ParsePrefix(p)
-		if err != nil {
-			addr, addrErr := netip.ParseAddr(p)
-			if addrErr != nil {
-				r.fail("TRUSTED_PROXIES", "%q isn't an address or range", p)
-				continue
-			}
-			prefix = netip.PrefixFrom(addr, addr.BitLen())
-		}
-		c.TrustedProxies = append(c.TrustedProxies, prefix)
-	}
+	c.TrustedProxies = r.proxies()
 	if c.SecretKey != "" && len(c.SecretKey) < 32 {
 		r.fail("SECRET_KEY", "must be at least 32 characters")
 	}
@@ -158,6 +147,22 @@ func Load(lookup Lookup) (*Config, error) {
 		r.fail("SMTP_FROM", "is required with SMTP_HOST")
 	}
 	return c, errors.Join(r.errs...)
+}
+
+func (r *reader) proxies() (list []netip.Prefix) {
+	for _, p := range strings.Fields(strings.ReplaceAll(r.str("TRUSTED_PROXIES", ""), ",", " ")) {
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(p)
+			if addrErr != nil {
+				r.fail("TRUSTED_PROXIES", "%q isn't an address or range", p)
+				continue
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		list = append(list, prefix)
+	}
+	return list
 }
 
 // statusURL reads the address of a published copy, or nil.

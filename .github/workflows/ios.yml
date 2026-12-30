@@ -1,0 +1,65 @@
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths: &paths [apps/ios/**, apps/contract/**, web/src/app.css, .github/workflows/ios.yml]
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run: { working-directory: apps/ios }
+
+jobs:
+  # What the app does, against the examples in apps/contract. This also runs on any computer with Docker.
+  kit:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift format lint --strict --recursive App AppTests Extension Kit/Package.swift Kit/Sources Kit/Tests ScreenTests Shared
+      - run: swift test --package-path Kit
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # Raise this to 27 before the April 2027 upload deadline.
+      XCODE_MAJOR: '26'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Choose the latest stable Xcode of this major version
+        run: |
+          xcode=$(find /Applications -maxdepth 1 -name "Xcode_${XCODE_MAJOR}.*.app" ! -iname '*beta*' | sort -V | tail -1)
+          test -d "$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Make the project
+        run: |
+          xcodebuild -version
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Build it for an iPhone, unsigned
+        run: >
+          xcodebuild build -project Firstline.xcodeproj -scheme Firstline -configuration Release
+          -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+      # Signed for this computer only. Without that, there's no keychain and no folder for the app and its extension.
+      - name: Test it in a simulator
+        run: >
+          xcodebuild test -project Firstline.xcodeproj -scheme Firstline
+          -destination "platform=iOS Simulator,name=iPhone 17"
+          -resultBundlePath "$RUNNER_TEMP/tests.xcresult" CODE_SIGN_IDENTITY=-
+      - name: Take the pictures out
+        if: ${{ !cancelled() }}
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: screens, path: "${{ runner.temp }}/screens", if-no-files-found: ignore }
