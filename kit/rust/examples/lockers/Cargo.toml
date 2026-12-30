@@ -1,0 +1,17 @@
+[package]
+name = "lockers"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+firstline-plugin = { path = "../.." }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

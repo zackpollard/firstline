@@ -1,0 +1,14 @@
+[package]
+name = "firstline-plugin"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.92"
+description = "Firstline plugins in Rust: secret stores, channels, alert sources and tools"
+repository = "https://github.com/zackpollard/firstline"
+readme = "README.md"
+include = ["src/**", "README.md", "LICENSE"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
