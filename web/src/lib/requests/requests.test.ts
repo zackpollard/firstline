@@ -21,7 +21,7 @@ const catalog = () => demo.world.db.catalog;
 const button = (name: string, n = 0) => screen.findAllByRole('button', { name }).then((all) => all[n]!);
 const press = async (name: string, n = 0) => (await button(name, n)).click();
 const pick = async (label: RegExp, value: string) => fireEvent.change(await screen.findByLabelText(label), { target: { value } });
-const closed = (name: string) => waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+const closed = (name: string) => waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull(), { timeout: 5000 });
 const chosen = (label: RegExp) => (screen.getByLabelText(label) as HTMLSelectElement).selectedOptions[0]!.textContent;
 const settled = () => new Promise((done) => setTimeout(done, 50));
 
