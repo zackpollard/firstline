@@ -26,13 +26,14 @@ export function addedArguments(tool: ToolSpec): { runner?: string; reason?: stri
 	const { properties } = read(tool.schema);
 	const called = (name: string) => (`firstline_${name}` in properties ? `firstline_${name}` : name);
 	const isScript = tool.name.startsWith('script_');
-	const onServer = tool.name.includes('__') && !isScript;
+	// What Firstline does itself, such as a named request, has no field for a host. A tool server's own one isn't that.
+	const onHosts = called('runner') in properties && (isScript || !tool.name.includes('__'));
 	const acts = tool.class !== 'read' && tool.class !== 'platform';
 	// Reading what a host doesn't list takes a reason too, but only with a tool of the runner's own. In any other
 	// tool that reads, a reason is one of its own arguments.
-	const reads = tool.class === 'read' && !onServer && !isScript && !tool.name.startsWith('request_');
+	const reads = tool.class === 'read' && onHosts && !isScript;
 	return {
-		...(!onServer && { runner: called('runner') }),
+		...(onHosts && { runner: called('runner') }),
 		...((acts || (reads && called('reason') in properties)) && { reason: called('reason') }),
 		incident: called('incident')
 	};
