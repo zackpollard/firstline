@@ -18,9 +18,11 @@ const browsers: [RegExp, string][] = [
 	[/Safari\//, 'Safari']
 ];
 
+export const browserName = (userAgent: string) => browsers.find(([pattern]) => pattern.test(userAgent))?.[1];
+
 /** "Firefox on Linux", from what a browser says about itself. */
 export function deviceName(userAgent: string): string {
-	const browser = browsers.find(([pattern]) => pattern.test(userAgent))?.[1];
+	const browser = browserName(userAgent);
 	const system = systems.find(([pattern]) => pattern.test(userAgent))?.[1];
 	if (browser && system) return `${browser} on ${system}`;
 	return browser ?? system ?? (userAgent.trim().slice(0, 60) || 'An unknown browser');
