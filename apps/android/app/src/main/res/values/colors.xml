@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For what the system draws. The app's own screens have theirs in ui/Look.kt. -->
+<resources>
+    <color name="call">#cf430d</color>
+    <color name="icon_ground">#12181a</color>
+    <color name="ground">#f1f3f3</color>
+</resources>
