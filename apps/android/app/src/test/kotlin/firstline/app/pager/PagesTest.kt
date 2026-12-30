@@ -20,8 +20,8 @@ private val byAda = json(200, """{"v":1,"status":"acknowledged","by":"Ada"}""")
 private val ended = json(410, """{"error":"ended","message":"This page has ended."}""")
 private val arrived = json(204, "")
 
-private fun page(ack: String, incident: Int = 9, sent: Long = START, loud: Boolean = true, title: String = "Photos is down") =
-    """{"title":"$title","body":"For 13 minutes.","url":"$HOME/app/incidents/$incident","ackUrl":"$HOME/ack/$ack","arrivedUrl":"$HOME/ack/$ack/arrived","sentAt":"${Instant.ofEpochMilli(sent)}","urgent":$loud,"loud":$loud,"final":false}"""
+private fun page(ack: String, incident: Int = 9, sent: Long = START, loud: Boolean = true, title: String = "Photos is down", place: String = "") =
+    """{"title":"$title","body":"For 13 minutes.","url":"$HOME/app/incidents/$incident$place","ackUrl":"$HOME/ack/$ack","arrivedUrl":"$HOME/ack/$ack/arrived","sentAt":"${Instant.ofEpochMilli(sent)}","urgent":$loud,"loud":$loud,"final":false}"""
 
 private const val TEST = """{"title":"Firstline test","url":"","arrivedUrl":"$HOME/ack/test.a/arrived","loud":true,"final":true}"""
 
@@ -171,7 +171,7 @@ class PagesTest {
         w.server { waiting }
         w.pages.arrived("i", page("a"))
         delay(60.seconds)
-        w.pages.arrived("i", page("b", sent = START + 60_000, title = "Photos is still down"))
+        w.pages.arrived("i", page("b", sent = START + 60_000, title = "Photos is still down", place = "#needs"))
         assertEquals("Photos is still down", w.notice.title)
         delay(100.seconds)
         assertEquals("the end of the older one doesn't end the newer one's sound", Sound.UntilTouched, w.notice.sound)
