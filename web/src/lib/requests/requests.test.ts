@@ -288,7 +288,7 @@ it("shows what's wrong with a store beside the field, and keeps the login of one
 it('says where a request is sent from, and what is wrong with that runner', async () => {
 	demo = await signInToDemo();
 	render(Named);
-	await screen.findByText('Sent from atlas');
+	await screen.findAllByText('Sent from atlas');
 	await press('Edit', 2);
 	const from = await screen.findByLabelText<HTMLSelectElement>('Sent from');
 	await waitFor(() => expect([...from.options].map((o) => o.textContent)).toEqual(['This server', 'atlas', 'juno', 'vega']));

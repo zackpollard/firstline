@@ -2,10 +2,11 @@ import { glob } from '../lib/glob.ts';
 import { forbiddenPhrase } from '../lib/room/public.ts';
 import { reach } from '../lib/config/graph.ts';
 import { outcomeOf } from '../lib/config/rules.ts';
-import type { Check, Component, Maintenance, Monitor, MonitorBody, MonitorRun, Source, User } from './db.ts';
+import { whyNotFrom } from '../lib/requests/runners.ts';
+import type { Check, Component, Maintenance, Monitor, MonitorBody, MonitorConfig, MonitorRun, Source, User } from './db.ts';
 import type { PingKey } from '../lib/api/index.ts';
 import { free, pause, refuse, secret } from './helpers.ts';
-import { configText, historyOf, lookedAt, proposalsFrom } from './monitors.ts';
+import { configText, historyOf, lookedAt, proposalsFrom, triedAnswers } from './monitors.ts';
 import type { Handlers } from './operations.ts';
 import { uptimeOf } from './uptime.ts';
 import { Refusal, type World } from './world.ts';
@@ -39,6 +40,8 @@ type Mine =
 	| 'updateMonitor'
 	| 'rotateMonitor'
 	| 'getMonitorHistory'
+	| 'getMonitorProblems'
+	| 'tryMonitor'
 	| 'previewImport'
 	| 'previewImportFile'
 	| 'importMonitors'
@@ -179,19 +182,46 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 	};
 
 	let pingKey: PingKey = { hint: '', createdAt: null, managed: false };
+
+	/** Why an app report can't use the request it names, as the server says it. */
+	const usableRequest = (name: string): string => {
+		const request = world.db.catalog.requests.find((r) => r.name === name);
+		if (!request) return `there's no request called ${name}`;
+		if (request.class === 'write') return `the request ${name} has the class write, and a monitor only reads`;
+		if (Object.keys(request.args ?? {}).length) return `the request ${name} has arguments, and a monitor can't fill them in`;
+		return '';
+	};
+
 	const checkMonitor = (
-		m: Pick<MonitorBody, 'name' | 'kind' | 'config' | 'intervalSeconds' | 'slug' | 'runnerId'>,
-		id?: string
+		m: {
+			name?: string;
+			kind: string;
+			config: MonitorConfig;
+			intervalSeconds?: number;
+			slug?: string;
+			runnerId?: string;
+			timeoutSeconds?: number;
+			failuresToFire?: number;
+		},
+		id?: string,
+		needName = true
 	) => {
 		const { config } = m;
 		const others = world.db.monitors.filter((other) => other.id !== id);
-		if (others.some((other) => other.name === m.name.trim())) throw refuse('name', 'is already used by another monitor');
-		if (m.slug && others.some((other) => other.slug === m.slug)) throw refuse('slug', 'is already used by another monitor');
+		// A try names no monitor of its own, so no name is in use yet: the server looks at no names then.
+		if (needName && others.some((other) => other.name === (m.name ?? '').trim()))
+			throw refuse('name', 'is already used by another monitor');
+		if (needName && m.slug && others.some((other) => other.slug === m.slug))
+			throw refuse('slug', 'is already used by another monitor');
 		if (config.schedule !== undefined && !/^(@\w+|(\S+\s+){4}\S+)$/.test(config.schedule.trim()))
 			throw refuse('config.schedule', 'has to be five fields, such as 0 3 * * *');
-		if (!config.schedule && !((m.intervalSeconds ?? 0) >= 10)) throw refuse('intervalSeconds', 'must be at least 10 seconds');
+		if (m.kind === 'app') {
+			const interval = m.intervalSeconds ?? 0;
+			if (interval < 300 || interval > 2_678_400) throw refuse('intervalSeconds', 'must be between 300 and 2678400');
+		} else if (!config.schedule && !((m.intervalSeconds ?? 0) >= 10))
+			throw refuse('intervalSeconds', 'must be at least 10 seconds');
 		const address = (text = '') => /^[^\s:]+:\d{1,5}$/.test(text);
-		if (!m.name.trim()) throw refuse('name', 'is required');
+		if (needName && !(m.name ?? '').trim()) throw refuse('name', 'is required');
 		if (m.kind === 'http') {
 			const url = URL.canParse(config.url ?? '') ? new URL(config.url!) : undefined;
 			if (!url || !/^https?:$/.test(url.protocol) || url.username)
@@ -207,6 +237,45 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 			throw refuse('config.resolver', 'a check from a runner has to name its resolver');
 		if (m.kind === 'ping' && !/^[^\s/]+$/.test(config.hostname ?? ''))
 			throw refuse('config.hostname', 'expected a name or an address without a port');
+		if (m.kind === 'app') {
+			const request = config.request ?? '';
+			if (!request) throw refuse('config.request', 'is required');
+			if (request.length > 100 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(request))
+				throw refuse('config.request', 'use up to 100 small letters, numbers and single dashes between them');
+			const read = config.read;
+			if (!read) throw refuse('config.read.text', 'is required');
+			if (!read.text?.length) throw refuse('config.read.text', 'is required');
+			// A path is names joined by dots, so an empty name would sit between two dots or at an end.
+			for (const [field, paths] of [
+				['list', [read.list ?? '']],
+				['link', [read.link ?? '']],
+				['id', read.id ?? []],
+				['text', read.text],
+				['only', Object.keys(read.only ?? {})]
+			] as [string, string[]][]) {
+				for (const path of paths) {
+					if (path.length > 200) throw refuse(`config.read.${field}`, 'a path is at most 200 characters');
+					if (!path && field !== 'list' && field !== 'link') throw refuse(`config.read.${field}`, `the ${field} path is empty`);
+					if (path && path.split('.').some((name) => !name))
+						throw refuse(`config.read.${field}`, `the path "${path}" has an empty name`);
+				}
+			}
+			for (const [field, values] of Object.entries(read.only ?? {})) {
+				if (!values.length) throw refuse('config.read.only', `the only field "${field}" has no values`);
+				if (values.length > 50) throw refuse('config.read.only', 'at most 50 values for one only field');
+				if (values.some((value) => value.length > 200)) throw refuse('config.read.only', 'a value is at most 200 characters');
+			}
+			if (Object.keys(read.only ?? {}).length > 20) throw refuse('config.read.only', 'at most 20 fields in only');
+			if ((read.id?.length ?? 0) > 20) throw refuse('config.read.id', 'at most 20 fields in id');
+			if (read.text.length > 20) throw refuse('config.read.text', 'at most 20 fields in text');
+			if ((config.help ?? '').length > 2000) throw refuse('config.help', 'at most 2000 characters');
+			if (config.expectStatus?.some((s) => !/^[1-5]\d\d(-[1-5]\d\d)?$/.test(s)))
+				throw refuse('config.expectStatus', 'expected a status code or range such as 200-299');
+			const timeout = m.timeoutSeconds ?? 10;
+			if (timeout < 1 || timeout > 300) throw refuse('timeoutSeconds', 'must be between 1 and 300');
+			const why = usableRequest(request);
+			if (why) throw refuse('config.request', why);
+		}
 	};
 
 	/** Adds a monitor and the check that goes with it. The extra settings are the check's, apart from the two for an import. */
@@ -608,6 +677,38 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 		},
 		getMonitorHistory: ({ path, query }) =>
 			historyOf(world.db, world.find(world.db.monitors, path.id), query.days ?? 30, Date.now()),
+		getMonitorProblems: ({ path }) => {
+			const monitor = world.find(world.db.monitors, path.id);
+			if (monitor.kind !== 'app') return [];
+			// As the store gives them: those that aren't over first, then the latest.
+			return (world.db.appProblems[monitor.id] ?? []).toSorted(
+				(a, b) =>
+					Number(a.overSince !== null) - Number(b.overSince !== null) ||
+					Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) ||
+					a.key.localeCompare(b.key)
+			);
+		},
+		tryMonitor: async ({ body, user }) => {
+			if (body.kind !== 'app') throw refuse('kind', "only an app report can be tried before it's saved");
+			checkMonitor(body, undefined, false);
+			const name = body.config.request ?? '';
+			// As the server does: the try itself is in the audit log, with the request it asked.
+			world.audit(me(user), 'monitor.try', 'monitor', world.id('try'), { request: name });
+			const request = world.db.catalog.requests.find((r) => r.name === name)!;
+			// A request sent from a runner that's away can't be asked.
+			if (request.runner) {
+				// template.ts, which names the secrets of a request, imports the UI kit, so the check is here.
+				const secrets = /\{\{\s*secret\.[\w.-]+\s*\}\}/.test(JSON.stringify([request.headers, request.body]));
+				const why = whyNotFrom(request.runner, request.url, secrets, world.db.runners);
+				if (why) {
+					await pause(600);
+					return { notAsked: why, latencyMs: 0, report: null };
+				}
+			}
+			await pause(600);
+			// What asking gives is recorded per request; the demo doesn't read answers itself.
+			return triedAnswers[name] ?? { problem: 'it answered HTTP 404', latencyMs: 42, report: null };
+		},
 		previewImport: async ({ path, body }) => {
 			if (path.kind !== 'healthchecks') throw refuse('settings', 'Uptime Kuma needs its file instead');
 			if (!body.settings?.['key']) throw refuse('settings.key', 'is required');

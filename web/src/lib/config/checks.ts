@@ -64,6 +64,20 @@ export function filterChecks(checks: readonly Check[], filter: CheckFilter): Che
 export const madeByUs = (check: Pick<Check, 'sourceId' | 'externalKey'>) =>
 	check.sourceId === 'src_builtin' && check.externalKey.includes(':');
 
+/** A problem's check key is its monitor's id, this, then the problem's key (domain.ProblemSuffix). */
+export const problemKeySeparator = ':problem:';
+
+/**
+ * The app report behind a check, when the check is one of its problems, worked out from the key.
+ * Display only: the server is the one that knows whether the monitor and the problem are really there.
+ */
+export function problemOf(check: Pick<Check, 'sourceId' | 'externalKey'>): { monitorId: string; key: string } | undefined {
+	if (check.sourceId !== 'src_builtin') return undefined;
+	const at = check.externalKey.indexOf(problemKeySeparator);
+	if (at <= 0) return undefined;
+	return { monitorId: check.externalKey.slice(0, at), key: check.externalKey.slice(at + problemKeySeparator.length) };
+}
+
 /** Trouble first, then by name, the way a person would look for something to fix. */
 export function byTrouble(checks: readonly Check[]): Check[] {
 	const rank = (c: Check) => (c.muted ? 3 : c.state === 'firing' ? 0 : c.state === 'unknown' ? 1 : 2);

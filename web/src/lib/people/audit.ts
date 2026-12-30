@@ -67,6 +67,7 @@ const actions: Record<string, string> = {
 	'monitor.rotate': 'replaced the address of the heartbeat',
 	'monitor.delete': 'deleted the monitor',
 	'monitor.import': 'brought in the monitor',
+	'monitor.try': 'tried {an app report} before it was saved',
 	'monitor.use': 'put {a monitor} to use',
 	'ping_key.set': 'set the ping key',
 	'check.configure': 'changed the settings of {a check}',

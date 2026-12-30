@@ -1,4 +1,4 @@
-import { getContext, setContext } from 'svelte';
+import { getContext, setContext, tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { ApiError, explain } from '#lib/api/index.ts';
 
@@ -71,21 +71,29 @@ export class FormState<V extends object> implements FormView {
 		this.busy = true;
 		this.errors = {};
 		this.message = undefined;
+		const values = $state.snapshot(this.values) as V;
 		try {
-			const values = $state.snapshot(this.values) as V;
-			this.#sent = values;
 			const was = JSON.parse(this.#saved) as V;
 			await this.#send(values, changedIn(values, was), was);
 			this.#saved = JSON.stringify(values);
 			return true;
 		} catch (error) {
-			if (error instanceof ApiError) this.errors = error.fields;
-			this.message = explain(error);
+			this.answered(values, error);
 			return false;
 		} finally {
 			this.busy = false;
 		}
 	};
+
+	/**
+	 * Records what was sent and the error it answered, for a save and a try alike. The marks are judged
+	 * against that send: a field that has changed since loses its own, because it was about what was sent.
+	 */
+	answered(values: V, error: unknown) {
+		this.#sent = values;
+		if (error instanceof ApiError) this.errors = error.fields;
+		this.message = explain(error);
+	}
 
 	/**
 	 * Shows what's on the server by now, unless someone is changing it here. Call it from an effect, for a form that
@@ -122,6 +130,15 @@ function valueAt(values: unknown, path: string): unknown {
 
 export function form<V extends object>(initial: V, send: Send<V>): FormState<V> {
 	return new FormState(initial, send);
+}
+
+/** Moves the focus to the first field that's wrong, or to the form's message when no field shows one. */
+export async function focusFirstWrong(form: HTMLElement | undefined): Promise<void> {
+	await tick();
+	const first = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
+	// A group marks itself, not its controls: the focus goes to its first control.
+	const grouped = form?.querySelector<HTMLElement>('[data-invalid] input, [data-invalid] select, [data-invalid] textarea');
+	(first ?? grouped ?? form?.querySelector<HTMLElement>('[data-form-message]'))?.focus();
 }
 
 /**
@@ -164,5 +181,7 @@ export const controlStyle = [
 	'min-h-9.5 pointer-coarse:min-h-11 pointer-coarse:text-base',
 	'hover:border-ink-3 focus:border-ink focus:outline-3 focus:outline-offset-0 focus:outline-call/45',
 	'aria-invalid:border-bad aria-invalid:bg-bad-soft',
+	// A group marks itself with data-invalid; its controls look wrong the same way.
+	'[[data-invalid]_&]:border-bad [[data-invalid]_&]:bg-bad-soft',
 	'disabled:bg-sunken disabled:text-ink-3 disabled:cursor-not-allowed [&:is(input,textarea):read-only]:bg-sunken'
 ].join(' ');

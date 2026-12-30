@@ -894,4 +894,22 @@ describe('the incident room', () => {
 		await waitFor(() => expect(within(story).queryByText('journal')).toBeNull());
 		expect(within(story).getAllByRole('article')).toHaveLength(3);
 	});
+
+	it("links an app report's problem check to the app report, and never to the app itself", async () => {
+		demo = await signInToDemo();
+		const check = demo.world.db.checks.find((c) => c.externalKey === 'mon_photos-library:problem:9f2c4a71e0b3d585')!;
+		demo.world.db.checkLinks.push({ incidentId: 'inc_142', checkId: check.id, joinedAt: demo.world.now(), clearedAt: null });
+		demo.world.patch(demo.world.db.checks, check.id, { incidentId: 'inc_142' });
+		render(RoomTest, { number: '142' });
+		const heading = await screen.findByRole('heading', { name: "What's affected" });
+		const section = heading.closest('section')!;
+		// Worked out from the check's key: the monitor's page in the console.
+		const link = await within(section).findByRole('link', { name: 'Photos library – Storage for originals is almost full' });
+		expect(link.getAttribute('href')).toBe('/app/signals/monitors/mon_photos-library');
+		// Nothing of the app's own is stored in the check's url, so no outside link appears on its row.
+		const row = link.closest('li')!;
+		expect(within(row).queryByRole('link', { name: /where it comes from/ })).toBeNull();
+		// Other checks keep their plain name.
+		expect(within(section).queryByRole('link', { name: 'Photos website' })).toBeNull();
+	});
 });

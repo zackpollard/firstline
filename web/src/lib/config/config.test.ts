@@ -10,9 +10,12 @@ import {
 	lengthOf,
 	monitorBody,
 	monitorValues,
+	problemCount,
 	readMonitorFilter,
+	stateOf,
 	switched,
 	target,
+	usualInterval,
 	whenItFires,
 	type Kind,
 	type MonitorRow
@@ -327,6 +330,16 @@ describe('checks', () => {
 });
 
 describe('monitors', () => {
+	it('says what was left out when no problem is known, and at least how many otherwise', () => {
+		const left = "1 entry wasn't looked at";
+		expect([problemCount(0, left), problemCount(1, left), problemCount(3, left), problemCount(1, '')]).toEqual([
+			"1 entry wasn't looked at",
+			'at least 1 problem',
+			'at least 3 problems',
+			'1 problem'
+		]);
+	});
+
 	const values = (kind: Kind) => ({ ...monitorValues(), kind, name: ' Router ' });
 
 	it('sends only what its kind uses', () => {
@@ -362,6 +375,93 @@ describe('monitors', () => {
 		expect(whenItFires({ ...monitorValues(job), failuresToFire: 2 })).toBe(
 			"It fires when it misses 2 runs of its schedule in a row, or when the job reports 2 failures in a row. A run that starts and doesn't finish within 30 minutes is a failure too."
 		);
+	});
+
+	it('keeps the statuses an app report expects', () => {
+		const config = {
+			request: 'status',
+			expectStatus: ['200-299', '400'],
+			read: { id: ['id'], text: ['message'] },
+			help: 'What the app answers'
+		};
+		const monitor = { kind: 'app', name: 'x', config } as Monitor;
+		expect(monitorBody(monitorValues(monitor)).config).toEqual(config);
+	});
+
+	it('sends what an app report has, and no runner', () => {
+		const app = values('app');
+		Object.assign(app.config, { request: ' status ', help: ' Restart it ', expectStatus: ['200-299', '400'] });
+		Object.assign(app.config.read, {
+			list: ' data.issues ',
+			text: ['message'],
+			only: { type: ' warning, error ', severity: ' , ', blank: '' },
+			id: ['id'],
+			link: ' wikiUrl '
+		});
+		app.runnerId = 'run_juno';
+		const body = monitorBody(app);
+		expect(body.config).toEqual({
+			request: 'status',
+			help: 'Restart it',
+			expectStatus: ['200-299', '400'],
+			read: { list: 'data.issues', text: ['message'], only: { type: ['warning', 'error'] }, id: ['id'], link: 'wikiUrl' }
+		});
+		expect(body).not.toHaveProperty('runnerId');
+		expect(body).not.toHaveProperty('slug');
+		expect(body.failuresToFire).toBe(2);
+		// The read goes along even when every part of it is empty: the server refuses an app report without one.
+		expect(monitorBody(values('app')).config).toEqual({ read: {} });
+	});
+
+	it('sends back what an app report was made with', () => {
+		const config: Monitor['config'] = {
+			request: 'status',
+			expectStatus: ['400'],
+			read: { list: 'data.issues', only: { type: ['warning', 'error'] }, id: ['id'], text: ['message'], link: 'wikiUrl' },
+			help: 'What to do'
+		};
+		const monitor = { kind: 'app', name: 'x', config, intervalSeconds: 600, timeoutSeconds: 300 } as Monitor;
+		const body = monitorBody(monitorValues(monitor));
+		expect(body).toMatchObject({ config, intervalSeconds: 600, timeoutSeconds: 300 });
+		expect(body).not.toHaveProperty('runnerId');
+	});
+
+	it('sends back an only value with a comma or spaces in it as it was', () => {
+		// The server counts values exactly, so an untouched save must not split one with a comma in it
+		// or drop one of only spaces.
+		const only = { status: ['disk, full'], level: [' '], type: ['warning', 'error'] };
+		const config: Monitor['config'] = { request: 'status', read: { text: ['message'], only } };
+		const monitor = { kind: 'app', name: 'x', config } as Monitor;
+		expect(monitorBody(monitorValues(monitor), undefined, monitor).config).toMatchObject({ read: { only } });
+		// A field someone changed goes by what's in the form now, split on commas as before.
+		const changed = monitorValues(monitor);
+		changed.config.read.only['status'] = 'disk, full, half';
+		expect(monitorBody(changed, undefined, monitor).config).toMatchObject({
+			read: { only: { status: ['disk', 'full', 'half'], level: [' '], type: ['warning', 'error'] } }
+		});
+	});
+
+	it('says when an app report fires, in both halves', () => {
+		const app = (intervalSeconds: number, failuresToFire: number | null = null) =>
+			whenItFires({ ...values('app'), intervalSeconds, failuresToFire });
+		expect(app(600)).toBe(
+			"It asks every 10 minutes. A problem counts once two answers in a row have it. If the app doesn't answer, it fires after 2 failures in a row, so 10 minutes after the first."
+		);
+		expect(app(86_400)).toBe(
+			"It asks every day. A problem counts at once. If the app doesn't answer, it fires after 2 failures in a row, so 1 day after the first."
+		);
+		expect(app(600, 1)).toBe(
+			"It asks every 10 minutes. A problem counts once two answers in a row have it. If the app doesn't answer, it fires the first time."
+		);
+		expect(app(3600)).toBe(
+			"It asks every hour. A problem counts at once. If the app doesn't answer, it fires after 2 failures in a row, so 1 hour after the first."
+		);
+		expect(app(3599)).toContain('A problem counts once two answers in a row have it.');
+		expect(app(600, 3)).toContain('so 20 minutes after the first.');
+	});
+
+	it('starts an app report at ten minutes', () => {
+		expect(usualInterval('app')).toBe(600);
 	});
 
 	it('goes by a schedule or an interval, and never by both', () => {
@@ -430,10 +530,19 @@ describe('monitors', () => {
 });
 
 describe('a long list of monitors', () => {
-	const row = (name: string, component: string, state: Check['state'], extra: Partial<Monitor> = {}): MonitorRow => ({
+	const row = (
+		name: string,
+		component: string,
+		state: Check['state'],
+		extra: Partial<Monitor> = {},
+		problems = 0,
+		more = ''
+	): MonitorRow => ({
 		monitor: { name, kind: 'http', config: { url: `https://${name}.example` }, slug: '', enabled: true, ...extra } as Monitor,
 		check: { state } as Check,
-		component
+		component,
+		problems,
+		more
 	});
 	const rows = [
 		row('wiki', '', 'ok', { enabled: false }),
@@ -462,6 +571,25 @@ describe('a long list of monitors', () => {
 		expect(byComponent(rows).map((r) => r.monitor.name)).toEqual([
 			...['photos', 'albums', 'shop', 'wiki', 'mail 9', 'mail', 'mail 10']
 		]);
+	});
+
+	it('counts an app report whose problems fire as firing, whatever its own check says', () => {
+		const app = (name: string, problems: number, state: Check['state'] = 'ok', extra: Partial<Monitor> = {}, more = '') =>
+			row(name, 'Photos', state, { kind: 'app', config: { request: 'status' }, ...extra }, problems, more);
+		expect(stateOf(app('quiet', 0))).toBe('ok');
+		expect(stateOf(app('noisy', 2))).toBe('firing');
+		expect(stateOf(app('unanswered', 0, 'firing'))).toBe('firing');
+		expect(stateOf(app('off', 2, 'ok', { enabled: false }))).toBe('off');
+		// The check that says how much was left out isn't a problem, but on its own it still files under firing.
+		expect(stateOf(app('left-out', 0, 'ok', {}, '1 more'))).toBe('firing');
+		expect(stateOf(app('left-out-off', 0, 'ok', { enabled: false }, '1 more'))).toBe('off');
+		const appRows = [app('quiet', 0), app('noisy', 2), app('unanswered', 0, 'firing')];
+		// The filter Firing shows the one whose problems fire, and it sorts with the firing ones.
+		expect(filterMonitors(appRows, readMonitorFilter(new URLSearchParams('state=firing'))).map((r) => r.monitor.name)).toEqual([
+			'noisy',
+			'unanswered'
+		]);
+		expect(byComponent(appRows).map((r) => r.monitor.name)).toEqual(['noisy', 'unanswered', 'quiet']);
 	});
 });
 

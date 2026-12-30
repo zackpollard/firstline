@@ -10,7 +10,7 @@
 	import { effectiveImpact, whyIgnored } from '#lib/config/checks.ts';
 	import { milliseconds } from '#lib/config/history.ts';
 	import { loadChecks } from '#lib/config/load.ts';
-	import { each, kinds, lengthOf, monitorValues, target, whenItFires } from '#lib/config/monitors.ts';
+	import { each, kinds, lengthOf, monitorValues, moreKey, problemCount, target, whenItFires } from '#lib/config/monitors.ts';
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -20,6 +20,7 @@
 	import MonitorSheets from '../MonitorSheets.svelte';
 	import UseMonitors from '../UseMonitors.svelte';
 	import History from './History.svelte';
+	import Problems from './Problems.svelte';
 
 	const id = $derived(page.params['id']!);
 	const monitors = resource((signal) => call(api.GET('/api/v1/monitors', { signal })), {
@@ -28,8 +29,26 @@
 		maxAge: 15_000
 	});
 	const checks = loadChecks();
+	// The primitive, so a fresh monitor object with the same kind doesn't clear what's loaded.
+	const kind = $derived(monitors.data?.find((m) => m.id === id)?.kind);
+	// Asked for on an app report only; the header line counts what it named.
+	const problems = resource(
+		(signal) =>
+			kind === 'app'
+				? call(api.GET('/api/v1/monitors/{id}/problems', { params: { path: { id } }, signal }))
+				: Promise.resolve([]),
+		{ on: ['check.changed'], every: 2_000, maxAge: 15_000 }
+	);
+	// The row that says how much was left out isn't a problem itself, but it means there can be more than are shown.
+	const named = $derived.by(() => {
+		const current = (problems.data ?? []).filter((p) => p.overSince === null);
+		const count = current.filter((p) => p.key !== moreKey).length;
+		const left = current.find((p) => p.key === moreKey);
+		if (!count) return left ? `none, but ${visible(left.text)}` : 'none';
+		return problemCount(count, left?.text ?? '');
+	});
 	const act = new MonitorActions(
-		() => Promise.all([monitors.refresh(), checks.refresh()]),
+		() => Promise.all([monitors.refresh(), checks.refresh(), problems.refresh()]),
 		() => goto(resolve('signals/monitors'))
 	);
 	const back = { href: resolve('signals/monitors'), label: 'Monitors' };
@@ -50,7 +69,17 @@
 			{const check = $derived(checks.data?.find((c) => c.id === monitor.checkId))}
 			{const certificate = $derived(checks.data?.find((c) => c.externalKey === `${monitor.id}:certificate`))}
 			{const heartbeat = $derived(monitor.kind === 'heartbeat')}
+			{const app = $derived(monitor.kind === 'app')}
 			{const waiting = $derived(monitor.enabled && !monitor.lastRunAt)}
+			{const chip = $derived(
+				waiting
+					? 'Waiting'
+					: app && check?.state === 'ok'
+						? 'Answers'
+						: app && check?.state === 'firing'
+							? 'No answer'
+							: undefined
+			)}
 			{const firing = $derived(check?.state === 'firing')}
 			<!-- Right after its runner's connection broke, the last error is still what the check says. -->
 			{const blind = $derived(firing && !!monitor.uncheckedSince && monitor.lastError !== check?.summary)}
@@ -107,7 +136,7 @@
 				<p class="flex flex-wrap items-center gap-x-4 gap-y-2">
 					{#if !monitor.enabled}<span class="font-semibold text-ink-2">Off</span>
 					{:else if check}
-						<Status group="checkState" value={check.state} look="chip" label={waiting ? 'Waiting' : undefined} />
+						<Status group="checkState" value={check.state} look="chip" label={chip} />
 						{#if !waiting}<span class="text-ink-2"><Time at={check.stateSince} as="lasting" /></span>{/if}
 						{#if whyIgnored(check) && !monitor.comparing}
 							<span class="text-ink-2">{whyIgnored(check)}, so it opens no incident</span>
@@ -124,7 +153,9 @@
 									? 'has to'
 									: 'should have'} again by <Time at={monitor.nextRunAt} as="full" />{/if}.
 						{:else}The job hasn't reported yet. Once it has, Firstline knows when to expect the next one.{/if}
-					{:else if !monitor.lastRunAt}It hasn't been checked yet.
+					{:else if !monitor.lastRunAt}{app ? "It hasn't been asked yet." : "It hasn't been checked yet."}
+					{:else if app}
+						Last asked <Time at={monitor.lastRunAt} />{#if problems.data && !monitor.lastError}, and it named {named}{/if}.
 					{:else}
 						Last checked <Time at={monitor.lastRunAt} />{monitor.lastLatencyMs !== null && !monitor.lastError
 							? `, and it answered in ${milliseconds(monitor.lastLatencyMs)}`
@@ -163,7 +194,10 @@
 			</div>
 
 			<div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem]">
-				<div class="min-w-0">
+				<div class="min-w-0 space-y-10">
+					{#if app}
+						{#key monitor.id}<Problems {monitor} {problems} checks={checks.data} onchange={act.reload} />{/key}
+					{/if}
 					{#key monitor.id}<History {monitor} />{/key}
 				</div>
 				<div class="min-w-0 space-y-10">
@@ -174,7 +208,7 @@
 								{ label: 'Kind', value: kinds.find((k) => k.value === monitor.kind)!.label },
 								monitor.config.schedule
 									? { label: 'Schedule', value: schedule }
-									: { label: heartbeat ? 'Expects' : 'Checks', value: what },
+									: { label: heartbeat ? 'Expects' : app ? 'Request' : 'Checks', value: what },
 								!!monitor.config.schedule && { label: 'Time zone', value: monitor.config.timezone || 'UTC' },
 								!!monitor.config.resolver && { label: 'Asks', value: visible(monitor.config.resolver) },
 								!heartbeat && { label: 'How often', value: `Every ${each(monitor.intervalSeconds)}` },
@@ -183,7 +217,7 @@
 										label: 'May be late',
 										value: lengthOf(monitor.config.heartbeatGraceSeconds)
 									},
-								!heartbeat && { label: 'From', value: monitor.runnerId ? from : 'Firstline itself' },
+								!heartbeat && !app && { label: 'From', value: monitor.runnerId ? from : 'Firstline itself' },
 								!!certificate && { label: 'Certificate', value: expiry },
 								heartbeat && !!monitor.tokenHint && { label: 'Address', value: hint },
 								!!monitor.slug && { label: 'Slug', value: slug },

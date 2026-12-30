@@ -1631,6 +1631,7 @@ export function seed(now: number): Db {
 		alerts,
 		monitors,
 		monitorRuns: {},
+		appProblems: {},
 		comparedWith: {},
 		incidents,
 		checkLinks,
@@ -1721,6 +1722,31 @@ export function seed(now: number): Db {
 					class: 'read',
 					ask: 'policy',
 					runner: 'atlas'
+				},
+				{
+					name: 'photos-status',
+					description: 'What Photos says is wrong with itself.',
+					method: 'GET',
+					url: 'http://photos:2283/api/status',
+					class: 'read',
+					ask: 'policy',
+					runner: 'atlas'
+				},
+				{
+					name: 'mail-sign-ins',
+					description: 'Ask Mail to try its sign-ins.',
+					method: 'POST',
+					url: 'http://mail:8080/api/sign-ins',
+					class: 'operate',
+					ask: 'policy'
+				},
+				{
+					name: 'photos-rebuild',
+					description: 'Rebuild the Photos library from scratch.',
+					method: 'POST',
+					url: 'http://photos:2283/api/rebuild',
+					class: 'write',
+					ask: 'always'
 				}
 			]
 		},

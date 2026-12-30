@@ -7,10 +7,10 @@
       </Form>
 -->
 <script lang="ts">
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import Button, { type ButtonLook } from './Button.svelte';
-	import { provideForm, type FormView } from './form.svelte.ts';
+	import { focusFirstWrong, provideForm, type FormView } from './form.svelte.ts';
 	import Notice from './Notice.svelte';
 
 	interface Props {
@@ -59,9 +59,7 @@
 			ondone?.();
 			return;
 		}
-		await tick();
-		const first = element?.querySelector<HTMLElement>('[aria-invalid="true"]');
-		(first ?? element?.querySelector<HTMLElement>('[data-form-message]'))?.focus();
+		await focusFirstWrong(element);
 	}
 
 	beforeNavigate((navigation) => {

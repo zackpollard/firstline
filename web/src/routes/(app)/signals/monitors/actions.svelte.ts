@@ -38,6 +38,9 @@ export class MonitorActions {
 		else if (runner) toast.ok(`${runner} will check ${monitor.name} in a moment.`);
 		else if (ran.uncheckedSince) toast.error(`Firstline couldn't check ${monitor.name}: ${visible(ran.lastError)}`);
 		else if (ran.lastError) toast.error(`${monitor.name} failed: ${visible(ran.lastError)}`);
+		else if (monitor.kind === 'app')
+			// An app report's problems say what's wrong, so its own answer only says the app answered.
+			toast.ok(`${monitor.name} answered${ran.lastLatencyMs === null ? '' : ` in ${milliseconds(ran.lastLatencyMs)}`}.`);
 		else
 			toast.ok(
 				`${monitor.name} is fine${ran.lastLatencyMs === null ? '' : `, and answered in ${milliseconds(ran.lastLatencyMs)}`}.`

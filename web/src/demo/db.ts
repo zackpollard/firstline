@@ -20,6 +20,8 @@ export interface Db {
 	monitors: Api.Monitor[];
 	/** What the job of each heartbeat said, newest first. */
 	monitorRuns: Record<string, Api.MonitorRun[]>;
+	/** What an app report's app said is wrong, by monitor ID, in the order the API gives them. */
+	appProblems: Record<string, Api.AppProblem[]>;
 	/** The tool that a monitor came from and its check there, until the monitor is used. */
 	comparedWith: Record<string, { kind: string; checkId?: string | undefined }>;
 	incidents: Api.Incident[];

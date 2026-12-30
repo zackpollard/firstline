@@ -1,7 +1,17 @@
-import type { Check, CheckSettings, Monitor, MonitorBody, MonitorConfig } from '#lib/api/index.ts';
+import type { AppRead, Check, CheckSettings, Monitor, MonitorBody, MonitorConfig } from '#lib/api/index.ts';
 import { plural, spokenDuration } from '#lib/format.ts';
+import { problemKeySeparator } from './checks.ts';
 
 export type Kind = Monitor['kind'];
+
+/** How the form holds what an app report reads out of an answer. `only` keeps one text per field, as `PairsInput` does. */
+export interface ReadValues {
+	list: string;
+	text: string[];
+	only: Record<string, string>;
+	id: string[];
+	link: string;
+}
 
 /** Everything the form can hold, for any kind. `monitorBody` keeps what the chosen kind uses. */
 export interface MonitorValues {
@@ -16,12 +26,15 @@ export interface MonitorValues {
 	slug: string;
 	/** Empty for Firstline itself. */
 	runnerId: string;
-	config: Required<Omit<MonitorConfig, 'certDaysLeft' | 'certWarnDays' | 'heartbeatGraceSeconds' | 'ignoreUnfinished'>> & {
+	config: Required<
+		Omit<MonitorConfig, 'certDaysLeft' | 'certWarnDays' | 'heartbeatGraceSeconds' | 'ignoreUnfinished' | 'read'>
+	> & {
 		certDaysLeft: number | null;
 		certWarnDays: number | null;
 		heartbeatGraceSeconds: number | null;
 		/** Null when nobody has said, which only older heartbeats have. */
 		ignoreUnfinished: boolean | null;
+		read: ReadValues;
 	};
 }
 
@@ -34,7 +47,8 @@ export const kinds: { value: Kind; label: string; help: string }[] = [
 	{ value: 'http', label: 'Website', help: 'Opens an address and checks the answer and the certificate.' },
 	{ value: 'tcp', label: 'Port', help: 'Checks that something accepts connections, such as a database or SSH.' },
 	{ value: 'dns', label: 'DNS', help: 'Looks up a name and checks that it resolves.' },
-	{ value: 'ping', label: 'Ping', help: 'Checks that a machine answers at all.' }
+	{ value: 'ping', label: 'Ping', help: 'Checks that a machine answers at all.' },
+	{ value: 'app', label: 'App report', help: 'Calls a named request and reads the problems out of its answer.' }
 ];
 
 export const recordTypes = ['A', 'AAAA', 'CNAME', 'MX', 'TXT'].map((value) => ({ value, label: value }));
@@ -67,6 +81,9 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 			recordType: config.recordType ?? 'A',
 			resolver: config.resolver ?? '',
 			expectRecord: config.expectRecord ?? '',
+			request: config.request ?? '',
+			read: readValues(config.read),
+			help: config.help ?? '',
 			schedule: config.schedule ?? '',
 			timezone: config.timezone ?? '',
 			ignoreUnfinished: config.ignoreUnfinished ?? null,
@@ -75,8 +92,46 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 	};
 }
 
-/** How often a kind usually runs: jobs once a day, everything else every minute. */
-export const usualInterval = (kind: Kind) => (kind === 'heartbeat' ? 86_400 : kind === 'dns' ? 300 : 60);
+/** The form's shape of what an app report reads, from what the API keeps. */
+function readValues(read: AppRead | undefined): ReadValues {
+	return {
+		list: read?.list ?? '',
+		text: read?.text ?? [],
+		only: Object.fromEntries(Object.entries(read?.only ?? {}).map(([field, values]) => [field, values.join(', ')])),
+		id: read?.id ?? [],
+		link: read?.link ?? ''
+	};
+}
+
+/**
+ * What the API keeps of what an app report reads, without the parts that are empty. A field of `only`
+ * whose text is still what the original's values join to sends them as they were: the server counts
+ * values exactly, so a comma inside one, or one of only spaces, must survive an untouched save.
+ */
+function readBody(read: ReadValues, original?: AppRead): AppRead {
+	const only = Object.fromEntries(
+		Object.entries(read.only).flatMap(([field, text]) => {
+			const name = field.trim();
+			const before = original?.only?.[name];
+			if (before && text === before.join(', ')) return [[name, before] as [string, string[]]];
+			const values = text
+				.split(',')
+				.map((value) => value.trim())
+				.filter(Boolean);
+			return values.length ? [[name, values] as [string, string[]]] : [];
+		})
+	);
+	return {
+		...(read.list.trim() && { list: read.list.trim() }),
+		...(read.text.length && { text: read.text }),
+		...(Object.keys(only).length && { only }),
+		...(read.id.length && { id: read.id }),
+		...(read.link.trim() && { link: read.link.trim() })
+	};
+}
+
+/** How often a kind usually runs: jobs once a day, an app report every 10 minutes, everything else every minute. */
+export const usualInterval = (kind: Kind) => (kind === 'heartbeat' ? 86_400 : kind === 'app' ? 600 : kind === 'dns' ? 300 : 60);
 
 const used: Record<Kind, (keyof MonitorConfig)[]> = {
 	heartbeat: ['heartbeatGraceSeconds', 'schedule', 'timezone', 'ignoreUnfinished'],
@@ -93,7 +148,8 @@ const used: Record<Kind, (keyof MonitorConfig)[]> = {
 	],
 	tcp: ['address'],
 	dns: ['hostname', 'recordType', 'resolver', 'expectRecord'],
-	ping: ['hostname']
+	ping: ['hostname'],
+	app: ['request', 'read', 'help', 'expectStatus']
 };
 
 /** A heartbeat has its extra time: once that has passed, waiting for another miss only hides it. Others get a second try. */
@@ -112,12 +168,18 @@ export function switched(monitor: Monitor, enabled: boolean): MonitorBody {
 export const securely = ({ url, skipTlsVerify }: Pick<MonitorValues['config'], 'url' | 'skipTlsVerify'>) =>
 	/^\s*https:/i.test(url) && !skipTlsVerify;
 
-/** The request body, with only the settings that this kind of monitor uses and that aren't empty. */
-export function monitorBody(values: MonitorValues, check?: CheckSettings): MonitorBody {
+/**
+ * The request body, with only the settings that this kind of monitor uses and that aren't empty.
+ * `original` is the monitor being edited: what it had is sent back as it was, so an untouched save
+ * changes nothing.
+ */
+export function monitorBody(values: MonitorValues, check?: CheckSettings, original?: Monitor): MonitorBody {
 	const heartbeat = values.kind === 'heartbeat';
 	const scheduled = heartbeat && values.when === 'schedule';
 	const config = Object.fromEntries(
 		used[values.kind].flatMap((name): [string, unknown][] => {
+			// An app report always has its read, even with every part empty: the server refuses one without.
+			if (name === 'read') return [['read', readBody(values.config.read, original?.config.read)]];
 			const value = values.config[name];
 			if (!scheduled && (name === 'schedule' || name === 'timezone')) return [];
 			// The form no longer shows this one then, and the server would refuse it.
@@ -136,7 +198,7 @@ export function monitorBody(values: MonitorValues, check?: CheckSettings): Monit
 		intervalSeconds: scheduled ? 0 : (values.intervalSeconds ?? 0),
 		timeoutSeconds: values.timeoutSeconds ?? 0,
 		failuresToFire: values.failuresToFire ?? usualFailures(values.kind),
-		...(heartbeat ? { slug: values.slug.trim() } : { runnerId: values.runnerId }),
+		...(heartbeat ? { slug: values.slug.trim() } : values.kind === 'app' ? {} : { runnerId: values.runnerId }),
 		...(check && Object.keys(check).length && { check })
 	};
 }
@@ -157,6 +219,8 @@ export function target(monitor: Pick<Monitor, 'kind' | 'config' | 'intervalSecon
 			return `${config.recordType ?? 'A'} record of ${config.hostname ?? ''}`;
 		case 'ping':
 			return config.hostname ?? '';
+		case 'app':
+			return config.request ?? '';
 	}
 }
 
@@ -189,9 +253,18 @@ export function whenItFires(
 			: `A run that starts and doesn't finish within ${lengthOf(grace || interval)} is a failure too.`;
 		return `${silence}, or ${failure}. ${hangs}`;
 	}
+	if (values.kind === 'app') {
+		// Under an hour a problem has to be in two answers in a row. The monitor's own check fires on failures,
+		// and an app report never looks again early, so that is (misses - 1) intervals after the first.
+		const counts = interval < 3600 ? 'A problem counts once two answers in a row have it.' : 'A problem counts at once.';
+		const fires =
+			misses <= 1
+				? "If the app doesn't answer, it fires the first time."
+				: `If the app doesn't answer, it fires after ${plural(misses, 'failure')} in a row, so ${lengthOf((misses - 1) * interval)} after the first.`;
+		return `It asks every ${each(interval)}. ${counts} ${fires}`;
+	}
 	const every = `It looks every ${each(interval)}`;
 	if (misses <= 1) return `${every} and fires the first time something is wrong.`;
-	// Only the second look comes sooner.
 	const after = Math.min(interval, 60, Math.max(10, Math.floor(interval / 3))) + (misses - 2) * interval;
 	return `${every} and fires after ${plural(misses, 'failure')} in a row, so ${lengthOf(after)} after the first.`;
 }
@@ -222,7 +295,24 @@ export interface MonitorRow {
 	check: Check | undefined;
 	/** The name of its component, or empty. */
 	component: string;
+	/** The problems of an app report that fire and aren't muted. */
+	problems: number;
+	/** What the row that says how much was left out says, while it fires. Otherwise empty. */
+	more: string;
 }
+
+/** The externalKey of an app report's problem checks begins with this, then the problem's key. */
+export const problemKeyPrefix = (monitorId: string) => `${monitorId}${problemKeySeparator}`;
+
+/** The key of the row that says how much an answer left out (domain.MoreKey); a problem's own key is 16 hex characters. */
+export const moreKey = 'more';
+
+/**
+ * How many problems an app report has. If `more` says that something was left out, there can be others.
+ * On its own that isn't a problem: entries that nobody looked at may all be fine.
+ */
+export const problemCount = (count: number, more: string) =>
+	more ? (count ? `at least ${plural(count, 'problem')}` : more) : plural(count, 'problem');
 
 export type MonitorState = '' | Check['state'] | 'off' | 'comparing';
 export interface MonitorFilter {
@@ -242,7 +332,13 @@ export function readMonitorFilter(params: Pick<URLSearchParams, 'get'>): Monitor
 	};
 }
 
-const stateOf = ({ monitor, check }: MonitorRow): MonitorState => (monitor.enabled ? (check?.state ?? 'unknown') : 'off');
+/**
+ * The state a monitor's row is filtered and sorted by. An app report whose problems fire and
+ * aren't muted counts as firing, whatever its own check says; so does one where only the row that
+ * says how much was left out fires.
+ */
+export const stateOf = ({ monitor, check, problems, more }: MonitorRow): MonitorState =>
+	monitor.enabled ? (problems > 0 || more ? 'firing' : (check?.state ?? 'unknown')) : 'off';
 
 export function filterMonitors(rows: readonly MonitorRow[], filter: MonitorFilter): MonitorRow[] {
 	const words = filter.search.toLowerCase().split(/\s+/).filter(Boolean);

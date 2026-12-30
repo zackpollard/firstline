@@ -4,6 +4,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import { resolve } from '$app/paths';
 	import type { IncidentComponent } from '#lib/api/index.ts';
+	import { problemOf } from '#lib/config/checks.ts';
 	import { names, shared } from '#lib/data/index.ts';
 	import { dotted, visible, webLink } from '#lib/format.ts';
 	import { byHand, hit, was } from '#lib/room/affected.ts';
@@ -67,6 +68,7 @@
 		<h3 class="mt-5 mb-1 text-base">Checks</h3>
 		<ul class="divide-y divide-line border-y border-line">
 			{#each checks as { check, link, failing } (check.id)}
+				{const problem = $derived(problemOf(check))}
 				<li class="flex items-start gap-3 py-2">
 					<Status
 						group="checkState"
@@ -76,7 +78,13 @@
 					/>
 					<div class="min-w-0 flex-1">
 						<p>
-							<span class="font-semibold">{visible(check.name)}</span>
+							{#if problem}
+								<a href={resolve(`signals/monitors/${problem.monitorId}`)} class="link font-semibold">
+									{visible(check.name)}
+								</a>
+							{:else}
+								<span class="font-semibold">{visible(check.name)}</span>
+							{/if}
 							<span class="text-ink-2">
 								{#if failing}failing since <Time at={check.stateSince} as="clock" />
 								{:else if link.clearedAt}{check.state === 'ok' ? 'fine' : 'cleared'} <Time at={link.clearedAt} as="lasting" />

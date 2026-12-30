@@ -15,7 +15,11 @@
 		byComponent,
 		filterMonitors,
 		kinds,
+		moreKey,
+		problemCount,
+		problemKeyPrefix,
 		readMonitorFilter,
+		stateOf,
 		target,
 		type Kind,
 		type MonitorFilter,
@@ -25,6 +29,7 @@
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import { toneText } from '#lib/ui/tones.ts';
 	import {
 		Button,
 		Empty,
@@ -68,10 +73,23 @@
 	};
 
 	const rows = $derived.by(() => {
-		const byId = new Map((checks.data ?? []).map((c) => [c.id, c]));
+		const all = checks.data ?? [];
+		const byId = new Map(all.map((c) => [c.id, c]));
 		return (monitors.data ?? []).map((monitor): MonitorRow => {
 			const check = byId.get(monitor.checkId);
-			return { monitor, check, component: check?.componentId ? names.component(check.componentId) : '' };
+			// The problems of an app report that fire and aren't muted are its trouble too. The check that says how
+			// much was left out isn't one of them, but on its own it still files the monitor under firing.
+			const prefix = problemKeyPrefix(monitor.id);
+			const own =
+				monitor.kind === 'app' ? all.filter((c) => c.sourceId === 'src_builtin' && c.externalKey?.startsWith(prefix)) : [];
+			const left = own.find((c) => c.externalKey === prefix + moreKey && c.state === 'firing' && !c.muted);
+			return {
+				monitor,
+				check,
+				component: check?.componentId ? names.component(check.componentId) : '',
+				problems: own.filter((c) => c.externalKey !== prefix + moreKey && c.state === 'firing' && !c.muted).length,
+				more: left ? visible(left.summary) || 'More than it shows' : ''
+			};
 		});
 	});
 	const withoutState = $derived(filterMonitors(rows, { ...filter, state: '' }));
@@ -119,10 +137,17 @@
 		<Status
 			group="checkState"
 			value={check.state}
-			label={check.state === 'unknown' && !monitor.lastRunAt ? 'Waiting' : undefined}
+			label={check.state === 'unknown' && !monitor.lastRunAt
+				? 'Waiting'
+				: monitor.kind === 'app' && check.state === 'ok'
+					? 'Answers'
+					: undefined}
 		/>
 		<!-- Phones have no room for this as a column. -->
 		<span class="hidden text-sm text-ink-2 @max-xl:inline">{@render result(row)}</span>
+		{#if monitor.kind === 'app' && (row.problems > 0 || row.more)}
+			<span class="block text-sm {toneText[words.checkState.firing.tone]}">{problemCount(row.problems, row.more)}</span>
+		{/if}
 		{#if monitor.lastError}<span class="block text-sm wrap-anywhere text-ink-2">{visible(monitor.lastError)}</span>{/if}
 		{#if monitor.comparing}<span class="block text-sm text-ink-2">Comparing</span>
 		{:else if check.muted || (check.state === 'firing' && whyIgnored(check))}
@@ -138,7 +163,7 @@
 <Section
 	title="Monitors"
 	count={monitors.data?.length || undefined}
-	help="What Firstline watches by itself: websites, ports, DNS, machines, and jobs that report in."
+	help="What Firstline watches by itself: websites, ports, DNS, machines, jobs that report in, and what apps say about themselves."
 >
 	{#snippet actions()}
 		{#if monitors.data?.length}
@@ -191,8 +216,8 @@
 						actions={more}
 						columns={[
 							{ label: 'Monitor', cell: name, sort: (r) => r.monitor.name, class: '@xl:w-2/5' },
-							{ label: 'State', cell: state, sort: (r) => r.check?.state ?? '', narrow: 'label' },
-							{ label: 'Kind', cell: kind, sort: (r) => kindName(r.monitor.kind), narrow: 'all' },
+							{ label: 'State', cell: state, sort: (r) => stateOf(r), narrow: 'label' },
+							{ label: 'Kind', cell: kind, sort: (r) => kindName(r.monitor.kind), narrow: 'all', class: 'whitespace-nowrap' },
 							{
 								label: 'Last result',
 								cell: result,

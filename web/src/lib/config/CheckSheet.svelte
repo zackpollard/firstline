@@ -21,6 +21,7 @@
 		Loadable,
 		LogBlock,
 		Managed,
+		Markdown,
 		Picker,
 		Select,
 		Sheet,
@@ -30,7 +31,7 @@
 		toast
 	} from '#lib/ui/index.ts';
 	import { word } from '#lib/words.ts';
-	import { checkEdit, effectiveImpact, likelyComponent, whyIgnored } from './checks.ts';
+	import { checkEdit, effectiveImpact, likelyComponent, problemOf, whyIgnored } from './checks.ts';
 	import { patternFor } from './rules.ts';
 
 	interface Props {
@@ -48,6 +49,21 @@
 	const likely = $derived(check.componentId ? undefined : likelyComponent(check, shared.components.data ?? []));
 	/** Firstline's own check says which monitor it's for, and so does the one of its certificate. */
 	const monitorId = $derived(source?.kind === 'builtin' ? /^mon_[^:]+/.exec(check.externalKey)?.[0] : undefined);
+	/** A problem an app reported about itself: the app report behind it, and the row that is this check. */
+	const problem = $derived(problemOf(check));
+	const monitors = resource((signal) => (problem ? call(api.GET('/api/v1/monitors', { signal })) : Promise.resolve([])), {
+		on: ['check.changed', 'settings.changed']
+	});
+	const problems = resource(
+		(signal) =>
+			problem
+				? call(api.GET('/api/v1/monitors/{id}/problems', { params: { path: { id: problem.monitorId } }, signal }))
+				: Promise.resolve([]),
+		{ on: ['check.changed'] }
+	);
+	const report = $derived(problem ? monitors.data?.find((m) => m.id === problem.monitorId) : undefined);
+	const row = $derived(problem ? problems.data?.find((p) => p.checkId === check.id) : undefined);
+	const help = $derived(report?.config.help?.trim() ? report.config.help : '');
 	const usualGrace = $derived(shared.settings.data?.correlation.graceSeconds);
 
 	// Open on one check: the sheet is made anew for another.
@@ -143,6 +159,22 @@
 				]}
 			/>
 		</div>
+
+		{#if problem}
+			{const more = $derived(row?.link ? webLink(row.link) : undefined)}
+			<div>
+				{#if help}
+					<h3 class="mb-1 font-semibold">What to do about it</h3>
+					<Markdown text={help} />
+				{/if}
+				<p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-2">
+					<a href={resolve(`signals/monitors/${problem.monitorId}`)} class="link">
+						{report ? `The app report ${report.name}` : 'Its app report'}
+					</a>
+					{#if more}<a href={more} target="_blank" rel="noopener noreferrer" class="link">Read more</a>{/if}
+				</p>
+			</div>
+		{/if}
 
 		{#if admin}
 			<div class="border-t-2 border-ink pt-4">

@@ -34,6 +34,8 @@ describe('the audit log', () => {
 		expect(said('secret.once', 'secret', 'queue', 'queue')).toBe('allowed one run of a script to get the secret queue');
 		expect(said('store.search', 'store', 'keys', 'keys')).toBe('searched the names of the keys in the secret store keys');
 		expect(said('request.try', 'request', 'try_1', 'queue-length')).toBe('tried the request queue-length');
+		expect(said('monitor.try', 'monitor', 'try_1', '')).toBe('tried an app report before it was saved');
+		expect(said('monitor.try', 'monitor', 'try_1', 'Library')).toBe('tried Library before it was saved');
 		expect(said('store.test', 'store', 'keys', 'keys')).toBe('tested the login of the secret store keys');
 		expect(said('requests.put', 'settings', 'namedRequests', 'Named requests')).toMatch(/^changed the requests.*stores$/);
 		expect(said('new_thing.poke', 'new_thing', 'x')).toBe('new thing: poke');

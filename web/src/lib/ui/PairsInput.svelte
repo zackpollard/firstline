@@ -15,16 +15,39 @@
 		names: [string, string];
 		/** Hides the values, for headers that hold credentials. */
 		secret?: boolean;
+		/** Names that are on more than one row. A form refuses them: the last row would win silently. */
+		twice?: string[];
+		/** Whether a row has a value and no name. Nothing of it is in `value`, so a form can refuse it. */
+		nameless?: boolean;
 	}
-	let { value = $bindable(), names, secret = false }: Props = $props();
+	let {
+		value = $bindable(),
+		names,
+		secret = false,
+		twice = $bindable<string[]>([]),
+		nameless = $bindable(false)
+	}: Props = $props();
 
 	// Rows are kept apart from `value`, which can't hold the half-typed ones.
 	let rows = $state(untrack(() => Object.entries(value).map(([name, text]) => ({ name, text }))));
 	provideField(undefined);
 
+	/** Names on more than one row. */
+	const repeated = () => [
+		...new Set(rows.map((row) => row.name.trim()).filter((name, i, all) => name && all.indexOf(name) !== i))
+	];
+
 	function changed() {
 		value = Object.fromEntries(rows.flatMap((row) => (row.name.trim() ? [[row.name.trim(), row.text]] : [])));
+		// Set synchronously, so a form that saves or tries right after a keystroke sees them.
+		twice = repeated();
+		nameless = rows.some((row) => !row.name.trim() && !!row.text.trim());
 	}
+
+	// Once on mount, so a form that bound `twice` starts from what the rows hold.
+	$effect(() => {
+		twice = repeated();
+	});
 </script>
 
 <div class="flex flex-col gap-2">
