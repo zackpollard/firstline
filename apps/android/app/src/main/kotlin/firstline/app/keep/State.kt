@@ -132,9 +132,9 @@ data class Page(
     val pressedAt: Long? = null,
     val outcome: Outcome? = null,
 ) {
-    /** What it shares with other messages about the same incident. They take each other's place on the screen. Android writes it to a log, so it says nothing. */
+    /** What it shares with other messages about the same incident, wherever on its page they lead. They take each other's place on the screen. Android writes it to a log, so it says nothing. */
     @Transient
-    val tag = hash("$server ${message.url ?: number}")
+    val tag = hash("$server ${message.url?.substringBefore('#') ?: number}")
     val sentAt get() = message.sentAt ?: arrivedAt
     val over get() = outcome?.kind == Outcome.Kind.Acknowledged || outcome?.kind == Outcome.Kind.Ended
 
