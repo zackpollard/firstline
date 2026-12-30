@@ -16,8 +16,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/redact"
 )
 
 type Message struct {
@@ -76,6 +78,31 @@ const (
 	shortened    = "…\n(Shortened. The incident room has the rest.)"
 )
 
+// HelpLine starts a line that says what the owner wrote for an app report's problems.
+const HelpLine = "What to do: "
+
+// WhatToDo is the owner's help for an app report's problems as one line of a message: HelpLine
+// and its first 300 characters as plain text, cut at a word, with "..." when there's more. With
+// several reports each note names its own, so a line of an app can't pass for the owner's. Secrets
+// are masked before the cut, so a cut can't leave half a secret recognised, and once more after
+// the lines are joined: a credential can start on one line and end on the next.
+func WhatToDo(report, help string) string {
+	head := HelpLine
+	if report != "" {
+		head = "What to do about " + redact.Secrets(report) + domain.NameSeparator
+	}
+	text := redact.Secrets(strings.Join(strings.Fields(redact.Secrets(help)), " "))
+	r := []rune(text)
+	if len(r) <= 300 {
+		return head + text
+	}
+	cut := string(r[:300])
+	if i := strings.LastIndexByte(cut, ' '); i > 0 {
+		cut = cut[:i]
+	}
+	return head + cut + "..."
+}
+
 // Headline makes a title one short line without control characters, which an
 // alert's name can hold and which neither a header nor TwiML allows.
 func Headline(title string) string {
@@ -102,13 +129,15 @@ func Characters(text string) int {
 func Octets(text string) int { return len(text) }
 
 // Fit renders the message within the size a provider accepts, because one that's
-// too long is refused and nobody is told. Only the body is cut, so the links stay.
+// too long is refused and nobody is told. What the owner wrote for an app report's
+// problems goes first, then only the body is cut, so the links stay.
 func (m Message) Fit(limit int, size func(string) int, render func(Message) string) string {
 	m.Title = Headline(m.Title)
 	text := render(m)
 	if size(text) <= limit {
 		return text
 	}
+	// The cut comes from the end, where the owner's notes stand, so they go first.
 	body := []rune(m.Body)
 	tooLong := sort.Search(len(body), func(n int) bool {
 		m.Body = string(body[:n]) + shortened

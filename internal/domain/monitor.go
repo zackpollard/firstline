@@ -92,6 +92,11 @@ func (m Monitor) CountsUnfinished() bool {
 // RetryAfter is how soon a probe looks again after a failure.
 func (m Monitor) RetryAfter() time.Duration {
 	every := time.Duration(m.IntervalSeconds) * time.Second
+	if m.Kind == MonitorApp {
+		// An app report keeps its whole interval: its request is only due then, so looking
+		// again early would only repeat the call.
+		return every
+	}
 	return min(every, max(every/3, 10*time.Second), time.Minute)
 }
 
@@ -118,6 +123,72 @@ const CertificateSuffix = ":certificate"
 func (m Monitor) CertificateName() string { return "Certificate of " + m.Name }
 
 func (m Monitor) CertificateLabels() map[string]string { return map[string]string{"monitor": m.Name} }
+
+// ProblemSuffix marks the external key of a problem's check: the monitor's ID, this, then the problem's key.
+const ProblemSuffix = ":problem:"
+
+// ProblemKey is the external key of the check of one problem an app reported.
+func (m Monitor) ProblemKey(key string) string { return m.ID + ProblemSuffix + key }
+
+// problemKeyPattern is a problem's own key: 16 hex characters, as appreport writes them.
+var problemKeyPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// ProblemMonitorID is the ID of the monitor a problem's check belongs to, read from the check's
+// external key. The second result is false for a key that only looks like a problem's: a
+// problem's own key is 16 hex characters, or MoreKey for the check that says how much an answer
+// left out. Whether a monitor with that ID exists is the store's to say.
+func ProblemMonitorID(key string) (string, bool) {
+	id, rest, ok := strings.Cut(key, ProblemSuffix)
+	if !ok || id == "" {
+		return "", false
+	}
+	if rest != MoreKey && !problemKeyPattern.MatchString(rest) {
+		return "", false
+	}
+	return id, true
+}
+
+// MoreKey is the key of the check that says how much an answer left out. A problem's own key is
+// 16 hex characters, so no problem is ever called this.
+const MoreKey = "more"
+
+// NameSeparator joins a monitor's name and a problem's text in a check's name, and a report's
+// name and its note in "What to do about <name>". It is an en dash with spaces, not ": ": the
+// masking of secrets reads "name: value" as a setting and hides the value, and a report called
+// "Library tokens" would hide the first word of its problem.
+const NameSeparator = " – "
+
+// MoreProblemsName is the name of the check that says how much an answer left out.
+func (m Monitor) MoreProblemsName() string { return m.Name + NameSeparator + "more problems" }
+
+// problemNameLimit is how many characters a problem's check name may have, the ellipsis included.
+const problemNameLimit = 120
+
+// ProblemName is the name of a problem's check: the monitor's name and the text, cut short with an ellipsis.
+func (m Monitor) ProblemName(text string) string {
+	name := m.Name + NameSeparator + text
+	r := []rune(name)
+	if len(r) <= problemNameLimit {
+		return name
+	}
+	return string(r[:problemNameLimit-1]) + "…"
+}
+
+func (m Monitor) ProblemLabels() map[string]string { return map[string]string{"monitor": m.Name} }
+
+// AppProblem is what an app reported about itself, as the store keeps it. CheckID is nil until
+// the problem counts, and OverSince is set once a readable answer without it ended it.
+type AppProblem struct {
+	Key              string     `json:"key" doc:"The same for the same problem in the next answer"`
+	CheckID          *string    `json:"checkId" doc:"The check the problem counts as. Null until it counts"`
+	Text             string     `json:"text" doc:"What the app said is wrong"`
+	Link             string     `json:"link" doc:"An address to read more, or empty"`
+	FirstSeenAt      time.Time  `json:"firstSeenAt"`
+	LastSeenAt       time.Time  `json:"lastSeenAt" doc:"When a readable answer last had it"`
+	OverSince        *time.Time `json:"overSince" doc:"When a readable answer without it ended it. Null while it's there"`
+	Seen             int        `json:"-"` // readable answers in a row that had it
+	MutedWithMonitor bool       `json:"-"`
+}
 
 // WatchesCertificate reports whether the certificate has a check of its own.
 func (m Monitor) WatchesCertificate() bool {

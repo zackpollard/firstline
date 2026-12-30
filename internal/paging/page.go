@@ -10,6 +10,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/paging/channels"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/words"
@@ -185,6 +186,64 @@ func pageText(reasons []domain.PageReason) string {
 	return b.String()
 }
 
+// appReportText says what the incident's app reports reported about themselves, and then what the
+// owner wrote for them: every report with its problems first, then the notes at the very end, so a
+// channel that cuts the body from the end cuts the notes first. Empty when no problem is firing.
+// No link from an app gets in; the link to Firstline is the message's own.
+func (s *Service) appReportText(ctx context.Context, i domain.Incident) (string, error) {
+	checks, err := s.d.Store.FiringIncidentChecks(ctx, i.ID)
+	if err != nil {
+		return "", err
+	}
+	type group struct {
+		name     string
+		help     string
+		problems []string
+	}
+	var groups []*group
+	byMonitor := map[string]*group{}
+	for _, c := range checks {
+		if !c.Counts() {
+			continue
+		}
+		if _, ok := c.ProblemMonitorID(); !ok {
+			continue
+		}
+		mon, _, err := s.d.Store.AppReportOfCheck(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		if mon == nil {
+			continue // the monitor is gone: nothing to say, and nothing fails
+		}
+		g := byMonitor[mon.ID]
+		if g == nil {
+			g = &group{name: redact.Secrets(mon.Name), help: strings.TrimSpace(mon.Config.Help)}
+			byMonitor[mon.ID] = g
+			groups = append(groups, g)
+		}
+		g.problems = append(g.problems, redact.Secrets(c.Summary))
+	}
+	var b strings.Builder
+	for _, g := range groups {
+		b.WriteString("\nWhat's wrong, as the app report " + g.name + " says:")
+		for _, p := range g.problems {
+			b.WriteString("\n• " + p)
+		}
+	}
+	for _, g := range groups {
+		if g.help == "" {
+			continue
+		}
+		report := ""
+		if len(groups) > 1 {
+			report = g.name
+		}
+		b.WriteString("\n" + channels.WhatToDo(report, g.help))
+	}
+	return b.String(), nil
+}
+
 // raise adds reasons to the live page or starts a new one. A new page takes over
 // what an exhausted one was for, since nobody has answered that yet. fresh means that
 // nobody was asked for this before, so whoever is there can hear of it in their chat
@@ -280,7 +339,11 @@ func (s *Service) raise(ctx context.Context, i domain.Incident, r roster, reason
 		}
 	}
 	p.Reasons = append(p.Reasons, reasons...)
-	p.Title, p.Body, p.UpdatedAt = i.Title, pageText(p.Reasons), now
+	text, err := s.appReportText(ctx, i)
+	if err != nil {
+		return p, false, err
+	}
+	p.Title, p.Body, p.UpdatedAt = i.Title, pageText(p.Reasons)+text, now
 	if err = s.d.Store.SavePage(ctx, old, p); err != nil {
 		return p, false, err
 	}

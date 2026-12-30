@@ -202,6 +202,8 @@ Such a request pages like any other, and anybody who can approve a restart can a
 
 A runbook is a page of Markdown tied to components or checks. The agent gets the matching ones in full at the start, and treats them as instructions from you. Good ones are short: what usually goes wrong, how to tell, what's safe to do, what never to touch, and who to ask.
 
+The `help` of an app report reaches the responder the same way, under its own heading and outside the marks for outside data, once for several problems of one monitor. What the app said about its problems stays inside the marks, and when the app didn't answer the responder is told that its problems may be out of date.
+
 `Responder > Standing instructions` is for what applies everywhere.
 
 ### The responder’s runbook

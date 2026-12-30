@@ -378,16 +378,50 @@ func (p *pass) page(ctx context.Context, r room, a store.ChatAck) (post, bool) {
 	return v, true
 }
 
+// dropFolds replaces a fold that says "N more" with one line that says where the rest are, and
+// drops the other folds, which the console has too.
+func dropFolds(body []block) []block {
+	out := make([]block, 0, len(body))
+	for _, b := range body {
+		if b.Kind != "fold" {
+			out = append(out, b)
+			continue
+		}
+		if n, ok := strings.CutSuffix(b.Summary, " more"); ok && n != "" {
+			out = append(out, block{Text: b.Summary + " in the console"})
+		}
+	}
+	return out
+}
+
 func (p *pass) card(ctx context.Context) error {
-	v := p.overview(ctx)
+	v, notes, at := p.overview(ctx)
 	if p.incident.MergedInto == nil {
 		if err := p.after(ctx, &v); err != nil {
 			return err
 		}
 		p.rulesOnCard(ctx, &v)
 	}
-	if !p.room.fits(v.Plain()) { // what's folded is in the console too, and what's asked comes last
-		v.Body = slices.DeleteFunc(v.Body, func(b block) bool { return b.Kind == "fold" })
+	// A card that's too long drops the owner's notes first, then what's folded, which is in the
+	// console too — but the notes come back when the folds are gone, if they fit then. In place
+	// of a dropped "N more" stands one line that says where the rest are. What's asked stays.
+	full := v
+	full.Body = slices.Insert(slices.Clone(v.Body), at, notes...)
+	// withoutFoldsWithNotes has the folds gone but the owner's notes back; withoutFolds has
+	// neither. dropFolds works on the body the notes are already in, so their place is kept.
+	withoutFoldsWithNotes := full
+	withoutFoldsWithNotes.Body = dropFolds(full.Body)
+	withoutFolds := v
+	withoutFolds.Body = dropFolds(v.Body)
+	switch {
+	case p.room.fits(full.Plain()):
+		v = full
+	case p.room.fits(v.Plain()):
+		// without the notes
+	case p.room.fits(withoutFoldsWithNotes.Plain()):
+		v = withoutFoldsWithNotes
+	default:
+		v = withoutFolds
 	}
 	if !p.responds {
 		v.Buttons = slices.DeleteFunc(v.Buttons, func(b button) bool { return b.Value != "" })

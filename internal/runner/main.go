@@ -32,6 +32,10 @@ var (
 	errBadToken = errors.New("the enrolment token is unknown, expired or already used. Create a new one in the console")
 )
 
+// appReportSlots is how many app reports run at once on a runner. They have slots of
+// their own, so that slow apps don't hold up the responder's calls, as probes don't.
+const appReportSlots = 4
+
 type client struct {
 	commands sync.Map // call ID to activeCommand
 	host     host
@@ -42,6 +46,7 @@ type client struct {
 	workers  sync.WaitGroup
 	ready    chan struct{}
 	slots    chan struct{}
+	reports  chan struct{} // app reports, so that slow apps don't hold up other calls
 	probes   chan struct{}
 	hung     atomic.Int32 // tools still running after the runner stopped waiting for them
 }
@@ -100,7 +105,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 			return errors.New("FIRSTLINE_RUNNER_TOKEN or FIRSTLINE_RUNNER_TOKEN_FILE is required for enrolment")
 		}
 	}
-	c := &client{host: h, url: base, state: s, clock: clock.System, log: log, ready: make(chan struct{}, 1), slots: make(chan struct{}, 8), probes: make(chan struct{}, 8)}
+	c := &client{host: h, url: base, state: s, clock: clock.System, log: log, ready: make(chan struct{}, 1), slots: make(chan struct{}, 8), reports: make(chan struct{}, appReportSlots), probes: make(chan struct{}, 8)}
 	return c.run(ctx, token)
 }
 

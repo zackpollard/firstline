@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"net/http"
 	"path"
@@ -87,13 +86,13 @@ type checksEdit struct {
 }
 
 type monitorBody struct {
-	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping"`
+	Kind            domain.MonitorKind   `json:"kind" enum:"heartbeat,http,tcp,dns,ping,app"`
 	Name            string               `json:"name" minLength:"1" maxLength:"100"`
 	Config          domain.MonitorConfig `json:"config"`
 	Slug            *string              `json:"slug,omitempty" maxLength:"100" doc:"For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has"`
 	RunnerID        *string              `json:"runnerId,omitempty" doc:"The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has"`
-	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400" doc:"At least 10, and left out for a heartbeat with a schedule"`
-	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"60" default:"10"`
+	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400" doc:"At least 10, or 300 for an app report, and left out for a heartbeat with a schedule"`
+	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"300" default:"10" doc:"60 for the other kinds; an app report may take up to 300"`
 	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" doc:"Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest"`
 	Enabled         *bool                `json:"enabled,omitempty"`
 	Check           core.CheckSettings   `json:"check,omitempty" doc:"Used only when creating; edit the check afterwards"`
@@ -103,6 +102,45 @@ type monitorBody struct {
 type CreatedMonitor struct {
 	Monitor domain.Monitor `json:"monitor"`
 	URL     string         `json:"url,omitempty"`
+}
+
+// tryMonitorBody is the body of trying a monitor, the same as for creating one, but the
+// kind is refused here rather than by an enum, and a name isn't needed yet: somebody tries
+// before they think of one.
+type tryMonitorBody struct {
+	Kind            domain.MonitorKind   `json:"kind"`
+	Name            string               `json:"name,omitempty" maxLength:"100"`
+	Config          domain.MonitorConfig `json:"config"`
+	Slug            *string              `json:"slug,omitempty" maxLength:"100" doc:"For heartbeats, reached with the ping key at /ping/{key}/{slug}. Left out, a change keeps the one it has"`
+	RunnerID        *string              `json:"runnerId,omitempty" doc:"The runner that checks it, or empty for Firstline itself. Left out, a change keeps the one it has"`
+	IntervalSeconds int64                `json:"intervalSeconds,omitempty" minimum:"0" maximum:"2678400" doc:"At least 10, or 300 for an app report, and left out for a heartbeat with a schedule"`
+	TimeoutSeconds  int64                `json:"timeoutSeconds,omitempty" minimum:"1" maximum:"300" default:"10" doc:"60 for the other kinds; an app report may take up to 300"`
+	FailuresToFire  int                  `json:"failuresToFire,omitempty" minimum:"1" maximum:"20" doc:"Failures in a row before it fires. Left out, it's 1 for a heartbeat and 2 for the rest"`
+	Enabled         *bool                `json:"enabled,omitempty"`
+	Check           core.CheckSettings   `json:"check,omitempty" doc:"Accepted as creating a monitor does, and ignored: nothing is saved"`
+}
+
+// TryMonitorProblem is one problem a tried app report found.
+type TryMonitorProblem struct {
+	Text string `json:"text"`
+	Link string `json:"link,omitempty" doc:"An address to read more, or empty"`
+}
+
+// TryMonitorReport is what reading the answer of a try gave.
+type TryMonitorReport struct {
+	Problems []TryMonitorProblem `json:"problems" doc:"The problems found, in the order of the answer"`
+	Entries  int                 `json:"entries" doc:"How many entries of the list were looked at, whether they counted or not"`
+	LeftOut  int                 `json:"leftOut" doc:"How many more problems there were than are shown"`
+	Unread   int                 `json:"unread" doc:"How many entries weren't looked at"`
+}
+
+// TryMonitorAnswer is what trying a monitor before it's saved gave. A failed ask is an
+// answer, not an error.
+type TryMonitorAnswer struct {
+	NotAsked  string            `json:"notAsked,omitempty" doc:"Why nobody could ask, such as a runner that's away"`
+	Problem   string            `json:"problem,omitempty" doc:"Why there's no answer to read: the app refused, or took too long"`
+	LatencyMS int64             `json:"latencyMs"`
+	Report    *TryMonitorReport `json:"report" doc:"The problems read out of the answer. Null when there's no answer to read"`
 }
 
 // MonitorHistory is what a monitor saw.
@@ -259,7 +297,7 @@ func (a *API) registerSignals() {
 		m.Enabled = b.Enabled == nil || *b.Enabled
 		return m
 	}
-	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors", "createMonitor", "Add a built-in check", func(ctx context.Context, in *Sent[monitorBody]) (CreatedMonitor, error) {
+	handleEdit(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors", "createMonitor", "Add a built-in check", func(ctx context.Context, in *Sent[monitorBody]) (CreatedMonitor, error) {
 		var m domain.Monitor
 		set(&m.Slug, in.Body.Slug)
 		if in.Body.RunnerID != nil && *in.Body.RunnerID != "" {
@@ -275,6 +313,41 @@ func (a *API) registerSignals() {
 		return a.Monitors.Update(ctx, actor(ctx), monitor(domain.Monitor{ID: in.ID}, in.Body), in.Body.Slug, in.Body.RunnerID)
 	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/monitors/{id}/history", "getMonitorHistory", "What a built-in check saw", a.monitorHistory)
+	handle(a, domain.RoleAdmin, tagSignals, http.MethodPost, "/monitors/try", "tryMonitor", "Ask an app once what's wrong, with settings that aren't saved", func(ctx context.Context, in *Sent[tryMonitorBody]) (TryMonitorAnswer, error) {
+		b := in.Body
+		m := domain.Monitor{Kind: b.Kind, Name: b.Name, Config: b.Config, IntervalSeconds: b.IntervalSeconds, TimeoutSeconds: b.TimeoutSeconds, FailuresToFire: b.FailuresToFire}
+		m.Enabled = b.Enabled == nil || *b.Enabled
+		set(&m.Slug, b.Slug)
+		if b.RunnerID != nil && *b.RunnerID != "" {
+			m.RunnerID = b.RunnerID
+		}
+		answer, err := a.Monitors.Try(ctx, actor(ctx), m)
+		if err != nil {
+			return TryMonitorAnswer{}, err
+		}
+		out := TryMonitorAnswer{NotAsked: answer.NotAsked, Problem: answer.Problem, LatencyMS: answer.LatencyMS}
+		if answer.Report != nil {
+			report := &TryMonitorReport{
+				Entries: answer.Report.Entries, LeftOut: answer.Report.LeftOut, Unread: answer.Report.Unread,
+				Problems: []TryMonitorProblem{},
+			}
+			for _, p := range answer.Report.Problems {
+				report.Problems = append(report.Problems, TryMonitorProblem{Text: p.Text, Link: p.Link})
+			}
+			out.Report = report
+		}
+		return out, nil
+	})
+	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/monitors/{id}/problems", "getMonitorProblems", "What an app says is wrong with itself", func(ctx context.Context, in *ByID) ([]domain.AppProblem, error) {
+		m, err := a.Store.Monitor(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if m.Kind != domain.MonitorApp {
+			return []domain.AppProblem{}, nil
+		}
+		return a.Store.AppProblems(ctx, m.ID)
+	})
 	handle(a, domain.RoleViewer, tagSignals, http.MethodGet, "/ping-key", "getPingKey", "The key that opens every heartbeat with a slug", func(ctx context.Context, _ *None) (domain.PingKey, error) {
 		return a.Monitors.PingKey(ctx)
 	})
@@ -315,11 +388,8 @@ func (a *API) monitorHistory(ctx context.Context, in *monitorHistoryInput) (out 
 	if out.Runs, err = a.Store.MonitorRuns(ctx, m.ID, math.MaxInt32); err != nil {
 		return out, err
 	}
-	checks := []string{m.CheckID}
-	certificate, err := a.Store.CheckByKey(ctx, domain.BuiltinSourceID, m.CertificateKey())
-	if err == nil {
-		checks = append(checks, certificate.ID)
-	} else if !errors.Is(err, domain.ErrNotFound) {
+	checks, err := a.Store.MonitorCheckIDs(ctx, m.ID)
+	if err != nil {
 		return out, err
 	}
 	out.Incidents, err = a.Store.Incidents(ctx, store.IncidentFilter{CheckIDs: checks, Limit: 20})

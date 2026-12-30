@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/outbound"
@@ -53,6 +54,19 @@ type Order struct {
 	Name    string            `json:"name"`
 	Version string            `json:"version"`
 	Args    map[string]string `json:"args"`
+	// Read, when set, makes this a monitor's ask for an app report: the rules to read the
+	// answer with, the status codes that count, and how long the app has. The replica with
+	// the runner adds them to the request it builds, and records no secret use.
+	Read           *appreport.Rules `json:"read,omitempty"`
+	ExpectStatus   []string         `json:"expectStatus,omitempty"`
+	TimeoutSeconds int64            `json:"timeoutSeconds,omitempty"`
+	// ReportVersion is the version of an order with Read while it waits for its runner, and
+	// Version is empty then: a replica from before app reports would send the request as an
+	// ordinary one, and it refuses an order without a version.
+	ReportVersion string `json:"reportVersion,omitempty"`
+	// AuditSecrets, when set, records the use of the request's secrets in the audit log as
+	// By: a try before the monitor is saved, where no saved monitor allows the call.
+	AuditSecrets bool `json:"auditSecrets,omitempty"`
 }
 
 // at is the request an order asks for, unless that has changed since.

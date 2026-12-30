@@ -32,12 +32,17 @@ const (
 
 // origin is what checks without a component have in common when they fire at once: their source or,
 // for those that Firstline makes by itself, what they're about. A certificate that's about to expire
-// has nothing to do with a job that has just failed.
+// has nothing to do with a job that has just failed. Problems are about their monitor, so those of
+// one monitor belong together and those of two monitors don't.
 func origin(c domain.Check) string {
-	if _, about, ok := strings.Cut(c.ExternalKey, ":"); ok && c.Derived() {
-		return c.SourceID + ":" + about
+	monitorID, about, ok := strings.Cut(c.ExternalKey, ":")
+	if !ok || !c.Derived() {
+		return c.SourceID
 	}
-	return c.SourceID
+	if _, problem := strings.CutPrefix(about, "problem:"); problem {
+		return c.SourceID + domain.ProblemSuffix + monitorID
+	}
+	return c.SourceID + ":" + about
 }
 
 func (p *pass) match(g *group, c domain.Check) rule {

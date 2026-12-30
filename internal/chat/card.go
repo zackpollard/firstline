@@ -38,19 +38,20 @@ func (s *Service) merged(number int64) post {
 	return v
 }
 
-// overview is the card: the incident as it is now.
-func (p *pass) overview(ctx context.Context) post {
+// overview is the card: the incident as it is now. The owner's notes for app reports come back
+// apart, with their place in the body, so a card that's too long can go without them.
+func (p *pass) overview(ctx context.Context) (v post, notes []block, at int) {
 	i := p.incident
 	if i.MergedInto != nil {
-		v := p.merged(i.MergedInto.Number)
+		v = p.merged(i.MergedInto.Number)
 		v.Kind, v.Title = "card", titleOf(i)
-		return v
+		return v, nil, 0
 	}
-	v := post{Kind: "card", Title: titleOf(i), State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}}
+	v = post{Kind: "card", Title: titleOf(i), State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}}
 	if i.ResolvedAt != nil {
 		v.State.Description = "Resolved after " + elapsed(i.ResolvedAt.Sub(i.OpenedAt))
 		v.Body = append(lead(i.Summary, "Rest of the summary"), lead(i.Postmortem, "Rest of the postmortem")...)
-		return v
+		return v, nil, 0
 	}
 	v.Since = i.ActiveSince
 	v.State.Description = words.Label("severity", string(i.Severity)) + ", " + strings.ToLower(words.Label("incidentStatus", string(i.Status)))
@@ -59,19 +60,21 @@ func (p *pass) overview(ctx context.Context) post {
 	}
 	v.Facts = []fact{{Label: "Affected", Value: redact.StoredText(p.affected(ctx))}, {Label: "Responder", Value: p.responder(ctx)}, {Label: "Who has it", Value: redact.StoredText(p.owner(ctx))}}
 	v.Body = lead(i.Summary, "Rest of the summary")
-	if wrong, only := p.ownChecks(ctx); only {
+	wrong, notes, only := p.ownChecks(ctx)
+	if only {
 		v.Facts = v.Facts[1:]
-		if len(v.Body) == 0 {
-			v.Body = wrong
-		}
 	}
+	if len(v.Body) == 0 {
+		v.Body = wrong
+	}
+	at = len(v.Body)
 	v.Body = append(v.Body, p.recent(ctx)...)
 	v.Buttons = []button{action("Take over", "take")}
 	if i.OwnerKind == domain.OwnerUser {
 		v.Buttons = []button{action("Hand back", "handback")}
 	}
 	v.Buttons = append(v.Buttons, action("Resolve", "resolve"), action("Timeline", "timeline"), action("Last output", "output"))
-	return v
+	return v, notes, at
 }
 
 func (p *pass) affected(ctx context.Context) string {
@@ -87,28 +90,67 @@ func (p *pass) affected(ctx context.Context) string {
 	return strings.Join(names, ", ")
 }
 
-// ownChecks reports whether an incident is only about what Firstline checks by itself, and says what's
-// wrong. None of that has a component, so nothing would ever be affected.
-func (p *pass) ownChecks(ctx context.Context) (wrong []block, only bool) {
+// ownChecks says what's wrong with the incident's checks and what the owner wrote for an app
+// report's problems. A problem says who said it and brings its owner's note whenever it fires,
+// with or without a component; the other checks are listed only when the incident is about what
+// Firstline checks by itself, as before. only reports that condition, for the Affected fact. With
+// notes of several reports, each says whose it is.
+func (p *pass) ownChecks(ctx context.Context) (wrong, notes []block, only bool) {
 	checks, err := p.DB.Checks(ctx, store.CheckFilter{IncidentID: p.incident.ID})
-	if err != nil || len(checks) == 0 || len(p.incident.Components) > 0 {
-		return nil, false
+	if err != nil || len(checks) == 0 {
+		return nil, nil, false
 	}
+	only = len(p.incident.Components) == 0
 	for _, c := range checks {
 		if !c.Derived() {
-			return nil, false
+			only = false
+			break
 		}
-		if text := c.Summary; c.Counts() {
-			if len(checks) > 1 {
-				text = c.Name + ": " + text
+	}
+	var noted []domain.Monitor
+	seen := map[string]bool{}
+	for _, c := range checks {
+		if !c.Counts() {
+			continue
+		}
+		if _, isProblem := c.ProblemMonitorID(); isProblem {
+			mon, _, err := p.DB.AppReportOfCheck(ctx, c)
+			if err != nil {
+				return nil, nil, false
+			}
+			text := c.Name // the report's name and the problem's text, as the check was named
+			if mon != nil {
+				text = redact.Secrets(mon.Name) + domain.NameSeparator + c.Summary
+				if !seen[mon.ID] {
+					seen[mon.ID] = true
+					if strings.TrimSpace(mon.Config.Help) != "" {
+						noted = append(noted, *mon)
+					}
+				}
 			}
 			wrong = append(wrong, block{Text: redact.StoredText(text)})
+			continue
 		}
+		if !only {
+			continue
+		}
+		text := c.Summary
+		if len(checks) > 1 {
+			text = c.Name + ": " + text
+		}
+		wrong = append(wrong, block{Text: redact.StoredText(text)})
 	}
 	if len(wrong) > 3 {
 		wrong = append(wrong[:3:3], block{Kind: "fold", Summary: fmt.Sprintf("%d more", len(wrong)-3), Children: wrong[3:]})
 	}
-	return wrong, true
+	for _, m := range noted {
+		report := ""
+		if len(seen) > 1 {
+			report = m.Name
+		}
+		notes = append(notes, block{Text: redact.StoredText(channels.WhatToDo(report, m.Config.Help))})
+	}
+	return wrong, notes, only
 }
 
 func (p *pass) responder(ctx context.Context) string {

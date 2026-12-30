@@ -70,6 +70,10 @@ type MonitorService interface {
 	Rotate(ctx context.Context, by domain.Actor, monitorID string) (url string, err error)
 	// RunNow returns the result, or only makes the monitor due when a runner checks it.
 	RunNow(ctx context.Context, monitorID string) (*domain.Monitor, error)
+	// Try asks an app report once with settings that aren't saved, and answers what came of
+	// it. A failed ask is an answer; an error refuses the settings or is the caller's own
+	// context ending.
+	Try(ctx context.Context, by domain.Actor, m domain.Monitor) (core.AppAnswer, error)
 	Delete(ctx context.Context, by domain.Actor, monitorID string) error
 	PingKey(ctx context.Context) (domain.PingKey, error)
 	// SetPingKey makes a key when none is given, and returns it.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
@@ -164,6 +165,13 @@ func (s *Store) ConfigureCheck(ctx context.Context, c *domain.Check) error {
 			return err
 		}
 		if c.SourceID == domain.BuiltinSourceID && c.Muted != was {
+			if strings.Contains(c.ExternalKey, domain.ProblemSuffix) {
+				// Somebody changed the mute of a problem's check itself, so it is no longer the
+				// monitor's to unmute.
+				if _, err := s.exec(ctx, `UPDATE app_problems SET muted_with_monitor = FALSE WHERE check_id = ?`, c.ID); err != nil {
+					return err
+				}
+			}
 			if err := s.monitorMuted(ctx, c.ExternalKey, c.Muted); err != nil {
 				return err
 			}

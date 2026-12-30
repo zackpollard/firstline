@@ -238,6 +238,17 @@ func TestProbesLookAgainSooner(t *testing.T) {
 	}
 }
 
+// What nobody could look at for a while is tried again within five minutes, and an app report within two.
+func TestWhatNobodyCouldLookAtIsTriedAgain(t *testing.T) {
+	since := storetest.Start.Add(-6 * time.Minute)
+	for kind, want := range map[domain.MonitorKind]time.Duration{domain.MonitorHTTP: 5 * time.Minute, domain.MonitorTCP: 5 * time.Minute, domain.MonitorApp: 2 * time.Minute} {
+		m := domain.Monitor{Kind: kind, IntervalSeconds: 3600, FailuresToFire: 2, UncheckedSince: &since}
+		if got := nextProbe(m, storetest.Start, storetest.Start).Sub(storetest.Start); got != want {
+			t.Errorf("%s is tried again after %s, want %s", kind, got, want)
+		}
+	}
+}
+
 // The tick that starts a probe can't know that it's going to fail.
 func TestTheNextLookIsNotSleptThrough(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {

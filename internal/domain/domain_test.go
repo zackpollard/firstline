@@ -228,3 +228,25 @@ func TestSettingsWithUnknownIntegrations(t *testing.T) {
 		t.Fatal("two targets with one id")
 	}
 }
+
+// An app report looks again only after its whole interval, so with n failures to fire it
+// fires (n-1) intervals after the first. Other kinds keep their early second look.
+func TestAppReportKeepsItsWholeInterval(t *testing.T) {
+	day := 86400 * time.Second
+	for failures, want := range map[int]time.Duration{1: 0, 2: day, 3: 2 * day, 5: 4 * day} {
+		m := Monitor{Kind: MonitorApp, IntervalSeconds: 86400, FailuresToFire: failures}
+		if m.RetryAfter() != day {
+			t.Errorf("%d failures: RetryAfter is %s, want %s", failures, m.RetryAfter(), day)
+		}
+		if m.FiresAfter() != want {
+			t.Errorf("%d failures: FiresAfter is %s, want %s", failures, m.FiresAfter(), want)
+		}
+	}
+	if MonitorApp.DefaultFailures() != 2 {
+		t.Error("an app report should fire after 2 failures by default")
+	}
+	m := Monitor{Kind: MonitorHTTP, IntervalSeconds: 60, FailuresToFire: 2}
+	if m.RetryAfter() != 20*time.Second || m.FiresAfter() != 20*time.Second {
+		t.Errorf("other kinds keep their early look: %s, %s", m.RetryAfter(), m.FiresAfter())
+	}
+}

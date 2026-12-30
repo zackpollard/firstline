@@ -49,12 +49,23 @@ func (s *Service) outlook(ctx context.Context, call domain.ToolCall) (string, er
 	}
 	text := "What was seen before " + clockTime(ended) + " doesn't say whether this helped."
 	var waiting []string
-	failing := false
+	failing, appReport, appBlocked := false, false, false
 	for _, c := range checks {
 		if !c.Counts() {
 			continue
 		}
 		failing = true
+		if mon, err := s.Store.AppMonitorOfCheck(ctx, c); err != nil {
+			return "", err
+		} else if mon != nil {
+			// The sentence about looking once is only true while the monitor is on and somebody
+			// can look at it, and it stands only if every app report here can be looked at.
+			if mon.Enabled && mon.UncheckedSince == nil {
+				appReport = true
+			} else {
+				appBlocked = true
+			}
+		}
 		if c.LastSeenAt.After(ended) {
 			continue
 		}
@@ -74,6 +85,11 @@ func (s *Service) outlook(ctx context.Context, call domain.ToolCall) (string, er
 	}
 	text += "Judge it at " + at + " at the earliest, by a check that has reported since, which get_checks shows, or by looking yourself. " +
 		"Until then don't call it failed and don't try another fix. If it's one step of a fix, go on with the next one."
+	if appReport && !appBlocked {
+		// Rule 2 of the design: an app report is looked at once after an action, so the responder
+		// doesn't wait for its next scheduled look or ask anyone to check it.
+		text += " An app report is looked at by itself after an action, so don't ask anyone to check it."
+	}
 	if call.RunID != nil {
 		text += " If there's nothing to do but wait, end your turn: you'll hear when a check recovers, and at " + at + " you'll be asked to look again if one still fails."
 	}
@@ -94,7 +110,9 @@ func (s *Service) nextLook(ctx context.Context, c domain.Check) (string, error) 
 	if c.SourceID != domain.BuiltinSourceID {
 		return onChange, nil
 	}
-	monitorID, _ := strings.CutSuffix(c.ExternalKey, domain.CertificateSuffix)
+	// A derived check's key starts with its monitor's id, so a problem's check is looked at by
+	// its monitor too.
+	monitorID, _, _ := strings.Cut(c.ExternalKey, ":")
 	m, err := s.Store.Monitor(ctx, monitorID)
 	switch {
 	case errors.Is(err, domain.ErrNotFound): // a runner's connection, or what can't be checked

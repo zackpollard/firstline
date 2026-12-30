@@ -20,16 +20,18 @@ import (
 
 func waitForWorkers(t *testing.T, s *Service) {
 	t.Helper()
-	timeout := time.After(10 * time.Second)
-	for range cap(s.slots) {
-		select {
-		case s.slots <- struct{}{}:
-		case <-timeout:
-			t.Fatal("monitor workers did not return")
+	for _, slots := range []chan struct{}{s.slots, s.appSlots} {
+		timeout := time.After(10 * time.Second)
+		for range cap(slots) {
+			select {
+			case slots <- struct{}{}:
+			case <-timeout:
+				t.Fatal("monitor workers did not return")
+			}
 		}
-	}
-	for range cap(s.slots) {
-		<-s.slots
+		for range cap(slots) {
+			<-slots
+		}
 	}
 }
 

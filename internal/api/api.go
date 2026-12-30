@@ -133,6 +133,9 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	// Huma's reference to an object omits the null sent for an unmerged incident.
 	incident := schemas["Incident"].Properties
 	incident["mergedInto"] = &huma.Schema{AnyOf: []*huma.Schema{incident["mergedInto"], {Type: huma.TypeNull}}}
+	// The same for the report of a try that found no answer to read.
+	tried := schemas["TryMonitorAnswer"].Properties
+	tried["report"] = &huma.Schema{AnyOf: []*huma.Schema{tried["report"], {Type: huma.TypeNull}}}
 	delete(a.OpenAPI().Components.Schemas.Map()["ErrorDetail"].Properties, "value") // see noEcho
 	for _, schema := range a.OpenAPI().Components.Schemas.Map() {
 		for _, p := range schema.Properties {
@@ -224,7 +227,7 @@ func handle[I, O any](a *API, role domain.Role, tag, method, path, id, summary s
 var announced = regexp.MustCompile(`^/(users|channels|rotas|escalation|runner-tokens|runners|sources|monitors|tokens|secrets|webhooks)\b`)
 
 func (a *API) announce(ctx context.Context, method, path, operation string) {
-	if method == http.MethodGet || !announced.MatchString(path) || strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/run") {
+	if method == http.MethodGet || !announced.MatchString(path) || strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/run") || strings.HasSuffix(path, "/try") {
 		return
 	}
 	if err := a.Publisher.Publish(ctx, core.EventSettingsChanged, "", "", map[string]string{"operation": operation}); err != nil {

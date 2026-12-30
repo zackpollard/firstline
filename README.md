@@ -10,7 +10,7 @@ Firstline watches what you run, by itself or through the monitoring you already 
 
 ## What it does
 
-- **Monitoring included.** Web addresses, ports, pings, DNS names, certificates and scheduled jobs, from the server or from another site. Bring your monitors over from Uptime Kuma and Healthchecks, or connect those and others such as Alertmanager and Grafana.
+- **Monitoring included.** Web addresses, ports, pings, DNS names, certificates, scheduled jobs and what an app says about itself, from the server or from another site. Bring your monitors over from Uptime Kuma and Healthchecks, or connect those and others such as Alertmanager and Grafana.
 - **One incident, not forty alerts.** Tell it what depends on what. When a host dies, you get one incident that names the host.
 - **Provider documentation.** The responder can [search the web and read public guides](docs/responder.md#reading-documentation) before proposing a fix.
 - **An agent with limits.** Every action goes through your policy first: allowed, asked or refused. Each host has its own list of what's possible there, which the agent can't change. When it keeps having to ask for the same thing, it can suggest a rule, and you decide. Everything it does is in the incident's timeline.

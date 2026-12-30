@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
@@ -30,6 +31,9 @@ type Service struct {
 	Runners core.Runners // sends the requests that name a runner
 	Clock   clock.Clock
 	Log     *slog.Logger
+	// SecretReadTime is what reading a request's secrets may take in all; empty means
+	// secretReadTime. A test shortens it so the wait doesn't have to be waited out.
+	SecretReadTime time.Duration
 }
 
 type Catalog struct {

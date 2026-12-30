@@ -13,6 +13,7 @@ Everything here is in the console under **Signals > Monitors**, and can be writt
 | Ping | The host answers one of three pings |
 | DNS name | The name has an A, AAAA, CNAME, MX or TXT record, or the one you expect |
 | Heartbeat | A job says in time that it has run |
+| App report | The app answers, and none of the problems it lists count |
 
 Each belongs to a component. That's how an outage gets onto the status page, and how several of them become one incident.
 
@@ -97,6 +98,95 @@ Whoever knows an address can report for its job. So Firstline keeps only a hash 
 
 The answer is 200, or 201 when the report made the heartbeat. It's 404 for an address that Firstline doesn't know, so `curl -f` fails and you notice. One heartbeat can take 60 reports a minute, and one network can try 600 addresses that don't exist. After that the answer is 429. Reports to a heartbeat that exists never count towards the second limit, so a broken job can't silence the others.
 
+## What an app says about itself
+
+An app report asks an app what is wrong with itself, and turns every problem it names into a check of its own. A web check sees that a page answers. An app report hears that the app can't sign in to a service it needs, or that its storage is almost full. Two uses, one mechanism: **listing**, ask every few minutes what's wrong, and **testing**, ask once a day whether the app's own connections work.
+
+First make a [named request](config-files.md#named-requests) for the app, class `read` or `operate`, without arguments. Then choose **App report** under **Signals > Monitors**, pick it under **Request to send**, and say what to read out of the answer. **Try it** sends the request once and shows the problems that would come out; it saves nothing. The app's address, any key, the runner and the limits stay in the named request, so a monitor never holds a credential.
+
+| Field | What it says |
+| --- | --- |
+| Where the list is | Where the problems are in the answer. Empty when the answer itself is the list, or a path such as `data.issues` |
+| Only these entries | An entry counts only when every field named here has one of the values listed. Empty counts every entry |
+| Text to show | The fields that say what's wrong, such as `message`. At least one is needed |
+| What makes it the same problem | The fields that tell problems apart in the next answer, such as `id`. Empty goes by the text |
+| Link | A field with an address to read more. Kept only when it's http or https |
+
+**When a problem counts.** With an interval under an hour, a problem has to be in two answers in a row before it counts. With an hour or more, one answer is enough. It's over when one good answer no longer has it. An answer that left entries out says nothing about the problems it didn't return, so they keep what they had.
+
+**When the app doesn't answer,** or the answer isn't what the fields expect, the monitor's own check fires after two failures in a row, which is the default of **Failures before it fires**. Its problems keep the state they had: silence isn't a recovery. When nobody could look, such as a runner being away, the monitor is [unknown](#when-nobody-can-look), as for every monitor. Without a list under **Answers that can be read**, an answer from 200 to 299 is read. With one, only what it lists, so write 200-299 too if both can happen. Some apps answer 400 together with the list. The app has **Give up after** to answer, 300 seconds at most for this kind, because testing ten sign-ins takes a while. The interval is at least 5 minutes and at most 31 days. After a failure it waits its whole interval, and if nobody could ask, it tries again within two minutes. After an action in an incident it looks once, and not within 15 minutes of the last look. **Check now** works at any time.
+
+**Muting** a problem's check is how somebody says "I know, leave it": it keeps being recorded, but opens no incident and stays off the status page. There is no second list of exceptions. A problem counts as degraded unless its check says otherwise, and an incident from one is minor and not public until a person says so. The component is for the monitor's own check. A problem has none until you give its check one, under **Signals > Checks**.
+
+**Limits.** The first 500 entries of the list are looked at, and an answer over 1 MB is a failure. One answer keeps at most 50 problems, and a monitor has room for 200 problem checks; when it's full, the ones over the longest go first, but a muted problem or one in an incident's record isn't dropped, and if none is over, the new ones count as left out. What an answer leaves out gets a check of its own that says how many. A problem that's been over for 30 days, or a year when muted, is forgotten. A problem's text is at most 500 characters, on one line, with anything that looks like a credential masked. It is shown as text, never as markup, and reaches the responder inside the marks for outside data.
+
+**What to do about it** is your own text, up to 2,000 characters, for what to do about a problem. It goes along with every problem of the monitor, once: on the check's page, in the page that goes out to a person, and to the responder, which trusts it like a runbook. A page and a chat message have its first 300 characters, so put the most important thing first.
+
+**Listing.** The Library lists what's wrong with itself. This monitor asks every 10 minutes:
+
+```yaml
+monitors:
+  - name: Library health
+    kind: app
+    intervalSeconds: 600
+    config:
+      request: library-health
+      read:
+        list: issues
+        only: {severity: [warning, error]}
+        id: [id]
+        text: [message]
+        link: wiki
+      help: |
+        Free up space on the storage host, or move the originals to the pool.
+```
+
+The app answers:
+
+```json
+{
+  "issues": [
+    {"id": "storage", "severity": "error", "message": "Storage for originals is almost full", "wiki": "https://library.example.org/wiki/storage"},
+    {"id": "tiles", "severity": "warning", "message": "The map tiles can't be reached", "wiki": "https://library.example.org/wiki/tiles"},
+    {"id": "import", "severity": "info", "message": "One import is waiting for a worker", "wiki": "https://library.example.org/wiki/import"}
+  ]
+}
+```
+
+Two problems come out of it: "Storage for originals is almost full" and "The map tiles can't be reached", each with its wiki page as the link to read more. The third entry says `info`, so it doesn't count. Ten minutes between asks, so each has to be in two answers in a row before it counts.
+
+**Testing sign-ins once a day.** The Library can test its own connections when asked. This monitor asks once a day and gives the app up to 300 seconds:
+
+```yaml
+monitors:
+  - name: Library sign-ins
+    kind: app
+    intervalSeconds: 86400
+    timeoutSeconds: 300
+    config:
+      request: library-test-connections
+      expectStatus: ["200-299", "400"]
+      read:
+        only: {isValid: ["false"]}
+        id: [id]
+        text: [validationFailures.errorMessage]
+      help: |
+        Sign in at the provider, make a new session and paste it into the app's settings.
+```
+
+The app answers 400 together with the list:
+
+```json
+[
+  {"id": "mail", "isValid": false, "validationFailures": {"errorMessage": "Sign-in to the mail provider failed: the session expired"}},
+  {"id": "storage", "isValid": true, "validationFailures": {}}
+]
+```
+
+One problem comes out of it: "Sign-in to the mail provider failed: the session expired". The second entry is valid, so it doesn't count. A day between asks, so one answer is enough.
+
+With several replicas, upgrade all of them before you add an app report.
+
 ## From a runner
 
 Some things can only be reached from their own network. Choose a [runner](runners.md) under **Check it from** and it does the checking: web addresses, ports, pings and DNS names.
@@ -165,5 +255,5 @@ Firstline can't tell you that it's down, or that its own checks have stopped. Th
 ## What it doesn't do
 
 - It has no checks for game servers, databases, MQTT or Docker containers. Check a port or what the container serves, or have a small job look and report.
-- It can't check that something *doesn't* answer, look for a value in JSON or send a body along with a request.
+- It can't check that something *doesn't* answer. Looking for a value in JSON and sending a body along with a request work in an [app report](#what-an-app-says-about-itself) and its named request, not in a web check.
 - It doesn't collect metrics such as disk space or temperature. Prometheus and Netdata do that well, and their alerts [can come in](getting-started.md#3-say-what-checks-it).
