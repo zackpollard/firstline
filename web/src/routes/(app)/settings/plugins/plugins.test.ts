@@ -254,9 +254,9 @@ describe('a request that a monitor sends', () => {
 		await lookAt('https://heating.example/heating-1.1.0.json');
 		await screen.findByRole('heading', { name: 'Update Heating from 1.0.0 to 1.1.0?' });
 		await fireEvent.click(await button('Update to 1.1.0'));
+		await waitFor(() => expect(heating()!.file).toContain('"version": "1.1.0"'));
 		await waitFor(() => expect(goto).toHaveBeenCalled());
 		expect(JSON.stringify(request('heating-status'))).toBe(before);
-		expect(heating()!.file).toContain('"version": "1.1.0"');
 	});
 });
 

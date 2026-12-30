@@ -4,15 +4,18 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { refreshAll } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { api, call, type User } from '#lib/api/index.ts';
 	import { resource, shared } from '#lib/data/index.ts';
-	import { listed } from '#lib/format.ts';
+	import { listed, plural } from '#lib/format.ts';
 	import { tokensThatStop } from '#lib/people/tokens.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
+		Checkbox,
 		confirm,
 		Dialog,
 		Field,
@@ -46,15 +49,16 @@
 	}
 
 	let resetting = $state(false);
-	const password = form({ password: '' }, async (values) => {
+	const password = form({ password: '', removePasskeys: false }, async ({ password, removePasskeys }) => {
 		const user = editing!;
-		await call(api.PATCH('/api/v1/users/{id}', { params: { path: { id: user.id } }, body: values }));
+		const body = { password, ...(removePasskeys && { removePasskeys }) };
+		await call(api.PATCH('/api/v1/users/{id}', { params: { path: { id: user.id } }, body }));
 		toast.ok(`${user.name} has a new password. Give it to them in person.`);
 		await shared.users.refresh();
 	});
 	function setPassword(user: User) {
 		editing = user;
-		password.reset({ password: '' });
+		password.reset({ password: '', removePasskeys: false });
 		resetting = true;
 	}
 
@@ -110,12 +114,34 @@
 			title: `Remove the link between ${user.name} and ${sso ?? 'single sign-on'}?`,
 			body: user.hasPassword
 				? 'They can still sign in with their password.'
-				: "They have no password, so they can't sign in until you set one or they link it again.",
+				: user.passkeys
+					? 'They can still sign in with a passkey.'
+					: "They have no password, so they can't sign in until you set one or they link it again.",
 			action: 'Remove link',
 			danger: true,
 			run: async () => {
 				await call(api.DELETE('/api/v1/users/{id}/sso', { params: { path: { id: user.id } } }));
 				toast.ok('Link removed.');
+				await shared.users.refresh();
+			}
+		});
+	const removePasskeys = (user: User) =>
+		confirm({
+			title: `Remove ${user.passkeys === 1 ? 'the passkey' : `all ${user.passkeys} passkeys`} of ${user.name}?`,
+			effects: [
+				"They're signed out everywhere, because whoever has a lost phone has what is signed in on it.",
+				...(user.signsApprovals ? ['They approve without a passkey then, until they add one and turn that on again.'] : []),
+				user.hasPassword
+					? 'They can still sign in with their password.'
+					: user.ssoLinked
+						? `They can still sign in with ${sso ?? 'single sign-on'}.`
+						: "They have no other way to sign in, so they can't until you set a password."
+			],
+			action: 'Remove passkeys',
+			danger: true,
+			run: async () => {
+				await call(api.DELETE('/api/v1/users/{id}/passkeys', { params: { path: { id: user.id } } }));
+				toast.ok(`${user.name} has no passkeys any more.`);
 				await shared.users.refresh();
 			}
 		});
@@ -139,6 +165,33 @@
 		});
 	}
 
+	/**
+	 * What takes a recent sign-in, by what the address has behind the `#` after signing in again for it. Each of them
+	 * is still a question or a form, because anybody can make such a link.
+	 */
+	const begun = { password: setPassword, passkeys: removePasskeys, disable, unlink, edit };
+	const begin = (what: keyof typeof begun, user: User) =>
+		session.trusted ? begun[what](user) : session.signInFor(`#${what}-${user.id}`);
+	function add() {
+		if (session.trusted) edit(undefined);
+		else session.signInFor('#add');
+	}
+	let arrived = false;
+	$effect(() => {
+		const users = shared.users.data;
+		if (arrived || !users || !admin) return;
+		arrived = true;
+		untrack(() => {
+			const { hash } = page.url;
+			if (!hash) return;
+			void goto(resolve('settings/people'), { replace: true, shallow: true }); // Once is enough, also after a reload.
+			const [, what = '', id] = /^#(\w+?)(?:-(.+))?$/.exec(hash) ?? [];
+			const user = users.find((u) => u.id === id);
+			if (what === 'add') edit(undefined);
+			else if (user && Object.hasOwn(begun, what)) void begun[what as keyof typeof begun](user);
+		});
+	});
+
 	const signsInAsAdmin = (user: User) => user.role === 'admin' && !user.disabled && (user.hasPassword || user.ssoLinked);
 	const onlyAdmin = (user: User) =>
 		signsInAsAdmin(user) &&
@@ -150,16 +203,23 @@
 	const items = (user: User): (MenuItem | 'line')[] => [
 		{ label: 'Channels', href: `${resolve('on-call/channels')}#${user.id}` },
 		...(editable(user) ? [{ label: 'Edit', icon: Pencil, run: () => edit(user) }] : []),
-		{ label: 'Set a new password', icon: KeyRound, run: () => setPassword(user) },
+		user.id === session.user.id
+			? { label: 'Change your password', icon: KeyRound, href: `${resolve('me')}#password` }
+			: { label: 'Set a new password', icon: KeyRound, run: () => begin('password', user) },
+		...(!user.passkeys
+			? []
+			: user.id === session.user.id
+				? [{ label: 'Your passkeys', href: `${resolve('me')}#passkeys` }]
+				: [{ label: 'Remove passkeys', run: () => begin('passkeys', user) }]),
 		// The rest of an account from the config files is decided there.
 		...(user.managed
 			? []
 			: [
-					...(user.ssoLinked ? [{ label: `Remove the ${sso ?? 'sign-on'} link`, run: () => unlink(user) }] : []),
+					...(user.ssoLinked ? [{ label: `Remove the ${sso ?? 'sign-on'} link`, run: () => begin('unlink', user) }] : []),
 					'line' as const,
 					user.disabled
-						? { label: 'Enable', run: () => change(user, { disabled: false }) }
-						: { label: 'Disable', icon: Ban, blocked: onlyAdmin(user), run: () => disable(user) },
+						? { label: 'Enable', run: () => (session.trusted ? change(user, { disabled: false }) : session.signInFor()) }
+						: { label: 'Disable', icon: Ban, blocked: onlyAdmin(user), run: () => begin('disable', user) },
 					{
 						label: 'Delete',
 						icon: Trash2,
@@ -169,7 +229,18 @@
 					}
 				])
 	];
-	const ways = (user: User) => [user.hasPassword && 'Password', user.ssoLinked && (sso ?? 'Single sign-on')].filter(Boolean);
+	const ways = (user: User) =>
+		[
+			user.hasPassword && 'Password',
+			user.ssoLinked && (sso ?? 'Single sign-on'),
+			user.passkeys && plural(user.passkeys, 'passkey') + (user.signsApprovals ? ', asked before approving' : '')
+		].filter((way) => !!way) as string[];
+
+	/** Whose way in doesn't fit the provider, by name. It never tells Firstline who left, and it can be down. */
+	const linked = $derived((shared.users.data ?? []).filter((user) => admin && user.ssoLinked && !user.disabled));
+	const namesOf = (users: User[]) => users.length > 0 && listed(users.map((user) => user.name));
+	const around = $derived(namesOf(linked.filter((user) => user.hasPassword || user.passkeys)));
+	const onlyThere = $derived(namesOf(linked.filter((user) => user.role === 'admin' && !user.hasPassword && !user.passkeys)));
 </script>
 
 {#snippet who(user: User)}
@@ -186,7 +257,7 @@
 			from {sso ?? 'single sign-on'}
 		</span>{/if}
 {/snippet}
-{#snippet signsIn(user: User)}{ways(user).join(' and ') || "Can't yet"}{/snippet}
+{#snippet signsIn(user: User)}{listed(ways(user)) || "Can't yet"}{/snippet}
 {#snippet last(user: User)}{#if user.lastLoginAt}<Time at={user.lastLoginAt} />{:else}<span class="text-ink-2">
 			Never
 		</span>{/if}{/snippet}
@@ -200,9 +271,7 @@
 			count={users.length}
 			help={admin ? 'Everyone with an account.' : 'Everyone with an account. Only an admin can change this.'}
 		>
-			{#snippet actions()}{#if admin}<Button look="primary" icon={Plus} onclick={() => edit(undefined)}>
-						Add a person
-					</Button>{/if}{/snippet}
+			{#snippet actions()}{#if admin}<Button look="primary" icon={Plus} onclick={add}>Add a person</Button>{/if}{/snippet}
 			<Table
 				label="People"
 				rows={users}
@@ -216,6 +285,16 @@
 					{ label: 'Last signed in', cell: last, sort: (u) => u.lastLoginAt ?? '' }
 				]}
 			/>
+			{#if onlyThere}
+				<p class="mt-3 text-ink-2">
+					Admins who can't sign in while {sso ?? 'single sign-on'} is down: {onlyThere}. A passkey in their profile fixes that.
+				</p>
+			{/if}
+			{#if around}
+				<p class="mt-3 text-ink-2">
+					Can also sign in without {sso ?? 'single sign-on'}: {around}. If they leave or change groups there, change it here too.
+				</p>
+			{/if}
 		</Section>
 	{/snippet}
 </Loadable>
@@ -237,5 +316,18 @@
 		<Field name="password" label="New password" help="At least 12 characters. They can change it in their profile.">
 			<PasswordInput autocomplete="new-password" bind:value={password.values.password} />
 		</Field>
+		{#if editing?.passkeys}
+			<div>
+				<p>
+					They also have {plural(editing.passkeys, 'passkey')}, which {editing.passkeys === 1 ? 'keeps' : 'keep'} working.
+				</p>
+				<Checkbox
+					class="mt-2"
+					label={editing.passkeys === 1 ? 'Remove it too' : 'Remove them too'}
+					help="If it's lost, or you don't trust it."
+					bind:checked={password.values.removePasskeys}
+				/>
+			</div>
+		{/if}
 	</Form>
 </Dialog>

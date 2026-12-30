@@ -15,6 +15,12 @@ it('offers to acknowledge when the page can be', () => {
 	expect(options.tag).toBe('/app/incidents/142');
 });
 
+it('takes the place of an earlier page about the same incident', () => {
+	const tag = (url: string) => show(read(push(JSON.stringify({ title: 'Photos is down', url })), '/app/')).options.tag;
+	for (const place of ['#needs', '#change-tcl_1']) expect(tag(`/app/incidents/142${place}`)).toBe(tag('/app/incidents/142'));
+	expect(tag('/app/incidents/9#needs')).not.toBe(tag('/app/incidents/142#needs'));
+});
+
 it('needs nothing from the server to be shown', () => {
 	const { options } = show(read(push(JSON.stringify(page)), '/app/'));
 	for (const picture of [options.icon, options.badge]) expect(picture).toMatch(/^data:image\/png;base64,/);

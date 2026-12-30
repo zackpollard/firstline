@@ -1,4 +1,4 @@
-import { show, type Alert, type Shown } from './notification.ts';
+import { aboutOf, show, type Alert, type Shown } from './notification.ts';
 
 /** How long to try. A press may only open a window for ten seconds in Chrome, and that's what's left if this fails. */
 const PATIENCE = 7_000;
@@ -49,5 +49,5 @@ export function answerFor(alert: Alert, { does, text }: Outcome): Shown {
 			: { title: text ? `Acknowledged by ${text}` : 'Acknowledged', body: alert.title };
 	const { title, options } = show({ ...over, url: alert.url, sentAt: alert.sentAt, loud: false }, true);
 	// A newer page about the same incident can be there already, and has to stay.
-	return { title, options: does === 'ended' ? { ...options, tag: `${alert.url} over` } : options };
+	return { title, options: does === 'ended' ? { ...options, tag: `${aboutOf(alert)} over` } : options };
 }

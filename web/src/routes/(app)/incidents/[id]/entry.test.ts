@@ -76,6 +76,14 @@ describe('what the server wrote in the story', () => {
 		expect(said('settings', 'Summary changed', ada)).toMatchObject({ by: 'last' });
 	});
 
+	it('names somebody before their passkey', () => {
+		expect(said('approval', 'Approved docker_restart on atlas with their passkey "Phone"', ada)).toEqual({
+			text: 'approved docker_restart on atlas with their passkey "Phone"',
+			by: 'first'
+		});
+		expect(said('approval', 'Approved docker_restart on atlas', ada)).toMatchObject({ by: 'last' });
+	});
+
 	it('names the responder only once', () => {
 		const title = 'The responder cleared the check “photos-db port”';
 		const data = { checkId: 'chk', from: 'firing', to: 'unknown' };

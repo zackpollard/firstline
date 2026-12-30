@@ -32,6 +32,15 @@
 	);
 	const count = $derived(rest.length + (page && !covered ? 1 : 0));
 
+	// Where the link in an approval's page leads. The router gets here before the room has loaded, which puts more above
+	// this. Only once, or whatever comes in later would take people away from what they're reading.
+	let arrived = false;
+	$effect(() => {
+		if (arrived || !needs.sure || !(room.story || room.storyError)) return;
+		arrived = true;
+		if (location.hash === '#needs') document.getElementById('needs')?.scrollIntoView({ block: 'start' });
+	});
+
 	let similar = $state.raw<ToolCall>();
 	// What was dealt with disappears along with the button that had the focus. Reading goes on at the heading above.
 	// A dialog that was opened from it keeps the focus until it's closed.

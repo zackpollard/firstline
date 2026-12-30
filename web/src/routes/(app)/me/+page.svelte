@@ -6,6 +6,7 @@
 	import { Button, PageHeader, Section } from '#lib/ui/index.ts';
 	import HoursForm from './HoursForm.svelte';
 	import NameForm from './NameForm.svelte';
+	import Passkeys from './Passkeys.svelte';
 	import Sessions from './Sessions.svelte';
 	import SignIn from './SignIn.svelte';
 
@@ -25,6 +26,11 @@
 	<div class="space-y-10">
 		<Section title="You"><NameForm {user} /></Section>
 		<Section title="Signing in"><SignIn {user} onchanged={() => sessions.refresh()} /></Section>
+		<div id="passkeys">
+			<Section title="Passkeys" help="Sign in with your face, your fingerprint or a PIN instead of a password.">
+				<Passkeys {user} onchanged={() => sessions.refresh()} />
+			</Section>
+		</div>
 	</div>
 	<Section title="Where you're signed in" help="Sign out any you don't recognise, then change your password.">
 		<Sessions {sessions} />

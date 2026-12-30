@@ -51,6 +51,10 @@ export function wordsOf(entry: TimelineEntry, called: Called, timeline: readonly
 			return { text: title, by: 'source' };
 	}
 
+	// "Their" needs somebody before it.
+	if (person && / with their passkey "/.test(entry.title))
+		return { text: title.charAt(0).toLowerCase() + title.slice(1), by: 'first' };
+
 	// A title that gives the reason has no room for a name. What the responder did itself starts with its name.
 	const complete =
 		entry.actor.kind === 'system' ||

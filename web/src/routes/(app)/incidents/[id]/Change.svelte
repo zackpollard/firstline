@@ -4,6 +4,8 @@
 	import { api, call, ApiError, type RepositoryChange } from '#lib/api/index.ts';
 	import { names, resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import { missing } from '#lib/passkeys.ts';
+	import PasskeyPlace from '#lib/parts/PasskeyPlace.svelte';
 	import { ruleThatAllowed } from '#lib/people/suggestions.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { Button, Status, Notice, focusIfLost } from '#lib/ui/index.ts';
@@ -38,6 +40,12 @@
 	const admin = $derived(session.can('admin'));
 	const waiting = $derived(
 		change.state === 'waiting' && !change.approvedBy && request?.status === 'pending_approval' && !room.resolved
+	);
+	/** Where they can approve, if their passkey doesn't work at this address. */
+	const elsewhere = $derived(
+		session.me.signingInForce && missing(session.me.passkeyAddress ?? '') === 'address'
+			? `${session.me.passkeyAddress}${resolve(`incidents/${room.id}`)}#change-${change.id}`
+			: undefined
 	);
 	let progress = $state('');
 	let conflict = $state('');
@@ -111,9 +119,14 @@
 	{#if conflict}<Notice tone="warn" live title="Your answer wasn't taken">{visible(conflict)}</Notice>{/if}
 	{#if waiting && admin && !progress}
 		<div class="flex flex-wrap gap-2 [&_button]:min-h-11 [&_button]:scroll-mb-40">
-			<Button look="call" disabled={!change.diff} onclick={() => decide(true)}>Approve and apply</Button>
+			<Button look="call" disabled={!change.diff} {...elsewhere ? { href: elsewhere } : { onclick: () => decide(true) }}>
+				Approve and apply
+			</Button>
 			<Button onclick={() => decide(false)}>Don't apply</Button>
 		</div>
+		{#if session.me.signingInForce}
+			<PasskeyPlace address={session.me.passkeyAddress ?? ''} class="text-sm text-ink-2" />
+		{/if}
 	{:else if !waiting}
 		{#if !['refused', 'failed', 'withdrawn'].includes(change.state)}{@render checks()}{/if}
 		{#if admin && change.diff}<details>

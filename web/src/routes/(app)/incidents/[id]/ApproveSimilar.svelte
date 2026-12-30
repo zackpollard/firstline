@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api, ApiError, call as request, type ToolCall } from '#lib/api/index.ts';
+	import { api, ApiError, call as request, signing, Unsigned, type ToolCall } from '#lib/api/index.ts';
 	import { names } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
 	import { argumentText } from '#lib/needs/collect.ts';
@@ -26,6 +26,8 @@
 	const OWN = 'own';
 	// Read once, because the answer can come after someone closed the dialog and the call is gone from here.
 	const { id, tool, args: given, approvalAction } = untrack(() => call);
+	/** What would run. The server knows first when it changed, and then this has to be read again. */
+	let action = $derived(call.approvalAction);
 	const args = argumentsOf(given, approvalAction).map(({ name, value: raw, json }) => {
 		const value = argumentText(raw, json);
 		return { name, json, value, choices: suggestions(value) };
@@ -49,8 +51,15 @@
 				args.filter(({ name, choices }) => patterns[name] !== choices[0]!.pattern).map(({ name }) => [name, patterns[name]!])
 			);
 			try {
-				await request(api.POST('/api/v1/toolcalls/{id}/decide', { params: { path: { id } }, body: { approve: true, grant } }));
+				await request(
+					api.POST('/api/v1/toolcalls/{id}/decide', {
+						params: { path: { id } },
+						body: { approve: true, grant },
+						fetch: signing(action)
+					})
+				);
 			} catch (error) {
+				if (error instanceof Unsigned && error.now) action = error.now;
 				// Someone else decided, or something changed. The message says which, and the room shows how it is now.
 				if (error instanceof ApiError && error.status === 409) void ondecided(id);
 				throw error;
@@ -73,9 +82,9 @@
 	description="Until #{room.incident.number} is resolved, the responder can run a similar call without asking."
 	{onclose}
 >
-	<Form of={approval} look="call" submit="Approve and allow similar" ondone={onclose} oncancel={onclose}>
+	<Form of={approval} still look="call" submit="Approve and allow similar" ondone={onclose} oncancel={onclose}>
 		<div>
-			<RequestedAction {call} />
+			<RequestedAction call={{ ...call, approvalAction: action }} />
 			<p class="mt-2 text-ink-2">
 				{#if call.runnerId}Similar calls are only allowed on
 					<strong class="font-semibold text-ink">{visible(names.runner(call.runnerId))}</strong>, and only with this tool.{:else}Similar

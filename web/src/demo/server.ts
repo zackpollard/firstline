@@ -3,6 +3,7 @@ import type { User } from './db.ts';
 import { sha256 } from './helpers.ts';
 import { handlers, type Operation } from './operations.ts';
 import { forgetResponder } from './people.ts';
+import { confirming, type Sent } from './signed.ts';
 import { tellStory } from './story.ts';
 import { inServerWords, problems } from './validate.ts';
 import { Refusal, World } from './world.ts';
@@ -23,6 +24,8 @@ interface Route {
 	takesFile: boolean;
 	empty: boolean;
 	needsVersion: boolean;
+	summary: string;
+	asks: Sent['asks'];
 }
 
 /** The routing table comes from openapi.json, like everything else about the API's shape. */
@@ -32,6 +35,7 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			string,
 			{
 				operationId: string;
+				summary: string;
 				description?: string;
 				parameters?: { name: string; required?: boolean; explode?: boolean }[];
 				requestBody?: { required?: boolean; content?: object };
@@ -56,7 +60,13 @@ export const routes: Route[] = Object.entries(openapi.paths).flatMap(([path, met
 			bodyRequired: operation.requestBody?.required === true,
 			takesFile,
 			empty: '204' in operation.responses,
-			needsVersion: !!operation.parameters?.some((p) => p.name === 'If-Match' && p.required)
+			needsVersion: !!operation.parameters?.some((p) => p.name === 'If-Match' && p.required),
+			summary: operation.summary,
+			asks: /Asks for your passkey/.test(operation.description ?? '')
+				? 'always'
+				: /ask for the passkey/.test(operation.description ?? '')
+					? 'on'
+					: undefined
 		};
 	})
 );
@@ -75,6 +85,7 @@ export function createDemo({ lively = false } = {}) {
 		spokenTo: (id) => story.spokenTo(id),
 		opened: (id) => story.opened(id)
 	});
+	const confirmed = confirming(world);
 	const expiring = setInterval(() => world.tick(), 2_000);
 	let cutUntil = 0;
 	const streams = new Set<() => void>();
@@ -165,12 +176,27 @@ export function createDemo({ lively = false } = {}) {
 				);
 		}
 
-		const result = await (act[route.operation] as (request: object) => unknown)({ path, query, body, user });
+		const { method, summary, asks } = route;
+		const asked = {
+			method,
+			summary,
+			asks,
+			operation: route.operation,
+			path: url.pathname,
+			params: path,
+			body,
+			origin: url.origin
+		};
+		// Handlers read it before they wait for anything.
+		world.confirmed = user && confirmed({ ...asked, user, answer: request.headers.get('firstline-passkey') });
+		const answering = (act[route.operation] as (request: object) => unknown)({ path, query, body, user, origin: url.origin });
+		world.confirmed = undefined;
+		const result = await answering;
 
 		const headers = new Headers();
 		const said = JSON.stringify(result);
 		if (current) headers.set('etag', await versionOf(said));
-		if (route.operation === 'login' || route.operation === 'setup')
+		if (['login', 'loginWithPasskey', 'setup'].includes(route.operation))
 			headers.set('set-cookie', `${COOKIE}=${(result as User).id}; Path=/; SameSite=Lax`);
 		if (route.operation === 'logout') headers.set('set-cookie', `${COOKIE}=out; Path=/; SameSite=Lax`);
 		if (route.empty) return new Response(null, { status: 204, headers });
@@ -284,11 +310,11 @@ function failPages(world: World) {
 	}
 }
 
-function problem({ status, message, field }: Refusal): Response {
+function problem({ status, message, field, way }: Refusal): Response {
 	const detail = field ? `${field}: ${message}` : message;
 	const errors = field ? [{ location: `body.${field}`, message }] : undefined;
 	return Response.json(
-		{ status, title: 'Error', detail, errors },
+		{ status, title: 'Error', detail, errors, ...way },
 		{ status, headers: { 'content-type': 'application/problem+json' } }
 	);
 }

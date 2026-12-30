@@ -60,6 +60,9 @@ export function arrive(alert: Alert, there: { data: unknown }[]): Shown {
 	return newer ? show(newer, true) : show(alert);
 }
 
+/** What messages about one incident share, wherever on its page they lead. */
+export const aboutOf = ({ url }: Pick<Alert, 'url'>) => url.replace(/#.*/, '');
+
 /** NaN when it isn't known, and nothing is later or earlier than that. */
 const time = (at: string | undefined) => Date.parse(at ?? '');
 
@@ -73,7 +76,7 @@ export function show(alert: Alert, quiet = false): Shown {
 			badge,
 			// Pages about one incident replace each other, and still make a sound each time. A browser refuses to
 			// show one that should sound again and has no tag, so there always is one.
-			tag: alert.url,
+			tag: aboutOf(alert),
 			renotify: !quiet,
 			...(quiet && { silent: true }),
 			requireInteraction: alert.loud,

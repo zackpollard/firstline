@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiError } from '#lib/api/index.ts';
 import { live } from '#lib/data/index.ts';
 import ConfirmHost from '#lib/ui/ConfirmHost.svelte';
+import { session } from '#lib/session.svelte.ts';
 import { toast } from '#lib/ui/index.ts';
 import PolicyPage from '../../routes/(app)/responder/policy/+page.svelte';
 import PersonForm from '../../routes/(app)/settings/people/PersonForm.svelte';
@@ -72,8 +73,11 @@ describe('channels', () => {
 	describe('of a linked chat', () => {
 		const telegram = 'chn_tom_telegram';
 		/** Opens the form on Tom's chat, whose approvals are on, and returns what it sends. */
-		async function editing() {
+		async function editing(user = {}) {
 			const demo = await signInToDemo('usr_tom');
+			demo.world.patch(demo.world.db.users, 'usr_tom', user);
+			demo.world.db.passkeys.push({ ...demo.world.db.passkeys[0]!, id: 'pky_tom', userId: 'usr_tom' });
+			await session.load(fetch);
 			const saved = demo.world.db.channels.find((c) => c.id === telegram)!;
 			saved.chatOptions = { topics: 'true', approve: 'true' };
 			render(ChannelList, { userId: 'usr_tom', self: true });
@@ -99,6 +103,16 @@ describe('channels', () => {
 			await fireEvent.click(dialog.getByRole('checkbox', { name: /One topic per incident/ }));
 			saved.chatOptions = { topics: 'true', approve: 'false' }; // switched off elsewhere since
 			expect(await sent()).toEqual({ topics: 'false', everyIncident: 'false', approve: 'false' });
+			demo.stop();
+		});
+
+		it('says why nobody approves there who uses a passkey for it, and keeps the setting', async () => {
+			const { demo, dialog, sent } = await editing({ signsApprovals: true });
+			dialog.getByText(/Off while you/);
+			expect(dialog.getByRole('link', { name: 'approve with your passkey' }).getAttribute('href')).toBe('/app/me#passkeys');
+			expect(dialog.queryByRole('checkbox', { name: /Approve from this chat/ })).toBeNull();
+			await fireEvent.click(dialog.getByRole('checkbox', { name: /One topic per incident/ }));
+			expect(await sent()).toMatchObject({ topics: 'false', approve: 'true' });
 			demo.stop();
 		});
 

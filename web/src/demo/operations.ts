@@ -3,6 +3,7 @@ import { memoryOperations } from './memories.ts';
 import { configOperations } from './configOperations.ts';
 import type { operations, User } from './db.ts';
 import { pause, refuse, secret } from './helpers.ts';
+import { forget, passkeys, signs } from './passkeys.ts';
 import { people } from './people.ts';
 import { pluginOperations } from './plugins.ts';
 import { room } from './room.ts';
@@ -33,6 +34,8 @@ export interface Request<O extends Operation> {
 	body: BodyOf<O>;
 	/** Who is signed in. Operations that need nobody don't look at it. */
 	user: User;
+	/** The address in the browser. */
+	origin: string;
 }
 
 /** One handler for every operation in the API, so the type check fails when the API grows. */
@@ -57,6 +60,15 @@ export function handlers(world: World, story: Story): Handlers {
 		world.audit(me(user), action, kind, id);
 		world.publish('settings.changed', null, id, { kind });
 	};
+
+	const freshUntil = () => (world.signedInAt ?? Date.now()) + 10 * 60_000;
+	/** Whatever lets somebody sign in takes a recent sign-in. */
+	function needsFresh() {
+		if (freshUntil() <= Date.now() && !world.confirmed)
+			throw new Refusal(403, 'this needs a sign-in from the last ten minutes, so sign in again', undefined, {
+				signInAgain: true
+			});
+	}
 
 	function saveRepository({ body, user }: Request<'createRepository'> | Request<'updateRepository'>, id?: string) {
 		const rows = world.db.repositories;
@@ -101,7 +113,7 @@ export function handlers(world: World, story: Story): Handlers {
 		return repo;
 	}
 	const paging = people(world);
-	const nothing = { path: undefined as never, query: undefined as never, body: undefined };
+	const nothing = { path: undefined as never, query: undefined as never, body: undefined, origin: '' };
 
 	return {
 		// Components, signals, maintenance and runbooks
@@ -116,11 +128,12 @@ export function handlers(world: World, story: Story): Handlers {
 		...suggestions(world),
 
 		// Sign-in ---------------------------------------------------------------
-		signInOptions: () => ({ setupNeeded: world.db.setupNeeded, password: true, oidc: true, oidcName: 'Harbour Lane' }),
+		...passkeys(world, needsFresh),
 		login: async ({ body }) => {
 			await pause(300);
 			const user = world.db.users.find((u) => u.email === body.email.trim().toLowerCase() && u.hasPassword && !u.disabled);
 			if (!user || body.password !== PASSWORD) throw refuse('password', "that email and password don't match an account");
+			delete world.signedInAt;
 			return world.patch(world.db.users, user.id, { lastLoginAt: world.now() });
 		},
 		logout: () => {},
@@ -131,22 +144,34 @@ export function handlers(world: World, story: Story): Handlers {
 			world.db.setupNeeded = false;
 			return world.patch(world.db.users, 'usr_priya', { name: body.name, email: body.email, timezone: body.timezone ?? 'UTC' });
 		},
-		getMe: ({ user }) => ({
+		getMe: ({ user, origin }) => ({
 			user,
+			freshUntil: new Date(freshUntil()).toISOString(),
 			version: 'demo',
 			statusTitle: world.db.settings.statusPage.title,
 			// A published copy, which has a path here.
 			statusUrl: 'https://pages.harbourlane.example/status',
-			signInEnds: new Date(Date.now() + 61 * 86_400_000).toISOString()
+			signInEnds: new Date(Date.now() + 61 * 86_400_000).toISOString(),
+			...signs(world, user, origin)
 		}),
-		changePassword: ({ body }) => {
-			if (body.current !== PASSWORD) throw refuse('current', "isn't your password");
+		changePassword: ({ body, user }) => {
+			if (!user.hasPassword) needsFresh();
+			else if (body.current !== PASSWORD) throw refuse('current', "isn't your password");
+			world.patch(world.db.users, user.id, { hasPassword: true });
 		},
 		listSessions: ({ user }) => world.db.sessions.filter((s) => s.userId === user.id),
 		endSession: ({ path }) => world.remove(world.db.sessions, path.id),
 
-		listUsers: () => world.db.users,
+		listUsers: ({ user, origin }) =>
+			world.db.users.map(({ signsApprovals, ...u }) => {
+				const count = world.db.passkeys.filter((k) => k.userId === u.id && k.domain === new URL(origin).hostname).length;
+				return {
+					...u,
+					...(user.role === 'admin' && { ...(count && { passkeys: count }), ...(signsApprovals && { signsApprovals }) })
+				};
+			}),
 		createUser: ({ body, user }) => {
+			needsFresh();
 			if (world.db.users.some((u) => u.email === body.email)) throw refuse('email', 'already has an account');
 			const made: User = {
 				id: world.id('usr'),
@@ -171,7 +196,7 @@ export function handlers(world: World, story: Story): Handlers {
 		updateUser: ({ path, body, user }) => {
 			const old = world.find(world.db.users, path.id);
 			// Files own the account itself, and of its name, time zone and hours what they mention. Never its password.
-			const { password: _, name, timezone, hours, ...account } = body;
+			const { password: _, removePasskeys, name, timezone, hours, ...account } = body;
 			const files = old.managedFields;
 			const taken =
 				Object.keys(account).length > 0 ||
@@ -179,7 +204,10 @@ export function handlers(world: World, story: Story): Handlers {
 				(files.timezone && timezone !== undefined) ||
 				(files.hours && hours !== undefined);
 			if (old.managed && taken) world.editable(world.db.users, path.id);
-			const { password, ...rest } = body;
+			const { password, removePasskeys: __, ...rest } = body;
+			if (removePasskeys && !password) throw refuse('removePasskeys', 'goes with a new password');
+			if (password && path.id === user.id) throw refuse('password', 'change your own password in your profile');
+			if (password || Object.keys(account).length) needsFresh();
 			if (path.id === 'usr_priya' && (body.disabled || (body.role && body.role !== 'admin')))
 				throw new Refusal(409, 'this is the last admin who can sign in');
 			const next = world.patch(world.db.users, path.id, {
@@ -187,6 +215,7 @@ export function handlers(world: World, story: Story): Handlers {
 				...(password && { hasPassword: true }),
 				...(body.role && body.role !== old.role && { roleFromSso: false })
 			});
+			if (removePasskeys) forget(world, path.id, user);
 			settingsChanged(user, 'user.update', 'user', path.id);
 			if (next.disabled) world.releaseOwned(path.id, 'disabled');
 			return next;
@@ -206,6 +235,7 @@ export function handlers(world: World, story: Story): Handlers {
 			world.releaseOwned(path.id, 'deleted');
 		},
 		unlinkSso: ({ path }) => {
+			needsFresh();
 			world.editable(world.db.users, path.id);
 			return world.patch(world.db.users, path.id, { ssoLinked: false, roleFromSso: false });
 		},

@@ -2,8 +2,10 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { api, call, type User } from '#lib/api/index.ts';
 	import { resource } from '#lib/data/index.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { Button, Field, Form, form, Glyph, invalid, PasswordInput, toast } from '#lib/ui/index.ts';
 
 	let { user, onchanged }: { user: User; onchanged: () => Promise<unknown> } = $props();
@@ -11,7 +13,18 @@
 	const signIn = resource((signal) => call(api.GET('/api/v1/auth/options', { signal })));
 	const linkHref = `/api/v1/auth/oidc/start?${new URLSearchParams({ link: '1', next: resolve('me') })}`;
 
-	let open = $state(false);
+	// Open at once after signing in again for it, and for an admin who comes from People.
+	let open = $state(page.url.hash === '#password');
+	/** A first password is a new way in. Changing one takes the current one instead. */
+	function start() {
+		if (user.hasPassword || session.fresh) open = true;
+		else session.signInFor('#password');
+	}
+	function link(event: MouseEvent) {
+		if (session.fresh) return;
+		event.preventDefault();
+		session.signInFor();
+	}
 	const password = form({ current: '', next: '', again: '' }, async ({ current, next, again }) => {
 		if (next !== again) throw invalid('again', "This isn't the same as the new password.");
 		await call(api.POST('/api/v1/me/password', { body: { current, next } }));
@@ -24,7 +37,7 @@
 </script>
 
 <div class="divide-y divide-line border-y border-line">
-	<div class="py-4">
+	<div id="password" class="py-4">
 		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
 			<div>
 				<h3 class="font-sans! text-base font-semibold!">Password</h3>
@@ -32,7 +45,7 @@
 					{user.hasPassword ? 'You sign in with your email address and a password.' : "You don't have one."}
 				</p>
 			</div>
-			{#if !open}<Button onclick={() => void (open = true)}>
+			{#if !open}<Button onclick={start}>
 					{user.hasPassword ? 'Change password' : 'Set a password'}
 				</Button>{/if}
 		</div>
@@ -71,7 +84,7 @@
 					{:else}Link your account there to sign in without a password.{/if}
 				</p>
 			</div>
-			{#if !user.ssoLinked && !user.managed}<Button href={linkHref}>Link my account</Button>{/if}
+			{#if !user.ssoLinked && !user.managed}<Button href={linkHref} onclick={link}>Link my account</Button>{/if}
 		</div>
 	{/if}
 </div>

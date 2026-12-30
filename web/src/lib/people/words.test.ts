@@ -38,6 +38,11 @@ describe('the audit log', () => {
 		expect(said('monitor.try', 'monitor', 'try_1', 'Library')).toBe('tried Library before it was saved');
 		expect(said('store.test', 'store', 'keys', 'keys')).toBe('tested the login of the secret store keys');
 		expect(said('requests.put', 'settings', 'namedRequests', 'Named requests')).toMatch(/^changed the requests.*stores$/);
+		expect(said('approval.signed', 'toolcall', 'tc_1', 'docker_restart')).toBe('approved docker_restart with their passkey');
+		expect(said('passkey.confirm', 'passkey', 'pky_1', 'Phone')).toBe('confirmed with the passkey Phone');
+		expect(auditAction({ ...own, action: 'passkey.approvals' })).toEqual({
+			before: 'changed whether approving takes their passkey'
+		});
 		expect(said('new_thing.poke', 'new_thing', 'x')).toBe('new thing: poke');
 	});
 
@@ -49,6 +54,10 @@ describe('the audit log', () => {
 		expect(auditDetails({ scope: 'read', days: 60 })).toEqual([
 			['scope', 'read'],
 			['days', '60']
+		]);
+		// The rest is for checking the signature, and as long as a page.
+		expect(auditDetails({ passkey: 'Phone', statement: '{}', authData: 'c2F5', signature: 'c2F5' })).toEqual([
+			['passkey', 'Phone']
 		]);
 	});
 });

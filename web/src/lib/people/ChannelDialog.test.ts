@@ -38,6 +38,7 @@ vi.mock('#lib/api/index.ts', async (load) => ({
 	api: { POST: post },
 	call: (value: unknown) => value
 }));
+vi.mock('#lib/session.svelte.ts', () => ({ session: { me: { signingInForce: false } } }));
 vi.mock('qrcode', () => ({ toDataURL: async () => 'data:image/png;base64,AAAA' }));
 
 const kind = { ...provider, canAck: true, available: true } as unknown as ChannelKindInfo;

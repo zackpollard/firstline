@@ -70,3 +70,66 @@ function withCookie(request: Request, userId: string): Request {
 		}
 	});
 }
+
+/**
+ * A browser with a device for passkeys that says yes to everything, until `says` is an error. What it answers is only
+ * good enough for the demo, which doesn't check it. Undo with `vi.unstubAllGlobals()` and `stop`.
+ */
+export function fakePasskeys(functions: object = {}) {
+	const text = (bytes: Uint8Array) => bytes.slice().buffer;
+	const device = {
+		says: undefined as Error | undefined,
+		/** Whether the prompt stays open until the page takes it away. */
+		waits: false,
+		attachment: 'platform',
+		transports: ['internal'],
+		/** The ID and the owner of each. */
+		keys: [] as { id: Uint8Array; owner: Uint8Array }[],
+		asked: [] as PublicKeyCredentialCreationOptions[],
+		/** What each prompt for an existing one would have signed. */
+		signed: [] as BufferSource[],
+		/** Has the passkeys that the demo knows of somebody. */
+		has(demo: ReturnType<typeof createDemo>, userId: string) {
+			for (const { credential } of demo.world.db.passkeys.filter((it) => it.userId === userId))
+				device.keys.push({
+					id: Uint8Array.from(atob(credential), (c) => c.charCodeAt(0)),
+					owner: new TextEncoder().encode(userId)
+				});
+		},
+		stop: () => Reflect.deleteProperty(navigator, 'credentials')
+	};
+	const answer = (rawId: Uint8Array, response: object) => {
+		if (device.says) throw device.says;
+		return { rawId: text(rawId), authenticatorAttachment: device.attachment, response };
+	};
+	const clientDataJSON = text(new TextEncoder().encode('{}'));
+	const create = async ({ publicKey }: { publicKey: PublicKeyCredentialCreationOptions }) => {
+		device.asked.push(publicKey);
+		const id = crypto.getRandomValues(new Uint8Array(16));
+		const data = new Uint8Array(55 + 16);
+		data.set([16], 32);
+		data.set([0, 16], 53);
+		data.set(id, 55);
+		const made = answer(id, {
+			clientDataJSON,
+			getAuthenticatorData: () => text(data),
+			getPublicKey: () => text(data),
+			getTransports: () => device.transports
+		});
+		device.keys.push({ id, owner: new Uint8Array(publicKey.user.id as ArrayBuffer) });
+		return made;
+	};
+	const get = async ({ publicKey, signal }: { publicKey: PublicKeyCredentialRequestOptions; signal?: AbortSignal }) => {
+		device.signed.push(publicKey.challenge);
+		if (device.waits) await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason as Error)));
+		const allowed = publicKey.allowCredentials?.map((it) => String(new Uint8Array(it.id as ArrayBuffer)));
+		const { id, owner } = device.keys.findLast((it) => !allowed || allowed.includes(String(it.id))) ?? {
+			...{ id: new Uint8Array(16), owner: new Uint8Array(1) }
+		};
+		const response = { clientDataJSON, authenticatorData: clientDataJSON, signature: clientDataJSON, userHandle: text(owner) };
+		return answer(id, response);
+	};
+	Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create, get } });
+	vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => true, ...functions });
+	return device;
+}

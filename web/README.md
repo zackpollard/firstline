@@ -34,6 +34,7 @@ Start with the demo and open **[/app/kit](http://localhost:5173/app/kit)**. It s
 | `src/lib/plugins/`   | Looking at a plugin's file, picking from it, and what becomes of that.                                              |
 | `src/lib/people/`    | Hours, rotas, policy rules, suggested ones and channels: the logic with its tests, and what several pages use.      |
 | `src/demo/`          | The API in memory, and the kit page. Never in a build.                                                              |
+| `browser/`           | Passkeys in a real Chrome, against the real server: `mise run browser`. CI runs it too.                             |
 
 ### Routes
 
@@ -57,7 +58,7 @@ Each page has its own folder. Work in yours, and put components that only it use
 
 Signals, On call, Responder and Settings have their heading and tabs in `+layout.svelte`. Their pages start with `<PageTitle title="Checks · Signals" />` and then sections. Every other page starts with `<PageHeader>`, and so does a page below a section that has its own heading: its file is called `+page@(app).svelte`, which leaves the section's heading and tabs out.
 
-Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, with the words that nobody may publish, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run.
+Something that two sections need goes in `src/lib/parts/`, one component per file: `PrivateWarning` for text that outsiders will read, with the words that nobody may publish, `NeedsRole` in place of a page that someone's role doesn't let them use, `CallStatus` for how a tool call ended and whether it may have run, `PasskeyPlace` for why passkeys don't work at this address or in this browser, `NoPasskey` for what to do when one can't be found. The rest about passkeys is in `src/lib/passkeys.ts`.
 
 ## A page
 

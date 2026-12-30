@@ -7,6 +7,7 @@ export interface FormView {
 	readonly errors: Readonly<Record<string, string>>;
 	readonly problem: (field: string) => string | undefined;
 	readonly message: string | undefined;
+	readonly signInAgain: boolean;
 	readonly busy: boolean;
 	readonly dirty: boolean;
 	readonly shown: SvelteMap<string, string>;
@@ -33,6 +34,8 @@ export class FormState<V extends object> implements FormView {
 	errors = $state.raw<Readonly<Record<string, string>>>({});
 	/** What's wrong with the whole form. */
 	message = $state<string>();
+	/** Whether signing in again is all it takes. */
+	signInAgain = $state(false);
 	busy = $state(false);
 
 	/** The fields that show their own errors, by the ID of the one on screen. The form shows the errors of any others. */
@@ -72,6 +75,7 @@ export class FormState<V extends object> implements FormView {
 		this.busy = true;
 		this.errors = {};
 		this.message = undefined;
+		this.signInAgain = false;
 		const values = $state.snapshot(this.values) as V;
 		try {
 			const was = JSON.parse(this.#saved) as V;
@@ -92,7 +96,7 @@ export class FormState<V extends object> implements FormView {
 	 */
 	answered(values: V, error: unknown) {
 		this.#sent = values;
-		if (error instanceof ApiError) this.errors = error.fields;
+		if (error instanceof ApiError) [this.errors, this.signInAgain] = [error.fields, error.signInAgain];
 		this.message = explain(error);
 	}
 
@@ -110,6 +114,7 @@ export class FormState<V extends object> implements FormView {
 		this.#saved = JSON.stringify(values);
 		this.errors = {};
 		this.message = undefined;
+		this.signInAgain = false;
 	}
 }
 

@@ -11,6 +11,7 @@ export interface Db {
 	configProblem: string;
 	users: Api.User[];
 	sessions: Api.Session[];
+	passkeys: (Api.Passkey & { userId: string })[];
 	tokens: Api.ApiToken[];
 	groups: Api.ComponentGroup[];
 	components: Api.Component[];

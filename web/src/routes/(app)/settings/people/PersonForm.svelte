@@ -6,8 +6,11 @@
 	import { hoursProblem } from '#lib/people/hours.ts';
 	import HoursEditor from '#lib/people/HoursEditor.svelte';
 	import { tokensOf, tokensStop } from '#lib/people/tokens.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import {
+		Button,
 		Choice,
+		Facts,
 		Field,
 		Form,
 		form,
@@ -20,6 +23,7 @@
 		TimezoneSelect,
 		toast
 	} from '#lib/ui/index.ts';
+	import { labels } from '#lib/words.ts';
 
 	interface Props {
 		user: User | undefined;
@@ -54,6 +58,8 @@
 		}
 	);
 	const files = $derived(user?.managedFields);
+	/** These say who can sign in, so they take a recent sign-in. The rest of the form doesn't. */
+	const locked = untrack(() => !!user && !user.managed && !session.trusted);
 	const tokens = resource(
 		(signal) => (untrack(() => user?.role) === 'admin' ? call(api.GET('/api/v1/tokens', { signal })) : Promise.resolve([])),
 		{ on: ['settings.changed'] }
@@ -84,7 +90,19 @@
 	{#if !files?.name}
 		<Field name="name" label="Name"><Input autocomplete="off" bind:value={draft.values.name} /></Field>
 	{/if}
-	{#if !user?.managed}
+	{#if user && locked}
+		<div>
+			<Facts
+				facts={[
+					{ label: 'Email address', value: user.email },
+					{ label: 'Role', value: labels.role[user.role] }
+				]}
+			/>
+			<Button size="small" class="mt-3" onclick={() => session.signInFor(`#edit-${user.id}`)}>
+				Sign in again to change these
+			</Button>
+		</div>
+	{:else if !user?.managed}
 		<Field
 			name="email"
 			label="Email address"

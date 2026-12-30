@@ -3,7 +3,7 @@ import { outcomeOf } from '../lib/config/rules.ts';
 import type { EventType, LiveEvent } from '../lib/data/events.ts';
 import { holdsOpen } from '../lib/room/incident.ts';
 import { argumentLines } from './approval.ts';
-import type { Actor, Check, Component, Db, Incident, Message, TimelineEntry, ToolCall, Update } from './db.ts';
+import type { Actor, Check, Component, Db, Incident, Message, PasskeyAsk, TimelineEntry, ToolCall, Update } from './db.ts';
 import { fresh } from './fresh.ts';
 import { ranOf } from './helpers.ts';
 import { nameOf, withNames } from './names.ts';
@@ -18,7 +18,9 @@ export class Refusal extends Error {
 	constructor(
 		readonly status: number,
 		message: string,
-		readonly field?: string
+		readonly field?: string,
+		/** What the person can do about it: sign in again, or confirm with their passkey. */
+		readonly way: { signInAgain?: true; passkey?: PasskeyAsk } = {}
 	) {
 		super(message);
 	}
@@ -51,6 +53,10 @@ const makeDb = (now: number) => withNames(withRooms(withSuggestions(withPeople(s
 /** The demo's data and the few rules that keep it consistent. Every change goes through here and publishes events, like the server. */
 export class World {
 	db: Db;
+	/** When everybody here signed in. Nobody has to, so it's just now, unless a test says that it's longer ago. */
+	signedInAt?: number;
+	/** The passkey that agreed to the request that's being answered, by its name. */
+	confirmed?: string | undefined;
 	#listeners = new Set<(event: LiveEvent) => void>();
 	#log: LiveEvent[] = [];
 	#seq = 1000;

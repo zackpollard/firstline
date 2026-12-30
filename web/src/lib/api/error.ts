@@ -6,15 +6,18 @@ import type { ErrorModel } from './schema.d.ts';
  */
 export class ApiError extends Error {
 	override readonly name = 'ApiError';
+	/** Signing in again is all it takes to be allowed this. */
+	readonly signInAgain: boolean;
 
 	constructor(
 		/** The HTTP status, or 0 when the server couldn't be reached. */
 		readonly status: number,
 		message: string,
 		readonly fields: Readonly<Record<string, string>> = {},
-		options?: ErrorOptions
+		options?: ErrorOptions & { signInAgain?: boolean }
 	) {
 		super(message, options);
+		this.signInAgain = options?.signInAgain ?? false;
 	}
 
 	/** The same error for a form that calls the fields something else than the server does. */
@@ -48,7 +51,22 @@ export class ApiError extends Error {
 		const message = general[0] ?? (named.length === 1 ? named[0] : undefined);
 		if (message) return new ApiError(response.status, message, fields);
 		if (named.length > 1) return new ApiError(response.status, `${named.length} things need fixing first.`, fields);
-		return new ApiError(response.status, plain(problem.detail ?? problem.title ?? withoutDetails(response.status)), fields);
+		return new ApiError(response.status, plain(problem.detail ?? problem.title ?? withoutDetails(response.status)), fields, {
+			signInAgain: problem.signInAgain === true
+		});
+	}
+}
+
+/** Their passkey didn't agree to a request, so nothing was done. */
+export class Unsigned extends ApiError {
+	constructor(
+		message: string,
+		/** What would run by now, if that's not what they read. */
+		readonly now?: string,
+		/** Whether they tried and it didn't work, which has more reasons than a browser gives. */
+		readonly tried = false
+	) {
+		super(403, message);
 	}
 }
 
