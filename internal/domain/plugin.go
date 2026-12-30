@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"regexp"
 	"time"
 )
@@ -33,7 +34,16 @@ type InstalledPlugin struct {
 	GrantEnc  string
 	Enabled   bool
 	Managed   bool
+	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// Revision tells one installed file from any other: an update, another plugin with the same ID, and the same file
+// after somebody removed it and installed it again.
+func (p InstalledPlugin) Revision() string { return PluginRevision(p.SHA256, p.CreatedAt) }
+
+func PluginRevision(sha256 string, installed time.Time) string {
+	return fmt.Sprintf("%.16s-%x", sha256, installed.UnixMilli())
 }
 
 // PluginItem is something that was copied out of a plugin's file.
@@ -51,4 +61,27 @@ type PluginItem struct {
 type FromPlugin struct {
 	Plugin string `json:"plugin,omitempty" doc:"The ID of the plugin it came from"`
 	Paused bool   `json:"paused,omitempty" doc:"That plugin is switched off, and this with it"`
+}
+
+// PluginRun is what a plugin's code did once, if it stopped with a mistake or wrote something down.
+type PluginRun struct {
+	ID       int64
+	PluginID string
+	Version  string
+	SHA256   string // the file that ran
+	Revision string // the installation that it ran for. It's compared and not kept
+	Kind     string // with the plugin's ID, such as acme.lockers
+	Function string
+	Crashed  bool
+	TextEnc  string // sealed
+	At       time.Time
+}
+
+// RemovedPlugin is what was agreed to for a plugin that's gone, while something still names what it provided.
+type RemovedPlugin struct {
+	PluginID  string
+	SHA256    string
+	Version   string
+	GrantEnc  string
+	RemovedAt time.Time
 }

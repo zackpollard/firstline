@@ -114,7 +114,13 @@ var signed = map[string]signing{
 	"installGitHubApp":     asks,
 	"checkGitHubApp":       asks, // it also connects an installation that it finds
 	"disconnectGitHubApp":  never(takesAway),
-	"lookAtPlugin":         never(looks),
+	// A look runs the code once. Without the lock around it, that's as much as installing it.
+	"lookAtPlugin": {when: on(func(ctx context.Context, a *API, _ *Sent[pluginLookBody]) (bool, error) {
+		lock, err := a.Plugins.Lock(ctx)
+		return lock.Allowed, err
+	}), about: on(func(_ context.Context, _ *API, in *Sent[pluginLookBody]) (string, error) {
+		return pluginNamed(in.Body.File), nil
+	})},
 	"installPlugin": {when: yes, about: on(func(_ context.Context, _ *API, in *Sent[plugins.Order]) (string, error) {
 		return pluginNamed(in.Body.File), nil
 	})},
@@ -138,6 +144,9 @@ var signed = map[string]signing{
 		return err == nil && !p.Enabled, err
 	}), about: on(func(ctx context.Context, a *API, in *pluginRemoval) (string, error) {
 		return a.plugin(ctx, in.ID)
+	})},
+	"putPluginLock": {when: on(func(_ context.Context, _ *API, in *Sent[pluginLockChange]) (bool, error) {
+		return in.Body.Allowed, nil
 	})},
 	"createRunnerToken":   asks,
 	"withdrawRunnerToken": never(takesAway),

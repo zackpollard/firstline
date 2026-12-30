@@ -17,21 +17,27 @@ import (
 const Format = 1
 
 const (
-	// MaxSize is how large a file may be at all, and MaxContent how large without code.
+	// MaxSize is how large a file may be at all, MaxContent how large without code, and MaxCode how large the
+	// code alone.
 	MaxSize    = 2 << 20
 	MaxContent = 256 << 10
+	MaxCode    = 1 << 20
 	maxDepth   = 32
 )
 
 type File struct {
-	Format  int     `json:"format"`
-	ID      string  `json:"id"`
-	Name    string  `json:"name"`
-	Version string  `json:"version"`
-	By      string  `json:"by,omitempty"`
-	Home    string  `json:"home,omitempty"`
-	Needs   string  `json:"needs,omitempty"`
-	Content Content `json:"content"`
+	Format  int    `json:"format"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	By      string `json:"by,omitempty"`
+	Home    string `json:"home,omitempty"`
+	Needs   string `json:"needs,omitempty"`
+	// Provides is what the code adds. Neither is there without the other.
+	Provides []Provider `json:"provides,omitempty"`
+	Content  Content    `json:"content,omitzero"`
+	// Code is JavaScript. It comes last, so that people who open the file see the rest.
+	Code string `json:"code,omitempty" lines:"many"`
 }
 
 // Content is what somebody can pick from. Picked items become ordinary requests, runbooks, check
@@ -42,6 +48,11 @@ type Content struct {
 	Runbooks    []Runbook    `json:"runbooks,omitempty"`
 	CheckRules  []CheckRule  `json:"checkRules,omitempty"`
 	ToolServers []ToolServer `json:"toolServers,omitempty"`
+}
+
+// Empty reports whether there's nothing to pick.
+func (c Content) Empty() bool {
+	return len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers) == 0
 }
 
 const (

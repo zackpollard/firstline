@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zackpollard/firstline/internal/codehost"
@@ -54,23 +55,27 @@ func TestContracts(t *testing.T) {
 	}
 }
 
-// The rest of a chat's contract needs a copy of its service, so its own package runs that.
-func TestEveryChatRunsItsContract(t *testing.T) {
-	for _, kind := range channels.Providers.With("chat") {
-		files, err := filepath.Glob(filepath.Join("..", "paging", "channels", kind, "*_test.go"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		runs := false
-		for _, file := range files {
-			code, err := os.ReadFile(file)
+// Some of the contracts need a copy of the service, so the provider's own package runs those.
+func TestEveryProviderRunsItsContract(t *testing.T) {
+	check := func(family, contract string, kinds []string) {
+		for _, kind := range kinds {
+			files, err := filepath.Glob(filepath.Join("..", filepath.FromSlash(family), kind, "*_test.go"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			runs = runs || bytes.Contains(code, []byte("channelstest.ChatProblems(t, "))
-		}
-		if !runs {
-			t.Errorf("no test in paging/channels/%s runs channelstest.ChatProblems", kind)
+			runs := false
+			for _, file := range files {
+				code, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runs = runs || bytes.Contains(code, []byte(contract))
+			}
+			if !runs {
+				t.Errorf("no test in %s/%s runs %s", family, kind, strings.TrimSuffix(contract, "("))
+			}
 		}
 	}
+	check("paging/channels", "channelstest.ChatProblems(", channels.Providers.With("chat"))
+	check("requests/secretstores", "secretstorestest.ServiceProblems(", secretstores.Providers.Kinds())
 }

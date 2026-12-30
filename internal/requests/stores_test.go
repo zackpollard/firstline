@@ -74,10 +74,12 @@ func init() {
 			Fields: []integration.Field{
 				{Name: "room", Label: "Room", Type: "select", Options: []string{"hall", "cellar"}, Default: "hall"},
 				{Name: "door", Label: "Door", Type: "url", Default: "https://front.example"},
+				{Name: "floor", Label: "Floor", Type: "text"},
 				{Name: "pass", Label: "Pass", Type: "secret", Secret: true},
 			},
 			Display: integration.Display{Key: &integration.Field{Name: "key", Label: "Place", Type: "text", Required: true, Pattern: "^[0-9]/[a-z]$"}},
 		},
+		Leads: []string{"floor"},
 		Build: func(_ integration.Runtime, cfg map[string]string) (secretstores.Store, error) {
 			if cfg["room"] == "cellar" && cfg["pass"] == "" {
 				return nil, integration.Invalid("pass", "the cellar is locked")
@@ -168,6 +170,15 @@ func TestLoginStaysWithItsAddress(t *testing.T) {
 	}
 	if _, err := keep(t, s, map[string]string{"room": "cellar", "door": "https://back.example"}); err == nil {
 		t.Error("the login went to another address")
+	}
+	if _, err := keep(t, s, map[string]string{"room": "cellar", "floor": "2"}); err == nil {
+		t.Error("the login went to where another setting leads")
+	}
+	if hall, err := keep(t, s, map[string]string{"room": "hall"}); err != nil || hall.LoginEnc["keys"] != v.LoginEnc["keys"] {
+		t.Error("lost the login with a setting that leads nowhere else", err)
+	}
+	if again, err = keep(t, s, map[string]string{"room": "cellar"}); err != nil {
+		t.Fatal(err)
 	}
 
 	_, err = s.Test(t.Context(), domain.System, "keys")
@@ -331,5 +342,70 @@ func TestStoreOfAnUnknownKind(t *testing.T) {
 	}
 	if _, err := s.Save(t.Context(), domain.System, v, Catalog{}); err != nil {
 		t.Error(fmt.Errorf("it can't be removed: %w", err))
+	}
+}
+
+// Somebody who takes the ID of a plugin gets nothing that was entered for it.
+func TestLoginBelongsToItsPlugin(t *testing.T) {
+	const kind, pass = "acme-lineage.shelf", "open-sesame-22"
+	provide := func(lineage string) {
+		t.Helper()
+		e, _ := secretstores.Providers.Lookup("shelf")
+		d := e.Provider
+		d.Kind, d.Name, d.Plugin = kind, "Acme shelf", &integration.PluginRef{ID: "acme-lineage", Name: "Acme", By: "Acme", Version: "1.0.0", Lineage: lineage}
+		if err := secretstores.Replace("acme-lineage", []secretstores.Definition{d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { _ = secretstores.Replace("acme-lineage", nil) }()
+	s := shelves(t)
+	provide("one")
+	keys := SecretStore{Name: "keys", Kind: kind, Config: map[string]string{"room": "cellar", "pass": pass}}
+	if _, err := s.Save(t.Context(), domain.System, Settings{}, Catalog{Stores: []SecretStore{keys}}); err != nil {
+		t.Fatal(err)
+	}
+	load := func() Settings {
+		t.Helper()
+		v, err := s.Load(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	fetch := func() error {
+		_, err := s.fetch(t.Context(), load(), map[string]*openStore{}, "keys", "2/b")
+		return err
+	}
+	if err := fetch(); err != nil {
+		t.Fatal(err)
+	}
+
+	provide("two")
+	if err := fetch(); err == nil || err.Error() != "could not read from store keys: enter its login again" {
+		t.Error("another plugin opened the login:", err)
+	}
+	// It doesn't get in the way of anything else, and it's still there for the plugin it belongs to.
+	v := load()
+	next := v.Catalog
+	next.Secrets = []RequestSecret{{Name: "pear", Store: "keys", Key: "2/b"}}
+	if _, err := s.Save(t.Context(), domain.System, v, next); err != nil {
+		t.Error(err)
+	}
+	other := load()
+	next.Stores = []SecretStore{{Name: "keys", Kind: kind, Config: map[string]string{"room": "cellar", "door": "https://front.example"}, AskForKeys: true}}
+	if _, err := s.Save(t.Context(), domain.System, other, next); err == nil || err.Error() != "config: enter the login of keys again" {
+		t.Error(err)
+	}
+	provide("one")
+	if err := fetch(); err != nil {
+		t.Error("the first plugin lost its login:", err)
+	}
+	provide("two")
+	next.Stores[0].Config["pass"] = pass
+	if _, err := s.Save(t.Context(), domain.System, load(), next); err != nil {
+		t.Error(err)
+	}
+	if err := fetch(); err != nil {
+		t.Error(err)
 	}
 }

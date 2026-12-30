@@ -38,6 +38,10 @@ describe('the audit log', () => {
 		expect(said('monitor.try', 'monitor', 'try_1', 'Library')).toBe('tried Library before it was saved');
 		expect(said('store.test', 'store', 'keys', 'keys')).toBe('tested the login of the secret store keys');
 		expect(said('requests.put', 'settings', 'namedRequests', 'Named requests')).toMatch(/^changed the requests.*stores$/);
+		expect(said('plugins.unlock', 'settings', 'pluginsWithoutLock', 'Plugins')).toBe(
+			"let plugins' code run without the lock around its process"
+		);
+		expect(said('plugin.look', 'plugin', 'acme', 'acme')).toBe('tried a file with code for the plugin acme');
 		expect(said('approval.signed', 'toolcall', 'tc_1', 'docker_restart')).toBe('approved docker_restart with their passkey');
 		expect(said('passkey.confirm', 'passkey', 'pky_1', 'Phone')).toBe('confirmed with the passkey Phone');
 		expect(auditAction({ ...own, action: 'passkey.approvals' })).toEqual({

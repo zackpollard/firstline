@@ -1,0 +1,6 @@
+call: secrets.list
+answers:
+  - request: GET https://app.example.invalid/api/secrets
+    status: 200
+    json: [{ name: database-password }, { name: mail }]
+returns: [{ key: database-password }, { key: mail }]

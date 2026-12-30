@@ -102,10 +102,8 @@ func (r *Registry[T]) Register(i Info, provider T) {
 	r.order = append(r.order, i.Kind)
 }
 
-// Replace makes these the providers of a plugin, in place of the ones it had. None at all takes
-// the plugin out. Whoever looks meanwhile sees all of the old ones or all of the new ones, and
-// after an error it's still the old ones.
-func (r *Registry[T]) Replace(plugin string, entries []Entry[T]) error {
+// Check says why Replace would refuse these, and changes nothing.
+func (r *Registry[T]) Check(plugin string, entries []Entry[T]) error {
 	kinds := map[string]bool{}
 	for _, e := range entries {
 		if e.Plugin == nil || e.Plugin.ID != plugin {
@@ -123,6 +121,16 @@ func (r *Registry[T]) Replace(plugin string, entries []Entry[T]) error {
 				return fmt.Errorf("%s has the name of %s, which Firstline has already. Give it another one", e.Kind, own.Name)
 			}
 		}
+	}
+	return nil
+}
+
+// Replace makes these the providers of a plugin, in place of the ones it had. None at all takes
+// the plugin out. Whoever looks meanwhile sees all of the old ones or all of the new ones, and
+// after an error it's still the old ones.
+func (r *Registry[T]) Replace(plugin string, entries []Entry[T]) error {
+	if err := r.Check(plugin, entries); err != nil {
+		return err
 	}
 	for {
 		old := r.plugins.Load()

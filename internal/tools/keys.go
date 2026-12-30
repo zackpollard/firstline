@@ -35,7 +35,11 @@ func keyTools(onRunners []tool) []tool {
 	names := make([]any, len(stores))
 	for i, st := range stores {
 		names[i] = st.Name
-		said = append(said, st.Name+": "+st.KeyHelp())
+		help, plugin := st.KeyHelp()
+		if plugin != "" {
+			help = "\n" + redact.Untrusted("plugin "+plugin, visibleLines(help))
+		}
+		said = append(said, st.Name+": "+help)
 	}
 	schema, _ := canonical(map[string]any{
 		"type": "object", "additionalProperties": false, "required": []any{"store", "text"},

@@ -24,7 +24,10 @@ type Integrations struct {
 }
 
 func (a *API) registerIntegrations() {
-	handle(a, domain.RoleViewer, tagAdmin, http.MethodGet, "/integrations", "listIntegrations", "The integrations that plugins add. What they say about themselves is text from outside", func(context.Context, *None) (Integrations, error) {
+	handle(a, domain.RoleViewer, tagAdmin, http.MethodGet, "/integrations", "listIntegrations", "The integrations that plugins add. What they say about themselves is text from outside", func(ctx context.Context, _ *None) (Integrations, error) {
+		if err := a.followPlugins(ctx); err != nil {
+			return Integrations{}, err
+		}
 		return Integrations{
 			Sources: added(&sources.Providers), Channels: added(&channels.Providers), Stores: added(&secretstores.Providers),
 			Targets: added(&targets.Providers), Importers: added(&importers.Providers),

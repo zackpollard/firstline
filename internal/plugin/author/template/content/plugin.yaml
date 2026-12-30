@@ -2,8 +2,8 @@
 # firstline plugin show   shows what somebody sees when they install it
 # firstline plugin pack   makes the file to share
 format: 1
-id: example-name # stays the same for good, because updates go by it
-name: Example name
+id: "example-name" # stays the same for good, because updates go by it
+name: "Example name"
 version: 0.1.0
 by: "" # you
 home: "" # where people find out more, https://...

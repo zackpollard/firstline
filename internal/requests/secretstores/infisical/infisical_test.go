@@ -16,12 +16,17 @@ import (
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/secretstorestest"
 )
+
+func settings(address string) map[string]string {
+	return map[string]string{"address": address, "projectId": "p", "environment": "prod", "folder": "diagnostics", "clientId": "id", "clientSecret": "never-return-login"}
+}
 
 func connect(t *testing.T, address string) secretstores.Store {
 	t.Helper()
 	rt := integration.NewRuntime(outbound.Client(outbound.Options{NoRedirects: true, Once: true, Timeout: 5 * time.Second}), clock.System, nil)
-	st, err := Definition().Open(rt, map[string]string{"address": address, "projectId": "p", "environment": "prod", "folder": "diagnostics", "clientId": "id", "clientSecret": "never-return-login"})
+	st, err := Definition().Open(rt, settings(address))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +90,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"secret":%s}`, secret(name, "<hidden-by-infisical>"))
 	default:
 		say(404, "Secret with name '"+name+"' not found")
+	}
+}
+
+// Whatever goes wrong after the login is noticed too.
+func TestContractWithAService(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		for _, problem := range secretstorestest.ServiceProblems(Definition(), secretstorestest.Service{
+			New: func() http.Handler { return &server{old: old} }, Settings: settings("https://example.invalid"), Key: "QUEUE_READ", Value: "value of QUEUE_READ",
+		}) {
+			t.Errorf("old=%v: %s", old, problem)
+		}
 	}
 }
 

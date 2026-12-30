@@ -2,6 +2,7 @@ package configfile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,12 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	plugins "github.com/zackpollard/firstline/internal/plugin/service"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/vault"
 )
 
 // pinnedPlugin names the one file that may be there. What it offers isn't added, because these files
@@ -22,12 +26,23 @@ import (
 type pinnedPlugin struct {
 	From   string `json:"from"`
 	SHA256 string `json:"sha256"`
+	// Allow is what its code may do beyond asking the addresses that somebody enters. See content.Allows.
+	Allow []string `json:"allow"`
 }
 
 type pluginFile struct {
 	from string // as place says it
 	raw  []byte
 	file *file.File
+	pos  position
+}
+
+// installs gives the service that installs plugins. Without one of the server's, those with code are refused.
+func (d Deps) installs() *plugins.Service {
+	if d.Plugins != nil {
+		return d.Plugins
+	}
+	return &plugins.Service{Store: d.Store, Box: d.Box, Vault: vault.New(d.Store, d.Box, nil), Clock: d.Clock, Requests: d.requestService()}
 }
 
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -52,6 +67,11 @@ func (s *Service) pluginFiles(ctx context.Context, dir string, pins []item[pinne
 	var problems []error
 	bad := func(pos position, format string, args ...any) {
 		problems = append(problems, fmt.Errorf("%s:%d: %s", pos.file, pos.line, fmt.Sprintf(format, args...)))
+	}
+	// Even without any here: the files can have a store of a kind that a plugin from the console adds.
+	service := s.installs()
+	if err := service.Sync(ctx); err != nil {
+		return nil, []error{err}
 	}
 	if len(pins) == 0 {
 		return nil, nil
@@ -82,7 +102,8 @@ func (s *Service) pluginFiles(ctx context.Context, dir string, pins []item[pinne
 			continue
 		}
 		var raw []byte
-		if id, there := have[want]; there {
+		id, there := have[want]
+		if there {
 			p, err := s.Store.Plugin(ctx, id)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return nil, []error{err}
@@ -109,9 +130,45 @@ func (s *Service) pluginFiles(ctx context.Context, dir string, pins []item[pinne
 			continue
 		}
 		seen[f.ID] = true
-		out = append(out, pluginFile{place(pin.v.From), raw, f})
+		if why := allowed(content.Allows(f), pin.v.Allow); why != "" {
+			at := pin.pos
+			if pin.v.Allow != nil {
+				at = pin.field("allow")
+			}
+			bad(at, "%s %s", file.Quote(f.Name), why)
+			continue
+		}
+		if !there {
+			if err := service.Pinnable(ctx, f); err != nil {
+				bad(pin.field("from"), "The plugin at %s can't be used. %s", place(pin.v.From), err)
+				continue
+			}
+		}
+		out = append(out, pluginFile{place(pin.v.From), raw, f, pin.pos})
 	}
 	return out, problems
+}
+
+// allowed says what's missing from or too much in the list of what a plugin's code may do. It has to be exactly
+// that, so that whoever reads the files knows it.
+func allowed(wants, allow []string) string {
+	var missing []string
+	for _, w := range wants {
+		if !slices.Contains(allow, w) {
+			missing = append(missing, w)
+		}
+	}
+	if len(missing) > 0 {
+		list, _ := json.Marshal(wants) // a list of texts, which YAML reads too
+		what := "could send what it's told to more than the addresses that you enter, or reads a login"
+		return what + ". If that's fine, write allow: " + strings.ReplaceAll(string(list), `","`, `", "`)
+	}
+	for _, a := range allow {
+		if !slices.Contains(wants, a) {
+			return "doesn't ask for " + file.Quote(a) + ", so take that out of allow"
+		}
+	}
+	return ""
 }
 
 func readPlugin(ctx context.Context, dir, from string) ([]byte, error) {
@@ -138,7 +195,7 @@ func readPlugin(ctx context.Context, dir, from string) ([]byte, error) {
 }
 
 func (a *apply) setPlugins(ctx context.Context) error {
-	service := plugins.Service{Store: a.Store, Box: a.Box, Clock: a.Clock}
+	service := a.installs()
 	rows, err := a.Store.Plugins(ctx)
 	if err != nil {
 		return err
@@ -160,6 +217,11 @@ func (a *apply) setPlugins(ctx context.Context) error {
 		if err := service.Pin(ctx, pin.raw, pin.file, pin.from); err != nil {
 			return err
 		}
+		a.changed = append(a.changed, pin)
+	}
+	// Their logins belong to the plugins as they're installed now.
+	if a.kinds, err = storesOf(ctx, service, a.pinned); err != nil {
+		return err
 	}
 	for id, row := range have {
 		if !row.Managed {
@@ -175,13 +237,39 @@ func (a *apply) setPlugins(ctx context.Context) error {
 			return err
 		}
 		if a.remove("plugin "+p.ID, "plugin/"+p.ID, len(items) > 0) {
-			err = a.Store.DeletePlugin(ctx, p.ID)
+			err = service.Drop(ctx, p)
 		} else {
 			p.Managed = false
 			err = a.Store.PutPlugin(ctx, &p)
 		}
 		if err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// storesOf are the kinds of secret stores that the pinned plugins bring, by name. They may not be running yet, or run
+// in another version.
+func storesOf(ctx context.Context, service *plugins.Service, pins []pluginFile) (map[string]secretstores.Definition, error) {
+	kinds := map[string]secretstores.Definition{}
+	for _, pin := range pins {
+		stores, err := service.Stores(ctx, pin.file)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range stores {
+			kinds[d.Kind] = d
+		}
+	}
+	return kinds, nil
+}
+
+// pluginsSuit makes sure that what somebody set up in the console goes on with the plugins as they are now.
+func (a *apply) pluginsSuit(ctx context.Context) error {
+	for _, pin := range a.changed {
+		if err := a.installs().Suits(ctx, pin.file); err != nil {
+			return fmt.Errorf("%s:%d: %w", pin.pos.file, pin.pos.line, err)
 		}
 	}
 	return nil

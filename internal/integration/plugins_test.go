@@ -93,12 +93,16 @@ func TestPluginsAreChecked(t *testing.T) {
 	} {
 		bad := brought("acme", "bad", 3)
 		change(&bad)
-		if err := r.Replace("acme", []integration.Entry[int]{brought("acme", "fine", 4), bad}); err == nil {
+		list := []integration.Entry[int]{brought("acme", "fine", 4), bad}
+		if r.Check("acme", list) == nil || r.Replace("acme", list) == nil {
 			t.Error("it takes one with", name)
 		}
 		if got := kindsOf(&r); !slices.Equal(got, []string{"bell", "acme.good"}) {
 			t.Fatalf("%s: a refused change left %v", name, got)
 		}
+	}
+	if err := r.Check("acme", []integration.Entry[int]{brought("acme", "better", 3)}); err != nil || r.Known("acme.better") || !r.Known("acme.good") {
+		t.Error("asking whether it would do changed something, or it won't do", kindsOf(&r), err)
 	}
 	if err := r.Replace("acme", []integration.Entry[int]{brought("acme", "twin", 3), brought("acme", "twin", 4)}); err == nil {
 		t.Error("it takes the same kind twice")

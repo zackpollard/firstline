@@ -28,13 +28,23 @@ func kindOf(name string) (secretstores.Definition, error) {
 	return e.Provider, nil
 }
 
+// Kind describes a kind of store that somebody can set up here.
+func (s Service) Kind(name string) (secretstores.Definition, error) {
+	if s.Kinds != nil {
+		if d, ok := s.Kinds(name); ok {
+			return d, nil
+		}
+	}
+	return kindOf(name)
+}
+
 func (s Service) runtime() integration.Runtime {
 	return integration.NewRuntime(outbound.Client(outbound.Options{NoRedirects: true, Once: true, Timeout: storeTime}), s.Clock, s.Log)
 }
 
 // CheckStore says what's wrong with the settings of a store that has its login with it.
 func (s Service) CheckStore(st SecretStore) error {
-	d, err := kindOf(st.Kind)
+	d, err := s.Kind(st.Kind)
 	if err != nil {
 		return err
 	}
@@ -50,15 +60,23 @@ func (s Service) opens(d secretstores.Definition, config map[string]string) erro
 	return err
 }
 
-func sealContext(store string) string { return "secret-store/" + store }
+// sealContext ties a login to its store. One for a plugin's kind belongs to that plugin too, so another one
+// that takes its ID can't open it.
+func sealContext(d secretstores.Definition, store string) string {
+	if d.Plugin != nil {
+		store += "#" + d.Plugin.Lineage
+	}
+	return "secret-store/" + store
+}
 
 // split checks a store and takes its login out. The stored login stays when none is given,
 // unless an address changed: whoever changes that could be sending it anywhere.
 func (s Service) split(old Settings, st SecretStore) (SecretStore, string, error) {
-	d, err := kindOf(st.Kind)
+	// What another version or another plugin left behind can stay while something else changes.
+	unchanged := slices.ContainsFunc(old.Stores, func(prev SecretStore) bool { return Same(prev, st) })
+	d, err := s.Kind(st.Kind)
 	if err != nil {
-		// What another version left behind can stay while something else changes.
-		if slices.ContainsFunc(old.Stores, func(prev SecretStore) bool { return Same(prev, st) }) {
+		if unchanged {
 			return st, old.LoginEnc[st.Name], nil
 		}
 		return st, "", err
@@ -79,24 +97,29 @@ func (s Service) split(old Settings, st SecretStore) (SecretStore, string, error
 		}
 	}
 	given := len(login) > 0
-	if !given && kept != "" && s.Box.OpenJSON(sealContext(st.Name), kept, &login) != nil {
+	if !given && kept != "" && s.Box.OpenJSON(sealContext(d, st.Name), kept, &login) != nil {
+		if unchanged {
+			return st, kept, nil
+		}
 		return st, "", domain.Invalid("config", "enter the login of %s again", st.Name)
 	}
 	full := maps.Clone(config)
 	maps.Copy(full, login)
-	if err := s.opens(d, full); err != nil || !given {
+	if err := s.opens(d, full); err != nil && unchanged && !given {
+		return st, kept, nil
+	} else if err != nil || !given {
 		return st, kept, err
 	}
 	raw, err := json.Marshal(login)
 	if err != nil {
 		return st, "", err
 	}
-	return st, integration.Seal(s.Box, sealContext(st.Name), kept, string(raw)), nil
+	return st, integration.Seal(s.Box, sealContext(d, st.Name), kept, string(raw)), nil
 }
 
 func sameAddress(d secretstores.Definition, a, b map[string]string) bool {
 	return !slices.ContainsFunc(d.Fields, func(f integration.Field) bool {
-		return f.Type == "url" && a[f.Name] != b[f.Name]
+		return (f.Type == "url" || slices.Contains(d.Leads, f.Name)) && a[f.Name] != b[f.Name]
 	})
 }
 
@@ -117,17 +140,23 @@ type openStore struct {
 	login []string
 }
 
-func (s Service) open(v Settings, name string) (*openStore, error) {
+func (s Service) open(ctx context.Context, v Settings, name string) (*openStore, error) {
 	i := slices.IndexFunc(v.Stores, func(st SecretStore) bool { return st.Name == name })
 	if i < 0 {
 		return nil, domain.ErrNotFound
 	}
-	d, err := kindOf(v.Stores[i].Kind)
+	// Another replica may have switched it off or updated it just now.
+	if plugin := owner(v.Stores[i].Kind); plugin != "" && s.Plugin != nil {
+		if err := s.Plugin(ctx, plugin); err != nil {
+			return nil, err
+		}
+	}
+	d, err := s.Kind(v.Stores[i].Kind)
 	if err != nil {
 		return nil, err
 	}
 	config := map[string]string{}
-	if sealed := v.LoginEnc[name]; sealed != "" && s.Box.OpenJSON(sealContext(name), sealed, &config) != nil {
+	if sealed := v.LoginEnc[name]; sealed != "" && s.Box.OpenJSON(sealContext(d, name), sealed, &config) != nil {
 		return nil, errors.New("enter its login again")
 	}
 	maps.Copy(config, v.Stores[i].Config)
@@ -164,7 +193,7 @@ func (s Service) fetch(ctx context.Context, v Settings, opened map[string]*openS
 	}()
 	st := opened[store]
 	if st == nil {
-		if st, err = s.open(v, store); err != nil {
+		if st, err = s.open(ctx, v, store); err != nil {
 			return "", err
 		}
 		opened[store] = st
@@ -189,7 +218,7 @@ func (s Service) Test(ctx context.Context, by domain.Actor, name string) ([]secr
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.open(v, name)
+	st, err := s.open(ctx, v, name)
 	if err != nil {
 		return nil, err
 	}

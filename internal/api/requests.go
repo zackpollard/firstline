@@ -41,18 +41,40 @@ func protected[T any](managed map[string]bool, kind string, before, after []T, n
 	return false
 }
 
+// withInstalled adds which plugins are installed. Only the two together say what a login is saved for.
+func (a *API) withInstalled(ctx context.Context, v requests.Catalog) (requests.Catalog, error) {
+	rows, err := a.Store.Plugins(ctx)
+	if err != nil || len(rows) == 0 {
+		return v, err
+	}
+	v.Installed = map[string]string{}
+	for _, p := range rows {
+		v.Installed[p.ID] = p.Revision()
+	}
+	return v, nil
+}
+
 func (a *API) registerRequests() {
 	const root = "/requests"
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodGet, root, "getRequests", "Read requests, allowed hosts and stores", func(ctx context.Context, _ *None) (requests.Catalog, error) {
 		v, err := a.Requests.Load(ctx)
-		return v.Catalog, err
+		if err != nil {
+			return v.Catalog, err
+		}
+		return a.withInstalled(ctx, v.Catalog)
 	})
-	handleEdit(a, domain.RoleAdmin, tagResponder, http.MethodPut, root, "putRequests", "Save requests, allowed hosts and stores", func(ctx context.Context, in *catalogEdit) (requests.Catalog, error) {
+	put := func(ctx context.Context, in *catalogEdit) (requests.Catalog, error) {
 		v, err := a.Requests.Load(ctx)
 		if err != nil {
 			return requests.Catalog{}, err
 		}
-		if err = checkVersion(in.Version, v.Catalog, "The requests or secrets changed. Reload before saving."); err != nil {
+		// With the plugins, which this replica followed before. If one changed since, it could take a login for the one
+		// before it.
+		now, err := a.withInstalled(ctx, v.Catalog)
+		if err != nil {
+			return requests.Catalog{}, err
+		}
+		if err = checkVersion(in.Version, now, "The requests, the secrets or a plugin changed. Reload before saving."); err != nil {
 			return requests.Catalog{}, err
 		}
 		next := in.Body
@@ -67,7 +89,15 @@ func (a *API) registerRequests() {
 		if err == nil {
 			err = a.Publisher.Publish(ctx, core.EventSettingsChanged, "", "", nil)
 		}
+		out.Installed = now.Installed
 		return out, err
+	}
+	handle(a, domain.RoleAdmin, tagResponder, http.MethodPut, root, "putRequests", "Save requests, allowed hosts and stores", func(ctx context.Context, in *catalogEdit) (requests.Catalog, error) {
+		// A store's login belongs to the plugin as it's installed now, and this replica may not know that yet.
+		if err := a.followPlugins(ctx); err != nil {
+			return requests.Catalog{}, err
+		}
+		return inTurn(ctx, a, in, put)
 	})
 	handle(a, domain.RoleAdmin, tagResponder, http.MethodPost, root+"/{name}/try", "tryRequest", "Run a saved request once", func(ctx context.Context, in *tryRequest) (requests.RequestResult, error) {
 		call := id.New("try")

@@ -29,8 +29,14 @@ type Service struct {
 	Box     *secretbox.Box
 	Secrets core.Secrets
 	Runners core.Runners // sends the requests that name a runner
-	Clock   clock.Clock
-	Log     *slog.Logger
+	// Plugin brings this process up to date about the plugins, and says why the one that a store's kind is from
+	// doesn't run. It can be left out where nothing is asked of a store.
+	Plugin func(ctx context.Context, id string) error
+	// Kinds has kinds of stores that come before the ones that everybody sees, for whoever saves what a plugin
+	// has that isn't running yet.
+	Kinds func(name string) (secretstores.Definition, bool)
+	Clock clock.Clock
+	Log   *slog.Logger
 	// SecretReadTime is what reading a request's secrets may take in all; empty means
 	// secretReadTime. A test shortens it so the wait doesn't have to be waited out.
 	SecretReadTime time.Duration
@@ -42,6 +48,9 @@ type Catalog struct {
 	Requests []Request       `json:"requests"`
 	Managed  map[string]bool `json:"managed,omitempty"`
 	Revision string          `json:"revision,omitempty"`
+	// Installed is only in answers. It's part of their version, so whoever enters a login for a plugin that was
+	// replaced meanwhile has to look again.
+	Installed map[string]string `json:"installed,omitempty" readOnly:"true" doc:"The revision of each plugin that's installed, by its ID. A store's login belongs to its plugin, so whoever enters one compares this with what the plugin's provider says"`
 }
 
 type SecretStore struct {
@@ -137,6 +146,7 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 	next.Stores = append([]SecretStore{}, next.Stores...)
 	next.Secrets = append([]RequestSecret{}, next.Secrets...)
 	next.Requests = append([]Request{}, next.Requests...)
+	next.Installed = nil
 	v := Settings{Catalog: next, LoginEnc: map[string]string{}, Versions: map[string]string{}}
 	stores := map[string]string{}
 	for i, st := range v.Stores {
@@ -160,8 +170,9 @@ func (s Service) Save(ctx context.Context, by domain.Actor, old Settings, next C
 		if secrets[sec.Name] || !secretName.MatchString(sec.Name) || slices.Contains(core.GeneratedSecrets, sec.Name) || (sec.Store != "" || sec.Key != "") && (!found || sec.Key == "") {
 			return Catalog{}, domain.Invalid("secrets", "give each secret a unique operator name and a valid store and key for references")
 		}
-		if e, ok := secretstores.Providers.Lookup(kind); ok {
-			if err := e.Provider.CheckKey(sec.Key); err != nil {
+		if d, err := s.Kind(kind); err == nil {
+			// A key that another version took can stay too. It's checked again before anybody asks for it.
+			if err := d.CheckKey(sec.Key); err != nil && !slices.ContainsFunc(old.Secrets, func(prev RequestSecret) bool { return prev.Store == sec.Store && prev.Key == sec.Key }) {
 				return Catalog{}, domain.Invalid("secrets", "%s: %v", sec.Name, err)
 			}
 		}

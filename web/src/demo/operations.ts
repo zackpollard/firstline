@@ -5,7 +5,7 @@ import type { operations, User } from './db.ts';
 import { pause, refuse, secret } from './helpers.ts';
 import { forget, passkeys, signs } from './passkeys.ts';
 import { people } from './people.ts';
-import { pluginOperations } from './plugins.ts';
+import { catalogOf, fieldsOfPlugin, pluginOperations } from './plugins.ts';
 import { room } from './room.ts';
 import { changeSettings } from './settings.ts';
 import { suggestions } from './suggestions.ts';
@@ -285,12 +285,14 @@ export function handlers(world: World, story: Story): Handlers {
 		},
 		listRunnerTokens: () => world.db.runnerTokens,
 		listPolicyRules: () => world.db.policyRules,
-		getRequests: () => world.db.catalog,
+		getRequests: () => catalogOf(world),
 		putRequests: ({ body }) => {
 			for (const s of body.secretStores)
-				for (const f of integrations.stores.find((k) => k.kind === s.kind)?.fields ?? [])
+				for (const f of integrations.stores.find((k) => k.kind === s.kind)?.fields ?? fieldsOfPlugin(world, s.kind))
 					if (f.type === 'secret') delete s.config[f.name];
-			return (world.db.catalog = body);
+			const { installed: _, ...catalog } = body;
+			world.db.catalog = catalog;
+			return catalogOf(world);
 		},
 		testSecretStore: () => ['BACKUP_PASSWORD', 'BACKUP_REPORT_URL', 'DEPLOY_READ', 'QUEUE_READ'].map((key) => ({ key })),
 		tryRequest: ({ path }) => ({

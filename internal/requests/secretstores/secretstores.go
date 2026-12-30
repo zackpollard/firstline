@@ -4,6 +4,7 @@ package secretstores
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/zackpollard/firstline/internal/integration"
 )
@@ -34,7 +35,7 @@ type StoreKey struct {
 
 // Definition is one kind of secret store. The fields marked as secret are its login. Firstline
 // seals them and never shows them again. The login stays when other settings change, unless
-// it's one of the type "url", because it could go to somebody else's server then.
+// it's one of the type "url" or in Leads, because it could go to somebody else's server then.
 //
 // Display.Key is the field for a key. A store decides what a key looks like, such as a name, an
 // ID or a path with a field and a version, and Pattern refuses what can't be one.
@@ -48,6 +49,9 @@ type Definition struct {
 	// than one has it. That's how Firstline knows a key that somebody said no to before. Upper and
 	// lower case make no difference there anyway.
 	Plain func(key string) string
+	// Leads are the fields besides those of the type "url" that say where the login goes, such as
+	// a region in the name of the server. The login has to be entered again when one changes.
+	Leads []string
 	// Example is complete settings, with "private-value" in each secret.
 	Example map[string]string
 	// ExampleKey is a key in it, and NotKeys are some that it has to refuse.
@@ -59,13 +63,51 @@ type Definition struct {
 var Providers integration.Registry[Definition]
 
 func Register(d Definition) {
-	if d.Build == nil {
-		panic("invalid secret store: " + d.Kind + ": it needs Build")
-	}
-	if k := d.Display.Key; k == nil || k.Name != "key" || k.Label == "" || k.Type != "text" || !k.Required {
-		panic("invalid secret store: " + d.Kind + ": it needs Display.Key, a required text called key, with a label")
+	if err := d.complete(); err != nil {
+		panic(err.Error())
 	}
 	Providers.Register(d.Info, d)
+}
+
+// Check says why Replace would refuse these, and changes nothing.
+func Check(plugin string, all []Definition) error {
+	entries, err := entries(all)
+	if err != nil {
+		return err
+	}
+	return Providers.Check(plugin, entries)
+}
+
+// Replace makes these the secret stores of a plugin, in place of the ones it had. After an error
+// it's still the old ones.
+func Replace(plugin string, all []Definition) error {
+	entries, err := entries(all)
+	if err != nil {
+		return err
+	}
+	return Providers.Replace(plugin, entries)
+}
+
+func entries(all []Definition) ([]integration.Entry[Definition], error) {
+	var out []integration.Entry[Definition]
+	for _, d := range all {
+		if err := d.complete(); err != nil {
+			return nil, err
+		}
+		out = append(out, integration.Entry[Definition]{Info: d.Info, Provider: d})
+	}
+	return out, nil
+}
+
+// complete says what a secret store needs besides what every provider does.
+func (d Definition) complete() error {
+	if d.Build == nil {
+		return fmt.Errorf("invalid secret store: %s: it needs Build", d.Kind)
+	}
+	if k := d.Display.Key; k == nil || k.Name != "key" || k.Label == "" || k.Type != "text" || !k.Required {
+		return fmt.Errorf("invalid secret store: %s: it needs Display.Key, a required text called key, with a label", d.Kind)
+	}
+	return nil
 }
 
 // CheckKey says what's wrong with a key.

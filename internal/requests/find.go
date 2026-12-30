@@ -60,13 +60,13 @@ func (v Settings) AskingVersion(store string) (string, error) {
 	return version, err
 }
 
-// KeyHelp says what the keys of a store look like.
-func (st SecretStore) KeyHelp() string {
+// KeyHelp says what the keys of a store look like. If plugin isn't empty, these are the words of that plugin.
+func (st SecretStore) KeyHelp() (help, plugin string) {
 	d, err := kindOf(st.Kind)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return d.Name + ". " + d.Display.Key.Help
+	return d.Name + ". " + d.Display.Key.Help, owner(st.Kind)
 }
 
 // Find searches the names of a store's keys for all the words in a text. It reads no value. The
@@ -82,7 +82,7 @@ func (s Service) Find(ctx context.Context, call domain.ToolCall, store, text, ve
 	} else if now != version {
 		return none, Stopped("the settings of the store " + store + " changed since this was asked for")
 	}
-	st, err := s.open(v, store)
+	st, err := s.open(ctx, v, store)
 	if err != nil {
 		return none, fmt.Errorf("could not open store %s: %w", store, err)
 	}

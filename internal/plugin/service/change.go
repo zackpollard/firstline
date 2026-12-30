@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
+	"github.com/zackpollard/firstline/internal/plugin/run"
 )
 
 // What to do with an item.
@@ -128,19 +130,40 @@ func (o Order) agreed() (*file.File, []content.Line, error) {
 	return f, lines, nil
 }
 
-// change runs one change of a plugin. It takes turns with config files and with every other edit.
+// change runs one change of a plugin, and then has this process follow it. It takes turns with config files and with
+// every other edit.
 func (s *Service) change(ctx context.Context, do func(context.Context) error) error {
-	return s.Store.RetryTx(ctx, func(ctx context.Context) error {
+	err := s.Store.RetryTx(ctx, func(ctx context.Context) error {
 		if err := s.Store.LockConfigApply(ctx); err != nil {
 			return err
 		}
 		return do(ctx)
 	})
+	if err != nil {
+		return err
+	}
+	// It's saved, so whoever asked hears of that. The next look at the database makes up for one that fails.
+	if err := s.Sync(ctx); err != nil && s.Code != nil {
+		s.Code.log.Warn("Could not look which plugins are installed", "error", err)
+	}
+	return nil
+}
+
+// ready says why a file can't be installed here.
+func (s *Service) ready(ctx context.Context, f *file.File) error {
+	err := s.fits(ctx, f)
+	if errors.Is(err, run.ErrUnlocked) {
+		return domain.Conflict("%s", cannotRun)
+	}
+	return err
 }
 
 func (s *Service) Install(ctx context.Context, by domain.Actor, o Order) (*Detail, error) {
 	f, lines, err := o.agreed()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ready(ctx, f); err != nil {
 		return nil, err
 	}
 	err = s.change(ctx, func(ctx context.Context) error {
@@ -166,6 +189,11 @@ func (s *Service) Update(ctx context.Context, by domain.Actor, id, installed str
 	}
 	if f.ID != id {
 		return nil, domain.Invalid("file", "is another plugin, %s. Install it on its own.", f.ID)
+	}
+	if o.SHA256 != installed {
+		if err := s.ready(ctx, f); err != nil {
+			return nil, err
+		}
 	}
 	err = s.change(ctx, func(ctx context.Context) error {
 		p, err := s.Store.Plugin(ctx, id)
@@ -205,6 +233,13 @@ func (s *Service) put(ctx context.Context, by domain.Actor, action string, p dom
 			p.BeforeFile, p.BeforeGrantEnc = "", ""
 		}
 	}
+	var err error
+	if g.Lineage, err = s.lineage(ctx, f, o.SHA256, before); err != nil {
+		return err
+	}
+	if g.Lineage == "" {
+		g.Lineage = id.New("lin")
+	}
 	origin := o.Origin
 	if origin == "" {
 		origin = "upload"
@@ -223,6 +258,9 @@ func (s *Service) put(ctx context.Context, by domain.Actor, action string, p dom
 		return err
 	}
 	if other {
+		if err := s.suits(c.have, f, before.grant.Lineage); err != nil {
+			return err
+		}
 		c.updating = p.BeforeFile != ""
 		if err := c.rememberAll(ctx); err != nil {
 			return err
@@ -264,6 +302,9 @@ func (s *Service) Back(ctx context.Context, by domain.Actor, id, installed, befo
 		}
 		c, err := s.begin(ctx, by, p, f, nil)
 		if err != nil {
+			return err
+		}
+		if err := s.suits(c.have, f, s.open(p).grant.Lineage); err != nil {
 			return err
 		}
 		if out.Kept, err = c.back(ctx); err != nil {
@@ -352,7 +393,7 @@ func (s *Service) Remove(ctx context.Context, by domain.Actor, id, installed str
 			return err
 		}
 		c.rulesChanged = c.rulesChanged || !p.Enabled
-		if err := s.Store.DeletePlugin(ctx, id); err != nil {
+		if err := s.drop(ctx, p, c.have); err != nil {
 			return err
 		}
 		if err := c.finish(ctx); err != nil {

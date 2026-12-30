@@ -1,0 +1,5 @@
+call: lockers.check
+answers:
+  - request: GET https://lockers.example.invalid/me
+    status: 200
+    json: { name: Firstline }

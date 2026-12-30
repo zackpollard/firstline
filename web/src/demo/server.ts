@@ -2,6 +2,7 @@ import openapi from '../../openapi.json' with { type: 'json' };
 import type { User } from './db.ts';
 import { sha256 } from './helpers.ts';
 import { handlers, type Operation } from './operations.ts';
+import { catalogOf } from './plugins.ts';
 import { forgetResponder } from './people.ts';
 import { confirming, type Sent } from './signed.ts';
 import { tellStory } from './story.ts';
@@ -110,8 +111,8 @@ export function createDemo({ lively = false } = {}) {
 	const repository = (id?: string) => world.db.repositories.find((r) => r.id === id);
 	/** What has a version, so that nobody overwrites what someone else has just saved. */
 	const versionedBy: Partial<Record<Operation, (id?: string) => unknown>> = {
-		getRequests: () => world.db.catalog,
-		putRequests: () => world.db.catalog,
+		getRequests: () => catalogOf(world),
+		putRequests: () => catalogOf(world),
 		getGitHubApp: () => world.db.githubApp,
 		disconnectGitHubApp: () => world.db.githubApp,
 		installGitHubApp: () => world.db.githubApp,

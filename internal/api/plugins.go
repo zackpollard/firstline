@@ -54,6 +54,18 @@ type PluginSource struct {
 	File string `json:"file"`
 }
 
+type pluginLockChange struct {
+	Allowed bool `json:"allowed" doc:"Run plugins' code on servers that can't lock its process too"`
+}
+
+// followPlugins makes sure that this replica has what the plugins add now, before it says what there is.
+func (a *API) followPlugins(ctx context.Context) error {
+	if a.Plugins == nil {
+		return nil
+	}
+	return a.Plugins.Sync(ctx)
+}
+
 // schemaName says that a type is about plugins, because names such as Item and Field mean nothing
 // in the whole API.
 func schemaName(t reflect.Type, hint string) string {
@@ -82,6 +94,12 @@ func (a *API) registerPlugins() {
 		}
 		if in.Body.Address != "" {
 			if raw, origin, err = plugins.Fetch(ctx, strings.TrimSpace(in.Body.Address)); err != nil {
+				return nil, err
+			}
+		}
+		// To say whether it works here, a look runs the code once.
+		if f, err := content.Read(raw); err == nil && f.Code != "" {
+			if err := a.Store.AppendAudit(ctx, actor(ctx), "plugin.look", "plugin", f.ID, f.ID, map[string]any{"version": f.Version, "sha256": file.Digest(raw)}); err != nil {
 				return nil, err
 			}
 		}
@@ -133,6 +151,34 @@ func (a *API) registerPlugins() {
 		}
 		return a.Plugins.Remove(ctx, actor(ctx), in.ID, in.Installed, in.Updated, keys)
 	})
+	handle(a, domain.RoleAdmin, tagKnowledge, http.MethodGet, one+"/runs", "getPluginRuns", "What a plugin's code did when it failed or wrote something down", func(ctx context.Context, in *ByID) ([]plugins.Run, error) {
+		// The code writes this, so it could hold a secret in a spelling that nobody masks.
+		if err := adminPerson(ctx); err != nil {
+			return nil, err
+		}
+		return a.Plugins.Runs(ctx, in.ID)
+	})
+	// Not below /plugins, where it would be the ID of one.
+	handle(a, domain.RoleAdmin, tagKnowledge, http.MethodGet, "/plugin-lock", "getPluginLock", "Whether every server can lock a plugin's process, and what an admin decided about those that can't", func(ctx context.Context, _ *None) (plugins.Lock, error) {
+		return a.Plugins.Lock(ctx)
+	})
+	handle(a, domain.RoleAdmin, tagKnowledge, http.MethodPut, "/plugin-lock", "putPluginLock", "Let plugins' code run on servers that can't lock its process, or take that back", func(ctx context.Context, in *Sent[pluginLockChange]) (plugins.Lock, error) {
+		if err := adminPerson(ctx); err != nil {
+			return plugins.Lock{}, err
+		}
+		if err := a.Plugins.AllowUnlocked(ctx, actor(ctx), in.Body.Allowed); err != nil {
+			return plugins.Lock{}, err
+		}
+		return a.Plugins.Lock(ctx)
+	})
+	// What adminPerson guards. A program that reads this shouldn't try it with a token.
+	at := func(path string) *huma.PathItem { return a.OpenAPI().Paths["/api/v1"+path] }
+	for _, op := range []*huma.Operation{
+		at(root + "/look").Post, at(root).Post, at(one).Put, at(one).Delete, at(one + "/back").Post, at(one + "/enabled").Post,
+		at(one + "/runs").Get, at("/plugin-lock").Put,
+	} {
+		op.Security = []map[string][]string{{"session": {}}}
+	}
 	// A file that's too large still gets the message that says so.
 	for _, path := range []string{root, root + "/look"} {
 		a.OpenAPI().Paths["/api/v1"+path].Post.MaxBodyBytes = 3 * file.MaxSize

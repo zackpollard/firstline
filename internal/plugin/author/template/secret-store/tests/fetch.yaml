@@ -1,0 +1,7 @@
+call: secrets.fetch
+input: database-password
+answers:
+  - request: GET https://app.example.invalid/api/secrets/database-password
+    status: 200
+    json: { name: database-password, value: open-sesame }
+returns: open-sesame

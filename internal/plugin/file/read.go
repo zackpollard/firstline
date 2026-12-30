@@ -63,7 +63,7 @@ func Read(raw []byte, firstline string) (*File, error) {
 		return nil, Problems{fmt.Sprintf(format, args...)}
 	}
 	if len(raw) > MaxSize {
-		return one("The file has %s. A plugin can have up to 256 KB.", size(len(raw)))
+		return one("The file has %s. A plugin can have up to 2 MB, and one without code up to 256 KB.", size(len(raw)))
 	}
 	if !utf8.Valid(raw) {
 		return one("The file isn't text in UTF-8, so it isn't a plugin.")
@@ -93,13 +93,21 @@ func Read(raw []byte, firstline string) (*File, error) {
 	if needs := root.text("needs"); needsForm.MatchString(needs) && Older(firstline, needs) {
 		return one("%s needs Firstline %s. This is %s.", name, needs, strings.TrimPrefix(firstline, "v"))
 	}
-	for _, key := range []string{"code", "module", "provides", "network"} {
-		if _, ok := root.get(key); ok {
-			return one("%s brings code, and Firstline doesn't take plugins with code yet.", name)
+	if _, ok := root.get("module"); ok {
+		return one("%s brings a WebAssembly module, and this Firstline can't run those. It needs a newer one.", name)
+	}
+	if _, ok := root.get("source"); ok {
+		return one("source: this says what a WebAssembly module was made from, and this Firstline can't run those. Take it out, or use a newer one.")
+	}
+	provided, _ := root.get("provides")
+	items, _ := provided.value.([]node)
+	for _, item := range items {
+		if family := item.text("family"); family != "" && !slices.Contains(Families, family) {
+			return one("%s adds something that this Firstline doesn't know: %s. It may need a newer one.", name, Quote(family))
 		}
 	}
-	if len(raw) > MaxContent {
-		return one("The file has %s. A plugin can have up to 256 KB.", size(len(raw)))
+	if root.text("code") == "" && len(raw) > MaxContent {
+		return one("The file has %s. A plugin without code can have up to 256 KB.", size(len(raw)))
 	}
 	var p Problems
 	p.fits("", root, reflect.TypeFor[File](), false)
@@ -224,13 +232,15 @@ func (f *File) check(p *Problems) {
 	if f.Needs != "" && !needsForm.MatchString(f.Needs) {
 		p.add("needs", "write the oldest version of Firstline that it works with, such as 1.2")
 	}
+	if f.Code != "" || len(f.Provides) > 0 {
+		f.provides(p)
+	} else if c := f.Content; len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers) == 0 {
+		p.add("content", "there's nothing in it that somebody could add")
+	}
 	f.Content.check(p)
 }
 
 func (c Content) check(p *Problems) {
-	if len(c.Requests)+len(c.Runbooks)+len(c.CheckRules)+len(c.ToolServers) == 0 {
-		p.add("content", "there's nothing in it that somebody could add")
-	}
 	p.many("content.fields", len(c.Fields), maxFields)
 	p.many("content.requests", len(c.Requests), maxItems)
 	p.many("content.runbooks", len(c.Runbooks), maxItems)
@@ -404,8 +414,7 @@ func hasWord(glob string) bool {
 	return false
 }
 
-// argument checks what the responder may fill in. Its pattern is compiled whenever somebody looks
-// at the request, so it can't be one that takes a lot.
+// argument checks what the responder may fill in.
 func (p *Problems) argument(place, name string, a Argument) {
 	p.short(place, name, maxArgument)
 	p.filled(place+".description", a.Description, maxText)
@@ -413,14 +422,20 @@ func (p *Problems) argument(place, name string, a Argument) {
 	for i, value := range a.Values {
 		p.filled(inList(place+".values", i), value, maxPath)
 	}
-	p.short(place+".pattern", a.Pattern, maxText)
-	if utf8.RuneCountInString(a.Pattern) > maxText {
+	p.pattern(place+".pattern", a.Pattern)
+}
+
+// pattern checks a regular expression. It's compiled whenever somebody uses what it's for, so it can't be one
+// that takes a lot.
+func (p *Problems) pattern(place, pattern string) {
+	if utf8.RuneCountInString(pattern) > maxText {
+		p.short(place, pattern, maxText)
 		return
 	}
-	if re, err := syntax.Parse(a.Pattern, syntax.Perl); err != nil {
-		p.add(place+".pattern", "this isn't a regular expression Firstline can read")
+	if re, err := syntax.Parse(pattern, syntax.Perl); err != nil {
+		p.add(place, "this isn't a regular expression Firstline can read")
 	} else if steps(re) > maxSteps {
-		p.add(place+".pattern", "this is too much to check. Let it repeat fewer characters")
+		p.add(place, "this is too much to check. Let it repeat fewer characters")
 	}
 }
 

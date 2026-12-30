@@ -49,6 +49,7 @@ export interface Db {
 	githubApp: Api.GitHubApp;
 	catalog: Api.Catalog;
 	plugins: DemoPlugin[];
+	pluginLock: Api.PluginLock;
 	repositories: Api.Repository[];
 	mcpServers: Api.McpServer[];
 	experience: Api.Experience[];

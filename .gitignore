@@ -11,3 +11,5 @@ node_modules/
 /web/build/
 .env
 coverage.out
+*.wasm
+/kit/rust/**/target/

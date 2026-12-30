@@ -1,0 +1,27 @@
+format: 1
+id: acme
+name: Acme lockers
+version: 1.0.0
+by: Acme
+home: https://example.com/acme
+
+provides:
+  - family: secretStore
+    kind: lockers # what main.js exports
+    name: Acme lockers
+    description: Secrets in lockers with a number.
+    network:
+      # main.js sends its requests to the address that somebody enters, and nowhere else. Firstline adds the token,
+      # which main.js never sees.
+      - setting: address
+        headers: { Authorization: "Bearer {token}" }
+    fields:
+      - { name: address, label: Address, type: url, required: true }
+      - { name: token, label: Token, type: secret, required: true, help: "Under Settings > Access. Reading is enough." }
+    # One way to write each number, so 012 isn't one.
+    key: { label: Number, help: "The one on the door.", pattern: "[1-9][0-9]*" }
+
+    # For the tests, which look for private-value where no secret belongs.
+    example: { address: https://lockers.example.invalid, token: private-value }
+    exampleKey: "12"
+    notKeys: [../12, "012", queue]

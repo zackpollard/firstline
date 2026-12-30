@@ -70,6 +70,8 @@ export interface Plugin {
 	name: string;
 	by: string;
 	version: string;
+	/** Another one after an update, or after somebody removed it and installed it again. */
+	revision?: string;
 }
 
 const builtIn: Record<Family, Provider[]> = data;
@@ -91,6 +93,10 @@ export const providerOf = (family: Family, kind: string): Provider | undefined =
 /** Who wrote it, unless it's built in. It goes wherever people choose it or trust it, because a plugin picks its own name. */
 export const byline = (provider: Provider | undefined): string | undefined =>
 	provider?.plugin && `Plugin by ${provider.plugin.by}`;
+
+/** Whether a provider is from the plugin that settings with these revisions belong to. The two are loaded one by one. */
+export const isCurrent = (provider: Provider, installed: Record<string, string> | undefined): boolean =>
+	!provider.plugin || installed?.[provider.plugin.id] === provider.plugin.revision;
 
 export const can = (provider: Provider | undefined, capability: string): boolean =>
 	provider?.capabilities.includes(capability) ?? false;

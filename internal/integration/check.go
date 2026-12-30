@@ -16,6 +16,11 @@ type PluginRef struct {
 	Name    string `json:"name"`
 	By      string `json:"by"`
 	Version string `json:"version"`
+	// Revision is Firstline's own too. A form that shows a provider is only good for the installation it's from.
+	Revision string `json:"revision,omitempty" doc:"Changes when the plugin is updated, or removed and installed again. The catalog of requests has the same under installed"`
+	// Lineage is Firstline's own, a random number that a plugin gets when it's installed and keeps through its
+	// updates. Another one with the same ID has another number, and can't open the logins of this one.
+	Lineage string `json:"-"`
 }
 
 // Check says what's wrong with how a provider describes itself. The kind of a plugin's starts with

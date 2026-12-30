@@ -16,8 +16,14 @@ import (
 //go:embed template
 var template embed.FS
 
+// What New can start, each in a folder of template.
+const (
+	WithContent     = "content"
+	WithSecretStore = "secret-store"
+)
+
 // New writes a folder with a small plugin that works, and returns the files in it.
-func New(dir, id string) ([]string, error) {
+func New(dir, id, with string) ([]string, error) {
 	if !domain.PluginID.MatchString(id) || strings.HasSuffix(id, "-") || strings.Contains(id, "--") {
 		return nil, errors.New("give it a name of 2 to 32 lowercase letters, digits and single dashes, with a letter first")
 	}
@@ -33,7 +39,11 @@ func New(dir, id string) ([]string, error) {
 	words := strings.ReplaceAll(id, "-", " ")
 	fill := strings.NewReplacer("example-name", id, "Example name", strings.ToUpper(words[:1])+words[1:])
 	var written []string
-	root, err := fs.Sub(template, "template")
+	write := func(name, text string) error {
+		written = append(written, id+"/"+name)
+		return os.WriteFile(filepath.Join(target, name), []byte(text), 0o644) //nolint:gosec // it's meant to be shared
+	}
+	root, err := fs.Sub(template, "template/"+with)
 	if err != nil {
 		return nil, err
 	}
@@ -48,9 +58,10 @@ func New(dir, id string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		name = strings.ReplaceAll(name, "example-name", id)
-		written = append(written, id+"/"+name)
-		return os.WriteFile(filepath.Join(target, name), []byte(fill.Replace(string(raw))), 0o644) //nolint:gosec // it's meant to be shared
+		return write(strings.ReplaceAll(name, "example-name", id), fill.Replace(string(raw)))
 	})
+	if err == nil && with != WithContent {
+		err = write(TypesFile, Types())
+	}
 	return written, err
 }

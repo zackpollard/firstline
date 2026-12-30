@@ -210,7 +210,7 @@ An app report sends its request on a schedule, and nobody approves each call: on
 
 ## Plugins
 
-A plugin's file comes from a stranger, whoever it says it's by. There's no code in it, so nothing of it runs in Firstline. It can still mislead:
+A plugin's file comes from a stranger, whoever it says it's by. Most have no code, so nothing of them runs in Firstline. They can still mislead:
 
 - **A runbook is an instruction to the responder.** It's a draft that the responder can't see until a person takes it over, and that needs the version they've read. A replaced one is a draft again.
 - **A request uses your login.** It asks each time until an admin changes that, also after an update replaced it. An app report sends its request without asking, so an update that would replace that one names the monitor and doesn't tick it. Whether it only reads is what its author says. The page shows its method, address, headers and body. A key you enter is only allowed to go to the hosts of the requests you picked, and is stored under a name of its own, so a file can't choose one that Firstline goes by.
@@ -227,6 +227,21 @@ Only a signed-in admin can look at a file, install, update or remove, and not an
 Whoever renames what came from a plugin changes nothing about that: it's still off with the plugin, and still marked as text from outside. After the plugin is removed, what's left is yours. It counts again even if the plugin was off, and its text isn't marked any more.
 
 When the server fetches a file from an address, that address can see it. An address in your own network works because an admin entered it. A redirect only leads to public ones. What's after the path in an address, or a login in front of its host, doesn't get into the log, the database or the console.
+
+### The code of plugins
+
+Code can add a secret store. It's JavaScript, and it runs in a process of its own that has two walls around it:
+
+1. **The language.** It can calculate, and ask Firstline to send a request. There's nothing in it for files, sockets, other programs or the clock of other calls.
+2. **The lock.** The process gives up files, sockets, other programs and most memory before it gets the code. That's for the day that somebody finds a way out of the language. It takes Linux on x86-64 or arm64.
+
+Firstline sends the requests itself, and only to the servers that the file names and the addresses that you enter. A file can't suggest an address: only you say where your login goes. Firstline adds the login to the requests. The code doesn't get it unless the page says so with a warning. An update can't change that behind your back: one that would treat your login as an ordinary text is refused, and a new server or a login that the code wants to read is among what's new.
+
+**What it can still do:** use your login at the service for whatever that login allows, so give it one that can only read. It can give back a wrong secret, and tell the service which one was wanted. It can't read another store's secrets, see an incident, approve anything or run when nobody needs a secret.
+
+**If the server can't lock the process,** no plugin's code runs there. An admin can allow it all the same under **Settings > Plugins**, which takes a passkey if you use them. From then on looking at a plugin's file takes one too, because a look runs the code once. Then only the language is in the way of somebody who wants the database, its key and every login in it. Usually the reason can be repaired: the container runs with a seccomp profile of its own that forbids `seccomp`, or on a system that isn't Linux.
+
+**Holes in the engine.** Somebody else writes the program that runs the JavaScript. A check in Firstline's repository looks every day whether it has a known hole, and prepares the update. You get it with a release, so keep Firstline up to date if you use plugins with code.
 
 ## Chat accounts and approvals
 

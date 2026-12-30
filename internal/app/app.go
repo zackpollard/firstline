@@ -78,6 +78,7 @@ type App struct {
 	hub     *runnerhub.Hub
 	remote  *monitor.Remote
 	files   *configfile.Service
+	plugins *plugins.Service
 	chat    *chat.Service
 	paging  *paging.Service
 	agent   *responder.Service
@@ -204,6 +205,19 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	repos := repository.New(s, c.Box, clk, cfg.DataDir)
 	named := &requests.Service{DB: s, Box: c.Box, Secrets: c.Vault, Runners: runners, Clock: clk, Log: log}
 	apps.AppReports = named
+	a.plugins = &plugins.Service{
+		Store: s, Box: c.Box, Vault: c.Vault, Requests: *named, Servers: external.Admin(), Publisher: c.Bus, Clock: clk, Code: plugins.NewCode(a.replica, log),
+		ApplyRules: func(ctx context.Context) error {
+			if err := a.sources.ApplyRules(ctx); err != nil {
+				return err
+			}
+			if err := incidents.RefreshComponents(ctx, nil); err != nil {
+				return err
+			}
+			return projector.Recompute(ctx)
+		},
+	}
+	named.Plugin = a.plugins.Running
 	toolbox := tools.New(tools.Deps{
 		Requests: named, Pages: pages, SecretSpellings: c.Vault.SecretSpellings,
 		Store: s, Publisher: c.Bus, Policy: a.policy, Runners: runners, External: external, Repositories: repos, Box: c.Box, PublicURL: cfg.PublicURL, Incidents: incidents, Pager: a.paging,
@@ -250,30 +264,17 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	})
 	publisher := publish.New(publish.Deps{Store: s, Renderer: page, Settings: c.Vault, Secrets: c.Vault, Clock: clk, Log: log})
 	a.auth = auth.New(auth.Deps{Store: s, Config: cfg, Secrets: c.Vault, Clock: clk, Log: log})
-	a.files = configFiles(c, projector, a.sources, incidents)
+	a.files = configFiles(c, projector, a.sources, incidents, a.plugins)
 	a.agent, a.subscribers = agent, subscribers
 
 	chatRooms := &chat.Service{DB: s, Bus: c.Bus, Paging: a.paging, Tools: toolbox, Incidents: incidents, Conversation: agent, URL: cfg.PublicURL, Box: c.Box, Clock: clk, Log: log, Ready: agent.Ready}
 	a.chat = chatRooms
 	a.tickers = []core.Ticker{chatRooms, projector, maintenance, monitors, correlator, a.paging, a.paging.Notices(), toolbox, agent, subscribers, publisher, &housekeeping{store: s, auth: a.auth, settings: c.Vault, clock: clk}}
 
-	installed := &plugins.Service{
-		Store: s, Box: c.Box, Vault: c.Vault, Requests: *named, Servers: external.Admin(), Publisher: c.Bus, Clock: clk,
-		ApplyRules: func(ctx context.Context) error {
-			if err := a.sources.ApplyRules(ctx); err != nil {
-				return err
-			}
-			if err := incidents.RefreshComponents(ctx, nil); err != nil {
-				return err
-			}
-			return projector.Recompute(ctx)
-		},
-	}
-
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{
 		Requests:      named,
-		Plugins:       installed,
+		Plugins:       a.plugins,
 		ConfigProblem: a.files.Problem, ConfigSkipped: a.files.Skipped, MonitorConfig: a.files.Monitors, Box: c.Box, TestRepository: repos.Test,
 		Config: cfg, Clock: clk, Log: log, Store: s, Publisher: c.Bus, Signals: a.sources, Settings: c.Vault,
 		Incidents: incidents, Projector: projector, Pager: a.paging, Tools: toolbox, Policy: a.policy, Conversation: agent,
@@ -290,14 +291,14 @@ func (a *App) build(c *Core, pages *web.Reader) {
 	a.handler = surface.Mount(mux)
 }
 
-func configFiles(c *Core, projector core.Projector, signals core.SignalSink, incidents core.Incidents) *configfile.Service {
+func configFiles(c *Core, projector core.Projector, signals core.SignalSink, incidents core.Incidents, installed *plugins.Service) *configfile.Service {
 	issuer := ""
 	if c.Config.OIDC.Enabled() {
 		issuer = c.Config.OIDC.Issuer
 	}
 	return configfile.New(configfile.Deps{
 		Store: c.Store, Publisher: c.Bus, Projector: projector, Signals: signals, Incidents: incidents, Box: c.Box, Clock: c.Clock, Log: c.Log,
-		PublicURL: c.Config.PublicURL, Lookup: os.LookupEnv, OIDCIssuer: issuer,
+		Plugins: installed, PublicURL: c.Config.PublicURL, Lookup: os.LookupEnv, OIDCIssuer: issuer,
 		ValidateMonitor: monitor.Validate, ValidateSource: ingest.ValidateSource, ValidateChannel: paging.ValidateChannel,
 	})
 }
@@ -327,6 +328,10 @@ func (a *App) prepare(ctx context.Context) error {
 	}
 	if err := a.policy.EnsureDefaults(ctx); err != nil {
 		return fmt.Errorf("default policy: %w", err)
+	}
+	// The files may set up what a plugin has. One that doesn't run says so on its page, and stops nothing else.
+	if err := a.plugins.Sync(ctx); err != nil {
+		return fmt.Errorf("plugins: %w", err)
 	}
 	if a.cfg.ConfigDir != "" {
 		// A mistake in a file, or a folder that isn't mounted yet, must not stop paging.
@@ -371,6 +376,11 @@ func (a *App) Serve(ctx context.Context, listener net.Listener) error {
 		return nil
 	})
 	run("presence", a.presence)
+	run("plugins", func(ctx context.Context) error {
+		changed, cancel := a.bus.Subscribe(core.EventSettingsChanged)
+		defer cancel()
+		return a.plugins.Run(ctx, changed)
+	})
 	run("leader", func(ctx context.Context) error { return a.elector.Run(ctx, a.lead) })
 	if a.cfg.ConfigDir != "" {
 		run("config files", func(ctx context.Context) error { return a.files.Watch(ctx, a.cfg.ConfigDir) })
@@ -441,6 +451,7 @@ func (a *App) presence(ctx context.Context) error {
 }
 
 func (a *App) Close() {
+	a.plugins.Code.Close()
 	if err := a.store.Close(); err != nil {
 		a.log.Warn("closing the database", "error", err)
 	}

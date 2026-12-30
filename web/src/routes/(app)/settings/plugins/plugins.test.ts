@@ -71,19 +71,19 @@ describe('adding a plugin', () => {
 		await lookAt('https://tools.example/library-2.0.0.json');
 		await screen.findByRole('heading', { name: 'Install Photo library 2.0.0?' });
 		expect(said()).toContain('The address you enter, and nothing else.');
-		expect(demo.world.db.plugins).toHaveLength(1);
+		expect(demo.world.db.plugins.some((p) => p.file.includes('Photo library'))).toBe(false);
 		expect((await box('library-queues')).checked).toBe(true);
 		expect((await box('Checks named *search*')).checked).toBe(false);
 
 		await fireEvent.click(await box('Photo library')); // the tool server
 		await type(screen.getByLabelText('Address'), 'https://photos.example');
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		await waitFor(() => expect(screen.getAllByText(/is required/).length).toBeGreaterThan(0));
-		expect(demo.world.db.plugins).toHaveLength(1);
+		expect(demo.world.db.plugins.some((p) => p.file.includes('Photo library'))).toBe(false);
 		expect(said()).toContain('The requests send it to photos.example, and nowhere else.');
 
 		await type(await screen.findByLabelText('New API key'), 'a-long-enough-key');
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		await waitFor(() => expect(goto).toHaveBeenCalledWith(expect.stringMatching(/settings\/plugins\/library$/)));
 		expect(request('library-queues')!.url).toBe('https://photos.example/api/queues');
 		expect(request('library-queues')!.ask).toBe('always');
@@ -153,7 +153,7 @@ describe('adding a plugin', () => {
 		await lookAt('https://tools.example/library-2.0.0.json');
 		await type(await screen.findByLabelText('Address'), 'https://photos.example');
 		await type(await screen.findByLabelText('New API key'), 'short');
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		const wrong = await screen.findByText(/at least 8 characters/); // and it's there once
 		const key = screen.getByLabelText('New API key');
 		expect(key.getAttribute('aria-describedby')).toContain(wrong.id);
@@ -162,7 +162,7 @@ describe('adding a plugin', () => {
 		// The one that's chosen instead can be wrong too.
 		await fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'from_vault' } });
 		demo.world.db.catalog = catalog;
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		const gone = await screen.findByText(/isn't there any more/i);
 		expect(screen.getByLabelText('API key').getAttribute('aria-describedby')).toContain(gone.id);
 	});
@@ -244,7 +244,7 @@ describe('a request that a monitor sends', () => {
 		await fromMenu('Remove');
 		await waitFor(() => expect(said()).toContain('heating-status stays, because the monitor Boiler health sends it.'));
 		await fireEvent.click(await button('Remove plugin'));
-		await waitFor(() => expect(demo.world.db.plugins).toEqual([]));
+		await waitFor(() => expect(heating()).toBeUndefined());
 		expect(request('heating-status')).toBeTruthy();
 	});
 
@@ -333,6 +333,7 @@ it('an update shows what a check rule would do now, and leaves the choice to the
 	const look: Looked = {
 		...{ id: 'acme', name: 'Acme', version: '1.1.0', by: '', home: '', origin: '', sha256: 'b', agreement: 'c', managed: false },
 		...{ installed: '1.0.0', installedProblem: '', installedSha256: 'a', lines: [], fields: [], left: [], doubts: [] },
+		...{ provides: [], uses: [], cannotRun: '' },
 		items: [
 			{
 				...{ kind: 'checkRule', name: 'names', title: 'Checks named *a*', preview: 'The component stays up when one fails' },
@@ -354,7 +355,7 @@ describe('the page of a plugin', () => {
 		await lookAt('https://tools.example/library-2.0.0.json');
 		for (const name of ['library-queues', 'library-resume', 'The disk with the photos is full', 'Photo library'])
 			await fireEvent.click(await box(name));
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		await waitFor(() => expect(goto).toHaveBeenCalled());
 		cleanup();
 		open('library');
@@ -388,7 +389,7 @@ describe('the page of a plugin', () => {
 		await lookAt('https://tools.example/library-2.0.0.json');
 		for (const name of ['library-queues', 'library-resume', 'The disk with the photos is full', 'Photo library'])
 			await fireEvent.click(await box(name));
-		await fireEvent.click(await button('Install Photo library'));
+		await fireEvent.click(await button('Install it'));
 		await waitFor(() => expect(goto).toHaveBeenCalled());
 		cleanup();
 

@@ -21,9 +21,9 @@ func scanPlugin(r scanner) (v domain.Plugin, err error) {
 
 func (s *Store) Plugins(ctx context.Context) ([]domain.InstalledPlugin, error) {
 	return all(ctx, s, func(r scanner) (v domain.InstalledPlugin, err error) {
-		err = r.Scan(&v.ID, &v.SHA256, &v.GrantEnc, &v.Enabled, &v.Managed, timeCol{&v.UpdatedAt})
+		err = r.Scan(&v.ID, &v.SHA256, &v.GrantEnc, &v.Enabled, &v.Managed, timeCol{&v.CreatedAt}, timeCol{&v.UpdatedAt})
 		return v, err
-	}, `SELECT id, sha256, grant_enc, enabled, managed, updated_at FROM plugins ORDER BY id`)
+	}, `SELECT id, sha256, grant_enc, enabled, managed, created_at, updated_at FROM plugins ORDER BY id`)
 }
 
 func (s *Store) Plugin(ctx context.Context, pluginID string) (domain.Plugin, error) {

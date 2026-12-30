@@ -16,6 +16,8 @@ import (
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/incident"
 	"github.com/zackpollard/firstline/internal/ingest"
+	plugins "github.com/zackpollard/firstline/internal/plugin/service"
+	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/status"
 )
 
@@ -50,7 +52,9 @@ func ApplyCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, arg
 		}
 	}
 	incidents := incident.New(incident.Deps{Store: c.Store, Publisher: c.Bus, Projector: projector, Settings: c.Vault, Clock: c.Clock, Log: log})
-	plan, err := configFiles(c, projector, signals, incidents).Apply(ctx, *dir, *dryRun)
+	installed := &plugins.Service{Store: c.Store, Box: c.Box, Vault: c.Vault, Publisher: c.Bus, Clock: c.Clock, Code: plugins.NewCode("", log), Requests: requests.Service{DB: c.Store, Box: c.Box, Secrets: c.Vault, Clock: c.Clock, Log: log}}
+	defer installed.Code.Close()
+	plan, err := configFiles(c, projector, signals, incidents, installed).Apply(ctx, *dir, *dryRun)
 	if err != nil {
 		return err
 	}

@@ -97,7 +97,7 @@
 	const fields = $derived(fieldsFor(look, wanted.values));
 	const submit = $derived(
 		step === 'install'
-			? `Install ${visible(look.name)}`
+			? 'Install it' // the heading names it, and a name can be longer than a phone is wide
 			: step === 'update'
 				? isAgain(look)
 					? 'Install it again'
@@ -177,11 +177,12 @@
 	of={wanted}
 	guard
 	{submit}
-	blocked={step === 'more' && !shown.some((item) => canAdd(item) || canReplace(item)) && 'Nothing here can be added now'}
+	blocked={(look.cannotRun && "Its code can't run here") ||
+		(step === 'more' && !shown.some((item) => canAdd(item) || canReplace(item)) && 'Nothing here can be added now')}
 	ondone={() => ondone(installed!)}
 	{oncancel}
 >
-	{#if step === 'install' || shown.length}
+	{#if look.items.length && (step === 'install' || shown.length)}
 		<Section
 			title={step === 'install'
 				? 'What you want from it'
@@ -328,7 +329,7 @@
 			</div>
 		</Section>
 	{/if}
-	{#if step === 'install' && !count}
+	{#if step === 'install' && look.items.length && !count}
 		<p class="text-ink-2">Nothing is ticked. You can add {plural(look.items.length, 'thing')} later on the plugin's page.</p>
 	{/if}
 </Form>

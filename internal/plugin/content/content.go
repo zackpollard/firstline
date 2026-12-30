@@ -54,6 +54,14 @@ func Read(raw []byte) (*file.File, error) {
 	return f, nil
 }
 
+// Check tries each item of a file the way it would be saved.
+func Check(f *file.File) error {
+	if p := check(f.Content); len(p) > 0 {
+		return p
+	}
+	return nil
+}
+
 func check(c file.Content) file.Problems {
 	var p file.Problems
 	add := func(list string, i int, err error) {

@@ -229,3 +229,45 @@ func TestLookingAtSomethingElse(t *testing.T) {
 		}
 	})
 }
+
+// Whoever has a form open while a plugin is replaced would enter a login for another one than they see.
+func TestAFormOlderThanItsPlugin(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+		c := pluginConsole(t, db, clk)
+		// The way that a program sends back what it read.
+		save := func(version string, want int) string {
+			t.Helper()
+			var v requests.Catalog
+			c.request(t, domain.RoleAdmin, "GET", "/requests", "", 200, &v)
+			return c.requestVersion(t, domain.RoleAdmin, "PUT", "/requests", version, asJSON(t, v), want, nil)
+		}
+		read := func() string {
+			t.Helper()
+			return c.requestVersion(t, domain.RoleAdmin, "GET", "/requests", "", "", 200, nil)
+		}
+		if first := read(); first != read() {
+			t.Fatal("it changes by itself")
+		}
+		save(read(), 200)
+		p := &domain.Plugin{ID: "acme", Version: "1.0.0", SHA256: "file 1", GrantEnc: "agreed 1", Enabled: true}
+		must(t, db.PutPlugin(t.Context(), p))
+		opened := read()
+		opened = save(opened, 200)
+		if opened != read() {
+			t.Fatal("somebody who saved can't save again")
+		}
+		// Another file, and the same one again after a removal, when it can have another number for its logins.
+		p.SHA256 = "file 2"
+		must(t, db.PutPlugin(t.Context(), p))
+		save(opened, 409)
+		opened = read()
+		must(t, db.DeletePlugin(t.Context(), "acme"))
+		clk.Advance(time.Second)
+		must(t, db.PutPlugin(t.Context(), &domain.Plugin{ID: "acme", Version: "1.0.0", SHA256: "file 2", GrantEnc: "agreed 2", Enabled: true}))
+		save(opened, 409)
+		save(read(), 200)
+		if raw, _, err := db.Setting(t.Context(), "namedRequests"); err != nil || raw == nil || strings.Contains(string(raw), `"installed"`) {
+			t.Fatalf("%s %v", raw, err)
+		}
+	})
+}
