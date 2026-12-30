@@ -1,0 +1,1 @@
+Whoever has such a plugin can switch it off: **Settings > Plugins**, open each one that brings code in {{.Languages}}, and switch it off. Nothing is deleted, and switching it on again brings all of it back. Until then its channels and secret stores don't work.
