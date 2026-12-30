@@ -190,7 +190,7 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	if user.Disabled || !ch.Enabled || ch.UrgentOnly && p.Urgency != domain.UrgencyUrgent {
 		return s.record(ctx, p, d, ch, channels.Result{}, errDisabled)
 	}
-	action, err := s.waitsFor(ctx, p)
+	action, place, err := s.waitsFor(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -206,7 +206,7 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	} else {
 		s.d.Log.Warn("Could not rebuild a page's body; sending the stored one", "error", err)
 	}
-	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: body, URL: s.room(i.Number), AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Button: s.PageButton(d.ID), Urgent: p.Urgency == domain.UrgencyUrgent}
+	message := channels.Message{State: channels.State{Severity: string(i.Severity), Status: string(i.Status)}, Since: i.ActiveSince, Title: p.Title, Asks: action, Body: body, URL: s.room(i.Number) + place, AckURL: s.d.PublicURL.JoinPath("ack", token).String(), Button: s.PageButton(d.ID), Urgent: p.Urgency == domain.UrgencyUrgent}
 	message.CanWait = !message.Urgent && awake(user, s.d.Clock.Now())
 	if e, _ := channels.Providers.Lookup(string(ch.Kind)); err == nil && !message.Urgent && !e.Has("title") {
 		// The page matters more than what can wait.
@@ -238,18 +238,23 @@ func (s *Service) deliver(ctx context.Context, d domain.PageDelivery) error {
 	return s.record(ctx, p, d, ch, result, err)
 }
 
-// waitsFor is the last action on a page that still waits for approval, in a line.
-func (s *Service) waitsFor(ctx context.Context, p domain.Page) (string, error) {
+// waitsFor is the last action on a page that still waits for approval, in a line, and where the
+// incident's page asks about it.
+func (s *Service) waitsFor(ctx context.Context, p domain.Page) (action, place string, err error) {
 	for _, r := range slices.Backward(p.Reasons) {
 		if r.Kind != domain.ReasonApproval {
 			continue
 		}
-		if open, err := s.openRequest(ctx, p.IncidentID, r); err != nil || open {
-			line, _, _ := strings.Cut(asks(r), "\n")
-			return line, err
+		if open, err := s.openRequest(ctx, p.IncidentID, r); err != nil {
+			return "", "", err
+		} else if !open {
+			continue
 		}
+		call, err := s.d.Store.ToolCall(ctx, r.RefID)
+		line, _, _ := strings.Cut(asks(r), "\n")
+		return line, call.Place(), err
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // roomForQuiet is how long a message may be with all it mentions. No channel shortens one like that.

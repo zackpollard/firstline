@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width" />
+	<title>Record a passkey</title>
+	<style>
+		:root { color-scheme: light dark; font: 1.1rem/1.5 system-ui, sans-serif; }
+		body { max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
+		input, button { font: inherit; padding: 0.6rem 0.8rem; margin: 0.4rem 0; box-sizing: border-box; }
+		input { width: 100%; }
+		#says { font-weight: 600; overflow-wrap: anywhere; }
+	</style>
+	<h1>Record a passkey</h1>
+	<p>
+		This keeps what a device answers when it makes a passkey and when it uses it, for Firstline's tests. The passkey is for an
+		account that doesn't exist.
+	</p>
+	<label>
+		Device, system, browser and where the passkey is kept
+		<input id="device" placeholder="iPhone 15, iOS 26.1, Safari, iCloud Keychain" />
+	</label>
+	<!-- Two buttons, because Safari wants a press for each. -->
+	<button id="make">1. Make a passkey</button>
+	<button id="use" disabled>2. Use it</button>
+	<p id="says" role="status"></p>
+	<script>
+		const get = (id) => document.getElementById(id);
+		const base64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
+		const random = () => crypto.getRandomValues(new Uint8Array(32));
+		const recording = {};
+
+		async function step(work) {
+			get('says').textContent = '';
+			try {
+				await work();
+			} catch (error) {
+				get('says').textContent = `${error.name}: ${error.message}`;
+			}
+		}
+
+		// What it asks for is the same as in web/src/lib/passkeys.ts.
+		get('make').onclick = () =>
+			step(async () => {
+				if (!get('device').value.trim()) throw new Error('say first what device it is');
+				const challenge = random();
+				const { response } = await navigator.credentials.create({
+					publicKey: {
+						rp: { id: location.hostname, name: 'Firstline test' },
+						user: { id: new TextEncoder().encode('usr_recording'), name: 'test', displayName: 'Test' },
+						challenge,
+						pubKeyCredParams: [-7, -257].map((alg) => ({ type: 'public-key', alg })),
+						authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+						attestation: 'none',
+						timeout: 300000
+					}
+				});
+				recording.created = {
+					challenge: base64(challenge),
+					clientData: base64(response.clientDataJSON),
+					authData: base64(response.getAuthenticatorData()),
+					publicKey: base64(response.getPublicKey())
+				};
+				get('use').disabled = false;
+				get('says').textContent = 'Made. Now use it.';
+			});
+
+		get('use').onclick = () =>
+			step(async () => {
+				const challenge = random();
+				const { rawId, response } = await navigator.credentials.get({
+					publicKey: { rpId: location.hostname, challenge, userVerification: 'required', timeout: 300000 }
+				});
+				recording.used = {
+					challenge: base64(challenge),
+					id: base64(rawId),
+					user: base64(response.userHandle ?? new ArrayBuffer(0)),
+					clientData: base64(response.clientDataJSON),
+					authData: base64(response.authenticatorData),
+					signature: base64(response.signature)
+				};
+				const answer = await fetch('/', { method: 'POST', body: JSON.stringify({ device: get('device').value.trim(), ...recording }) });
+				get('says').textContent = await answer.text();
+			});
+	</script>
+</html>

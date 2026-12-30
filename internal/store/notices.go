@@ -44,3 +44,35 @@ func (s *Store) UnwarnSession(ctx context.Context, v domain.Session, warned time
 	_, err := s.exec(ctx, `UPDATE sessions SET warned_at=? WHERE id=? AND warned_at=?`, msPtr(v.WarnedAt), v.ID, ms(warned))
 	return err
 }
+
+const noticeCols = "id, user_id, title, body, created_at"
+
+func scanNotice(r scanner) (v domain.AccountNotice, err error) {
+	err = r.Scan(&v.ID, &v.UserID, &v.Title, &v.Body, timeCol{&v.CreatedAt})
+	return v, err
+}
+
+// InsertAccountNotice leaves something to tell somebody. One with the same ID is told only once.
+func (s *Store) InsertAccountNotice(ctx context.Context, v domain.AccountNotice) error {
+	_, err := s.exec(ctx, `INSERT INTO account_notices (`+noticeCols+`) VALUES (?,?,?,?,?) ON CONFLICT (id) DO NOTHING`,
+		v.ID, v.UserID, v.Title, v.Body, ms(v.CreatedAt))
+	return err
+}
+
+// AccountNotices returns what nobody was told yet, the oldest first.
+func (s *Store) AccountNotices(ctx context.Context) ([]domain.AccountNotice, error) {
+	return all(ctx, s, scanNotice, `SELECT `+noticeCols+` FROM account_notices WHERE sent_at IS NULL ORDER BY created_at,id`)
+}
+
+// EndAccountNotice notes that somebody was told, or can't be.
+func (s *Store) EndAccountNotice(ctx context.Context, id string, now time.Time) error {
+	_, err := s.exec(ctx, `UPDATE account_notices SET sent_at=? WHERE id=?`, ms(now), id)
+	return err
+}
+
+// ForgetMoves has somebody hear again when Firstline's address changes, because it's one again where they
+// have a passkey.
+func (s *Store) ForgetMoves(ctx context.Context, userID string) error {
+	_, err := s.exec(ctx, `DELETE FROM account_notices WHERE user_id=? AND id LIKE 'moved:%'`, userID)
+	return err
+}

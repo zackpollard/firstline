@@ -93,13 +93,24 @@ func (s *Service) publish(ctx context.Context, r room, incident, item string, p 
 		return err
 	}
 	p.Title, p.Text = redact.StoredText(p.Title), redact.StoredText(p.Text)
+	var address string
+	if s.URL != nil {
+		address = s.console(i.Number)
+	}
+	if callID, ok := strings.CutPrefix(item, "call:"); ok && address != "" {
+		c, err := s.DB.ToolCall(ctx, callID)
+		if err != nil {
+			return err
+		}
+		address += c.Place()
+	}
 	var tokens map[string]string
 	if i.MergedInto != nil {
 		p.Buttons = nil
 	} else if f.Buttons {
-		tokens = s.arm(&p, i, ttl)
+		tokens = arm(&p, i, address, ttl)
 	} else {
-		s.spell(&p, i)
+		spell(&p, address)
 	}
 	if v.Message, err = s.write(ctx, r, p); ttl != confirmTime && p.Message != "" && errors.Is(err, channels.StatusError(400)) { // it can't be edited any more
 		if item == "card" && i.Status.Open() && f.Under {
@@ -135,7 +146,7 @@ func (s *Service) keep(ctx context.Context, v store.ChatPost, account string, to
 }
 
 // arm gives each button a value that works once, and returns what they stand for by its hash.
-func (s *Service) arm(p *post, i domain.Incident, ttl time.Duration) map[string]string {
+func arm(p *post, i domain.Incident, address string, ttl time.Duration) map[string]string {
 	tokens := map[string]string{}
 	for n, b := range p.Buttons {
 		if b.Value != "" {
@@ -143,8 +154,8 @@ func (s *Service) arm(p *post, i domain.Incident, ttl time.Duration) map[string]
 			tokens[id.Hash(p.Buttons[n].Value)] = b.Value
 		}
 	}
-	if s.URL != nil && (p.Kind == "card" || p.Kind == "approval" && ttl != confirmTime) {
-		open := button{Label: "Open", URL: s.console(i.Number)}
+	if address != "" && (p.Kind == "card" || p.Kind == "approval" && ttl != confirmTime) {
+		open := button{Label: "Open", URL: address}
 		if p.Kind == "card" {
 			open.Row = 1
 		}
@@ -157,14 +168,14 @@ func (s *Service) arm(p *post, i domain.Incident, ttl time.Duration) map[string]
 }
 
 // spell says in the text what an app without buttons can't show.
-func (s *Service) spell(p *post, i domain.Incident) {
+func spell(p *post, address string) {
 	for _, b := range p.Buttons {
 		if b.Done {
 			p.Text += "\n" + b.Label
 		}
 	}
 	p.Buttons = nil
-	if s.URL != nil {
-		p.Text += "\n" + s.console(i.Number)
+	if address != "" {
+		p.Text += "\n" + address
 	}
 }

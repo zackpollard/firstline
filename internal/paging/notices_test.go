@@ -287,6 +287,8 @@ func TestWhereTheWordAboutASignInGoes(t *testing.T) {
 		f.channel(f.u, "ntfy", `{"topic":"pages"}`)
 		f.channel(f.u, "twilio_voice", `{"accountSid":"AC00000000000000000000000000000000","authToken":"secret","from":"+15550001111","to":"+15550002222"}`)
 		f.channel(f.u, "telegram", `{"botToken":"1:a","chatId":"-100123"}`)
+		f.channel(f.u, "slack", `{"url":"https://hooks.slack.example/services/x"}`) // it leads to some channel
+		f.channel(f.u, "discord", `{"url":"https://discord.example/api/webhooks/x"}`)
 		for name, change := range map[string]func(*domain.Channel){"urgent": func(ch *domain.Channel) { ch.UrgentOnly = true }, "off": func(ch *domain.Channel) { ch.Enabled = false }} {
 			ch := f.saved(f.channel(f.u, "ntfy", `{"topic":"`+name+`"}`))
 			change(&ch)
@@ -355,6 +357,53 @@ func TestTheWordAboutASignInIsTriedAgain(t *testing.T) {
 		f.notices()
 		if got := f.told(); len(got) != 0 {
 			t.Error("told twice", got)
+		}
+	})
+}
+
+// What changed about somebody's account goes where the word about a sign-in goes, at any hour, and is
+// tried for a day.
+func TestTheWordAboutAnAccount(t *testing.T) {
+	each(t, func(f *fixture) {
+		t := f.t
+		f.clk.Set(instant(t, "2026-01-10T02:00:00Z"))
+		changed := func(id string) {
+			must(t, f.db.InsertAccountNotice(f.ctx, domain.AccountNotice{ID: id, UserID: f.u.ID, Title: "A passkey was added to your account", Body: "“Laptop” can sign in as you now.", CreatedAt: f.clk.Now()}))
+		}
+		changed("a") // there's no way to reach them yet, so nobody ever hears this one
+		f.notices()
+		f.email(f.u)
+		f.notices()
+		if got := f.told(); len(got) != 0 {
+			t.Error("old news:", got)
+		}
+
+		changed("b")
+		changed("b")
+		f.notices()
+		f.notices()
+		if f.out.count() != 1 || !strings.Contains(f.out.mail[0].Text, "“Laptop” can sign in as you now.") || !strings.Contains(f.out.mail[0].Text, "/app/me#passkeys") {
+			t.Fatalf("%+v", f.out.mail)
+		}
+
+		f.out.fail = true
+		changed("c")
+		if next := f.notices(); !next.Equal(f.clk.Now().Add(accountRetry)) {
+			t.Error("the next try is at", next)
+		}
+		f.clk.Advance(accountRetry)
+		f.told()
+		f.out.fail = false
+		f.notices()
+		f.notices()
+		if got := f.told(); len(got) != 1 {
+			t.Error("the next try:", got)
+		}
+		f.out.fail = true
+		changed("d")
+		f.clk.Advance(accountTries)
+		if next := f.notices(); !next.IsZero() {
+			t.Error("a day later it's tried again at", next)
 		}
 	})
 }

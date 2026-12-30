@@ -159,6 +159,13 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 			return err
 		}
 		call.DecisionWhy = decision.Why // the history is for the approver, and Invoke says who else hears it
+		signs := false
+		if decision.ByRunning {
+			if signs, err = s.mustSign(ctx, caller.Actor.ID); err != nil {
+				return err
+			}
+		}
+		bind := call.Status == domain.CallPendingApproval || call.GrantID != "" || signs
 		if p.spec.ScriptRevision != "" {
 			if err := s.Store.BindScript(ctx, call, call.RunnerVersion(p.spec.ScriptRevision)); err != nil {
 				return err
@@ -169,7 +176,7 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if (call.Status == domain.CallPendingApproval || call.GrantID != "") && p.tool.external {
+		if bind && p.tool.external {
 			if err := s.Store.BindToolServer(ctx, call); err != nil {
 				return err
 			}
@@ -183,8 +190,25 @@ func (s *Service) record(ctx context.Context, caller core.ToolCaller, p prepared
 				return err
 			}
 		}
-		if p.tool.repository && (call.Status == domain.CallPendingApproval || call.Status == domain.CallApproved || call.GrantID != "") {
+		if p.tool.repository && (bind || call.Status == domain.CallApproved) {
 			if err := s.Store.BindRepository(ctx, call); err != nil {
+				return err
+			}
+		}
+		if signs {
+			// Without it the transaction ends here, and there never was a call.
+			bound, err := s.Store.CallServerVersion(ctx, call.ID)
+			if err != nil {
+				return err
+			}
+			if p.limits.Asks() {
+				bound = p.session // what's stored has the call's ID in it
+			}
+			signed, err := s.signedRun(call, incident, p.runnerName(), bound, caller.Signed)
+			if err != nil {
+				return err
+			}
+			if err := s.auditSigned(ctx, call, signed); err != nil {
 				return err
 			}
 		}
@@ -351,7 +375,7 @@ func (s *Service) decide(ctx context.Context, actor domain.Actor, p prepared, in
 		return d, err
 	}
 	if actor.Kind == domain.ActorUser {
-		d.Effect, d.Why = domain.EffectAllow, "You're signed in, so running it yourself is the approval."
+		d.Effect, d.Why, d.ByRunning = domain.EffectAllow, "You're signed in, so running it yourself is the approval.", true
 	}
 	if machine && !open {
 		d.Effect, d.Why = domain.EffectDeny, "This needs a person's approval. "+whyNoIncident(incident)

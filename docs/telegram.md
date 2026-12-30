@@ -28,6 +28,17 @@ Read the exact action and its risk before pressing **Approve**. **Why it asks** 
 
 **Take over**, **Hand back** and **Resolve** ask once more. That message loses its button when you press it, or after a minute. Taking over or resolving stops [a command](responder.md#approving-a-command) that was approved and hasn’t ended, and the message says so if there is one. While you have the incident, the responder can’t run its own scripts or connect networks.
 
+## If approving takes your passkey
+
+If you [turned that on](passkeys.md#ask-for-it-before-you-approve), a request for approval has no **Approve** button in your private chat. It says so and has a link to the console instead. **Deny** still works here. In a group, others who may approve keep the button, and pressing it does nothing for you. The same goes for a suggested rule.
+
+Telegram may open that link in a browser of its own, where you aren’t signed in and passkeys don’t work. So have it use yours:
+
+- On Android, turn off **Settings → Chat Settings → Enable In-App Browser**.
+- On an iPhone, choose your browser under **Settings → Data and Storage → Open Links in**.
+
+Some versions have these elsewhere. **Send the link to Telegram** in your profile shows whether it worked.
+
 ## Suggested rules
 
 When the responder [suggests a rule](responder.md#suggested-rules), a message about it comes to the incident’s topic, or to the chat if there are no topics. It makes no sound, and it also comes when the incident is over. It says what the rule would allow, for which tool, its exact pattern, what the incident had to ask for, how often people were asked for such things in the last 30 days, and where the rule goes in the list. What the responder says about it is quoted.

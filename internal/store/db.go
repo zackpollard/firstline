@@ -395,6 +395,7 @@ var taken = map[string]string{
 	"escalation_policies_slug_key": "An escalation policy already uses this slug.",
 	"runbooks_slug_key":            "A runbook already uses this slug.",
 	"mcp_servers_slug_key":         "A tool server already uses this slug.",
+	"passkeys_credential_key":      "Firstline has this passkey already.",
 }
 
 func duplicate(constraint, detail string) error {

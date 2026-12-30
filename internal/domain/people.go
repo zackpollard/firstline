@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Role string
 
@@ -50,6 +53,46 @@ type User struct {
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
 	LastLoginAt   *time.Time    `json:"lastLoginAt"`
+	Passkeys      int           `json:"passkeys,omitempty" doc:"How many passkeys can sign them in. Only admins are told"`
+	Signs         bool          `json:"signsApprovals,omitempty" doc:"They turned on that their passkey is asked for before they approve. Only admins are told"`
+}
+
+// Passkey is a key pair that a phone, a computer, a password manager or a USB key keeps for one address.
+// It signs after a face, a finger or a PIN. Firstline has the public half.
+type Passkey struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"-"`
+	Credential  []byte     `json:"credential" doc:"What browsers know it by"`
+	PublicKey   []byte     `json:"-"`
+	Domain      string     `json:"domain" doc:"The host name it was made for"`
+	Works       bool       `json:"works" doc:"It was made for the host name that Firstline has now"`
+	Name        string     `json:"name"`
+	Synced      bool       `json:"synced" doc:"It's also somewhere else, for example with a password manager"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	LastUsedAt  *time.Time `json:"lastUsedAt"`
+	PhoneUsedAt *time.Time `json:"phoneUsedAt" doc:"When it was last used from a phone or tablet"`
+}
+
+// PasskeyRequest is a question that was put to somebody's passkey, until it's answered.
+type PasskeyRequest struct {
+	ID        string
+	UserID    string
+	SessionID string
+	Statement string // what the passkey signs, or its hash
+	Input     string // a hash of the request it's for, unless the statement says everything
+	ExpiresAt time.Time
+}
+
+// PasskeyStatement is what a passkey signs. A person can read it, and it says where, who and when. What's
+// random in it makes the answer good for only once.
+func PasskeyStatement(origin, userID string, at time.Time, once, action string) string {
+	return strings.Join([]string{"Firstline 1", "at " + origin, "by " + userID, "time " + at.UTC().Format(time.RFC3339), "once " + once, action}, "\n")
+}
+
+// Action is what somebody agrees to with their passkey, which can have several lines.
+func (r PasskeyRequest) Action() string {
+	parts := strings.SplitN(r.Statement, "\n", 6)
+	return parts[len(parts)-1]
 }
 
 // SessionMax is how long a sign-in lasts at most, however often it's used.
@@ -61,11 +104,21 @@ type Session struct {
 	TokenHash  string    `json:"-"`
 	UserID     string    `json:"userId"`
 	UserAgent  string    `json:"userAgent"`
+	SignedInAt time.Time `json:"-"` // when the person proved who they are, long ago if nobody knows
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 	ExpiresAt  time.Time `json:"expiresAt"`
 	// WarnedAt is when the person last heard that it's about to end.
 	WarnedAt *time.Time `json:"-"`
+}
+
+// AccountNotice is what somebody has to hear about their own account.
+type AccountNotice struct {
+	ID        string
+	UserID    string
+	Title     string
+	Body      string
+	CreatedAt time.Time
 }
 
 // TokenScope limits what an API token can do.

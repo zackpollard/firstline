@@ -15,10 +15,12 @@ import (
 )
 
 // Night plays an incident in a group and in private, with everything that can go wrong with a
-// connection on the way. The settings are those of a group whose owner may approve there.
+// connection on the way, and approvals of people who confirm with a passkey. The settings are those of
+// a group whose owner may approve there.
 func Night(t *testing.T, d channels.Definition, group map[string]string, app func() channelstest.App) {
 	play(t, d, group, app, (*World).night)
 	t.Run("merge", func(t *testing.T) { play(t, d, group, app, (*World).merge) })
+	t.Run("passkeys", func(t *testing.T) { play(t, d, group, app, (*World).passkeys) })
 }
 
 // play has a World for a group and one for a private chat.

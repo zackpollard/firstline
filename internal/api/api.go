@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -99,6 +100,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	}
 	a := &API{Deps: deps, huma: humago.New(mux, cfg)}
 	a.registerAuth()
+	a.registerPasskeys()
 	a.registerComponents()
 	a.registerSignals()
 	a.registerMonitorImports()
@@ -115,6 +117,7 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	a.registerKnowledge()
 	a.registerAdmin()
 	a.documentVersions()
+	a.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[auth.PasskeyAsk](), true, "") // no operation returns it when all is well
 	schemas := a.OpenAPI().Components.Schemas.Map()
 	// Not enums, because plugins add kinds while Firstline runs, and what another version left behind
 	// has to get through. The services say what's wrong with one that isn't there.
@@ -138,6 +141,8 @@ func New(mux *http.ServeMux, deps Deps) *API {
 	tried := schemas["TryMonitorAnswer"].Properties
 	tried["report"] = &huma.Schema{AnyOf: []*huma.Schema{tried["report"], {Type: huma.TypeNull}}}
 	delete(a.OpenAPI().Components.Schemas.Map()["ErrorDetail"].Properties, "value") // see noEcho
+	schemas["ErrorModel"].Properties["signInAgain"] = &huma.Schema{Type: huma.TypeBoolean, Description: "Signing in again is all it takes to be allowed this"}
+	schemas["ErrorModel"].Properties["passkey"] = &huma.Schema{Ref: "#/components/schemas/PasskeyAsk"}
 	for _, schema := range a.OpenAPI().Components.Schemas.Map() {
 		for _, p := range schema.Properties {
 			// Huma marks these nullable but leaves null out of the values it allows.
@@ -195,37 +200,45 @@ func handle[I, O any](a *API, role domain.Role, tag, method, path, id, summary s
 		}
 		return nil
 	}
+	sign := signingOf[I](id, method)
+	op.Description = strings.TrimSpace(op.Description + " " + sign.said())
+	do := func(ctx context.Context, in *I) (out O, err error) {
+		if err := guard(ctx); err != nil {
+			return out, err
+		}
+		agreed, err := a.agreed(ctx, sign, op, in)
+		if err == nil && method != http.MethodGet && a.Accounts != nil {
+			err = a.Accounts.Unanswered(ctx)
+		}
+		if err == nil {
+			out, err = h(agreed, in)
+		}
+		if err == nil {
+			a.announce(ctx, method, path, id)
+		}
+		return out, a.httpError(ctx, id, err)
+	}
 	var zero O
 	if _, empty := any(zero).(None); empty {
 		op.DefaultStatus = http.StatusNoContent
 		huma.Register(a.huma, op, func(ctx context.Context, in *I) (*struct{}, error) {
-			if err := guard(ctx); err != nil {
-				return nil, err
-			}
-			_, err := h(ctx, in)
-			if err == nil {
-				a.announce(ctx, method, path, id)
-			}
-			return nil, a.httpError(ctx, id, err)
+			_, err := do(ctx, in)
+			return nil, err
 		})
 		return
 	}
 	huma.Register(a.huma, op, func(ctx context.Context, in *I) (*Reply[O], error) {
-		if err := guard(ctx); err != nil {
+		out, err := do(ctx, in)
+		if err != nil {
 			return nil, err
 		}
-		out, err := h(ctx, in)
-		if err != nil {
-			return nil, a.httpError(ctx, id, err)
-		}
-		a.announce(ctx, method, path, id)
 		return &Reply[O]{Body: out}, nil
 	})
 }
 
 // People, rotas, sources and the like are written by their own packages, which don't
 // say so. Other open consoles need to hear.
-var announced = regexp.MustCompile(`^/(users|channels|rotas|escalation|runner-tokens|runners|sources|monitors|tokens|secrets|webhooks)\b`)
+var announced = regexp.MustCompile(`^/(users|me/passkeys|channels|rotas|escalation|runner-tokens|runners|sources|monitors|tokens|secrets|webhooks)\b`)
 
 func (a *API) announce(ctx context.Context, method, path, operation string) {
 	if method == http.MethodGet || !announced.MatchString(path) || strings.HasSuffix(path, "/test") || strings.HasSuffix(path, "/run") || strings.HasSuffix(path, "/try") {
@@ -238,6 +251,17 @@ func (a *API) announce(ctx context.Context, method, path, operation string) {
 
 var errNotBuilt = errors.New("not built yet")
 
+// refusal is a problem that the person can do something about.
+type refusal struct {
+	huma.ErrorModel
+	SignInAgain bool             `json:"signInAgain,omitempty"`
+	Passkey     *auth.PasskeyAsk `json:"passkey,omitempty"`
+}
+
+func refuse(detail string) *refusal {
+	return &refusal{ErrorModel: huma.ErrorModel{Status: http.StatusForbidden, Title: http.StatusText(http.StatusForbidden), Detail: detail}}
+}
+
 func (a *API) httpError(ctx context.Context, op string, err error) error {
 	if err == nil {
 		return nil
@@ -245,6 +269,15 @@ func (a *API) httpError(ctx context.Context, op string, err error) error {
 	var invalid *domain.InvalidError
 	var conflict *domain.ConflictError
 	var already huma.StatusError
+	var needs *core.NeedsPasskey
+	if errors.As(err, &needs) {
+		var ask auth.PasskeyAsk
+		if ask, err = a.Accounts.AskToSign(ctx, needs); err == nil {
+			no := refuse("this needs your passkey")
+			no.Passkey = &ask
+			return no
+		}
+	}
 	switch {
 	case errors.As(err, &already):
 		return err
@@ -258,6 +291,10 @@ func (a *API) httpError(ctx context.Context, op string, err error) error {
 		return huma.Error409Conflict(conflict.Message)
 	case errors.Is(err, domain.ErrConflict):
 		return huma.Error409Conflict("it clashes with something that already exists, or it changed since you loaded it")
+	case errors.Is(err, domain.ErrSignInAgain):
+		no := refuse("this needs a sign-in from the last ten minutes, so sign in again")
+		no.SignInAgain = true
+		return no
 	case errors.Is(err, domain.ErrForbidden):
 		return huma.Error403Forbidden("not allowed")
 	case errors.Is(err, errNotBuilt):

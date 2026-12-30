@@ -112,10 +112,10 @@ func (s *Service) Page(ctx context.Context, by domain.Actor, req core.PageReques
 				exact += "\n" + call.DecisionWhy
 			}
 			reason.Text = approvalText(call, runner) + before
-			if call.Tool == "propose_change" {
+			if call.Merges() {
 				// The responder reads the timeline again long after the request has ended.
 				exact = strings.Replace(exact, "Waiting for an admin to approve", "Asked an admin to approve", 1)
-				reason.Text += "\n" + s.room(i.Number)
+				reason.Text += "\n" + s.room(i.Number) + call.Place()
 			}
 		case domain.ReasonSeverity:
 			reason.Severity = i.Severity

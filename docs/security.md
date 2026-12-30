@@ -14,7 +14,7 @@ The agent has no shell, no files and no network of its own. Claude Code's incide
 If the agent is tricked, the most it can do is what the policy already allows without asking. Choose those rules with that in mind, and above all [the ones that stand in for a person](#rules-instead-of-a-person). Out of the box it starts in **observe** mode: it can read what runners offer, and every action waits for a person.
 
 - An approval runs exactly what you were shown. The text comes from the stored call, not from the model, whose own reason is shown apart and labelled.
-- A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when the tool server, script or repository that it covers changes.
+- A standing approval covers one tool on one runner for one incident, and never overrides a deny. It ends when that incident is resolved, also if it opens again, and when the tool server, script or repository that it covers changes.
 - Only a person can approve: signed in to the console, or in a chat where they linked their account and [turned approval on](#chat-accounts-and-approvals). API tokens and other agents can't.
 - Commands, network connections, repository changes and what a host doesn't list need a person each time, unless an admin wrote or approved a rule for exactly that.
 - The agent can't mark an incident fixed while its checks still fire, lower its severity below what the checks say, or publish a postmortem.
@@ -131,11 +131,56 @@ Everybody else still has to go through approvals and rules. A log line that tric
 ## Accounts and tokens
 
 - Passwords are hashed with Argon2id. Sign-in slows down after failures. With several replicas, each counts on its own.
+- **Whatever lets somebody sign in takes a sign-in from the last ten minutes**: a first password, adding or removing a passkey, linking single sign-on, and for admins adding a person, disabling or enabling an account, changing somebody's role, email address, password or link, and removing their passkeys. So a stolen session can't make itself a way in that lasts. It can still do whatever else the person may, such as approving an action, unless they [confirm that with a passkey](#your-passkey-before-you-approve). Your profile lists where you're signed in.
+- Admins change their own password in their profile, with the current one, and not under **People**.
+- **A passkey** signs somebody in without a password. The device has to check who's there, by a face, a finger or a PIN, and Firstline refuses it otherwise. Firstline only has the public half, so a copy of the database signs nobody in. It works at the address in `FIRSTLINE_PUBLIC_URL` and nowhere else, so a copied sign-in page gets nothing out of it. Whoever knows the phone's PIN can use it, though, and so can whoever gets into the Apple, Google or password manager account that syncs it.
+- Removing a passkey signs that person out everywhere else, because whoever has a lost phone has what's signed in on it. An admin can remove somebody's passkeys under **People**. A new password for somebody leaves them alone, unless the admin ticks the box for it.
+- Somebody with a passkey or a password can sign in without your provider. Firstline doesn't hear from the provider when they leave or change groups, so disable their account or change their role here too.
+- Signing in again tells the provider to ask who you are, whatever it remembers. If it says that it hasn't, the sign-in is refused. If it doesn't say (`auth_time`), the sign-in counts, and the server's log has a warning. Somebody at your unlocked computer could get through then.
 - Stored credentials are encrypted with `FIRSTLINE_SECRET_KEY`. Anyone with both the database and that key can read them, so keep them apart in backups if you can.
 - Session, API, runner and link tokens are stored only as hashes. So are the addresses that jobs report to, and the ping key. The UUID of a job in Healthchecks opens its address once the job has moved here, so an alert about it is stored with a hash of the UUID and without the UUID itself.
 - People who aren't admins can't point their paging channels at private addresses unless you list them in `FIRSTLINE_OUTBOUND_ALLOW`. Admins can: monitors and tool servers are often on private networks. The app on a phone can't, even an admin's.
 
 A token stops working if its creator is disabled, deleted or loses the admin role. The token list shows why. Restoring the account and its admin role restores an unexpired, unrevoked token.
+
+### Your passkey before you approve
+
+Everybody with a passkey can turn on **Ask for my passkey before I approve** in their profile. It's off until they do, and it only covers what they approve or change themselves. From then on, a stolen session, or a phone that was left unlocked, can't act for them.
+
+- It asks for each approval, each run of a tool that the rules would ask about, and each change to who or what may act: people and roles, API tokens, the rules, also when the responder suggested one, the responder's settings and what it publishes, plugins, tool servers, requests, stored secrets, repositories, runners, webhooks, and monitors and channels that send something to an address an admin chose. It also asks before it's turned off, and before a passkey is added or removed.
+- Denying, stopping, taking something away and answering questions never take a passkey, with one exception: removing a plugin that's switched off, because what you keep of it works again. Neither does what the rules allow without asking.
+- What the passkey signs is the text on the page: the action and its arguments, how it went before, your comment, and each pattern of a standing approval. If any of it changes in the meantime, or the script, the tool server, the request or the repository behind it does, nothing runs and you get a new question. A signature is good for one request, from the session that asked, for five minutes.
+- The **Approve** button goes away in that person's own chats, and doesn't work for them in a group. A chat can't ask for a passkey.
+- If all the passkeys are lost, another admin removes them under **People**, or `firstline remove-passkeys` does on the server. Both turn it off and sign the person out everywhere.
+
+It doesn't protect against:
+
+- malware on the phone or computer, or a browser extension that changes the page. The phone's prompt shows Firstline's address and not the action. The audit log has what was really signed.
+- somebody who knows the phone's PIN, or whose face or finger is stored on it, and whoever gets into the account that syncs the passkey.
+- another admin. They can remove your passkeys, set your password and approve as you. The audit log shows it, and such an approval has no signature.
+- somebody getting around a rule that goes by component. It means the components of the incident, and whoever may work on incidents or edit components and checks decides those without a passkey. For what must never run unasked, write the rule by tool, host or argument.
+- colleagues who approve without it, and actions that the rules allow without asking.
+- an API token with the `admin` scope that already exists. It can change the rules without a passkey, because a script has no finger. Making one takes your passkey, so delete the ones that nobody uses.
+- a session stolen while this is off. In the first ten minutes after signing in it can even add a passkey, and it can change the rules for as long as it lasts.
+- whoever runs the server or can write to its database.
+
+The audit log keeps what was signed, in `approval.signed`. An admin can check it without trusting Firstline's own check. Save the entry from `GET /api/v1/audit` as `entry.json`:
+
+```sh
+jq -j .data.statement entry.json > statement
+jq -r .data.clientData entry.json | base64 -d > client.json
+jq -r .data.signature entry.json | base64 -d > signature
+jq -r .data.publicKey entry.json | base64 -d | openssl pkey -pubin -inform DER -out key.pem
+(jq -r .data.authData entry.json | base64 -d; openssl dgst -sha256 -binary client.json) > signed
+
+# The passkey signed this answer of the browser.
+openssl dgst -sha256 -verify key.pem -signature signature signed
+# And the answer is about this text: both lines are the same.
+jq -r .challenge client.json
+openssl dgst -sha256 -binary statement | base64 | tr '+/' '-_' | tr -d =
+```
+
+It proves that this key signed this text. It proves nothing against somebody who controls the server, because they could have put another key there.
 
 ### Monitor and tool server credentials
 

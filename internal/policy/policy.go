@@ -60,8 +60,8 @@ func (e *Engine) Evaluate(ctx context.Context, req core.PolicyRequest) (core.Pol
 	if d.Effect == domain.EffectAllow && req.JustFailed {
 		d.Effect, d.Why = domain.EffectAsk, whyFailed
 	}
-	if d.Effect != domain.EffectAsk || req.Incident == nil {
-		return d, nil
+	if d.Effect != domain.EffectAsk || req.Incident == nil || !req.Incident.Status.Open() {
+		return d, nil // a standing approval ends with its incident
 	}
 	grants, err := e.store.Grants(ctx, req.Incident.ID)
 	if err != nil {

@@ -208,3 +208,19 @@ func TestRotaManagement(t *testing.T) {
 		must(t, f.s.DeleteRota(f.ctx, domain.System, r.ID))
 	})
 }
+
+// It has to come the way that a page does, or it tries the wrong browser.
+func TestThePasskeyLinkGoesWherePagesGo(t *testing.T) {
+	each(t, func(f *fixture) {
+		var got struct{ Title, URL string }
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { must(f.t, json.NewDecoder(r.Body).Decode(&got)) }))
+		defer server.Close()
+		f.s.d.OutboundAllow = []string{"127.0.0.1"}
+		f.restart()
+		ch := f.channel(f.user("Grace", domain.RoleResponder), "webhook", `{"url":"`+server.URL+`","secret":"supersecret"}`)
+		must(f.t, f.s.Channels().SendPasskeyLink(f.ctx, ch.ID))
+		if want := f.s.d.PublicURL.String() + "/app/me#passkeys"; got.URL != want || got.Title != "Try your passkey" {
+			f.t.Errorf("%+v, not %s", got, want)
+		}
+	})
+}

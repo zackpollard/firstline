@@ -333,6 +333,9 @@ func (a *App) prepare(ctx context.Context) error {
 		// The last good configuration is still in the database, and Watch tries again.
 		a.files.Load(ctx, a.cfg.ConfigDir)
 	}
+	if err := a.auth.AnnounceSigning(ctx); err != nil {
+		return fmt.Errorf("passkeys: %w", err)
+	}
 	return a.auth.AnnounceSetup(ctx)
 }
 

@@ -38,7 +38,13 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		if session != nil && !strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
 			s.renew(w, r, *session)
 		}
-		next.ServeHTTP(w, r.WithContext(WithPrincipal(ctx, p)))
+		ctx, err = s.readAnswer(WithPrincipal(ctx, p), p, r)
+		if err != nil {
+			s.logError(ctx, "couldn't check what a passkey signed", err)
+			refuse(w, http.StatusServiceUnavailable, "couldn't check your passkey, because the database didn't answer; try again in a moment")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -102,7 +108,7 @@ func needsOrigin(r *http.Request, p *Principal) bool {
 		return p.User != nil
 	}
 	switch r.URL.Path {
-	case "/api/v1/auth/login", "/api/v1/auth/setup", "/api/v1/auth/logout":
+	case "/api/v1/auth/login", "/api/v1/auth/setup", "/api/v1/auth/logout", "/api/v1/auth/passkey", "/api/v1/auth/passkey/options":
 		return true
 	}
 	return false

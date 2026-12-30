@@ -1,0 +1,23 @@
+{
+	"device": "Chrome's own test device, on Linux",
+	"browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+	"site": {
+		"domain": "localhost",
+		"origin": "http://localhost:8099"
+	},
+	"synced": true,
+	"created": {
+		"challenge": "cJwtqjsdRMYeqwbPB1Zue0ZC3L3tQQkZjoqM0vWWzZk=",
+		"clientData": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiY0p3dHFqc2RSTVllcXdiUEIxWnVlMFpDM0wzdFFRa1pqb3FNMHZXV3paayIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODA5OSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+		"authData": "SZYN5YgOjGh0NBcPZHZgW4/krrmihjLHmVzzuoMdl2NdAAAAAQECAwQFBgcIAQIDBAUGBwgAIJmj7V8+mjhlIwITnVipmCGbUXoKGDULn2BUUGn4yr20pQECAyYgASFYIARlC/EkPIPmc6z2or5VHD4x6x301B63EQ5e9cIrhZVWIlgglb7N3MS9GbMOwij1XF7s2zypxUVwWNg5dAIhX9bbBrU=",
+		"publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBGUL8SQ8g+ZzrPaivlUcPjHrHfTUHrcRDl71wiuFlVaVvs3cxL0Zsw7CKPVcXuzbPKnFRXBY2Dl0AiFf1tsGtQ=="
+	},
+	"used": {
+		"challenge": "NTK2py5oaIyTysl/edKR49VXBE+slLt9SrfE8yXH3SY=",
+		"id": "maPtXz6aOGUjAhOdWKmYIZtRegoYNQufYFRQafjKvbQ=",
+		"user": "dXNyX3JlY29yZGluZw==",
+		"clientData": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTlRLMnB5NW9hSXlUeXNsX2VkS1I0OVZYQkUtc2xMdDlTcmZFOHlYSDNTWSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODA5OSIsImNyb3NzT3JpZ2luIjpmYWxzZX0=",
+		"authData": "SZYN5YgOjGh0NBcPZHZgW4/krrmihjLHmVzzuoMdl2MdAAAAAg==",
+		"signature": "MEYCIQDlx+ffv0wSlXbx3AFDUereoc8Uh9S6qGEMkVFoQ1nCaQIhANYgyGKGrljG/Fv+kSYOGCr1A9PdV5bs/YF+DcoQdDbx"
+	}
+}

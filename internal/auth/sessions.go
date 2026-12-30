@@ -37,15 +37,22 @@ func (s *Service) cookie(name, value string, ttl time.Duration) *http.Cookie {
 	return c
 }
 
-// signIn joins the transaction that checked or provisioned the account.
-func (s *Service) signIn(ctx context.Context, u *domain.User, agent string) (*http.Cookie, error) {
+// signIn joins the transaction that checked or provisioned the account. The person proved who they are
+// at the given time. The audit log gets what they used, if there's more to say about it.
+func (s *Service) signIn(ctx context.Context, u *domain.User, agent string, at time.Time, with any) (*http.Cookie, error) {
 	now := s.deps.Clock.Now()
+	// The browser is about to forget the session it has, so whoever else has it must not go on with it.
+	if p := From(ctx); p != nil && p.SessionID != "" {
+		if err := s.endSession(ctx, "", p.SessionID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return nil, err
+		}
+	}
 	// Headers may hold any bytes and Postgres only takes UTF-8.
 	agent = strings.ToValidUTF8(agent[:min(len(agent), 512)], "?")
 	token := id.Token("")
 	session := domain.Session{
 		ID: id.New("ses"), UserID: u.ID, TokenHash: id.Hash(token), UserAgent: agent,
-		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(sessionLife),
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(sessionLife), SignedInAt: at,
 	}
 	if err := s.store.InsertSession(ctx, session); err != nil {
 		return nil, err
@@ -54,7 +61,7 @@ func (s *Service) signIn(ctx context.Context, u *domain.User, agent string) (*ht
 		return nil, err
 	}
 	u.LastLoginAt = &now
-	if err := s.store.AppendAudit(ctx, domain.UserActor(u.ID), "session.create", "session", session.ID, "", nil); err != nil {
+	if err := s.store.AppendAudit(ctx, domain.UserActor(u.ID), "session.create", "session", session.ID, "", with); err != nil {
 		return nil, err
 	}
 	return s.cookie(sessionName, token, sessionLife), nil
@@ -74,7 +81,7 @@ func (s *Service) session(ctx context.Context, token string) (*Principal, *domai
 	if err != nil || u.Disabled {
 		return nil, nil, err
 	}
-	return &Principal{User: publicUser(u), SessionID: v.ID, SignInEnds: &hard}, &v, nil
+	return &Principal{User: publicUser(u), SessionID: v.ID, SignInEnds: &hard, FreshUntil: v.SignedInAt.Add(freshFor)}, &v, nil
 }
 
 func (s *Service) renew(w http.ResponseWriter, r *http.Request, v domain.Session) {

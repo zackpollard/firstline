@@ -25,6 +25,11 @@ description = "Build the binary with the console inside"
 depends = ["web"]
 run = "CGO_ENABLED=0 go build -trimpath -o dist/firstline ./cmd/firstline"
 
+[tasks.browser]
+description = "Passkeys in the Chrome that's installed, against the binary"
+depends = ["build"]
+run = "node web/browser/passkeys.test.mjs dist/firstline"
+
 [tasks.postgres]
 description = "Start a throwaway Postgres for tests"
 run = "docker run --rm -d --name firstline-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql postgres:18-alpine -c fsync=off -c max_connections=400"

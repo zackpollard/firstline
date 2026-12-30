@@ -147,6 +147,41 @@ func TestACallSaysWhatWaitsForApproval(t *testing.T) {
 	})
 }
 
+// Somebody who's woken up shouldn't have to look for what waits for them.
+func TestAPageLeadsToWhatWaitsForApproval(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.email(f.u)
+		room := "https://firstline.example/app/incidents/1"
+		for _, tool := range []string{"docker_restart", "propose_change", ""} {
+			place := ""
+			if tool == "" { // a page about something else
+				f.request(false)
+			} else {
+				c := domain.ToolCall{IncidentID: &f.i.ID, Tool: tool, Class: domain.ClassWrite, Args: []byte(`{"title":"More workers","repository":"photos","files":["a"]}`), Status: domain.CallPendingApproval}
+				must(f.t, f.db.InsertToolCall(f.ctx, &c))
+				_, err := f.s.Page(f.ctx, domain.AgentActor("run"), core.PageRequest{IncidentID: f.i.ID, Kind: domain.ReasonApproval, RefID: c.ID})
+				must(f.t, err)
+				place = map[string]string{"docker_restart": "#needs", "propose_change": "#change-" + c.ID}[tool]
+			}
+			f.tick()
+			f.out.mu.Lock()
+			said := f.out.mail[len(f.out.mail)-1].Text
+			f.out.mu.Unlock()
+			var links []string
+			for word := range strings.FieldsSeq(said) {
+				if strings.HasPrefix(word, room) {
+					links = append(links, word)
+				}
+			}
+			if len(links) != 1 || links[0] != room+place {
+				f.t.Errorf("a page for %q leads to %v, want %q", tool, links, room+place)
+			}
+			f.ack(f.latest(), f.u)
+			f.clk.Advance(time.Minute)
+		}
+	})
+}
+
 // The exact arguments stay in the approval, and what looks like a secret stays there too.
 func TestAPageAboutAnApprovalHasNoSecret(t *testing.T) {
 	each(t, func(f *fixture) {

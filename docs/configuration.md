@@ -8,7 +8,7 @@ Any server variable can be given as `NAME_FILE` instead, naming a file that hold
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `FIRSTLINE_PUBLIC_URL` | `http://localhost:8080` | The address people use in a browser, with no path. Links in pages and emails start with it, and it decides whether cookies are HTTPS-only. |
+| `FIRSTLINE_PUBLIC_URL` | `http://localhost:8080` | The address people use in a browser, with no path. Links in pages and emails start with it, and it decides whether cookies are HTTPS-only. [Passkeys](#passkeys) work at this address and no other. |
 | `FIRSTLINE_LISTEN` | `:8080` | Address and port to listen on. |
 | `FIRSTLINE_STATUS_HOST` | | Serve the public status page on this host name, and the console on every other one. Without it, the status page is at `/` and the console at `/app/`. |
 | `FIRSTLINE_STATUS_URL` | | The address of the status page people use, when that's a [published copy](../deploy/cloudflare/README.md), such as `https://status.example.com`. It can have a path. Links to pages in emails, webhooks, feeds, `status.json` and the console then lead there. Links to confirm a subscription or unsubscribe still lead to Firstline, so it needs an address of its own that subscribers can reach. |
@@ -49,6 +49,31 @@ Then recreate the container. The public authorities still count. The file has to
 
 For a directory of its own, set `SSL_CERT_DIR` to `/etc/ssl/certs:/that/directory`. Firstline passes that variable and `SSL_CERT_FILE` on to Claude Code, so keep the public authorities in whatever you set.
 
+### Passkeys
+
+Everybody can add [passkeys](passkeys.md) in their profile, and then sign in with their face, a fingerprint or a PIN. They can also have Firstline ask for it before they approve something. Browsers only allow that at an `https://` address with a name, and at `http://localhost` on the same computer. They refuse IP addresses, also with HTTPS, and names without HTTPS. So give Firstline a name, put a reverse proxy with a certificate in front of it, and set `FIRSTLINE_PUBLIC_URL` to the address that people open. With [Caddy](https://caddyserver.com), which gets the certificate by itself, the whole configuration can be:
+
+```
+firstline.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+- The name doesn't have to be known outside your network. `firstline.home.arpa` works too, but only you can make a certificate for it, so each phone and computer has to trust your authority. If somebody clicks away the browser's warning about a certificate, the browser still refuses passkeys.
+- A passkey belongs to the host name. If you change that in `FIRSTLINE_PUBLIC_URL`, nobody can sign in with the ones they have. They show up in the profile as made for the old name, and everybody adds new ones. Another port is fine.
+- Whoever approves with a passkey sends its answer in the header `Firstline-Passkey`, of up to 32 KB and usually 1 KB. Caddy, nginx and Traefik pass it on as they are. If a proxy of yours only lets some headers through, add it. The console says so when it goes missing.
+- After a new address nobody is asked for a passkey either, because nobody could answer. Firstline logs at the start how many people that concerns, and tells them through their channels. Each is asked again once they've added one for the new address.
+- Passwords and single sign-on work as before. Nobody needs a passkey, and the sign-in page only offers them once somebody has one.
+
+For somebody who has lost theirs, an admin removes them under **Settings > People**. If nobody can sign in to do that, two commands help, in the container:
+
+```sh
+docker compose exec firstline firstline remove-passkeys ada@example.com
+docker compose exec firstline firstline reset-password ada@example.com
+```
+
+Both sign the person out everywhere. The first leaves the password and single sign-on alone, and they approve without a passkey until they turn that on again, and the second leaves the passkeys alone.
+
 ## Responder
 
 | Variable | Default | What it does |
@@ -85,6 +110,8 @@ When a sign-in fails, the page says what to do and the server's log says why. Th
 | `identity` | The provider's answer was missing something or couldn't be verified. |
 | `account` | Nobody here matches, the account is disabled, or the person has no role. |
 | `link` | Linking has to start from your profile, in a session that's still signed in. |
+| `recent` | Linking needs a sign-in from the last ten minutes. The page asks for one and goes back to your profile. |
+| `unasked` | Somebody had to sign in again, and the provider let them through without asking. It should ask when it gets `prompt=login`, and otherwise say in `auth_time` when it last did. |
 
 ## Email
 

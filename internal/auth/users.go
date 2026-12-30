@@ -77,6 +77,9 @@ func (s *Service) CreateUser(ctx context.Context, by domain.Actor, user domain.U
 	if err := s.authorize(ctx, by, ""); err != nil {
 		return nil, err
 	}
+	if err := s.fresh(ctx); err != nil {
+		return nil, err
+	}
 	u, err := newUser(user)
 	if err != nil {
 		return nil, err
@@ -127,23 +130,27 @@ func (s *Service) keepAdmin(ctx context.Context, before, after domain.User) erro
 // row has changed since then, because an old copy could restore a role that an
 // admin or the sign-on provider has just taken away.
 func (s *Service) UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error) {
-	return s.updateUser(ctx, by, user, "")
+	return s.updateUser(ctx, by, user, "", false)
 }
 
 // UpdateUserWithPassword also sets a password, in the same transaction, and ends the
-// user's sessions.
-func (s *Service) UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error) {
+// user's sessions. Their passkeys keep working, unless they're to go as well.
+func (s *Service) UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string, removePasskeys bool) (*domain.User, error) {
 	if err := s.authorize(ctx, by, ""); err != nil {
 		return nil, err
+	}
+	// It would be a way around the current password.
+	if by.Kind == domain.ActorUser && by.ID == user.ID {
+		return nil, domain.Invalid("password", "change your own password in your profile")
 	}
 	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return nil, err
 	}
-	return s.updateUser(ctx, by, user, hash)
+	return s.updateUser(ctx, by, user, hash, removePasskeys)
 }
 
-func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.User, passwordHash string) (*domain.User, error) {
+func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.User, passwordHash string, removePasskeys bool) (*domain.User, error) {
 	var out *domain.User
 	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
 		old, err := s.store.User(ctx, user.ID)
@@ -175,6 +182,11 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 		if err := s.authorize(ctx, by, self); err != nil {
 			return err
 		}
+		if privileged {
+			if err := s.fresh(ctx); err != nil {
+				return err
+			}
+		}
 		if err := validateUser(&u); err != nil {
 			return err
 		}
@@ -187,6 +199,11 @@ func (s *Service) updateUser(ctx context.Context, by domain.Actor, user domain.U
 		if passwordHash != "" {
 			if err := s.store.AppendAudit(ctx, by, "user.password.reset", "user", u.ID, u.Name, nil); err != nil {
 				return err
+			}
+			if removePasskeys {
+				if _, err := s.deletePasskeys(ctx, by, u, ""); err != nil {
+					return err
+				}
 			}
 		}
 		if u.Disabled || passwordHash != "" {
@@ -229,6 +246,9 @@ func (s *Service) DeleteUser(ctx context.Context, by domain.Actor, userID string
 func (s *Service) UnlinkSSO(ctx context.Context, by domain.Actor, userID string) (*domain.User, error) {
 	var u domain.User
 	err := s.adminTx(ctx, by, func(ctx context.Context) error {
+		if err := s.fresh(ctx); err != nil {
+			return err
+		}
 		old, err := s.store.User(ctx, userID)
 		if err != nil {
 			return err

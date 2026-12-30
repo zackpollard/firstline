@@ -67,6 +67,28 @@ func checkPassword(ctx context.Context, hash, password string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, key) == 1 && valid, nil
 }
 
+// ownPassword checks the current password of somebody who's signed in. Guesses get as slow as at the
+// login: whoever has a stolen session could otherwise find it out here. They only slow down that session,
+// so its owner can still change the password in theirs.
+func (s *Service) ownPassword(ctx context.Context, u domain.User, session, current string) error {
+	key := []string{"own:" + u.ID + "/" + session}
+	if err := s.limit.begin(ctx, key, s.deps.Clock); err != nil {
+		return tooMany("current", err)
+	}
+	result := unchecked
+	defer func() { s.limit.finish(key, "", s.deps.Clock.Now(), result) }()
+	ok, err := checkPassword(ctx, u.PasswordHash, current)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		result = wrong
+		return domain.Invalid("current", "the current password is incorrect")
+	}
+	result = right
+	return nil
+}
+
 func (s *Service) SetPassword(ctx context.Context, userID, current, next string) error {
 	if !isPerson(ctx, userID) {
 		return domain.ErrForbidden
@@ -83,15 +105,13 @@ func (s *Service) SetPassword(ctx context.Context, userID, current, next string)
 		keep = p.SessionID
 	}
 	if u.HasPassword {
-		ok, err := checkPassword(ctx, u.PasswordHash, current)
-		if err != nil {
+		if err := s.ownPassword(ctx, u, keep, current); err != nil {
 			return err
-		}
-		if !ok {
-			return domain.Invalid("current", "the current password is incorrect")
 		}
 	} else if keep == "" {
 		return domain.ErrForbidden
+	} else if err := s.fresh(ctx); err != nil {
+		return err
 	}
 	hash, err := hashPassword(ctx, next)
 	if err != nil {

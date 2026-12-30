@@ -46,11 +46,12 @@ func newConsole(db *store.Store, clk *clock.Fake) console {
 	projector := status.New(status.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Log: log})
 	d := incident.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log}
 	signals := ingest.New(ingest.Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log})
-	mux := http.NewServeMux()
+	mux, public := http.NewServeMux(), &url.URL{Scheme: "https", Host: "fl.example"}
 	a := New(mux, Deps{Store: db, Clock: clk, Publisher: pub, Settings: settings, Projector: projector, Log: log, Tools: realTools(db, clk),
+		Accounts:  auth.New(auth.Deps{Store: db, Clock: clk, Config: &config.Config{PublicURL: public}}),
 		Incidents: incident.New(d), Maintenance: incident.NewMaintenance(d), Responder: overviewResponder{},
 		Signals:  signals,
-		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: &url.URL{Scheme: "https", Host: "fl.example"}, DataDir: os.TempDir()}),
+		Monitors: monitor.New(monitor.Deps{Store: db, Sink: signals, Clock: clk, Publisher: pub, Log: log, PublicURL: public, DataDir: os.TempDir()}),
 	})
 	return console{a, mux}
 }
@@ -65,7 +66,7 @@ func (c console) requestVersion(t *testing.T, role domain.Role, method, path, ve
 	t.Helper()
 	ctx := t.Context()
 	if role != "" {
-		ctx = auth.WithPrincipal(ctx, &auth.Principal{User: &domain.User{ID: "ada", Role: role}})
+		ctx = auth.WithPrincipal(ctx, &auth.Principal{User: &domain.User{ID: "ada", Role: role}, FreshUntil: c.Clock.Now().Add(time.Minute)})
 	}
 	req := httptest.NewRequestWithContext(ctx, method, "/api/v1"+path, strings.NewReader(body))
 	if body != "" {

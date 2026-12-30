@@ -10,6 +10,9 @@ import (
 
 // Principal is who is behind a request: a signed-in user, or an API token.
 type Principal struct {
+	// FreshUntil is how long a session counts as a recent sign-in, see fresh.
+	FreshUntil time.Time
+
 	User      *domain.User
 	SessionID string
 	// SignInEnds is when a session is over, however often it's used.

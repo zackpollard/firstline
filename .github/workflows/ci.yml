@@ -69,6 +69,20 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci && npm run build && cp -r build/. ../internal/webui/dist
+        working-directory: web
+      - run: go build -o dist/firstline ./cmd/firstline
+      - run: node web/browser/passkeys.test.mjs dist/firstline # in the Chrome that this machine has
+
   deploy:
     runs-on: ubuntu-latest
     steps:

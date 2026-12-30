@@ -178,6 +178,12 @@ func (a *API) registerPaging() {
 		}
 		return None{}, a.Channels.Test(ctx, in.ID)
 	})
+	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/{id}/passkey-link", "sendPasskeyLink", "Send a link to try your passkey where pages reach you", func(ctx context.Context, in *ByID) (None, error) {
+		if _, err := channel(ctx, in.ID); err != nil {
+			return None{}, err
+		}
+		return None{}, a.Channels.SendPasskeyLink(ctx, in.ID)
+	})
 	handle(a, domain.RoleViewer, tagPaging, http.MethodPost, "/channels/{id}/night-test", "planNightTest", "Send the test in two hours, when the phone sleeps", func(ctx context.Context, in *ByID) (*domain.Channel, error) {
 		if _, err := channel(ctx, in.ID); err != nil {
 			return nil, err

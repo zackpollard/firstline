@@ -22,6 +22,7 @@ const (
 	oidcPath     = "/api/v1/auth/oidc/"
 	flowName     = "firstline_oidc"
 	flowLifetime = 10 * time.Minute
+	home         = "/app/"
 )
 
 type provider struct {
@@ -73,6 +74,7 @@ type flow struct {
 	Next        string    `json:"next"`
 	LinkUser    string    `json:"linkUser,omitempty"`
 	LinkSession string    `json:"linkSession,omitempty"`
+	Again       bool      `json:"again,omitempty"` // the provider is to ask who it is, whatever it remembers
 }
 
 func (s *Service) OIDCHandler() http.Handler {
@@ -82,17 +84,25 @@ func (s *Service) OIDCHandler() http.Handler {
 	return mux
 }
 
-// oidcError sends the browser back with a short code. The log has the reason.
-func (s *Service) oidcError(w http.ResponseWriter, r *http.Request, code string, err error) {
+// oidcError sends the browser back with a short code. The log has the reason. The next try goes on to
+// the same place.
+func (s *Service) oidcError(w http.ResponseWriter, r *http.Request, f flow, code string, err error) {
 	s.deps.Log.WarnContext(r.Context(), "single sign-on failed", "step", code, "error", err)
-	http.Redirect(w, r, "/app/login?error="+code, http.StatusFound)
+	q := url.Values{"error": {code}}
+	if f.Next != "" && f.Next != home {
+		q.Set("next", f.Next)
+	}
+	if f.Again {
+		q.Set("again", "1")
+	}
+	http.Redirect(w, r, home+"login?"+q.Encode(), http.StatusFound)
 }
 
 func nextPath(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || len(raw) > 1536 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") ||
 		strings.HasPrefix(u.Path, "//") || strings.ContainsAny(u.Path, "\\") || strings.IndexFunc(u.Path, unicode.IsControl) >= 0 {
-		return "/app/"
+		return home
 	}
 	return raw
 }
@@ -100,81 +110,89 @@ func nextPath(raw string) string {
 func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	f := flow{State: id.Token(""), Nonce: id.Token(""), Verifier: oauth2.GenerateVerifier(),
-		Expires: s.deps.Clock.Now().Add(flowLifetime), Next: nextPath(r.URL.Query().Get("next"))}
+		Expires: s.deps.Clock.Now().Add(flowLifetime), Next: nextPath(r.URL.Query().Get("next")), Again: r.URL.Query().Get("again") == "1"}
 	if r.URL.Query().Get("link") == "1" {
 		p := From(r.Context())
 		if p == nil || p.Token != nil || p.User == nil || p.SessionID == "" {
-			s.oidcError(w, r, "link", errors.New("linking needs a signed-in person"))
+			s.oidcError(w, r, f, "link", errors.New("linking needs a signed-in person"))
 			return
 		}
 		// Without this, another site could sign someone's browser in to the attacker's
 		// provider account and then link that account to theirs.
 		if !s.fromConsole(r) {
-			s.oidcError(w, r, "link", errors.New("linking has to start from the console's own pages"))
+			s.oidcError(w, r, f, "link", errors.New("linking has to start from the console's own pages"))
+			return
+		}
+		if err := s.fresh(r.Context()); err != nil {
+			f.Again = true
+			s.oidcError(w, r, f, "recent", err)
 			return
 		}
 		f.LinkUser, f.LinkSession = p.User.ID, p.SessionID
 	}
 	provider, err := s.discover(r.Context())
 	if err != nil {
-		s.oidcError(w, r, "provider", err)
+		s.oidcError(w, r, f, "provider", err)
 		return
 	}
 	sealed, err := provider.box.SealJSON(provider.oauth.RedirectURL, f)
 	if err != nil {
-		s.oidcError(w, r, "state", err)
+		s.oidcError(w, r, f, "state", err)
 		return
 	}
 	http.SetCookie(w, s.cookie(flowName, sealed, flowLifetime))
-	dest := provider.oauth.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier))
-	http.Redirect(w, r, dest, http.StatusFound)
+	options := []oauth2.AuthCodeOption{oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)}
+	if f.Again {
+		options = append(options, askAgain...)
+	}
+	http.Redirect(w, r, provider.oauth.AuthCodeURL(f.State, options...), http.StatusFound)
 }
 
 func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.SetCookie(w, s.cookie(flowName, "", 0))
+	var f flow
 	cookie, err := r.Cookie(s.cookieName(flowName))
 	if err != nil {
-		s.oidcError(w, r, "state", fmt.Errorf("this browser has no sign-in in progress; it took over %s, was already finished, or began at an address other than %s",
+		s.oidcError(w, r, f, "state", fmt.Errorf("this browser has no sign-in in progress; it took over %s, was already finished, or began at an address other than %s",
 			flowLifetime, s.deps.Config.PublicURL))
 		return
 	}
 	ctx := oidc.ClientContext(r.Context(), s.client)
 	provider, err := s.discover(ctx)
 	if err != nil {
-		s.oidcError(w, r, "provider", err)
+		s.oidcError(w, r, f, "provider", err)
 		return
 	}
-	var f flow
 	q := r.URL.Query()
 	if provider.box.OpenJSON(provider.oauth.RedirectURL, cookie.Value, &f) != nil || f.State == "" ||
 		q.Get("state") != f.State || !s.deps.Clock.Now().Before(f.Expires) {
-		s.oidcError(w, r, "state", errors.New("the sign-in took too long, or came back to a different browser"))
+		s.oidcError(w, r, f, "state", errors.New("the sign-in took too long, or came back to a different browser"))
 		return
 	}
-	claimed, err := s.store.ConsumeOIDCState(ctx, id.Hash(f.State), f.Expires)
+	claimed, err := s.store.ConsumeSignIn(ctx, "oidc", id.Hash(f.State), f.Expires)
 	if err == nil && !claimed {
 		err = errors.New("this sign-in was already used")
 	}
 	if err != nil {
-		s.oidcError(w, r, "state", err)
+		s.oidcError(w, r, f, "state", err)
 		return
 	}
 	if f.LinkUser != "" {
 		p := From(ctx)
 		if p == nil || p.User == nil || p.Token != nil || p.User.ID != f.LinkUser || p.SessionID != f.LinkSession {
-			s.oidcError(w, r, "link", errors.New("the session that started linking has ended"))
+			s.oidcError(w, r, f, "link", errors.New("the session that started linking has ended"))
 			return
 		}
 	}
 	if q.Get("code") == "" || q.Has("error") {
-		s.oidcError(w, r, "code", fmt.Errorf("the provider answered %q", q.Get("error")))
+		s.oidcError(w, r, f, "code", fmt.Errorf("the provider answered %q", q.Get("error")))
 		return
 	}
 	token, err := provider.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
-		s.oidcError(w, r, "exchange", err)
+		s.oidcError(w, r, f, "exchange", err)
 		return
 	}
 	raw, _ := token.Extra("id_token").(string)
@@ -183,21 +201,26 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("the identity token has no subject, the wrong nonce, or has expired")
 	}
 	if err != nil {
-		s.oidcError(w, r, "identity", err)
+		s.oidcError(w, r, f, "identity", err)
 		return
 	}
 	var claims map[string]any
 	if err := identity.Claims(&claims); err != nil {
-		s.oidcError(w, r, "identity", err)
+		s.oidcError(w, r, f, "identity", err)
+		return
+	}
+	at, err := s.signedInAt(ctx, claims, f.Again)
+	if err != nil {
+		s.oidcError(w, r, f, "unasked", err)
 		return
 	}
 	if err := s.addUserInfo(ctx, provider, token, identity.Subject, claims); err != nil {
-		s.oidcError(w, r, "identity", err)
+		s.oidcError(w, r, f, "identity", err)
 		return
 	}
-	session, err := s.oidcLogin(ctx, f, identity.Subject, claims, r.UserAgent())
+	session, err := s.oidcLogin(ctx, f, identity.Subject, claims, at, r.UserAgent())
 	if err != nil {
-		s.oidcError(w, r, "account", err)
+		s.oidcError(w, r, f, "account", err)
 		return
 	}
 	if session != nil {

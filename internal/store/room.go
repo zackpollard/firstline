@@ -209,11 +209,13 @@ func (s *Store) RecentToolCalls(ctx context.Context, before time.Time, limit int
 
 // Grants ----------------------------------------------------------------------
 
+// Grants returns the standing approvals of an incident, without those from before it reopened.
 func (s *Store) Grants(ctx context.Context, incidentID string) ([]domain.Grant, error) {
 	return all(ctx, s, func(r scanner) (g domain.Grant, err error) {
 		err = r.Scan(&g.ID, &g.IncidentID, &g.Tool, &g.RunnerID, jsonCol{&g.Args}, &g.CreatedBy, timeCol{&g.CreatedAt})
 		return g, err
-	}, `SELECT id, incident_id, tool, runner_id, args, created_by, created_at FROM grants WHERE incident_id = ? ORDER BY created_at, id`, incidentID)
+	}, `SELECT id, incident_id, tool, runner_id, args, created_by, created_at FROM grants WHERE incident_id = ?
+ AND created_at >= (SELECT active_since FROM incidents WHERE id = grants.incident_id) ORDER BY created_at, id`, incidentID)
 }
 
 func (s *Store) InsertGrant(ctx context.Context, g *domain.Grant) error {

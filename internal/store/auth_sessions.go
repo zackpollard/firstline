@@ -7,16 +7,16 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-const sessionCols = "id, token_hash, user_id, user_agent, created_at, last_seen_at, expires_at, warned_at"
+const sessionCols = "id, token_hash, user_id, user_agent, created_at, last_seen_at, expires_at, warned_at, signed_in_at"
 
 func scanSession(r scanner) (v domain.Session, err error) {
-	err = r.Scan(&v.ID, &v.TokenHash, &v.UserID, &v.UserAgent, timeCol{&v.CreatedAt}, timeCol{&v.LastSeenAt}, timeCol{&v.ExpiresAt}, timePtrCol{&v.WarnedAt})
+	err = r.Scan(&v.ID, &v.TokenHash, &v.UserID, &v.UserAgent, timeCol{&v.CreatedAt}, timeCol{&v.LastSeenAt}, timeCol{&v.ExpiresAt}, timePtrCol{&v.WarnedAt}, timeCol{&v.SignedInAt})
 	return v, err
 }
 
 func (s *Store) InsertSession(ctx context.Context, v domain.Session) error {
-	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?)`,
-		v.ID, v.TokenHash, v.UserID, v.UserAgent, ms(v.CreatedAt), ms(v.LastSeenAt), ms(v.ExpiresAt), msPtr(v.WarnedAt))
+	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+		v.ID, v.TokenHash, v.UserID, v.UserAgent, ms(v.CreatedAt), ms(v.LastSeenAt), ms(v.ExpiresAt), msPtr(v.WarnedAt), ms(v.SignedInAt))
 	return err
 }
 
@@ -51,7 +51,14 @@ func (s *Store) PruneAuth(ctx context.Context, now time.Time) error {
 	if _, err := s.exec(ctx, "DELETE FROM sessions WHERE expires_at <= ?", ms(now)); err != nil {
 		return err
 	}
-	_, err := s.exec(ctx, "DELETE FROM leases WHERE name LIKE 'oidc:%' AND expires_at <= ?", ms(now))
+	if _, err := s.exec(ctx, "DELETE FROM passkey_requests WHERE expires_at <= ?", ms(now)); err != nil {
+		return err
+	}
+	// What says that an address changed stays, or it would be told again at the next start.
+	if _, err := s.exec(ctx, "DELETE FROM account_notices WHERE sent_at <= ? AND id NOT LIKE 'moved:%'", ms(now.AddDate(0, 0, -30))); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, "DELETE FROM leases WHERE (name LIKE 'oidc:%' OR name LIKE 'passkey:%') AND expires_at <= ?", ms(now))
 	return err
 }
 

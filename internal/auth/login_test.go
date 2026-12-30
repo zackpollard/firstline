@@ -178,6 +178,24 @@ func TestChangePasswordAndDisable(t *testing.T) {
 		ctx := WithPrincipal(f.ctx, f.who(c))
 		next := "new long test password"
 		invalid(t, f.SetPassword(ctx, u.ID, "wrong", next), "current")
+		// Even the right one isn't checked so soon after a wrong one, and the wait gets longer.
+		for range 6 {
+			if err := f.SetPassword(ctx, u.ID, password, next); err == nil || !strings.Contains(err.Error(), "too many attempts") {
+				t.Fatalf("a guess was checked at once: %v", err)
+			}
+			f.clk.Advance(8 * time.Second)
+			invalid(t, f.SetPassword(ctx, u.ID, "wrong", next), "current")
+		}
+		f.clk.Advance(7 * time.Second)
+		if err := f.SetPassword(ctx, u.ID, password, next); err == nil || !strings.Contains(err.Error(), "too many attempts") {
+			t.Fatalf("the wait doesn't grow: %v", err)
+		}
+		f.clk.Advance(time.Second)
+		// Nobody else has to wait, and neither does this person in another browser.
+		if err := f.SetPassword(WithPrincipal(f.ctx, f.who(other)), u.ID, "wrong", next); err == nil || strings.Contains(err.Error(), "too many attempts") {
+			t.Fatalf("somebody else's guesses keep them out: %v", err)
+		}
+		must(t, f.SetPassword(WithPrincipal(f.ctx, f.who(f.login(t, admin))), admin.ID, password, password))
 		if f.who(other) == nil {
 			t.Fatal("failed password change revoked sessions")
 		}

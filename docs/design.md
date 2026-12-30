@@ -180,7 +180,7 @@ The amd64 and arm64 images use Debian slim and run `firstline healthcheck`.
 
 ## Security
 
-- **Console sign-in:** OIDC (Authentik and others) plus local accounts. Roles: viewer, responder, admin.
+- **Console sign-in:** OIDC (Authentik and others) plus local accounts, with a password or a passkey. Roles: viewer, responder, admin.
 - **Runner identity:**
   - Each runner gets a token on enrolment, then a per-runner key pair.
   - Runners connect outbound, so they need no inbound port and the core needs no SSH access to runner hosts.

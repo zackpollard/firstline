@@ -555,7 +555,8 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(may, func(d decider) bool { return d.account == u.Account && d.user.ID == user.ID }) {
+	n := slices.IndexFunc(may, func(d decider) bool { return d.account == u.Account && d.user.ID == user.ID })
+	if n < 0 {
 		return domain.ErrForbidden
 	}
 	out.room.member = u.Account // so nobody else can confirm it
@@ -588,10 +589,16 @@ func (s *Service) decide(ctx context.Context, out *response, user domain.User, u
 	if verb != "deny" && verb != "back" && c.NeedsAdmin() && user.Role != domain.RoleAdmin {
 		return domain.Conflict("%s You can deny it.", domain.AdminOnly) // which leaves the button to an admin
 	}
+	if verb == "approve" && may[n].signs {
+		return domain.Conflict(signsElsewhere) // and this one to the others
+	}
 	if verb == "approve" || verb == "back" {
 		return s.turnOver(ctx, out, u, verb, c, preview, digest)
 	}
 	if _, err = s.Tools.Decide(ctx, user.ID, c.ID, core.ApprovalDecision{Approve: verb == "allow"}); err != nil {
+		if _, ok := errors.AsType[*core.NeedsPasskey](err); ok {
+			return domain.Conflict(signsElsewhere)
+		}
 		return err
 	}
 	out.answer = "Approved for one run."

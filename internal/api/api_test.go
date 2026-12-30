@@ -46,7 +46,7 @@ func TestOpenAPIFileIsCurrent(t *testing.T) {
 
 // Every operation must say who may call it. Only these are open to anyone.
 func TestOnlyKnownOperationsAreOpen(t *testing.T) {
-	open := map[string]bool{"signInOptions": true, "setup": true, "login": true, "logout": true, "recordChange": true}
+	open := map[string]bool{"signInOptions": true, "setup": true, "login": true, "logout": true, "askWhoItIs": true, "loginWithPasskey": true, "recordChange": true}
 	for path, item := range New(http.NewServeMux(), Deps{}).OpenAPI().Paths {
 		raw, _ := json.Marshal(item)
 		var ops map[string]struct {
