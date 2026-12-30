@@ -18,6 +18,9 @@ const (
 	nightTestIn    = 2 * time.Hour
 	nightTestRetry = 15 * time.Second
 	nightTestTries = 5 * time.Minute
+
+	accountRetry = time.Minute
+	accountTries = 24 * time.Hour
 )
 
 // signInLeads are how long before a sign-in ends its owner hears about it. The second time is for
@@ -35,7 +38,8 @@ func (*Notices) Wakes() []string { return []string{core.EventSettingsChanged} }
 
 func (n *Notices) Tick(ctx context.Context) (time.Time, error) {
 	next, err := n.nightTests(ctx)
-	return next, errors.Join(err, n.signIns(ctx))
+	again, problem := n.accounts(ctx)
+	return earlier(next, again), errors.Join(err, problem, n.signIns(ctx))
 }
 
 func (n *Notices) nightTests(ctx context.Context) (time.Time, error) {
@@ -114,42 +118,79 @@ func (n *Notices) signIn(ctx context.Context, v domain.Session, device string, n
 	}) {
 		return err
 	}
-	list, err := n.s.d.Store.Channels(ctx, v.UserID)
+	list, err := n.quiet(ctx, v.UserID)
 	if err != nil {
 		return err
 	}
-	list = slices.DeleteFunc(list, func(ch domain.Channel) bool {
-		// A phone call is for a page, and a group doesn't need to know.
-		e, _ := channels.Providers.Lookup(string(ch.Kind))
-		return !ch.Enabled || ch.UrgentOnly || e.Has("title") || n.s.group(ctx, ch)
-	})
 	if len(list) == 0 || !n.s.warned.Allow(now, v.ID, 1) {
 		return nil
 	}
 	if told, err := n.s.d.Store.WarnSession(ctx, v, now); err != nil || !told {
 		return err
 	}
-	// Whoever takes over from here on wouldn't know that nothing went out.
+	went, later, err := n.tell(ctx, list, signInMessage(v, device, local(user, v.ExpiresAt).Format("Monday 2 January"), n.s.d.PublicURL.String()))
+	if !went && later {
+		return errors.Join(err, n.s.d.Store.UnwarnSession(context.WithoutCancel(ctx), v, now)) // tried again within the hour
+	}
+	return err
+}
+
+// quiet are the channels for what only its owner should hear, and what isn't worth a page.
+func (n *Notices) quiet(ctx context.Context, userID string) ([]domain.Channel, error) {
+	list, err := n.s.d.Store.Channels(ctx, userID)
+	return slices.DeleteFunc(list, func(ch domain.Channel) bool {
+		// A phone call is for a page, and a group doesn't need to know.
+		e, _ := channels.Providers.Lookup(string(ch.Kind))
+		return !ch.Enabled || ch.UrgentOnly || e.Has("title") || n.s.group(ctx, ch)
+	}), err
+}
+
+// tell sends a message to all of them. It reports whether it went out anywhere, and whether it could
+// where it didn't. What comes next has to know that, so this ends even if Firstline does.
+func (n *Notices) tell(ctx context.Context, list []domain.Channel, m channels.Message) (went, later bool, err error) {
 	ctx = context.WithoutCancel(ctx)
-	m := signInMessage(v, device, local(user, v.ExpiresAt).Format("Monday 2 January"), n.s.d.PublicURL.String())
-	var went, later atomic.Bool
+	var sent, again atomic.Bool
 	var jobs []func() error
 	for _, ch := range list {
 		jobs = append(jobs, func() error {
 			failed, err := n.s.Channels().send(ctx, ch, m, nil)
 			if failed == nil {
-				went.Store(true)
+				sent.Store(true)
 			} else if !channels.Refused(failed) {
-				later.Store(true)
+				again.Store(true)
 			}
 			return err
 		})
 	}
 	err = parallel(jobs)
-	if !went.Load() && later.Load() {
-		return errors.Join(err, n.s.d.Store.UnwarnSession(ctx, v, now)) // tried again within the hour
+	return sent.Load(), again.Load(), err
+}
+
+// accounts tells people what changed about how they sign in and approve. They know, unless it was
+// somebody else.
+func (n *Notices) accounts(ctx context.Context) (next time.Time, err error) {
+	waiting, err := n.s.d.Store.AccountNotices(ctx)
+	if err != nil {
+		return next, err
 	}
-	return err
+	now := n.s.d.Clock.Now()
+	var problems []error
+	for _, v := range waiting {
+		list, err := n.quiet(ctx, v.UserID)
+		if err != nil {
+			return next, errors.Join(append(problems, err)...)
+		}
+		went, later, err := n.tell(ctx, list, channels.Message{Title: v.Title, Body: v.Body,
+			URL: n.s.d.PublicURL.JoinPath("app", "me").String() + "#passkeys", CanWait: true, Final: true})
+		if !went && later && now.Before(v.CreatedAt.Add(accountTries)) {
+			next = now.Add(accountRetry)
+			problems = append(problems, err)
+			continue
+		}
+		// Only now: hearing it twice after a crash is better than never.
+		problems = append(problems, err, n.s.d.Store.EndAccountNotice(context.WithoutCancel(ctx), v.ID, now))
+	}
+	return next, errors.Join(problems...)
 }
 
 func signInMessage(v domain.Session, device, day, address string) channels.Message {
@@ -176,11 +217,13 @@ func sameBrowser(a, b string) bool {
 	return numbers.ReplaceAllString(a, "") == numbers.ReplaceAllString(b, "")
 }
 
-// group reports whether a channel is a chat with others in it.
+// group reports whether a channel is a chat with others in it. A chat app's webhook address doesn't say
+// where it leads, and it's hardly ever a private chat.
 func (s *Service) group(ctx context.Context, ch domain.Channel) bool {
 	app, err := s.Chat(ctx, ch)
 	if err != nil {
-		return false
+		e, _ := channels.Providers.Lookup(string(ch.Kind))
+		return errors.Is(err, domain.ErrForbidden) && e.Has("chat")
 	}
 	_, account := app.Address()
 	return account == ""

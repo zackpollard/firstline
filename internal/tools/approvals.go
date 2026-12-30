@@ -186,6 +186,23 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	if err != nil {
 		return err
 	}
+	var grant *domain.Grant
+	if decision.Grant != nil {
+		if domain.IsCommand(call.Tool) {
+			return domain.Invalid("grant", "approve one command at a time")
+		}
+		if n := p.tool.request; n != nil && n.request.Ask != "policy" {
+			return domain.Invalid("grant", "approve this request only once")
+		}
+		if grant, err = newGrant(user, call, p, *decision.Grant); err != nil {
+			return err
+		}
+	}
+	// Nothing has been written yet, and everything it goes by was read after the lock.
+	signed, err := s.signedApproval(ctx, user, call, decision.Comment, decision.Signed, grant)
+	if err != nil {
+		return err
+	}
 	if call.Tool == propose {
 		c, err := s.Store.Change(ctx, call.ID)
 		if err != nil {
@@ -203,22 +220,21 @@ func (s *Service) approve(ctx context.Context, user domain.User, call domain.Too
 	if err := s.auditKeys(ctx, user, call, p.runnerName()); err != nil {
 		return err
 	}
-	name := call.ActionName(p.runnerName())
+	name, how := call.ActionName(p.runnerName()), ""
 	body := decision.Comment
-	if decision.Grant != nil {
-		if domain.IsCommand(call.Tool) {
-			return domain.Invalid("grant", "approve one command at a time")
-		}
-		if n := p.tool.request; n != nil && n.request.Ask != "policy" {
-			return domain.Invalid("grant", "approve this request only once")
-		}
-		grant, err := s.grant(ctx, user, call, p, *decision.Grant)
-		if err != nil {
+	if grant != nil {
+		if err := s.saveGrant(ctx, grant, call); err != nil {
 			return err
 		}
-		body = strings.TrimSpace(body + "\n" + grantText(grant))
+		body = strings.TrimSpace(body + "\n" + grantText(*grant))
 	}
-	if err := s.note(ctx, domain.UserActor(user.ID), call, domain.TimelineApproval, "Approved "+name, body); err != nil {
+	if signed != nil {
+		if err := s.auditSigned(ctx, call, signed); err != nil {
+			return err
+		}
+		how = " with their passkey " + domain.Quote(signed.Passkey.Name)
+	}
+	if err := s.note(ctx, domain.UserActor(user.ID), call, domain.TimelineApproval, "Approved "+name+how, body); err != nil {
 		return err
 	}
 	if decision.Comment == "" {
@@ -503,13 +519,13 @@ func argumentsOf(call domain.ToolCall) string {
 
 // Grants ----------------------------------------------------------------------
 
-// grant stores a standing approval with a pattern for every argument of the call. The
+// newGrant is a standing approval with a pattern for every argument of the call. The
 // ones the approver didn't widen match only the approved value.
-func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolCall, p prepared, patterns map[string]string) (domain.Grant, error) {
-	g := domain.Grant{IncidentID: p.incidentID, Tool: call.Tool, RunnerID: call.RunnerID, Args: map[string]string{}, CreatedBy: user.ID}
+func newGrant(user domain.User, call domain.ToolCall, p prepared, patterns map[string]string) (*domain.Grant, error) {
+	g := &domain.Grant{IncidentID: p.incidentID, Tool: call.Tool, RunnerID: call.RunnerID, Args: map[string]string{}, CreatedBy: user.ID}
 	for name := range patterns {
 		if _, ok := p.texts[name]; !ok {
-			return g, domain.Invalid("grant", "%s isn't an argument of the approved call", quoted(name))
+			return nil, domain.Invalid("grant", "%s isn't an argument of the approved call", quoted(name))
 		}
 	}
 	for name, value := range p.texts {
@@ -521,27 +537,38 @@ func (s *Service) grant(ctx context.Context, user domain.User, call domain.ToolC
 		}
 		re, err := domain.WholeMatch(pattern)
 		if err != nil {
-			return g, domain.Invalid("grant", "the pattern for %s isn't valid: %v", name, err)
+			return nil, domain.Invalid("grant", "the pattern for %s isn't valid: %v", name, err)
 		}
 		if !re.MatchString(text) {
-			return g, domain.Invalid("grant", "the pattern for %s doesn't match the value being approved", name)
+			return nil, domain.Invalid("grant", "the pattern for %s doesn't match the value being approved", name)
 		}
 		g.Args[name] = pattern
-	}
-	if err := s.Store.InsertGrant(ctx, &g); err != nil {
-		return g, err
-	}
-	if isRequest(call.Tool) || isExternal(call.Tool) || isRepository(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
-		return g, s.Store.BindGrant(ctx, g, call)
 	}
 	return g, nil
 }
 
+func (s *Service) saveGrant(ctx context.Context, g *domain.Grant, call domain.ToolCall) error {
+	if err := s.Store.InsertGrant(ctx, g); err != nil {
+		return err
+	}
+	if isRequest(call.Tool) || isExternal(call.Tool) || isRepository(call.Tool) || strings.HasPrefix(call.Tool, scriptPrefix) {
+		return s.Store.BindGrant(ctx, *g, call)
+	}
+	return nil
+}
+
 func grantText(g domain.Grant) string {
-	lines := []string{"Calls like this are allowed for the rest of the incident, when every argument matches:"}
+	return "Calls like this are allowed for the rest of the incident, when every argument matches:\n" + patternLines(g)
+}
+
+func patternLines(g domain.Grant) string {
+	var lines []string
 	for _, name := range slices.Sorted(maps.Keys(g.Args)) {
 		pattern, _ := json.Marshal(g.Args[name])
 		lines = append(lines, visible(name)+": "+visible(string(pattern)))
+	}
+	if lines == nil {
+		return "It has no arguments."
 	}
 	return strings.Join(lines, "\n")
 }

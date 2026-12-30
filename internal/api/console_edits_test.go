@@ -153,6 +153,8 @@ func TestNamedConflictsAndDeletedSource(t *testing.T) {
 		})
 		must(t, err)
 		c.Config = cfg
+		admin := domain.User{ID: "ada", Name: "Ada", Email: "ada@example.org", Role: domain.RoleAdmin, PasswordHash: "hash"}
+		must(t, db.PutUser(ctx, &admin))
 		var me Me
 		c.request(t, domain.RoleViewer, "GET", "/me", "", 200, &me)
 		// The console resolves the addresses of pages against this one.
@@ -163,8 +165,6 @@ func TestNamedConflictsAndDeletedSource(t *testing.T) {
 		}
 		c.Sources = ingest.New(ingest.Deps{Store: db, Clock: clk, PublicURL: cfg.PublicURL, Projector: c.Projector, Publisher: c.Publisher})
 		c.Accounts = auth.New(auth.Deps{Store: db, Clock: clk, Config: cfg})
-		admin := domain.User{ID: "ada", Name: "Ada", Email: "ada@example.org", Role: domain.RoleAdmin, PasswordHash: "hash"}
-		must(t, db.PutUser(ctx, &admin))
 		const source = `{"name":"East","kind":"kuma"}`
 		const component = `{"name":"Web","slug":"web"}`
 		var src CreatedSource

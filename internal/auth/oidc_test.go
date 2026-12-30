@@ -73,13 +73,13 @@ func TestOIDCValidation(t *testing.T) {
 			t.Fatal("no session after callback on another replica")
 		}
 		f.Service = New(f.deps)
-		p.finish(t, h, nil, stateError)
+		p.finish(t, h, nil, stateError+"&next="+url.QueryEscape(next))
 		if len(f.audit(t, h.cookie.Value, c.Value)) != 2 {
 			t.Fatal("replay changed account")
 		}
 		f.clk.Advance(10 * time.Minute)
 		must(t, f.Prune(f.ctx))
-		p.finish(t, h, nil, stateError)
+		p.finish(t, h, nil, stateError+"&next="+url.QueryEscape(next))
 	})
 }
 

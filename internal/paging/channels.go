@@ -149,12 +149,23 @@ func (c *Channels) Delete(ctx context.Context, by domain.Actor, channelID string
 var test = channels.Message{Title: "Firstline test", Body: "An urgent page comes like this, just as loud. If your phone stayed quiet, the list of your channels in Firstline says what to change.", Urgent: true, Final: true}
 
 func (c *Channels) Test(ctx context.Context, channelID string) error {
+	now := c.s.d.Clock.Now()
+	return c.try(ctx, channelID, test, &now)
+}
+
+// SendPasskeyLink sends somebody to their profile the way a page would reach them. Whatever app opens that
+// link opens the link to an approval too, and it may not have their passkeys. It isn't loud, so it's no test.
+func (c *Channels) SendPasskeyLink(ctx context.Context, channelID string) error {
+	return c.try(ctx, channelID, channels.Message{Title: "Try your passkey", Body: "Open this on the phone that pages reach, and press “Try my passkey”.",
+		URL: c.s.d.PublicURL.JoinPath("app", "me").String() + "#passkeys", Final: true}, nil)
+}
+
+func (c *Channels) try(ctx context.Context, channelID string, m channels.Message, tested *time.Time) error {
 	ch, err := c.s.d.Store.Channel(ctx, channelID)
 	if err != nil {
 		return err
 	}
-	now := c.s.d.Clock.Now()
-	refused, err := c.send(ctx, ch, test, &now)
+	refused, err := c.send(ctx, ch, m, tested)
 	if refused != nil && err == nil {
 		return domain.Invalid("channel", "%s", refused)
 	}

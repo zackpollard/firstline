@@ -193,7 +193,7 @@ func (a *API) registerRoom() {
 		if err != nil {
 			return nil, err
 		}
-		return a.Tools.Decide(ctx, u.ID, in.ID, core.ApprovalDecision{Approve: in.Body.Approve, Comment: in.Body.Comment, Grant: in.Body.Grant})
+		return a.Tools.Decide(ctx, u.ID, in.ID, core.ApprovalDecision{Approve: in.Body.Approve, Comment: in.Body.Comment, Grant: in.Body.Grant, Signed: auth.SignedBy(ctx)})
 	})
 	handle(a, domain.RoleResponder, tagRoom, http.MethodDelete, "/grants/{id}", "deleteGrant", "Withdraw a standing approval", func(ctx context.Context, in *ByID) (None, error) {
 		return None{}, a.save(ctx, "grant.delete", "grant", func() string { return in.ID }, "", false, func(ctx context.Context) error { return a.Store.DeleteGrant(ctx, in.ID) })
@@ -205,7 +205,7 @@ func (a *API) registerRoom() {
 		if err != nil {
 			return nil, err
 		}
-		out, err := a.Tools.Invoke(ctx, core.ToolCaller{Actor: domain.UserActor(u.ID), IncidentID: in.ID, Mode: domain.ModeAssist}, in.Tool, in.Body.Args)
+		out, err := a.Tools.Invoke(ctx, core.ToolCaller{Actor: domain.UserActor(u.ID), IncidentID: in.ID, Mode: domain.ModeAssist, Signed: auth.SignedBy(ctx)}, in.Tool, in.Body.Args)
 		if err != nil {
 			return nil, err
 		}
@@ -327,15 +327,11 @@ func (a *API) approvalText(ctx context.Context, calls []domain.ToolCall) error {
 			}
 			name = names[id]
 		}
-		c.Action, c.Claim = c.ApprovalAction(name), c.ApprovalClaim()
-		c.Words = redact.StoredText(words.Of(*c, name).Ask)
-		tried, err := a.Store.Tried(ctx, *c)
-		if err != nil {
+		var err error
+		if c.Action, err = a.Store.ApprovalAction(ctx, *c); err != nil {
 			return err
 		}
-		if len(tried) > 0 {
-			c.Action += "\n" + store.TriedBefore(tried)
-		}
+		c.Claim, c.Words = c.ApprovalClaim(), redact.StoredText(words.Of(*c, name).Ask)
 		c.ShowRequest()
 	}
 	return nil

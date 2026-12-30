@@ -12,7 +12,7 @@ docker compose logs firstline | grep -F 'No enabled admin can sign in. Set up an
 
 Open the `url` from the log, normally <http://localhost:8080/app/setup> on the Docker host. Copy the separate `token` value into the form. If you set `FIRSTLINE_SETUP_TOKEN`, use that value instead. To open it from another computer, run `ssh -L 8080:localhost:8080 <docker host>` there first. Setup closes when an enabled admin can sign in.
 
-Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser need HTTPS too. The Compose file listens on loopback. For a proxy on the same host, set `FIRSTLINE_PUBLIC_URL` to the HTTPS address and trust only the proxy's address in `FIRSTLINE_TRUSTED_PROXIES` before starting the server. [Configuration](configuration.md) has every setting.
+Put Firstline behind a reverse proxy with HTTPS if anyone but you will use it. Phone notifications from the browser and [passkeys](configuration.md#passkeys) need HTTPS too. The Compose file listens on loopback. For a proxy on the same host, set `FIRSTLINE_PUBLIC_URL` to the HTTPS address and trust only the proxy's address in `FIRSTLINE_TRUSTED_PROXIES` before starting the server. [Configuration](configuration.md) has every setting.
 
 Other ways to run it: [Docker Swarm](../deploy/swarm/stack.yaml), [Kubernetes](../deploy/helm/firstline), or [Postgres instead of SQLite](../deploy/compose/postgres.yaml).
 

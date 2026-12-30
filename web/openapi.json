@@ -2127,6 +2127,13 @@
             "format": "uri",
             "type": "string"
           },
+          "passkey": {
+            "$ref": "#/components/schemas/PasskeyAsk"
+          },
+          "signInAgain": {
+            "description": "Signing in again is all it takes to be allowed this",
+            "type": "boolean"
+          },
           "status": {
             "description": "HTTP status code",
             "examples": [
@@ -3508,10 +3515,27 @@
       "Me": {
         "additionalProperties": false,
         "properties": {
+          "freshUntil": {
+            "description": "Until when this is a recent sign-in, which it takes to change how anybody signs in",
+            "format": "date-time",
+            "type": "string"
+          },
+          "passkeyAddress": {
+            "description": "The only address where passkeys work",
+            "type": "string"
+          },
           "signInEnds": {
             "description": "When this sign-in ends, however often it's used",
             "format": "date-time",
             "type": "string"
+          },
+          "signingInForce": {
+            "description": "And you have a passkey for this address, so it is asked for",
+            "type": "boolean"
+          },
+          "signsApprovals": {
+            "description": "You turned on that your passkey is asked for before you approve",
+            "type": "boolean"
           },
           "statusTitle": {
             "type": "string"
@@ -3533,7 +3557,9 @@
           "user",
           "version",
           "statusTitle",
-          "statusUrl"
+          "statusUrl",
+          "signsApprovals",
+          "signingInForce"
         ],
         "type": "object"
       },
@@ -5327,6 +5353,246 @@
         "required": [
           "link",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "Passkey": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "credential": {
+            "contentEncoding": "base64",
+            "description": "What browsers know it by",
+            "type": "string"
+          },
+          "domain": {
+            "description": "The host name it was made for",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phoneUsedAt": {
+            "description": "When it was last used from a phone or tablet",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "synced": {
+            "description": "It's also somewhere else, for example with a password manager",
+            "type": "boolean"
+          },
+          "works": {
+            "description": "It was made for the host name that Firstline has now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "credential",
+          "domain",
+          "works",
+          "name",
+          "synced",
+          "createdAt",
+          "lastUsedAt",
+          "phoneUsedAt"
+        ],
+        "type": "object"
+      },
+      "PasskeyAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "authData": {
+            "contentEncoding": "base64",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "clientData": {
+            "contentEncoding": "base64",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "key": {
+            "contentEncoding": "base64",
+            "description": "The credential's ID",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "signature": {
+            "contentEncoding": "base64",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "user": {
+            "contentEncoding": "base64",
+            "description": "The user handle, which is the ID of the account",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "user",
+          "clientData",
+          "authData",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "PasskeyApprovals": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "description": "Ask for your passkey before you approve, run something yourself, or change who and what may act",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "PasskeyAsk": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "What they'd agree to, apart from what they entered themselves",
+            "type": "string"
+          },
+          "challenge": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "domain": {
+            "description": "The relying party ID",
+            "type": "string"
+          },
+          "id": {
+            "description": "Goes back with the answer",
+            "type": "string"
+          },
+          "keys": {
+            "description": "The passkeys that can answer",
+            "items": {
+              "contentEncoding": "base64",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "why": {
+            "description": "Why the answer that came along didn't do",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "challenge",
+          "domain",
+          "keys",
+          "action"
+        ],
+        "type": "object"
+      },
+      "PasskeyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "authData": {
+            "contentEncoding": "base64",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "clientData": {
+            "contentEncoding": "base64",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "id": {
+            "description": "The one that came with the question",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "publicKey": {
+            "contentEncoding": "base64",
+            "description": "As a SubjectPublicKeyInfo",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "clientData",
+          "authData",
+          "publicKey"
+        ],
+        "type": "object"
+      },
+      "PasskeyEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PasskeyQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "challenge": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "domain": {
+            "description": "The relying party ID",
+            "type": "string"
+          },
+          "exclude": {
+            "description": "The passkeys that this person has. A device doesn't make a second one",
+            "items": {
+              "contentEncoding": "base64",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Goes back with the answer",
+            "type": "string"
+          },
+          "userId": {
+            "description": "Whose new passkey it's about",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "domain"
         ],
         "type": "object"
       },
@@ -8330,6 +8596,14 @@
           "oidcName": {
             "type": "string"
           },
+          "passkeyAddress": {
+            "description": "The only address where passkeys work. Empty when they can't work anywhere, because that takes HTTPS and a name",
+            "type": "string"
+          },
+          "passkeys": {
+            "description": "Somebody can sign in with a passkey there",
+            "type": "boolean"
+          },
           "password": {
             "type": "boolean"
           },
@@ -8342,7 +8616,9 @@
           "setupNeeded",
           "password",
           "oidc",
-          "oidcName"
+          "oidcName",
+          "passkeyAddress",
+          "passkeys"
         ],
         "type": "object"
       },
@@ -9420,6 +9696,11 @@
           "name": {
             "type": "string"
           },
+          "passkeys": {
+            "description": "How many passkeys can sign them in. Only admins are told",
+            "format": "int64",
+            "type": "integer"
+          },
           "role": {
             "enum": [
               "viewer",
@@ -9430,6 +9711,10 @@
           },
           "roleFromSso": {
             "description": "The role follows the sign-on provider until someone changes it here",
+            "type": "boolean"
+          },
+          "signsApprovals": {
+            "description": "They turned on that their passkey is asked for before they approve. Only admins are told",
             "type": "boolean"
           },
           "ssoLinked": {
@@ -9523,6 +9808,10 @@
             "maxLength": 256,
             "minLength": 12,
             "type": "string"
+          },
+          "removePasskeys": {
+            "description": "With a new password: also remove their passkeys, which otherwise keep working",
+            "type": "boolean"
           },
           "role": {
             "enum": [
@@ -9810,6 +10099,101 @@
           }
         },
         "summary": "How people can sign in",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/auth/passkey": {
+      "post": {
+        "operationId": "loginWithPasskey",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "User-Agent",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Sign in with a passkey",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "operationId": "askWhoItIs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyQuestion"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start to sign in with a passkey",
         "tags": [
           "Sign-in"
         ]
@@ -10252,7 +10636,7 @@
         ]
       },
       "put": {
-        "description": "Needs the viewer role.",
+        "description": "Needs the viewer role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateChannel",
         "parameters": [
           {
@@ -10399,6 +10783,50 @@
           }
         ],
         "summary": "Send the test in two hours, when the phone sleeps",
+        "tags": [
+          "Paging"
+        ]
+      }
+    },
+    "/api/v1/channels/{id}/passkey-link": {
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "sendPasskeyLink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Send a link to try your passkey where pages reach you",
         "tags": [
           "Paging"
         ]
@@ -11424,7 +11852,7 @@
     },
     "/api/v1/github-app/check": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "checkGitHubApp",
         "responses": {
           "200": {
@@ -11464,7 +11892,7 @@
     },
     "/api/v1/github-app/convert": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "convertGitHubApp",
         "requestBody": {
           "content": {
@@ -11576,7 +12004,7 @@
     },
     "/api/v1/github-app/install": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "installGitHubApp",
         "parameters": [
           {
@@ -13143,7 +13571,7 @@
     },
     "/api/v1/incidents/{id}/tools/{tool}": {
       "post": {
-        "description": "Needs the responder role.",
+        "description": "Needs the responder role. May ask for the passkey of somebody who turned that on.",
         "operationId": "runTool",
         "parameters": [
           {
@@ -13779,7 +14207,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createMcpServer",
         "requestBody": {
           "content": {
@@ -13871,7 +14299,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateMcpServer",
         "parameters": [
           {
@@ -14067,6 +14495,316 @@
           }
         ],
         "summary": "Change your name, time zone or hours",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/me/passkeys": {
+      "get": {
+        "description": "Needs the viewer role.",
+        "operationId": "listPasskeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Passkey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Your passkeys",
+        "tags": [
+          "Sign-in"
+        ]
+      },
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "addPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Passkey"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Add a passkey",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/me/passkeys/approvals": {
+      "put": {
+        "description": "Needs the viewer role. Asks for your passkey.",
+        "operationId": "signApprovals",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyApprovals"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Ask for your passkey before you approve",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/me/passkeys/options": {
+      "post": {
+        "description": "Needs the viewer role. May ask for the passkey of somebody who turned that on.",
+        "operationId": "askForNewPasskey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyQuestion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Start to add a passkey",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/me/passkeys/try": {
+      "post": {
+        "description": "Needs the viewer role. Asks for your passkey.",
+        "operationId": "tryPasskey",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Try your passkey",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
+    "/api/v1/me/passkeys/{id}": {
+      "delete": {
+        "description": "Needs the viewer role. May ask for the passkey of somebody who turned that on.",
+        "operationId": "removePasskey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove a passkey, and sign out everywhere else",
+        "tags": [
+          "Sign-in"
+        ]
+      },
+      "patch": {
+        "description": "Needs the viewer role.",
+        "operationId": "renamePasskey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Passkey"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Rename a passkey",
         "tags": [
           "Sign-in"
         ]
@@ -14819,7 +15557,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createMonitor",
         "requestBody": {
           "content": {
@@ -14968,7 +15706,7 @@
     },
     "/api/v1/monitors/import": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "importMonitors",
         "requestBody": {
           "content": {
@@ -15021,7 +15759,7 @@
     },
     "/api/v1/monitors/try": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "tryMonitor",
         "requestBody": {
           "content": {
@@ -15166,7 +15904,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateMonitor",
         "parameters": [
           {
@@ -15708,7 +16446,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -15808,7 +16546,7 @@
     },
     "/api/v1/plugins/{id}": {
       "delete": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "removePlugin",
         "parameters": [
           {
@@ -15943,7 +16681,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updatePlugin",
         "parameters": [
           {
@@ -16004,7 +16742,7 @@
     },
     "/api/v1/plugins/{id}/back": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "revertPlugin",
         "parameters": [
           {
@@ -16065,7 +16803,7 @@
     },
     "/api/v1/plugins/{id}/enabled": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "switchPlugin",
         "parameters": [
           {
@@ -16219,7 +16957,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "replacePolicyRules",
         "parameters": [
           {
@@ -16513,7 +17251,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createRepository",
         "requestBody": {
           "content": {
@@ -16670,7 +17408,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateRepository",
         "parameters": [
           {
@@ -16839,7 +17577,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "putRequests",
         "parameters": [
           {
@@ -16907,7 +17645,7 @@
     },
     "/api/v1/requests/{name}/try": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "tryRequest",
         "parameters": [
           {
@@ -17573,7 +18311,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createRunnerToken",
         "requestBody": {
           "content": {
@@ -17936,7 +18674,7 @@
         ]
       },
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "putSecret",
         "parameters": [
           {
@@ -18030,7 +18768,7 @@
     },
     "/api/v1/settings/{section}": {
       "put": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateSettings",
         "parameters": [
           {
@@ -18471,7 +19209,7 @@
     },
     "/api/v1/suggested-rules/{id}/approve": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "approveSuggestedRule",
         "parameters": [
           {
@@ -18695,7 +19433,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createToken",
         "requestBody": {
           "content": {
@@ -18906,7 +19644,7 @@
     },
     "/api/v1/toolcalls/{id}/decide": {
       "post": {
-        "description": "Needs the responder role.",
+        "description": "Needs the responder role. May ask for the passkey of somebody who turned that on.",
         "operationId": "decideToolCall",
         "parameters": [
           {
@@ -18967,7 +19705,7 @@
     },
     "/api/v1/toolcalls/{id}/outcome": {
       "put": {
-        "description": "Needs the responder role.",
+        "description": "Needs the responder role. May ask for the passkey of somebody who turned that on.",
         "operationId": "correctOutcome",
         "parameters": [
           {
@@ -19223,7 +19961,7 @@
         ]
       },
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createUser",
         "requestBody": {
           "content": {
@@ -19315,7 +20053,7 @@
         ]
       },
       "patch": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "updateUser",
         "parameters": [
           {
@@ -19428,7 +20166,7 @@
         ]
       },
       "post": {
-        "description": "Needs the viewer role.",
+        "description": "Needs the viewer role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createChannel",
         "parameters": [
           {
@@ -19487,9 +20225,53 @@
         ]
       }
     },
+    "/api/v1/users/{id}/passkeys": {
+      "delete": {
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
+        "operationId": "removePasskeys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove all of someone's passkeys, and sign them out everywhere",
+        "tags": [
+          "Sign-in"
+        ]
+      }
+    },
     "/api/v1/users/{id}/sso": {
       "delete": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "unlinkSso",
         "parameters": [
           {
@@ -19580,7 +20362,7 @@
     },
     "/api/v1/webhooks": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "createWebhook",
         "requestBody": {
           "content": {

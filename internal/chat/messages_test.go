@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,6 +80,51 @@ func TestApprovalSaysWhyItAsks(t *testing.T) {
 
 // What Firstline says about the last day was true when it asked. If the action ran since then, from
 // the console for example, whoever is about to approve it has to know.
+// The console is where somebody approves who can't in the chat, so the link leads right there.
+func TestAnApprovalLeadsToItsPlaceInTheConsole(t *testing.T) {
+	for _, full := range []bool{true, false} {
+		for _, tool := range []string{"docker_restart", "propose_change"} {
+			storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
+				s, r, i, app := fixture(t, db, clk, full)
+				box, err := secretbox.New(strings.Repeat("a", 32))
+				check(t, err)
+				s.Box, s.URL = box, &url.URL{Scheme: "https", Host: "firstline.example"}
+				c := proposed(t, db, i, tool, host(t, db, "web-1"), map[string]any{"title": "Tune workers", "repository": "photos", "files": []string{"config"}})
+				want := "https://firstline.example/app/incidents/" + strconv.FormatInt(i.Number, 10)
+				if tool == "propose_change" {
+					patch, err := box.SealJSON(c.ID, domain.ChangePatch{Diff: "-1\n+2"})
+					check(t, err)
+					check(t, db.InsertRepositoryChange(t.Context(), i.ID, store.Change{RepositoryChange: domain.RepositoryChange{ID: c.ID, State: "waiting"}, PatchEnc: patch}))
+					want += "#change-" + c.ID
+				} else {
+					want += "#needs"
+				}
+				check(t, s.syncRoom(t.Context(), r))
+				check(t, s.syncRoom(t.Context(), r))
+				p := app.last()
+				if p.Kind != "approval" {
+					t.Fatalf("%+v", p)
+				}
+				if full && p.Buttons[len(p.Buttons)-1].URL != want || !full && !strings.HasSuffix(p.Text, "\n"+want) {
+					t.Errorf("%s doesn't lead to %s: %+v", tool, want, p)
+				}
+
+				// It's the only way for somebody who confirms with their passkey.
+				approves := func() bool { return pressed(app.last(), "Approve") != "" }
+				if approves() != full {
+					t.Fatalf("%+v", app.last())
+				}
+				check(t, db.InsertPasskey(t.Context(), domain.Passkey{ID: "pky_1", UserID: r.UserID, Credential: []byte("1"), PublicKey: []byte("1"), Domain: "firstline.example", Name: "Phone"}))
+				check(t, db.SetSignsApprovals(t.Context(), r.UserID, true))
+				check(t, s.syncRoom(t.Context(), r))
+				if p := app.last(); approves() || full && (pressed(p, "Deny") == "" || !strings.Contains(p.Plain(), signsElsewhere) || p.Buttons[len(p.Buttons)-1].URL != want) {
+					t.Errorf("%s: %+v", tool, p)
+				}
+			})
+		}
+	}
+}
+
 func TestApprovalSaysThatItRanSince(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		s, r, i, app := fixture(t, db, clk, true)

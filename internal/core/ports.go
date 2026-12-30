@@ -152,6 +152,28 @@ type Pager interface {
 	CancelForIncident(ctx context.Context, incidentID, reason string) error
 }
 
+// Signed is what a person agreed to with their passkey. Their signature was checked, and that nobody else
+// could have used it. Whether it's for what they ask now is up to whoever carries that out.
+type Signed struct {
+	UserID string
+	Action string
+	// Input is a hash of a request whose action doesn't say everything. An approval has none.
+	Input   string
+	Passkey domain.Passkey
+	// What anybody can check it with, now and later.
+	Statement                       string
+	ClientData, AuthData, Signature []byte
+}
+
+// NeedsPasskey refuses what a person has to agree to with their passkey first.
+type NeedsPasskey struct {
+	Action string // what they'd sign, all of it
+	Shown  string // the part that they didn't enter themselves
+	Input  string // see Signed
+}
+
+func (*NeedsPasskey) Error() string { return "this needs a passkey" }
+
 // ToolCaller is who is calling a tool and on which incident.
 type ToolCaller struct {
 	Actor      domain.Actor
@@ -162,6 +184,8 @@ type ToolCaller struct {
 	TokenHash string
 	// Mode is read by Preview and List only. Invoke works out the effective mode itself.
 	Mode domain.Mode
+	// Signed is what a person agreed to with their passkey, if they did.
+	Signed *Signed
 }
 
 // ToolOutcome is what the caller sees.
@@ -209,19 +233,21 @@ type ApprovalDecision struct {
 	// Keys are argument names, values are regular expressions matched against the whole
 	// value. Arguments left out must equal the approved call's value.
 	Grant *map[string]string
+	// Signed is what the person agreed to with their passkey, if they did. A chat can't ask for one.
+	Signed *Signed
 }
 
 type Tools interface {
 	// List returns the tools this caller may see.
 	List(ctx context.Context, caller ToolCaller) ([]domain.ToolSpec, error)
 	// Invoke checks, records and runs a call. An error means it didn't run. If it ran, or
-	// may have, the outcome says so.
+	// may have, the outcome says so. NeedsPasskey is one of those errors, see Decide.
 	Invoke(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (ToolOutcome, error)
 	// Preview says what policy would decide, without recording or running anything.
 	Preview(ctx context.Context, caller ToolCaller, tool string, args json.RawMessage) (PolicyDecision, error)
 	// Decide records the answer to a pending approval and returns at once. An approved
 	// call is run by the tools ticker. ErrConflict means it's no longer pending, or
-	// policy now denies it.
+	// policy now denies it. NeedsPasskey means that this person has to confirm it with one.
 	Decide(ctx context.Context, userID, callID string, decision ApprovalDecision) (*domain.ToolCall, error)
 	// Suggestions returns suggested rules, latest first. If the query picks none it's all that are
 	// open, were answered lately, or became a rule that's still there.
@@ -254,6 +280,8 @@ type PolicyDecision struct {
 	GrantID string
 	Pinned  bool // the rule says enough to stand in for a person, even if it asks now
 	Counted bool // a rule allows it only so many times in one incident
+	// ByRunning means that the rules want to ask, and that a person who runs it themselves has answered.
+	ByRunning bool
 }
 
 type Policy interface {
@@ -363,10 +391,11 @@ const (
 	SecretRunnerSigningKey = "runner_signing_key" // Ed25519 seed, base64; runners pin its public half
 	SecretVAPIDPrivateKey  = "vapid_private_key"
 	SecretSetupToken       = "setup_token"
+	SecretPasskeys         = "passkey_key" // seals the question between the login page and its answer
 )
 
 // GeneratedSecrets never leave Firstline, whoever asks.
-var GeneratedSecrets = []string{SecretRunnerSigningKey, SecretVAPIDPrivateKey, SecretSetupToken}
+var GeneratedSecrets = []string{SecretRunnerSigningKey, SecretVAPIDPrivateKey, SecretSetupToken, SecretPasskeys}
 
 // SecretAnthropicAPIKey is the operator's key for either engine.
 const SecretAnthropicAPIKey = "anthropic_api_key"

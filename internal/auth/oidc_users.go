@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/domain"
@@ -45,7 +46,7 @@ func claimRole(cfg config.OIDC, claims map[string]any) domain.Role {
 	return domain.Role(cfg.DefaultRole)
 }
 
-func (s *Service) oidcLogin(ctx context.Context, f flow, sub string, claims map[string]any, agent string) (*http.Cookie, error) {
+func (s *Service) oidcLogin(ctx context.Context, f flow, sub string, claims map[string]any, at time.Time, agent string) (*http.Cookie, error) {
 	subject := s.deps.Config.OIDC.Issuer + "#" + sub
 	var cookie *http.Cookie
 	err := s.store.AuthTx(ctx, func(ctx context.Context) error {
@@ -70,7 +71,7 @@ func (s *Service) oidcLogin(ctx context.Context, f flow, sub string, claims map[
 		if err != nil {
 			return err
 		}
-		cookie, err = s.signIn(ctx, &u, agent)
+		cookie, err = s.signIn(ctx, &u, agent, at, nil)
 		return err
 	})
 	return cookie, err
@@ -117,10 +118,14 @@ func (s *Service) provision(ctx context.Context, subject string, claims map[stri
 	}
 	u, err := s.store.UserByEmail(ctx, email)
 	if err == nil {
+		passkeys, err := s.CountPasskeys(ctx)
+		if err != nil {
+			return u, err
+		}
 		switch {
 		case u.Disabled:
 			return u, fmt.Errorf("%w: the account is disabled", domain.ErrForbidden)
-		case u.HasPassword || u.SSOLinked:
+		case u.HasPassword || u.SSOLinked || passkeys[u.ID] > 0:
 			return u, fmt.Errorf("%w: an account with that email exists; its owner has to link it from their profile", domain.ErrForbidden)
 		case !verified && !s.deps.Config.OIDC.TrustEmail:
 			return u, fmt.Errorf("%w: an account with that email exists and the provider hasn't verified the address", domain.ErrForbidden)

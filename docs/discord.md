@@ -49,6 +49,12 @@ After an incident the card changes without a sound, and shows what the responder
 
 Use `/status` for health and maintenance, `/incidents` for open work, `/oncall` for coverage, `/responder` for current work and `/help` for a reminder. They work in your private chat with the bot and in the channels that Firstline uses. Only you see the answer. Nothing is pinned, because Discord posts a message about each pin, so `/incidents` is the way to what’s open.
 
+## If approving takes your passkey
+
+If you [turned that on](passkeys.md#ask-for-it-before-you-approve), a request for approval has no **Approve** button in your private chat. It says so and has a link to the console instead. **Deny** still works here. In a channel, others who may approve keep the button, and pressing it does nothing for you. The same goes for a suggested rule.
+
+Discord may open that link in a browser of its own, where you aren’t signed in and may have no passkeys. So have it use yours: tap your picture, then the gear, and choose your browser under **Web Browser**. Some versions have it elsewhere. **Send the link to Discord** in your profile shows whether it worked.
+
 ## When something’s wrong
 
 The channel’s page in Firstline says what Discord refused and what to do about it.

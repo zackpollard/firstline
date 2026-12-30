@@ -95,6 +95,62 @@ func ResetPasswordCommand(ctx context.Context, cfg *config.Config, log *slog.Log
 	if err := accounts.ResetPassword(ctx, commandLine, user.ID, strings.TrimRight(line, "\r\n")); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "\nPassword changed for %s. They've been signed out everywhere.\n", user.Email)
+	if _, err = fmt.Fprintf(out, "\nPassword changed for %s. They've been signed out everywhere.\n", user.Email); err != nil {
+		return err
+	}
+	passkeys, err := accounts.CountPasskeys(ctx)
+	if n := passkeys[user.ID]; err == nil && n > 0 {
+		_, err = fmt.Fprintf(out, "They have %s, which can still sign them in. To remove what's lost, run: firstline remove-passkeys %s\n", passkeyCount(n), user.Email)
+	}
+	return err
+}
+
+func passkeyCount(n int) string {
+	if n == 1 {
+		return "a passkey"
+	}
+	return fmt.Sprintf("%d passkeys", n)
+}
+
+// RemovePasskeysCommand is for someone who lost their passkeys, and has no admin to ask.
+func RemovePasskeysCommand(ctx context.Context, cfg *config.Config, log *slog.Logger, args []string, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: firstline remove-passkeys <email>")
+	}
+	c, err := Open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Store.Close() }()
+	user, err := c.Store.UserByEmail(ctx, args[0])
+	if err != nil {
+		return fmt.Errorf("no account for %s: %w", args[0], err)
+	}
+	signed, err := c.Store.SignsApprovals(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	n, err := auth.New(auth.Deps{Store: c.Store, Config: cfg, Secrets: c.Vault, Clock: c.Clock, Log: log}).RemovePasskeys(ctx, commandLine, user.ID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err = fmt.Fprintf(out, "%s has no passkeys, so nothing changed.\n", user.Email)
+		return err
+	}
+	left := "They can still sign in with their password."
+	switch {
+	case user.Disabled:
+		left = "Their account is disabled."
+	// A link to a provider that Firstline had before signs nobody in.
+	case !user.HasPassword && cfg.OIDC.Enabled() && user.OIDCSubject != nil && strings.HasPrefix(*user.OIDCSubject, cfg.OIDC.Issuer+"#"):
+		left = "They can still sign in with " + cfg.OIDC.Name + "."
+	case !user.HasPassword:
+		left = "They have no other way to sign in. To give them a password, run: firstline reset-password " + user.Email
+	}
+	if signed {
+		left += "\nThey approve without a passkey now, until they add one and turn that on again."
+	}
+	_, err = fmt.Fprintf(out, "Removed %s of %s. They've been signed out everywhere.\n%s\n", passkeyCount(n), user.Email, left)
 	return err
 }

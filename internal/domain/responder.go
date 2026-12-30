@@ -221,6 +221,14 @@ const AdminOnly = "Only an admin can approve this."
 // NeedsAdmin reports whether only an admin can approve the call, whatever policy says.
 func (c ToolCall) NeedsAdmin() bool { return c.Merges() || len(c.OneTimeKeys()) > 0 }
 
+// Place is where the incident's page in the console asks about the call. It goes at the end of a link.
+func (c ToolCall) Place() string {
+	if c.Merges() {
+		return "#change-" + c.ID
+	}
+	return "#needs"
+}
+
 // Settles is when an action can be judged at the earliest. ok is false for one that's still running
 // or never ran, and for one that returned an error, which says enough.
 func (c ToolCall) Settles() (at time.Time, ok bool) {

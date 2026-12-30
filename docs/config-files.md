@@ -317,7 +317,7 @@ To rename a source or heartbeat, change its name and keep its token or slug. It 
 
 Files that define nothing are refused, because a failed mount looks the same. To remove everything the files created, leave one file that says `components: []`.
 
-Omit `name`, `timezone` or `hours` to let the person change that field in the console. Applying the files preserves their choice. For new users the defaults are their email address, UTC and round-the-clock coverage. An explicit `hours: []` keeps round-the-clock coverage under file control.
+Omit `name`, `timezone` or `hours` to let the person change that field in the console. Applying the files preserves their choice. For new users the defaults are their email address, UTC and round-the-clock coverage. An explicit `hours: []` keeps round-the-clock coverage under file control. Whether somebody [approves with a passkey](passkeys.md#ask-for-it-before-you-approve) is up to them in their profile, and `approve: true` for a chat in a file doesn't get around it.
 
 Files can't set passwords. An admin who comes from a file signs in through single sign-on, or with a password set by `firstline reset-password <email>`. Files that would take away the last admin who has a password or has signed in through single sign-on are refused.
 

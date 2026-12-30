@@ -67,13 +67,19 @@ func servers(t *testing.T, fn func(s *server)) {
 
 func (s *server) person(email string, role domain.Role) (u domain.User, cookie string) {
 	s.t.Helper()
-	u, cookie = domain.User{Email: email, Name: "Someone", Role: role, PasswordHash: "unknown"}, id.Token("")
+	u = domain.User{Email: email, Name: "Someone", Role: role, PasswordHash: "unknown"}
 	must(s.t, s.app.store.PutUser(s.t.Context(), &u))
-	now := s.app.clock.Now()
+	return u, s.session(u, s.app.clock.Now())
+}
+
+// session is a browser in which this person signed in at some time.
+func (s *server) session(u domain.User, at time.Time) (cookie string) {
+	s.t.Helper()
+	cookie = id.Token("")
 	must(s.t, s.app.store.InsertSession(s.t.Context(), domain.Session{
-		ID: id.New("ses"), UserID: u.ID, TokenHash: id.Hash(cookie), CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour),
+		ID: id.New("ses"), UserID: u.ID, TokenHash: id.Hash(cookie), CreatedAt: at, LastSeenAt: at, ExpiresAt: at.Add(time.Hour), SignedInAt: at,
 	}))
-	return u, cookie
+	return cookie
 }
 
 // call makes one request to the console API and decodes the answer into out, if given.
@@ -120,21 +126,95 @@ func TestAdminsEditEverythingAboutAPerson(t *testing.T) {
 	})
 }
 
-// An edit with a password in it is one change: whoever gives up their own role with it
-// still had the right to set the password.
+// An edit with a password in it is one change, or none.
 func TestAccountEditWithAPassword(t *testing.T) {
 	servers(t, func(s *server) {
 		ctx := s.t.Context()
-		s.person("grace@example.com", domain.RoleAdmin)
-		var got domain.User
-		s.call("PATCH", "/api/v1/users/"+s.admin.ID, map[string]any{"role": "viewer", "password": "correct horse battery"}, &got)
-		after, err := s.app.store.User(ctx, s.admin.ID)
+		grace, theirs := s.person("grace@example.com", domain.RoleAdmin)
+		edit := map[string]any{"role": "viewer", "password": "correct horse battery"}
+		w := s.call("PATCH", "/api/v1/users/"+s.admin.ID, edit, nil)
+		own, err := s.app.store.User(ctx, s.admin.ID)
 		must(s.t, err)
-		if got.Role != domain.RoleViewer || !got.HasPassword || after.PasswordHash == s.admin.PasswordHash || !after.UpdatedAt.Equal(got.UpdatedAt) {
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"body.password"`) || !own.UpdatedAt.Equal(s.admin.UpdatedAt) {
+			s.t.Fatalf("an admin's own password, without the current one: %d %s", w.Code, w.Body)
+		}
+
+		var got domain.User
+		s.call("PATCH", "/api/v1/users/"+grace.ID, edit, &got)
+		after, err := s.app.store.User(ctx, grace.ID)
+		must(s.t, err)
+		if got.Role != domain.RoleViewer || !got.HasPassword || after.PasswordHash == grace.PasswordHash || !after.UpdatedAt.Equal(got.UpdatedAt) {
 			s.t.Fatalf("%+v", got)
 		}
+		s.cookie = theirs
 		if w := s.call("GET", "/api/v1/me", nil, nil); w.Code != http.StatusUnauthorized {
 			s.t.Fatalf("still signed in with the old password: %d", w.Code)
+		}
+	})
+}
+
+// A session alone, however somebody came by it, doesn't get them a way in that's theirs.
+func TestAnOldSessionMakesNoWayIn(t *testing.T) {
+	servers(t, func(s *server) {
+		ctx, subject := s.t.Context(), "https://provider.example.com#grace"
+		grace, _ := s.person("grace@example.com", domain.RoleViewer)
+		grace.OIDCSubject = &subject
+		must(s.t, s.app.store.PutUser(ctx, &grace))
+		must(s.t, s.app.auth.ResetPassword(ctx, domain.Actor{Kind: domain.ActorSystem, ID: "test"}, s.admin.ID, "correct horse battery"))
+
+		attempts := []struct {
+			method, path string
+			body         map[string]any
+		}{
+			{"POST", "/users", map[string]any{"name": "New", "email": "new@example.com", "role": "admin", "password": "a long enough one"}},
+			{"PATCH", "/users/" + grace.ID, map[string]any{"password": "a long enough one"}},
+			{"PATCH", "/users/" + grace.ID, map[string]any{"role": "admin"}},
+			{"PATCH", "/users/" + grace.ID, map[string]any{"email": "new@example.net"}},
+			{"DELETE", "/users/" + grace.ID + "/sso", nil},
+			{"PATCH", "/users/" + grace.ID, map[string]any{"disabled": true}},
+		}
+		try := func(want int) {
+			s.t.Helper()
+			for _, a := range attempts {
+				w := s.call(a.method, "/api/v1"+a.path, a.body, nil)
+				var problem struct {
+					Detail      string
+					SignInAgain bool
+				}
+				must(s.t, json.Unmarshal(w.Body.Bytes(), &problem))
+				if w.Code != want || problem.SignInAgain != (want == http.StatusForbidden) {
+					s.t.Errorf("%s %s %v: %d %s", a.method, a.path, a.body, w.Code, w.Body)
+				}
+			}
+		}
+		old := s.session(s.admin, s.app.clock.Now().Add(-10*time.Minute))
+		s.cookie = old
+		try(http.StatusForbidden)
+		if users, err := s.app.store.Users(ctx); err != nil || len(users) != 2 {
+			s.t.Fatal("somebody was added all the same", users, err)
+		}
+		var me api.Me
+		s.call("GET", "/api/v1/me", nil, &me)
+		if me.FreshUntil == nil || me.FreshUntil.After(s.app.clock.Now()) {
+			s.t.Error("an old sign-in is fresh until", me.FreshUntil)
+		}
+
+		w := s.call("POST", "/api/v1/auth/login", map[string]any{"email": s.admin.Email, "password": "correct horse battery"}, nil)
+		if w.Code != http.StatusOK || len(w.Result().Cookies()) != 1 {
+			s.t.Fatal(w.Code, w.Body)
+		}
+		if got := s.call("GET", "/api/v1/me", nil, nil); got.Code != http.StatusUnauthorized {
+			s.t.Errorf("the session that was replaced still gets %d", got.Code)
+		}
+		s.cookie = w.Result().Cookies()[0].Value
+		s.call("GET", "/api/v1/me", nil, &me)
+		if left := me.FreshUntil.Sub(s.app.clock.Now()); left < 9*time.Minute || left > 10*time.Minute {
+			s.t.Error("a new sign-in is fresh for", left)
+		}
+		try(http.StatusOK)
+		// Nobody but the person themself could tell anybody the current password.
+		if w := s.call("PATCH", "/api/v1/users/"+s.admin.ID, map[string]any{"password": "a long enough one"}, nil); w.Code != http.StatusUnprocessableEntity {
+			s.t.Error("an admin's own password, without the current one:", w.Code, w.Body)
 		}
 	})
 }

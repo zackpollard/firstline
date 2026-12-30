@@ -43,6 +43,7 @@ Firstline isn't made or endorsed by Anthropic.
 - [A phone that wakes you](docs/phone.md): the settings that a page needs at night, and a test for them
 - [The Android app](docs/android.md): a pager that sounds in silent mode, how to install it and how to pair your phone
 - On call with [Telegram](docs/telegram.md), [Slack](docs/slack.md) or [Discord](docs/discord.md): pages, questions and approvals in a chat
+- [Passkeys](docs/passkeys.md): signing in with one, and approving with it
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)
 - [Plugins](docs/plugins.md): requests, runbooks and check rules that somebody has written for an app already

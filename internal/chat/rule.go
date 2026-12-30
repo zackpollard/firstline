@@ -135,7 +135,9 @@ func (s *Service) suggestedRule(ctx context.Context, r room, v core.SuggestedRul
 	if err != nil {
 		return post{}, "", err
 	}
-	allowed := r.app.Features().Buttons && slices.ContainsFunc(may, func(d decider) bool { return d.user.Role == domain.RoleAdmin })
+	admin := func(d decider) bool { return d.user.Role == domain.RoleAdmin }
+	allowed := r.app.Features().Buttons && slices.ContainsFunc(may, admin)
+	here := slices.ContainsFunc(may, func(d decider) bool { return admin(d) && !d.signs })
 	open := v.State == core.SuggestionOpen
 	exact := true
 	// Everything goes through this, so that nothing masked can be approved here.
@@ -208,6 +210,10 @@ func (s *Service) suggestedRule(ctx context.Context, r room, v core.SuggestedRul
 		w.Text = "Open it in the console to decide. You can turn on approval from this chat in the channel settings."
 	case !allowed:
 		w.Text = "An admin can answer it in the console."
+	case !here && r.account != "":
+		w.Text = signsElsewhere
+	case !here:
+		w.Text = "Adding a rule takes a passkey here. Open it in the console."
 	default:
 		w.Text = "Nothing changes until an admin approves it."
 	}
@@ -221,7 +227,7 @@ func (s *Service) suggestedRule(ctx context.Context, r room, v core.SuggestedRul
 	case by != "":
 		w.Buttons = []button{{Label: by, Done: true}}
 	case !open:
-	case approvable:
+	case approvable && here:
 		w.Buttons = []button{action("Approve", approveRule+" "+v.ID+" "+digest), action("Decline", declineRule+" "+v.ID+" "+digest)}
 	case allowed:
 		w.Buttons = []button{action("Decline", declineRule+" "+v.ID+" "+digest)}
@@ -380,9 +386,11 @@ func (s *Service) decideRule(ctx context.Context, out *response, user domain.Use
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(may, func(d decider) bool { return d.account == u.Account && d.user.ID == user.ID }) {
+	n := slices.IndexFunc(may, func(d decider) bool { return d.account == u.Account && d.user.ID == user.ID })
+	if n < 0 {
 		return domain.ErrForbidden
 	}
+	signs := may[n].signs
 	if (verb == addRule || verb == declineRule) && !out.edits {
 		return domain.ErrNotFound // the button wasn't there yet when the locks were taken
 	}
@@ -390,7 +398,7 @@ func (s *Service) decideRule(ctx context.Context, out *response, user domain.Use
 	if err != nil {
 		return err
 	}
-	n := slices.IndexFunc(list, func(v core.SuggestedRule) bool { return v.ID == call })
+	n = slices.IndexFunc(list, func(v core.SuggestedRule) bool { return v.ID == call })
 	if n < 0 {
 		return domain.ErrForbidden
 	}
@@ -415,6 +423,9 @@ func (s *Service) decideRule(ctx context.Context, out *response, user domain.Use
 	if len(preview.Buttons) == 0 || verb != declineRule && len(preview.Buttons) != 2 {
 		return domain.ErrForbidden
 	}
+	if verb == approveRule && signs {
+		return domain.Conflict(signsElsewhere) // which leaves the button to the others
+	}
 	switch verb {
 	case approveRule:
 		preview.Title = "Add this rule? Confirm within a minute."
@@ -426,6 +437,9 @@ func (s *Service) decideRule(ctx context.Context, out *response, user domain.Use
 		return s.turnRule(ctx, out, u, v, preview)
 	}
 	if _, err := s.Tools.AnswerSuggestion(ctx, user.ID, call, core.SuggestionAnswer{Approve: verb == addRule, Version: v.Version, Via: r.name}); err != nil {
+		if _, ok := errors.AsType[*core.NeedsPasskey](err); ok {
+			return domain.Conflict(signsElsewhere)
+		}
 		return err
 	}
 	out.answer = "Rule added. It counts from now on."

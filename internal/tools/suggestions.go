@@ -304,6 +304,16 @@ func (s *Service) AnswerSuggestion(ctx context.Context, userID, callID string, a
 		if err := json.Unmarshal(row.Made, &m); err != nil {
 			return err
 		}
+		if a.Approve && a.Via != "" {
+			// The console asked for it before it came here, as for every change of the rules. A chat can't.
+			must, err := s.mustSign(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			if must {
+				return &core.NeedsPasskey{Action: "add the rule " + domain.Quote(m.Rule.Name)}
+			}
+		}
 		if a.Approve {
 			err = s.addRule(ctx, user, row, m, edited, a, b)
 		} else {

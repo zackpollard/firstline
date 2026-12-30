@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,14 +20,10 @@ type clientKey struct{}
 func (s *Service) Login(ctx context.Context, email, password, userAgent, remoteAddr string) (*domain.User, *http.Cookie, error) {
 	// Postgres refuses a null character, and no account has one.
 	email = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(email, "\x00", "")))
-	addr, ok := ctx.Value(clientKey{}).(netip.Addr)
-	if !ok {
-		addr = parseAddr(remoteAddr)
-	}
-	account, address := "email:"+id.Hash(email), "ip:"+network(addr)
-	keys := [2]string{account + "/" + address, address}
+	account, address := "email:"+id.Hash(email), "ip:"+clientNetwork(ctx, remoteAddr)
+	keys := []string{account + "/" + address, address}
 	if err := s.limit.begin(ctx, keys, s.deps.Clock); err != nil {
-		return nil, nil, err
+		return nil, nil, tooMany("password", err)
 	}
 	result := unchecked
 	defer func() { s.limit.finish(keys, account, s.deps.Clock.Now(), result) }()
@@ -63,7 +60,7 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent, remoteA
 			return badLogin()
 		}
 		u = fresh
-		cookie, err = s.signIn(ctx, &u, userAgent)
+		cookie, err = s.signIn(ctx, &u, userAgent, s.deps.Clock.Now(), nil)
 		return err
 	})
 	if err != nil {
@@ -73,7 +70,26 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent, remoteA
 	return publicUser(u), cookie, nil
 }
 
+// errTooMany is the same for every email, so it doesn't tell whether an account exists.
+var errTooMany = errors.New("too many attempts, so this one wasn't checked; wait 10 seconds and try again")
+
+// tooMany says about which field it is.
+func tooMany(field string, err error) error {
+	if errors.Is(err, errTooMany) {
+		return domain.Invalid(field, "%s", errTooMany)
+	}
+	return err
+}
+
 func badLogin() error { return domain.Invalid("password", "the email or password is incorrect") }
+
+func clientNetwork(ctx context.Context, remoteAddr string) string {
+	addr, ok := ctx.Value(clientKey{}).(netip.Addr)
+	if !ok {
+		addr = parseAddr(remoteAddr)
+	}
+	return network(addr)
+}
 
 // network is the part of an address that one host can't change at will: a
 // single IPv6 host usually has a whole /64.
@@ -86,8 +102,8 @@ func network(addr netip.Addr) string {
 	return addr.String()
 }
 
-// Limits are local to each replica. An attempt holds its keys while the password
-// is hashed, and others for the same address wait for the outcome, so
+// Limits are local to each replica. An attempt holds its keys while it's
+// checked, and others for the same address wait for the outcome, so
 // a burst of guesses can't all pass before the first one counts.
 type loginLimit struct {
 	mu      sync.Mutex
@@ -104,12 +120,12 @@ type attempt struct {
 type outcome int
 
 const (
-	unchecked outcome = iota // it ended early, which says nothing about the password
+	unchecked outcome = iota // it ended early, which says nothing about what was sent
 	wrong
 	right
 )
 
-func (l *loginLimit) begin(ctx context.Context, keys [2]string, clk clock.Clock) error {
+func (l *loginLimit) begin(ctx context.Context, keys []string, clk clock.Clock) error {
 	for {
 		busy, err := l.reserve(keys, clk.Now())
 		if err != nil || busy == nil {
@@ -123,8 +139,8 @@ func (l *loginLimit) begin(ctx context.Context, keys [2]string, clk clock.Clock)
 	}
 }
 
-// reserve takes both keys, or returns the attempt to wait for.
-func (l *loginLimit) reserve(keys [2]string, now time.Time) (<-chan struct{}, error) {
+// reserve takes all keys, or returns the attempt to wait for.
+func (l *loginLimit) reserve(keys []string, now time.Time) (<-chan struct{}, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.entries == nil {
@@ -140,8 +156,7 @@ func (l *loginLimit) reserve(keys [2]string, now time.Time) (<-chan struct{}, er
 	}
 	for _, k := range keys {
 		if now.Before(l.entries[k].next) {
-			// The same for every email, so it doesn't tell whether an account exists.
-			return nil, domain.Invalid("password", "too many attempts, so this one wasn't checked; wait 10 seconds and try again")
+			return nil, errTooMany
 		}
 	}
 	for _, k := range keys {
@@ -166,11 +181,15 @@ func (l *loginLimit) delay(account string, now time.Time) time.Duration {
 	return min(time.Second, l.entries[account].next.Sub(now))
 }
 
-func (l *loginLimit) finish(keys [2]string, account string, now time.Time, result outcome) {
+// finish counts the attempt. Without an account it's only about the keys.
+func (l *loginLimit) finish(keys []string, account string, now time.Time, result outcome) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	close(l.entries[keys[0]].busy) // both keys share it
-	for _, k := range []string{keys[0], keys[1], account} {
+	close(l.entries[keys[0]].busy) // all keys share it
+	if account != "" {
+		keys = append(slices.Clone(keys), account)
+	}
+	for _, k := range keys {
 		a := l.entries[k]
 		a.busy = nil
 		switch result {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zackpollard/firstline/internal/auth"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 )
@@ -26,7 +27,7 @@ type Accounts interface {
 	CreateUser(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error)
 	UpdateUser(ctx context.Context, by domain.Actor, user domain.User) (*domain.User, error)
 	// UpdateUserWithPassword is for admins; it also ends the user's sessions.
-	UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string) (*domain.User, error)
+	UpdateUserWithPassword(ctx context.Context, by domain.Actor, user domain.User, password string, removePasskeys bool) (*domain.User, error)
 	DeleteUser(ctx context.Context, by domain.Actor, userID string) error
 	UnlinkSSO(ctx context.Context, by domain.Actor, userID string) (*domain.User, error)
 	Sessions(ctx context.Context, userID string) ([]domain.Session, error)
@@ -34,6 +35,34 @@ type Accounts interface {
 	Tokens(ctx context.Context) ([]domain.APIToken, error)
 	CreateToken(ctx context.Context, by domain.Actor, name string, scope domain.TokenScope, expiresAt *time.Time) (*domain.APIToken, string, error)
 	RevokeToken(ctx context.Context, by domain.Actor, tokenID string) error
+
+	// Passkeys says where passkeys work, which is nowhere when it's empty, and whether anybody has one.
+	Passkeys(ctx context.Context) (address string, any bool, err error)
+	CountPasskeys(ctx context.Context) (map[string]int, error)
+	// AskWhoItIs returns a question for any passkey, and the cookie that LoginWithPasskey needs back.
+	AskWhoItIs(ctx context.Context) (auth.PasskeyQuestion, *http.Cookie, error)
+	LoginWithPasskey(ctx context.Context, cookies string, answer auth.PasskeyAnswer, userAgent, remoteAddr string) (*domain.User, *http.Cookie, error)
+	PasskeysOf(ctx context.Context, userID string) ([]domain.Passkey, error)
+	AskForNewPasskey(ctx context.Context, userID string) (auth.PasskeyQuestion, error)
+	AddPasskey(ctx context.Context, userID, requestID, name string, answer auth.NewPasskey) (*domain.Passkey, error)
+	RenamePasskey(ctx context.Context, userID, passkeyID, name string) (*domain.Passkey, error)
+	// RemovePasskey also signs the person out everywhere else.
+	RemovePasskey(ctx context.Context, userID, passkeyID string) error
+	// RemovePasskeys is for admins. It signs somebody else out everywhere and says how many they had.
+	RemovePasskeys(ctx context.Context, by domain.Actor, userID string) (int, error)
+	// SignApprovals turns on or off that a person's passkey is asked for before anything acts for them.
+	SignApprovals(ctx context.Context, userID string, on bool) error
+	// Signs says whether they turned that on, and whether it's in force, which takes a passkey that works here.
+	Signs(ctx context.Context, userID string) (on, inForce bool, err error)
+	WhoSigns(ctx context.Context) ([]string, error)
+	MustSign(ctx context.Context, userID string) (bool, error)
+	// Unanswered refuses a request that was confirmed for another sign-in.
+	Unanswered(ctx context.Context) error
+	CanSign(ctx context.Context, userID string) (bool, error)
+	// Confirm returns NeedsPasskey until the person's passkey has agreed to exactly this request.
+	Confirm(ctx context.Context, action string, request []byte) (context.Context, error)
+	// AskToSign is the question for the browser, for an operation that was refused with NeedsPasskey.
+	AskToSign(ctx context.Context, needs *core.NeedsPasskey) (auth.PasskeyAsk, error)
 }
 
 // MaintenanceService is incident.Maintenance.
@@ -104,6 +133,7 @@ type ChannelService interface {
 	// PlanNightTest sends the test in two hours, when a phone sleeps.
 	PlanNightTest(ctx context.Context, channelID string) (*domain.Channel, error)
 	CancelNightTest(ctx context.Context, channelID string) error
+	SendPasskeyLink(ctx context.Context, channelID string) error
 	WebPushKey(ctx context.Context) (string, error)
 	// StartPairing returns a code that makes an app a channel of this person.
 	StartPairing(ctx context.Context, userID string) (*core.Pairing, error)

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -17,15 +18,24 @@ type SignInOptions struct {
 	Password    bool   `json:"password"`
 	OIDC        bool   `json:"oidc"`
 	OIDCName    string `json:"oidcName"`
+
+	PasskeyAddress string `json:"passkeyAddress" doc:"The only address where passkeys work. Empty when they can't work anywhere, because that takes HTTPS and a name"`
+	Passkeys       bool   `json:"passkeys" doc:"Somebody can sign in with a passkey there"`
 }
 
 type Me struct {
 	User        *domain.User      `json:"user"`
+	FreshUntil  *time.Time        `json:"freshUntil,omitempty" doc:"Until when this is a recent sign-in, which it takes to change how anybody signs in"`
 	TokenScope  domain.TokenScope `json:"tokenScope,omitempty"`
 	Version     string            `json:"version"`
 	StatusTitle string            `json:"statusTitle"`
 	StatusURL   string            `json:"statusUrl"`
 	SignInEnds  *time.Time        `json:"signInEnds,omitempty" doc:"When this sign-in ends, however often it's used"`
+
+	SignsApprovals bool `json:"signsApprovals" doc:"You turned on that your passkey is asked for before you approve"`
+	SigningInForce bool `json:"signingInForce" doc:"And you have a passkey for this address, so it is asked for"`
+	// The page of an approval needs it, and has no other reason to load the ways to sign in.
+	PasskeyAddress string `json:"passkeyAddress,omitempty" doc:"The only address where passkeys work"`
 }
 
 type signedIn struct {
@@ -87,6 +97,8 @@ type userEdit struct {
 	Role        *domain.Role `json:"role,omitempty" enum:"viewer,responder,admin"`
 	Disabled    *bool        `json:"disabled,omitempty"`
 	Password    *string      `json:"password,omitempty" minLength:"12" maxLength:"256"`
+
+	RemovePasskeys bool `json:"removePasskeys,omitempty" doc:"With a new password: also remove their passkeys, which otherwise keep working"`
 }
 
 type tokenCreate struct {
@@ -104,7 +116,12 @@ type CreatedToken struct {
 func (a *API) registerAuth() {
 	handle(a, anyone, tagAuth, http.MethodGet, "/auth/options", "signInOptions", "How people can sign in", func(ctx context.Context, _ *None) (SignInOptions, error) {
 		needed, err := a.Accounts.SetupNeeded(ctx)
-		return SignInOptions{SetupNeeded: needed, Password: true, OIDC: a.Config.OIDC.Enabled(), OIDCName: a.Config.OIDC.Name}, err
+		if err != nil {
+			return SignInOptions{}, err
+		}
+		address, passkeys, err := a.Accounts.Passkeys(ctx)
+		return SignInOptions{SetupNeeded: needed, Password: true, OIDC: a.Config.OIDC.Enabled(), OIDCName: a.Config.OIDC.Name,
+			PasskeyAddress: address, Passkeys: passkeys}, err
 	})
 
 	// These set cookies, so they register with huma directly.
@@ -142,8 +159,13 @@ func (a *API) registerAuth() {
 		me := Me{User: p.User, Version: version.Version, StatusTitle: s.StatusPage.Title, StatusURL: a.StatusURL(), SignInEnds: p.SignInEnds}
 		if p.Token != nil {
 			me.TokenScope = p.Token.Scope
+		} else {
+			me.FreshUntil = &p.FreshUntil
+			if me.SignsApprovals, me.SigningInForce, err = a.Accounts.Signs(ctx, p.User.ID); err == nil {
+				me.PasskeyAddress, _, err = a.Accounts.Passkeys(ctx)
+			}
 		}
-		return me, nil
+		return me, err
 	})
 	handle(a, domain.RoleViewer, tagAuth, http.MethodPatch, "/me", "updateMe", "Change your name, time zone or hours", func(ctx context.Context, in *Sent[ProfileEdit]) (*domain.User, error) {
 		u, err := person(ctx)
@@ -182,7 +204,22 @@ func (a *API) registerAuth() {
 	})
 
 	handle(a, domain.RoleViewer, tagAuth, http.MethodGet, "/users", "listUsers", "Everyone with an account", func(ctx context.Context, _ *None) ([]domain.User, error) {
-		return a.Store.Users(ctx)
+		users, err := a.Store.Users(ctx)
+		if err != nil || !auth.From(ctx).Can(domain.RoleAdmin) {
+			return users, err
+		}
+		passkeys, err := a.Accounts.CountPasskeys(ctx)
+		for i := range users {
+			users[i].Passkeys = passkeys[users[i].ID]
+		}
+		if err != nil {
+			return users, err
+		}
+		signs, err := a.Accounts.WhoSigns(ctx)
+		for i := range users {
+			users[i].Signs = slices.Contains(signs, users[i].ID)
+		}
+		return users, err
 	})
 	handle(a, domain.RoleAdmin, tagAuth, http.MethodPost, "/users", "createUser", "Add a person", func(ctx context.Context, in *Sent[userCreate]) (*domain.User, error) {
 		if err := adminPerson(ctx); err != nil {
@@ -200,13 +237,16 @@ func (a *API) registerAuth() {
 			return nil, err
 		}
 		b := in.Body
+		if b.RemovePasskeys && b.Password == nil {
+			return nil, domain.Invalid("removePasskeys", "goes with a new password; to only remove them, send DELETE to /api/v1/users/{id}/passkeys")
+		}
 		b.ProfileEdit.apply(&u)
 		set(&u.Email, b.Email)
 		set(&u.Role, b.Role)
 		set(&u.Disabled, b.Disabled)
 		save := func(ctx context.Context) (*domain.User, error) {
 			if b.Password != nil {
-				return a.Accounts.UpdateUserWithPassword(ctx, actor(ctx), u, *b.Password)
+				return a.Accounts.UpdateUserWithPassword(ctx, actor(ctx), u, *b.Password, b.RemovePasskeys)
 			}
 			return a.Accounts.UpdateUser(ctx, actor(ctx), u)
 		}

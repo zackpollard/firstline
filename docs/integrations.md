@@ -90,7 +90,7 @@ When a kind can also be connected in a simpler way, such as an address that only
 
 Say the same thing in the same words as the other chats. [say.go](../internal/paging/channels/say.go) has the commands and what they do, the sentences for something that's too long, times, cutting and escaping links, and what's left of a page when an app refuses its buttons or its layout.
 
-Every chat takes its settings as strings. The switches are `topics` (default `"true"`), `everyIncident` (default `"false"`) and `approve` (default `"false"`).
+Every chat takes its settings as strings. The switches are `topics` (default `"true"`), `everyIncident` (default `"false"`) and `approve` (default `"false"`). `approve` has no effect while the channel's owner [approves with a passkey](passkeys.md#ask-for-it-before-you-approve).
 
 | Kind | Settings of a bot | Only pages |
 | --- | --- | --- |

@@ -52,7 +52,7 @@ Out of the box:
 
 Some rules worth adding:
 
-- Deny everything that acts on the component your backups live on.
+- Deny everything that acts on the component your backups live on. That goes by the incident’s components, which [anybody who works on it can change](security.md#your-passkey-before-you-approve), so name the host or container too.
 - Ask before restarting the database, even in assist mode.
 - In autonomous mode, let it bring one particular Compose project up again without asking.
 

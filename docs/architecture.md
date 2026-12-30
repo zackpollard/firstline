@@ -5,7 +5,7 @@ This file is the contract between packages. Code follows it; a change in behavio
 ## 1. Layout
 
 ```
-cmd/firstline/            one binary: serve (default), runner, watchdog, apply, plugin, healthcheck, reset-password, claude, version
+cmd/firstline/            one binary: serve (default), runner, watchdog, apply, plugin, healthcheck, reset-password, remove-passkeys, claude, version
 internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
@@ -42,7 +42,8 @@ internal/
   statuspage/             public HTML, feeds, status.json, and static rendering for snapshots
   publish/                keeps copies of the status page. targets/ holds one package per kind of place
   subscribe/              subscriber confirmation and delivery; outbound webhooks
-  auth/                   passwords, sessions, OIDC, API tokens, roles
+  auth/                   passwords, passkeys, sessions, OIDC, API tokens, roles
+  passkey/                checks what a browser answers when it's asked for a passkey
   configfile/             config as code: load, validate, plan, apply
   watchdog/               watches a core from another machine
   api/                    console REST API (huma), SSE, and the HTTP mux for everything
@@ -115,7 +116,7 @@ Incidents are locked with `FOR NO KEY UPDATE`, so adding a row that only refers 
 - `events` is the outbox behind live updates and wake-ups. It is pruned after 7 days. Inside a transaction events are queued and inserted just before commit, so their order is the commit order. `cursors` remember how far each durable reader got.
 - `devices` says about a channel of the kind `webpush` what's at its end: when something last arrived there, for an app its key as a hash, its platform and its version, and whether it was Firstline that switched the channel off (`expired`), because only then may a new address switch it on again. The row goes when the channel gets another address by hand, because that's another device. `pairings` holds the hashes of codes that are shown now.
 - Secrets (channel credentials, API keys, repository credentials, MCP headers) are sealed with `secretbox` in `*_enc` columns, with the row's own ID as context. Tokens that only need comparing are stored as SHA-256.
-- Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key` and `setup_token`. The secrets API doesn't list, change or delete them.
+- Generated secrets are made with `Secrets.Ensure`, never with a plain write, so every replica gets the same value: `runner_signing_key` (Ed25519, the key runners pin), `vapid_private_key`, `setup_token` and `passkey_key`. The secrets API doesn't list, change or delete them.
 - `managed = true` marks rows that came from config files. The API refuses edits except for the account fields described in section 13. Files that define nothing or take away the last admin who can sign in are refused. Sources and monitors that were part of an incident are disabled when they leave the files, never deleted.
 
 **Memories.** Migration 0002 adds `memories` and directed `memory_links`. One target column references a memory, incident or runbook. Deletion removes the corresponding links. Component slugs work as they do for runbooks. The source incident is separate from explicit links. A version covers edits and outgoing links. Usage changes only the count and last use time.
@@ -386,7 +387,7 @@ A platform tool that only makes sense on an open incident holds the incident's c
 4. `observe` turns `allow` into `ask` for `operate`, `write` and `dangerous`.
 5. An action that just ran and didn't help asks.
 6. A matching grant turns `ask` into `allow`. Not for commands and repository changes.
-7. For a signed-in user, `ask` becomes `allow`, because they would be approving themselves. Not for commands and repository changes.
+7. For a signed-in user, `ask` becomes `allow`, because they would be approving themselves. Not for commands and repository changes. `ByRunning` marks that, and it takes [their passkey](#13-accounts) if they turned that on.
 
 `deny` is final at every step. An `operate`, `write` or `dangerous` call by a run or token without an open incident is denied, because there is nothing to count, page or grant against.
 
@@ -701,9 +702,27 @@ Plugins are in the database, and each use reads them there, so nothing has to be
 
 **Password sign-in.** Each replica throttles failures by normalized email and client address together and separately by address across accounts. An IPv6 /64 counts as one address. Failures across addresses add a single wait of at most one second for that email. They cannot block a password check from another address.
 
-**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when it is enabled, has neither a password nor a link and the provider verifies the email. By default this requires `email_verified` to be true. `FIRSTLINE_OIDC_TRUST_EMAIL=true` treats the provider’s email as verified, including on the first sign-in to a passwordless account from a file. Other existing accounts with the same email refuse the sign-in. On unmanaged accounts, the owner can link from their profile while signed in and an admin can remove a link. With no account for that email, one is created with the role from the claim. The email and the role claim are read from the ID token, and from userinfo when the token leaves either out.
+**Single sign-on.** `users.oidc_subject` holds the issuer and the subject together, as `<issuer>#<sub>`, and sign-in matches on that. If nothing matches, an account with the same email is linked only when it is enabled, has no password, passkey or link and the provider verifies the email. By default this requires `email_verified` to be true. `FIRSTLINE_OIDC_TRUST_EMAIL=true` treats the provider’s email as verified, including on the first sign-in to a passwordless account from a file. Other existing accounts with the same email refuse the sign-in. On unmanaged accounts, the owner can link from their profile while signed in and an admin can remove a link. With no account for that email, one is created with the role from the claim. The email and the role claim are read from the ID token, and from userinfo when the token leaves either out.
 
-**Tokens.** API tokens require an enabled admin as their creator. A deleted, disabled or demoted creator blocks the token until eligibility is restored: the API and `/mcp` answer 401 with the reason, which `GET /tokens` shows too. Other paths don't look at API tokens. An `admin` token can't manage users, passwords, sessions or tokens. Those need a signed-in admin, because otherwise a token could create someone who can approve.
+**Fresh sign-ins.** `sessions.signed_in_at` is when the person proved who they are: now for a password or a passkey, and for single sign-on the `auth_time` in the ID token, but never later than now. Nothing renews it. It's unknown, and so not fresh, for sessions from before the column, for those that an older replica makes during an update, and for a usual sign-in whose token has no `auth_time`. `Service.fresh` in `internal/auth` refuses requests from a session older than ten minutes wherever a change lets somebody sign in; [security](security.md#accounts-and-tokens) has the list. The answer is a 403 with `signInAgain`, and `GET /me` says `freshUntil`, so that the console can ask before a form is filled in. The command line needs no session. `/api/v1/auth/oidc/start?again=1` sends `prompt=login` and `max_age=600`, refuses an `auth_time` that's older, and takes a missing one for now. Every sign-in ends the session that the browser came with.
+
+**Passkeys.** `internal/passkey` checks an answer, with only Go's standard library: we ask for no attestation, so the browser hands over the public key in a form that Go reads. The domain and the origin come from `FIRSTLINE_PUBLIC_URL`, never from a request, and an answer has to name exactly that origin. `passkeys.domain` is the host name a passkey was made for. After a new address the old ones stay in the list, count for nothing and sign nobody in. A synced passkey can stop being one, so `synced` is stored again on each use. Counters aren't kept, because synced passkeys always send 0.
+
+What somebody signs when they add one is the SHA-256 of a text in `passkey_requests`: the action, the address, the person, the time and something random. A row belongs to one session and lasts five minutes. Reading it deletes it, so it's good for one answer over all replicas. At a sign-in there's no account yet and strangers mustn't fill a table, so the question goes into a cookie, `firstline_passkey`, sealed with a key from `passkey_key`. The lease `passkey:<hash>` makes that answer count once. It's taken after the signature was checked, in the transaction that creates the session, so only somebody with a valid passkey leaves a row. Failures are throttled for each network, apart from those with passwords. Removing a passkey ends the person's other sessions, or all of them if somebody else does it. Passkeys don't count for the last admin who can sign in, because one can disappear without Firstline knowing. An account that has one is somebody's, so single sign-on doesn't link it by its email.
+
+**Approving with a passkey.** `users.signs_approvals` is the switch. It's in force, `Store.MustSign`, while the person also has a passkey for the current host name, so a new address can't lock anybody out. Turning it on needs `Store.SameVersion`, because an older replica would let an approval through. `Service.AnnounceSigning` logs at the start whom a new address leaves without it.
+
+What counts is checked where it acts, and never only in the API or the console. `tools.Decide` and `Invoke` build the text that has to be signed after the lock, from the rows they act on: the call's ID and `ApprovalAction` with how it went before, the comment, and every pattern of a grant. For a person's own run it's the incident, the reason and the versions that the call is bound to. If the signed text isn't the same, they return `core.NeedsPasskey` and their transaction ends with nothing written. Chats have no signature to give, so `Decide` refuses them too, and `decider.signs` in `internal/chat` only leaves the button out.
+
+The API answers that with a 403 whose `passkey` has the text, a challenge and the person's passkeys. The console has one of them sign, and sends the same request again with the answer in `Firstline-Passkey`. The middleware takes the row out of `passkey_requests`, checks the signature and puts a `core.Signed` into the context. It never refuses the request for a wrong one: whatever needs the signature does, and asks again with the reason in `why`. A question without `why` after an answer was sent means that a proxy dropped the header.
+
+`signed` in `internal/api/signed.go` lists every operation that writes, and says whether it takes a passkey or why it never does. `handle` panics for one that isn't there, so a new operation can't be forgotten. Ask for whatever could let something act, or let another account say yes. Taking something away never asks. These requests are signed as the operation's summary, what it's about, the method and the path. The body goes in as an HMAC in `passkey_requests.input`, because it can hold a password. `unsaid` refuses a request type with a field that JSON would leave out of that. Such a signature also stands in for a fresh sign-in, so nobody is asked twice.
+
+`approval.signed` in the audit log is written with the decision. It has all that it takes to check the signature without Firstline, and a test follows the commands in [security](security.md#your-passkey-before-you-approve). `passkey.confirm` is written when the passkey agreed to any other change, just before that change, so there can be one for a change that then failed.
+
+`internal/passkey/testdata/devices` has answers of real devices, which every change is tested against. `go run ./internal/passkey/passkeytest/record` shows a page that adds one.
+
+**Tokens.** API tokens require an enabled admin as their creator. A deleted, disabled or demoted creator blocks the token until eligibility is restored: the API and `/mcp` answer 401 with the reason, which `GET /tokens` shows too. Other paths don't look at API tokens. An `admin` token can't manage users, passwords, passkeys, sessions or tokens. Those need a signed-in admin, because otherwise a token could create someone who can approve.
 
 ## 14. Subscribers and publishing
 

@@ -310,7 +310,7 @@ The body of the push is one record of [RFC 8188](https://www.rfc-editor.org/rfc/
 | --- | --- | --- |
 | `title` | One line | The message counts as unreadable. |
 | `body` | More, maybe on several lines. Plain text, never Markdown or HTML. | Empty |
-| `url` | Opens the incident in the console. Empty when there's none. | Open the server's address. |
+| `url` | Opens the incident in the console. When an action waits for approval, it ends in `#` and the place of that action on the page. Empty when there's no incident. | Open the server's address. |
 | `ackUrl` | [Acknowledges](#acknowledging) the page. Anyone who has it can do that, so it's as secret as the message. | Nothing to acknowledge, so no button. |
 | `arrivedUrl` | Where to say that [it arrived](#it-arrived) | Say nothing. |
 | `sentAt` | When Firstline sent it, by its own clock, in UTC (RFC 3339) | Use the time it arrived. |
@@ -366,7 +366,7 @@ These rules are in the contract because the server counts on them.
 - **Loud** means the loudest the phone allows: on Android the alarm volume, through Do Not Disturb if the person allowed that. Not loud means a normal notification with the normal sound. On Android those are two categories of the app, so that people can set each by itself.
 - **How long it sounds.** On Android a loud page repeats its sound until somebody acknowledges, opens or removes it, and for two minutes at most. The phone doesn't hear by itself that somebody else has acknowledged, so while it sounds, the app asks `GET ackUrl` every 15 seconds and stops when the page is acknowledged or ended. Everything that's `final` sounds once.
 - **The same message twice.** A push service can deliver a message more than once. The same `ackUrl`, or without one the same `arrivedUrl`, is the same message: show it once, and report it once. Every message has an `arrivedUrl` of its own, tests too. One with neither is always shown.
-- **The same incident again.** A newer message with the same `url` from the same server replaces the older notification, and is as loud as it says. Firstline repeats a page that nobody acknowledges, and each repeat has an `ackUrl` of its own. Without a `url`, a message replaces nothing.
+- **The same incident again.** A newer message with the same `url` from the same server, compared without what comes after `#`, replaces the older notification, and is as loud as it says. Firstline repeats a page that nobody acknowledges, and each repeat has an `ackUrl` of its own. Without a `url`, a message replaces nothing.
 - **An older one that comes later.** Push services don't keep the order. `sentAt` says which is newer, not when it arrived. If a newer message about the incident is there already, the older one only goes into the list: it makes no sound, and the newer one keeps its place and its sound. It's reported like any other. Two with the same `sentAt` replace each other as they come.
 - **An old message.** If `sentAt` is more than two minutes ago, the page may be long over. The app asks `GET ackUrl` first, for at most 5 seconds. If the page is acknowledged or ended, it's shown quietly, with what became of it. In every other case, also without an answer, it's as loud as it says. If the phone's clock is wrong, all this costs is one request.
 - **Text is text.** A title or body never becomes a link, an image or markup. Control characters are left out, except line breaks in the body, and so are the marks that turn the direction of text around. Alerts can contain anything.
@@ -420,7 +420,7 @@ A `status` that the app doesn't know counts as `waiting`.
 
 | Answer | What the app does |
 | --- | --- |
-| 200 `acknowledged` | Shows "Acknowledged by Ada", stops the sound, and removes every notification with this `url` |
+| 200 `acknowledged` | Shows "Acknowledged by Ada", stops the sound, and removes every notification about [the same incident](#showing-it) |
 | 200 `waiting`, to a `GET` | Leaves everything as it is |
 | 200 `waiting`, to a `POST` | Doesn't happen today. Tries again. |
 | 410 `ended` | The incident was resolved or merged into another, or a newer page replaced this one. Removes this notification, stops its sound and shows `message`. A newer message with the same `url` stays. |

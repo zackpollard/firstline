@@ -75,6 +75,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign in with a passkey */
+        post: operations["loginWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start to sign in with a passkey */
+        post: operations["askWhoItIs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/setup": {
         parameters: {
             query?: never;
@@ -227,7 +261,7 @@ export interface paths {
         get?: never;
         /**
          * Change a channel
-         * @description Needs the viewer role.
+         * @description Needs the viewer role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updateChannel"];
         post?: never;
@@ -260,6 +294,26 @@ export interface paths {
          * @description Needs the viewer role.
          */
         delete: operations["cancelNightTest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{id}/passkey-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a link to try your passkey where pages reach you
+         * @description Needs the viewer role.
+         */
+        post: operations["sendPasskeyLink"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -560,7 +614,7 @@ export interface paths {
         put?: never;
         /**
          * Check GitHub access
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["checkGitHubApp"];
         delete?: never;
@@ -580,7 +634,7 @@ export interface paths {
         put?: never;
         /**
          * Connect the new GitHub App
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["convertGitHubApp"];
         delete?: never;
@@ -620,7 +674,7 @@ export interface paths {
         put?: never;
         /**
          * Verify the GitHub installation
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["installGitHubApp"];
         delete?: never;
@@ -1064,7 +1118,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool yourself
-         * @description Needs the responder role.
+         * @description Needs the responder role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["runTool"];
         delete?: never;
@@ -1256,7 +1310,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a tool server
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createMcpServer"];
         delete?: never;
@@ -1275,7 +1329,7 @@ export interface paths {
         get?: never;
         /**
          * Change a tool server
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updateMcpServer"];
         post?: never;
@@ -1331,6 +1385,114 @@ export interface paths {
          * @description Needs the viewer role.
          */
         patch: operations["updateMe"];
+        trace?: never;
+    };
+    "/api/v1/me/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your passkeys
+         * @description Needs the viewer role.
+         */
+        get: operations["listPasskeys"];
+        put?: never;
+        /**
+         * Add a passkey
+         * @description Needs the viewer role.
+         */
+        post: operations["addPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Ask for your passkey before you approve
+         * @description Needs the viewer role. Asks for your passkey.
+         */
+        put: operations["signApprovals"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start to add a passkey
+         * @description Needs the viewer role. May ask for the passkey of somebody who turned that on.
+         */
+        post: operations["askForNewPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try your passkey
+         * @description Needs the viewer role. Asks for your passkey.
+         */
+        post: operations["tryPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a passkey, and sign out everywhere else
+         * @description Needs the viewer role. May ask for the passkey of somebody who turned that on.
+         */
+        delete: operations["removePasskey"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a passkey
+         * @description Needs the viewer role.
+         */
+        patch: operations["renamePasskey"];
         trace?: never;
     };
     "/api/v1/me/password": {
@@ -1540,7 +1702,7 @@ export interface paths {
         put?: never;
         /**
          * Add a built-in check
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createMonitor"];
         delete?: never;
@@ -1600,7 +1762,7 @@ export interface paths {
         put?: never;
         /**
          * Add monitors from another tool, all or none. They're compared with that tool until someone uses them
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["importMonitors"];
         delete?: never;
@@ -1620,7 +1782,7 @@ export interface paths {
         put?: never;
         /**
          * Ask an app once what's wrong, with settings that aren't saved
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["tryMonitor"];
         delete?: never;
@@ -1659,7 +1821,7 @@ export interface paths {
         get?: never;
         /**
          * Change a built-in check
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updateMonitor"];
         post?: never;
@@ -1852,7 +2014,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin that you looked at
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["installPlugin"];
         delete?: never;
@@ -1895,13 +2057,13 @@ export interface paths {
         get: operations["getPlugin"];
         /**
          * Update a plugin, or pick more from it
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updatePlugin"];
         post?: never;
         /**
          * Remove a plugin
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         delete: operations["removePlugin"];
         options?: never;
@@ -1920,7 +2082,7 @@ export interface paths {
         put?: never;
         /**
          * Go back to the version before the last update
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["revertPlugin"];
         delete?: never;
@@ -1940,7 +2102,7 @@ export interface paths {
         put?: never;
         /**
          * Switch a plugin and everything that came from it on or off
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["switchPlugin"];
         delete?: never;
@@ -1983,7 +2145,7 @@ export interface paths {
         get: operations["listPolicyRules"];
         /**
          * Replace the whole ordered list
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["replacePolicyRules"];
         post?: never;
@@ -2072,7 +2234,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a repository
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createRepository"];
         delete?: never;
@@ -2095,7 +2257,7 @@ export interface paths {
         get: operations["getRepository"];
         /**
          * Change repository settings
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updateRepository"];
         post?: never;
@@ -2143,7 +2305,7 @@ export interface paths {
         get: operations["getRequests"];
         /**
          * Save requests, allowed hosts and stores
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["putRequests"];
         post?: never;
@@ -2164,7 +2326,7 @@ export interface paths {
         put?: never;
         /**
          * Run a saved request once
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["tryRequest"];
         delete?: never;
@@ -2380,7 +2542,7 @@ export interface paths {
         put?: never;
         /**
          * Enrol a host
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createRunnerToken"];
         delete?: never;
@@ -2519,7 +2681,7 @@ export interface paths {
         get?: never;
         /**
          * Store a secret
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["putSecret"];
         post?: never;
@@ -2563,7 +2725,7 @@ export interface paths {
         get?: never;
         /**
          * Replace one section of the settings. What's left out goes back to its default
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["updateSettings"];
         post?: never;
@@ -2712,7 +2874,7 @@ export interface paths {
         put?: never;
         /**
          * Add a suggested rule to the list
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["approveSuggestedRule"];
         delete?: never;
@@ -2776,7 +2938,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API token
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createToken"];
         delete?: never;
@@ -2856,7 +3018,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or reject an action
-         * @description Needs the responder role.
+         * @description Needs the responder role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["decideToolCall"];
         delete?: never;
@@ -2875,7 +3037,7 @@ export interface paths {
         get?: never;
         /**
          * Correct an action's outcome
-         * @description Needs the responder role.
+         * @description Needs the responder role. May ask for the passkey of somebody who turned that on.
          */
         put: operations["correctOutcome"];
         post?: never;
@@ -2960,7 +3122,7 @@ export interface paths {
         put?: never;
         /**
          * Add a person
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createUser"];
         delete?: never;
@@ -2988,7 +3150,7 @@ export interface paths {
         head?: never;
         /**
          * Change a person
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -3008,10 +3170,30 @@ export interface paths {
         put?: never;
         /**
          * Add a way to reach someone
-         * @description Needs the viewer role.
+         * @description Needs the viewer role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createChannel"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove all of someone's passkeys, and sign them out everywhere
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
+         */
+        delete: operations["removePasskeys"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3029,7 +3211,7 @@ export interface paths {
         post?: never;
         /**
          * Remove someone's single sign-on link
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         delete: operations["unlinkSso"];
         options?: never;
@@ -3068,7 +3250,7 @@ export interface paths {
         put?: never;
         /**
          * Send incident news to a URL
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["createWebhook"];
         delete?: never;
@@ -3739,6 +3921,9 @@ export interface components {
              * @example https://example.com/error-log/abc123
              */
             instance?: string;
+            passkey?: components["schemas"]["PasskeyAsk"];
+            /** @description Signing in again is all it takes to be allowed this */
+            signInAgain?: boolean;
             /**
              * Format: int64
              * @description HTTP status code
@@ -4128,9 +4313,20 @@ export interface components {
         Me: {
             /**
              * Format: date-time
+             * @description Until when this is a recent sign-in, which it takes to change how anybody signs in
+             */
+            freshUntil?: string;
+            /** @description The only address where passkeys work */
+            passkeyAddress?: string;
+            /**
+             * Format: date-time
              * @description When this sign-in ends, however often it's used
              */
             signInEnds?: string;
+            /** @description And you have a passkey for this address, so it is asked for */
+            signingInForce: boolean;
+            /** @description You turned on that your passkey is asked for before you approve */
+            signsApprovals: boolean;
             statusTitle: string;
             statusUrl: string;
             tokenScope?: string;
@@ -4693,6 +4889,76 @@ export interface components {
             expiresAt: string;
             /** @description For the app, as a QR code or opened on the phone itself. Treat it like a password until it's used. */
             link: string;
+        };
+        Passkey: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description What browsers know it by */
+            credential: string;
+            /** @description The host name it was made for */
+            domain: string;
+            id: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When it was last used from a phone or tablet
+             */
+            phoneUsedAt: string | null;
+            /** @description It's also somewhere else, for example with a password manager */
+            synced: boolean;
+            /** @description It was made for the host name that Firstline has now */
+            works: boolean;
+        };
+        PasskeyAnswer: {
+            authData: string;
+            clientData: string;
+            /** @description The credential's ID */
+            key: string;
+            signature: string;
+            /** @description The user handle, which is the ID of the account */
+            user: string;
+        };
+        PasskeyApprovals: {
+            /** @description Ask for your passkey before you approve, run something yourself, or change who and what may act */
+            on: boolean;
+        };
+        PasskeyAsk: {
+            /** @description What they'd agree to, apart from what they entered themselves */
+            action: string;
+            challenge: string;
+            /** @description The relying party ID */
+            domain: string;
+            /** @description Goes back with the answer */
+            id: string;
+            /** @description The passkeys that can answer */
+            keys: string[];
+            /** @description Why the answer that came along didn't do */
+            why?: string;
+        };
+        PasskeyCreate: {
+            authData: string;
+            clientData: string;
+            /** @description The one that came with the question */
+            id: string;
+            name: string;
+            /** @description As a SubjectPublicKeyInfo */
+            publicKey: string;
+        };
+        PasskeyEdit: {
+            name: string;
+        };
+        PasskeyQuestion: {
+            challenge: string;
+            /** @description The relying party ID */
+            domain: string;
+            /** @description The passkeys that this person has. A device doesn't make a second one */
+            exclude?: string[];
+            /** @description Goes back with the answer */
+            id?: string;
+            /** @description Whose new passkey it's about */
+            userId?: string;
         };
         PasswordChange: {
             current: string;
@@ -5596,6 +5862,10 @@ export interface components {
         SignInOptions: {
             oidc: boolean;
             oidcName: string;
+            /** @description The only address where passkeys work. Empty when they can't work anywhere, because that takes HTTPS and a name */
+            passkeyAddress: string;
+            /** @description Somebody can sign in with a passkey there */
+            passkeys: boolean;
             password: boolean;
             /** @description No enabled admin can sign in */
             setupNeeded: boolean;
@@ -5949,10 +6219,17 @@ export interface components {
             managed: boolean;
             managedFields: components["schemas"]["ManagedFields"];
             name: string;
+            /**
+             * Format: int64
+             * @description How many passkeys can sign them in. Only admins are told
+             */
+            passkeys?: number;
             /** @enum {string} */
             role: "viewer" | "responder" | "admin";
             /** @description The role follows the sign-on provider until someone changes it here */
             roleFromSso: boolean;
+            /** @description They turned on that their passkey is asked for before they approve. Only admins are told */
+            signsApprovals?: boolean;
             ssoLinked: boolean;
             timezone: string;
             /** Format: date-time */
@@ -5975,6 +6252,8 @@ export interface components {
             hours?: components["schemas"]["HoursWindow"][];
             name?: string;
             password?: string;
+            /** @description With a new password: also remove their passkeys, which otherwise keep working */
+            removePasskeys?: boolean;
             /** @enum {string} */
             role?: "viewer" | "responder" | "admin";
             timezone?: string;
@@ -6136,6 +6415,13 @@ export type PageReason = components['schemas']['PageReason'];
 export type PageTarget = components['schemas']['PageTarget'];
 export type PagingSettings = components['schemas']['PagingSettings'];
 export type Pairing = components['schemas']['Pairing'];
+export type Passkey = components['schemas']['Passkey'];
+export type PasskeyAnswer = components['schemas']['PasskeyAnswer'];
+export type PasskeyApprovals = components['schemas']['PasskeyApprovals'];
+export type PasskeyAsk = components['schemas']['PasskeyAsk'];
+export type PasskeyCreate = components['schemas']['PasskeyCreate'];
+export type PasskeyEdit = components['schemas']['PasskeyEdit'];
+export type PasskeyQuestion = components['schemas']['PasskeyQuestion'];
 export type PasswordChange = components['schemas']['PasswordChange'];
 export type PingKey = components['schemas']['PingKey'];
 export type PingKeyBody = components['schemas']['PingKeyBody'];
@@ -6347,6 +6633,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInOptions"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    loginWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: {
+                "User-Agent"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAnswer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    askWhoItIs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyQuestion"];
                 };
             };
             /** @description Error */
@@ -6734,6 +7086,35 @@ export interface operations {
         };
     };
     cancelNightTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    sendPasskeyLink: {
         parameters: {
             query?: never;
             header?: never;
@@ -8940,6 +9321,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    addPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyCreate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    signApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyApprovals"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    askForNewPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyQuestion"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    tryPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    removePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    renamePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
                 };
             };
             /** @description Error */
@@ -12282,6 +12876,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Channel"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    removePasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

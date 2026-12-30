@@ -31,9 +31,10 @@ func scanBool(r scanner) (bool, error) {
 	return v, err
 }
 
-// Each state is a short-lived, one-use lease shared by all replicas.
-func (s *Store) ConsumeOIDCState(ctx context.Context, hash string, expires time.Time) (bool, error) {
-	n, err := s.exec(ctx, `INSERT INTO leases (name, holder, term, expires_at) VALUES (?, 'oidc', 1, ?)
- ON CONFLICT (name) DO NOTHING`, "oidc:"+hash, ms(expires))
+// ConsumeSignIn says whether this sign-in, which isn't in the database, is used for the first time. Each
+// is a short-lived, one-use lease shared by all replicas. PruneAuth has to know the kind.
+func (s *Store) ConsumeSignIn(ctx context.Context, kind, hash string, expires time.Time) (bool, error) {
+	n, err := s.exec(ctx, `INSERT INTO leases (name, holder, term, expires_at) VALUES (?, ?, 1, ?)
+ ON CONFLICT (name) DO NOTHING`, kind+":"+hash, kind, ms(expires))
 	return n == 1, err
 }

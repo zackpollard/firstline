@@ -12,6 +12,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
 	"github.com/zackpollard/firstline/internal/paging/channels"
+	"github.com/zackpollard/firstline/internal/passkey"
 	"github.com/zackpollard/firstline/internal/redact"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/words"
@@ -80,7 +81,10 @@ func (p *pass) outcomes(ctx context.Context) (map[string]store.Attempt, error) {
 type decider struct {
 	user    domain.User
 	account string
+	signs   bool // only with their passkey, which a chat can't ask for
 }
+
+const signsElsewhere = "You approve with your passkey. Open it in the console."
 
 // deciders are the people who linked their account and switched approval on. In a group there can
 // be several.
@@ -98,7 +102,11 @@ func (s *Service) deciders(ctx context.Context, r room) (enabled bool, list []de
 			return enabled, nil, err
 		}
 		if user.Role.Can(domain.RoleResponder) {
-			list = append(list, decider{user, r.member})
+			signs, err := s.DB.MustSign(ctx, user.ID, passkey.At(s.URL).Domain)
+			if err != nil {
+				return enabled, nil, err
+			}
+			list = append(list, decider{user, r.member, signs})
 		}
 	}
 	return enabled, list, nil
@@ -145,7 +153,8 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 	}
 	allowed, exact := len(may) > 0 && r.app.Features().Buttons, false
 	// A group can have an admin in it and others. Whoever may not approve is told when they press it.
-	approvable := !c.NeedsAdmin() || slices.ContainsFunc(may, func(d decider) bool { return d.user.Role == domain.RoleAdmin })
+	able := func(d decider) bool { return !c.NeedsAdmin() || d.user.Role == domain.RoleAdmin }
+	approvable, here := slices.ContainsFunc(may, able), slices.ContainsFunc(may, func(d decider) bool { return able(d) && !d.signs })
 	if c.Tool == "propose_change" {
 		private := r.account != "" && len(may) > 0 && may[0].user.Role == domain.RoleAdmin
 		allowed = allowed && private
@@ -162,6 +171,10 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 		v.Body = append(v.Body, block{Text: "Open it in the console to decide. You can turn on approval from this chat in the channel settings."})
 	case !allowed && c.Tool != "propose_change": // which says so itself
 		v.Body = append(v.Body, block{Text: "Open it in the console to decide."})
+	case exact && approvable && !here && r.account != "":
+		v.Body = append(v.Body, block{Text: signsElsewhere})
+	case exact && approvable && !here:
+		v.Body = append(v.Body, block{Text: "Approving takes a passkey here. Open it in the console."})
 	case c.Tool == "propose_change":
 	case !approvable:
 		v.Body = append(v.Body, block{Text: domain.AdminOnly + " They can do that in the console. You can deny it here."})
@@ -178,7 +191,7 @@ func (s *Service) approval(ctx context.Context, r room, c domain.ToolCall) (post
 	switch {
 	case c.Status != domain.CallPendingApproval:
 		s.showOutcome(ctx, &v, c, w)
-	case allowed && exact && approvable:
+	case allowed && exact && here:
 		v.Buttons = []button{action("Approve", "approve "+c.ID+" "+digest), action("Deny", "deny "+c.ID+" "+digest)}
 	case allowed:
 		v.Buttons = []button{action("Deny", "deny "+c.ID+" "+digest)}

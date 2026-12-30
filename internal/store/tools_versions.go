@@ -178,15 +178,15 @@ type ToolGrant struct {
 	Args                                    map[string]string
 }
 
-// ToolGrants returns the standing approvals on open incidents that depend on how a tool is
-// set up. One on a resolved incident can't be used, and is looked at again if it reopens.
+// ToolGrants returns the standing approvals in force that depend on how a tool is set up. One ends when
+// its incident is resolved, and isn't back if that reopens.
 func (s *Store) ToolGrants(ctx context.Context) ([]ToolGrant, error) {
 	return all(ctx, s, func(r scanner) (v ToolGrant, err error) {
 		err = r.Scan(&v.ID, &v.IncidentID, &v.Tool, &v.RunnerID, &v.Version, jsonCol{&v.Args})
 		return
 	}, `SELECT id,incident_id,tool,COALESCE(runner_id,''),tool_version,args FROM grants
  WHERE (substr(tool,1,8)='request_' OR substr(tool,1,7)='script_' OR substr(tool,1,5)='repo_' OR tool LIKE '%!_!_%' ESCAPE '!')
- AND incident_id IN (SELECT id FROM incidents WHERE status <> 'resolved') ORDER BY incident_id,id`)
+ AND EXISTS (SELECT 1 FROM incidents i WHERE i.id=grants.incident_id AND i.status <> 'resolved' AND grants.created_at >= i.active_since) ORDER BY incident_id,id`)
 }
 
 // GrantChanged also protects a call made before the next tools tick.

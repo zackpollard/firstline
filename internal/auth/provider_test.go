@@ -144,7 +144,7 @@ func (p *issuer) startFlow(t *testing.T, params string, session *http.Cookie, ov
 		t.Fatal("bad flow cookie")
 	}
 	claims := map[string]any{"iss": p.url, "sub": "subject", "aud": "console", "nonce": q.Get("nonce"), "exp": p.clk.Now().Add(time.Hour).Unix(),
-		"iat": p.clk.Now().Unix(), "email": "a@example.org", "email_verified": true, "name": "Example", "realm": map[string]any{"groups": "firstline-responder"}}
+		"iat": p.clk.Now().Unix(), "auth_time": p.clk.Now().Unix(), "email": "a@example.org", "email_verified": true, "name": "Example", "realm": map[string]any{"groups": "firstline-responder"}}
 	for k, v := range overrides {
 		claims[k] = v
 	}

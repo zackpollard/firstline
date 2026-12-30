@@ -52,6 +52,15 @@ func TestPublicURLIsOnlyAnAddress(t *testing.T) {
 	}
 }
 
+// Whoever compares it with what a browser says, such as passkeys, needs it the way browsers write it.
+func TestPublicURLIsInPunycode(t *testing.T) {
+	for address, ok := range map[string]bool{"https://bücher.example": false, "https://b%C3%BCcher.example": false, "https://xn--bcher-kva.example": true} {
+		if _, err := Load(env(map[string]string{"FIRSTLINE_PUBLIC_URL": address})); (err == nil) != ok {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	_, err := Load(env(map[string]string{
 		"FIRSTLINE_PUBLIC_URL": "fl.example.com", "FIRSTLINE_DATABASE_URL": "postgres://db/x", "FIRSTLINE_OIDC_ISSUER": "https://sso",

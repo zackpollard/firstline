@@ -12,6 +12,8 @@ var (
 	ErrNotFound  = errors.New("not found")
 	ErrConflict  = errors.New("conflict")
 	ErrForbidden = errors.New("forbidden")
+	// ErrSignInAgain means that the sign-in is too old for this, and a new one would do.
+	ErrSignInAgain = fmt.Errorf("%w: it needs a recent sign-in", ErrForbidden)
 	// ErrManaged means the object comes from config files and can't be edited here.
 	ErrManaged = fmt.Errorf("%w: managed by config files", ErrConflict)
 )

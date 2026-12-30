@@ -694,6 +694,24 @@ func TriedBefore(list []Attempt) string {
 	return strings.Join(lines, "\n")
 }
 
+// ApprovalAction is all that somebody reads before they approve a call: what would run, and how that went
+// before. It's also what their passkey signs, so there's only this one text.
+func (s *Store) ApprovalAction(ctx context.Context, c domain.ToolCall) (string, error) {
+	runner := domain.Runner{}
+	if c.RunnerID != nil {
+		var err error
+		if runner, err = s.Runner(ctx, *c.RunnerID); err != nil {
+			return "", err
+		}
+	}
+	tried, err := s.Tried(ctx, c)
+	text := c.ApprovalAction(runner.Name)
+	if len(tried) > 0 {
+		text += "\n" + TriedBefore(tried)
+	}
+	return text, err
+}
+
 // TriedLabel names one of the times that something was tried.
 func TriedLabel(n int) string {
 	if n == 0 {
