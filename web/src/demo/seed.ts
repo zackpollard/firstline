@@ -1092,6 +1092,7 @@ export function seed(now: number): Db {
 		error: '',
 		createdAt: at(msAgo),
 		sentAt: at(msAgo - 900),
+		arrivedAt: null,
 		ackedAt: null,
 		...extra
 	});
