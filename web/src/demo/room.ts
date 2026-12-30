@@ -567,7 +567,7 @@ export function room(world: World, story: Story, onCall: (user: User) => OnCall 
 					call.incidentId,
 					'approval',
 					me(user),
-					`${body.approve ? 'Approved' : 'Rejected'} ${call.tool}${on}`,
+					`${body.approve ? 'Approved' : 'Rejected'} ${call.tool}${on}${world.confirmed ? ` with their passkey "${world.confirmed}"` : ''}`,
 					[body.comment, allowed].filter(Boolean).join('\n'),
 					{ toolCallId: call.id }
 				);

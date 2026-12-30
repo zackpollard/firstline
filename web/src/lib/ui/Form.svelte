@@ -9,6 +9,7 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
+	import { loginPath } from '#lib/session.svelte.ts';
 	import Button, { type ButtonLook } from './Button.svelte';
 	import { focusFirstWrong, provideForm, type FormView } from './form.svelte.ts';
 	import Notice from './Notice.svelte';
@@ -24,6 +25,8 @@
 		ondone?: () => void;
 		/** Makes everything read-only, with the reason, such as for objects from config files. */
 		blocked?: string | false | undefined;
+		/** Keeps everything as it is while it's being sent, for what somebody signs with their passkey. */
+		still?: boolean;
 		/** Asks before leaving the page with changes that aren't saved. For long texts and whole pages. */
 		guard?: boolean;
 		class?: string;
@@ -38,6 +41,7 @@
 		oncancel,
 		ondone,
 		blocked,
+		still = false,
 		guard = false,
 		class: classes = '',
 		children,
@@ -75,7 +79,7 @@
 />
 
 <form bind:this={element} novalidate onsubmit={send} class={classes}>
-	<fieldset disabled={!!blocked} class="flex min-w-0 flex-col gap-5">
+	<fieldset disabled={!!blocked || (still && of.busy)} class="flex min-w-0 flex-col gap-5">
 		{@render children()}
 	</fieldset>
 	{#if summary}
@@ -86,6 +90,11 @@
 					<ul class="mt-1 list-disc pl-5">
 						{#each of.unplaced as problem (problem)}<li>{problem}</li>{/each}
 					</ul>
+				{/if}
+				{#if of.signInAgain}
+					<!-- In this tab, whatever was filled in would be gone. -->
+					<p class="mt-1">What you filled in stays here. Come back to it and try again.</p>
+					<Button size="small" href={loginPath(location, '')} target="_blank" class="mt-3">Sign in again in a new tab</Button>
 				{/if}
 			</Notice>
 		</div>

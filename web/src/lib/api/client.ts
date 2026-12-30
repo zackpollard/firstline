@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
-import { ApiError } from './error.ts';
-import type { paths } from './schema.d.ts';
+import { ApiError, Unsigned } from './error.ts';
+import type { ErrorModel, PasskeyAsk, paths } from './schema.d.ts';
 
 let onSignedOut = () => {};
 let session = 0;
@@ -27,11 +27,50 @@ export function whenSignedOut(handler: () => void) {
 	onSignedOut = handler;
 }
 
+/** Has somebody's passkey sign what the server asks for, and returns it for the header. Throws an Unsigned if it doesn't. */
+type Agree = (ask: PasskeyAsk, shown?: string) => Promise<string>;
+let agree: Agree = () => Promise.reject(new Unsigned('This needs your passkey.'));
+
+/** Registers who asks for a passkey. Only the signing module uses this. */
+export function whenAsked(handler: Agree) {
+	agree = handler;
+}
+
+/**
+ * Sends a request, and once more with what a passkey signed if the server wants that. For a page that already shows
+ * what would run, `shown` is that text: it's signed right away if it's still the same.
+ *
+ *     api.POST('/api/v1/toolcalls/{id}/decide', { …, fetch: signing(call.approvalAction) })
+ */
+export const signing = (shown?: string) => async (request: Request) => {
+	const again = request.method === 'GET' ? undefined : request.clone();
+	const here = sameSession();
+	let response = await fetch(request);
+	for (let sent = false; again && response.status === 403; sent = true) {
+		const ask = (
+			(await response
+				.clone()
+				.json()
+				.catch(() => undefined)) as ErrorModel | undefined
+		)?.passkey;
+		if (!ask) break;
+		if (sent && !ask.why)
+			throw new Unsigned(
+				'Something between this browser and Firstline removes the Firstline-Passkey header. Let it through the proxy.'
+			);
+		const answer = await agree(ask, shown);
+		if (!here()) throw signedOutFirst();
+		const signed = again.clone();
+		signed.headers.set('Firstline-Passkey', answer);
+		response = await fetch(signed);
+	}
+	return response;
+};
+
 /** The typed API client. Wrap requests in `call`, which throws an ApiError when they fail. */
 export const api = createClient<paths>({
 	baseUrl: location.origin,
-	// Looked up on every call, so tests can replace it.
-	fetch: (request) => fetch(request)
+	fetch: signing()
 });
 
 api.use({

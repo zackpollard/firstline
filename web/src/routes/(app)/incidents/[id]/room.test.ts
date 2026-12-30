@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { live } from '#lib/data/index.ts';
 import { clearShared } from '#lib/data/shared.svelte.ts';
+import { needs } from '#lib/needs/needs.svelte.ts';
 import { signInToDemo } from '../../../../test-helpers.ts';
 import RoomTest from './RoomTest.svelte';
 
@@ -201,6 +202,41 @@ describe('the incident room', () => {
 		approve.click();
 		expect(await screen.findByText(/This approval request expired before anyone decided/)).toBeTruthy();
 		expect(await screen.findByText('This change expired.')).toBeTruthy();
+	});
+	it.each([
+		['142', '#needs', 'needs'],
+		['143', '#change-', 'change-'],
+		['142', '', undefined]
+	])('goes to what a message about #%s asked for, if the address ends in %o', async (number, place, id) => {
+		const gone = vi.spyOn(Element.prototype, 'scrollIntoView');
+		onTestFinished(() => void (location.hash = ''));
+		demo = await signInToDemo();
+		const change = demo.world.db.proposals.find((p) => p.state === 'waiting')!.id;
+		const full = (start: string) => (start.endsWith('change-') ? start + change : start);
+		location.hash = full(place);
+		render(RoomTest, { number });
+		await screen.findByRole('log');
+		const went = () => gone.mock.contexts.map((node) => (node as Element).id).filter(Boolean);
+		if (id) await waitFor(() => expect(went()).toEqual([full(id)]));
+		await button(number === '143' ? 'Approve and apply' : /^Approve$/);
+		expect(went()).toEqual(id ? [full(id)] : []);
+	});
+	it('leaves people where they are when something comes in later', async () => {
+		const gone = vi.spyOn(Element.prototype, 'scrollIntoView');
+		location.hash = '#needs';
+		onTestFinished(() => void (location.hash = ''));
+		demo = await signInToDemo();
+		const { db } = demo.world;
+		const later = db.toolCalls.find((c) => c.incidentId === 'inc_142' && c.status === 'pending_approval')!;
+		Object.assign(db, { pages: [], questions: [], toolCalls: db.toolCalls.filter((c) => c.status !== 'pending_approval') });
+		render(RoomTest, { number: '142' });
+		await screen.findByRole('log');
+		await waitFor(() => expect(needs.sure).toBe(true));
+		expect(document.getElementById('needs')).toBeNull();
+		db.toolCalls.push(later);
+		demo.world.publish('toolcall.changed', 'inc_142', later.id);
+		await button('Approve');
+		expect(gone.mock.contexts.some((node) => (node as Element).id === 'needs')).toBe(false);
 	});
 	it('links an undo to the original change', async () => {
 		await enter(undefined, '140');

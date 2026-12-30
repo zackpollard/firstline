@@ -7,11 +7,13 @@
 	import ChatLink from './ChatLink.svelte';
 	import ChatRooms from './ChatRooms.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import { resolve } from '$app/paths';
 	import { api, call, type Channel, type ChannelKindInfo } from '#lib/api/index.ts';
 	import { byline, can, nameOf, providerOf } from '#lib/config/catalog.ts';
 	import ProviderFields from '#lib/config/ProviderFields.svelte';
 	import Steps from '#lib/config/Steps.svelte';
 	import { names } from '#lib/data/index.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { Button, Checkbox, Choice, Dialog, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
 	import { botConfig, channelConfig, fieldsOf, startValues } from './channels.ts';
 
@@ -168,6 +170,14 @@
 					{/if}
 					{#if field.name === chat?.approval && !self}
 						<p class="text-sm text-ink-2">Only the owner can enable approvals.</p>
+					{:else if field.name === chat?.approval && session.me.signingInForce}
+						<p class="text-sm">
+							<span class="font-semibold">{field.label}</span><br />
+							<span class="text-ink-2">
+								Off while you <a class="link" href="{resolve('me')}#passkeys">approve with your passkey</a>. You can still deny
+								there.
+							</span>
+						</p>
 					{:else}
 						<ProviderFields fields={[field]} bind:values={draft.values.config} />
 					{/if}

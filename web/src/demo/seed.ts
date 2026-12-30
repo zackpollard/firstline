@@ -57,6 +57,12 @@ export function seed(now: number): Db {
 		lastLoginAt: at(6 * HOUR),
 		...extra
 	});
+	/** Made for the computer that the demo runs on, unless `extra` has another domain. */
+	const passkey = (userId: string, name: string, extra: Partial<Db['passkeys'][number]>): Db['passkeys'][number] => ({
+		...{ id: `pky_${userId.slice(4)}_${name.split(' ').at(-1)!.toLowerCase()}`, userId, name, credential: btoa(userId + name) },
+		...{ domain: 'localhost', works: true, synced: false, createdAt: old, lastUsedAt: null, phoneUsedAt: null },
+		...extra
+	});
 	const users: Db['users'] = [
 		person('usr_priya', 'Priya Raman', 'admin', { ssoLinked: true, lastLoginAt: at(22 * MIN) }),
 		person('usr_tom', 'Tom Okafor', 'responder'),
@@ -64,6 +70,7 @@ export function seed(now: number): Db {
 			hasPassword: false,
 			ssoLinked: true,
 			roleFromSso: true,
+			signsApprovals: true,
 			timezone: 'America/New_York',
 			lastLoginAt: at(3 * DAY)
 		}),
@@ -1580,6 +1587,17 @@ export function seed(now: number): Db {
 		setupNeeded: false,
 		configProblem: '',
 		users,
+		passkeys: [
+			passkey('usr_priya', 'Chrome on Android', { synced: true, createdAt: at(41 * DAY), lastUsedAt: at(22 * MIN) }),
+			passkey('usr_priya', 'Security key', { createdAt: at(40 * DAY) }),
+			passkey('usr_priya', 'Safari on Mac', { domain: 'old.harbourlane.example', synced: true, createdAt: at(300 * DAY) }),
+			passkey('usr_jonah', 'Safari on iPhone', {
+				synced: true,
+				createdAt: at(3 * DAY),
+				lastUsedAt: at(3 * DAY),
+				phoneUsedAt: at(3 * DAY)
+			})
+		],
 		sessions: [
 			{
 				id: 'ses_1',

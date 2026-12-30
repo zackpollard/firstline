@@ -104,6 +104,7 @@ type Operations =
 	| 'updateChannel'
 	| 'deleteChannel'
 	| 'testChannel'
+	| 'sendPasskeyLink'
 	| 'planNightTest'
 	| 'cancelNightTest'
 	| 'createRunnerToken'
@@ -403,6 +404,7 @@ export function people(world: World): Pick<Handlers, Operations> {
 			world.patch(world.db.channels, path.id, { testedAt: world.now() });
 			if (channel.lastError) throw refuse('channel', channel.lastError);
 		},
+		sendPasskeyLink: ({ path, user }) => mine(user, world.find(world.db.channels, path.id).userId),
 		planNightTest: ({ path, user }) => {
 			const channel = world.find(world.db.channels, path.id);
 			mine(user, channel.userId);

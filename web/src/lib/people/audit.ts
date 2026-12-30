@@ -50,6 +50,12 @@ const actions: Record<string, string> = {
 	'user.oidc.role': 'changed the role of {someone who left}',
 	'user.oidc.unlink': 'removed the single sign-on link of {someone who left}',
 	'user.setup': 'set up Firstline',
+	'passkey.add': 'added the passkey',
+	'passkey.rename': 'renamed a passkey to {another name}',
+	'passkey.remove': 'removed the passkey',
+	'passkey.confirm': 'confirmed with the passkey {that is gone now}',
+	'passkey.approvals': 'changed whether approving takes the passkey of {someone who left}',
+	'approval.signed': 'approved {an action} with their passkey',
 	'session.create': 'signed in',
 	'session.end': 'signed out',
 	'config.apply': 'applied the config files',
@@ -101,7 +107,8 @@ const ownAccount: Record<string, string> = {
 	'user.password': 'changed their password',
 	'user.password.reset': 'set a new password for themselves',
 	'user.oidc.link': 'linked their account to single sign-on',
-	'user.setup': 'set up Firstline'
+	'user.setup': 'set up Firstline',
+	'passkey.approvals': 'changed whether approving takes their passkey'
 };
 
 const sections: Record<string, string> = {
@@ -142,8 +149,13 @@ export function auditAction(
 export const nameless = ({ objectKind, objectId, objectName }: Pick<AuditEntry, 'objectKind' | 'objectId' | 'objectName'>) =>
 	objectName || inTheWords.has(objectKind) || objectKind === 'session' ? '' : objectId;
 
+/** For checking a signature later, with what the docs say about that. Nobody can read it. */
+const evidence = new Set(['publicKey', 'statement', 'clientData', 'authData', 'signature']);
+
 /** What else the entry recorded, as pairs to show. */
 export function auditDetails(data: unknown): [string, string][] {
 	if (typeof data !== 'object' || data === null) return [];
-	return Object.entries(data).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]);
+	return Object.entries(data).flatMap(([key, value]) =>
+		evidence.has(key) ? [] : [[key, typeof value === 'string' ? value : JSON.stringify(value)]]
+	);
 }
