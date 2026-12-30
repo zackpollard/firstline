@@ -47,5 +47,5 @@ export { default as Tip } from './Tip.svelte';
 export { default as Who } from './Who.svelte';
 export { confirm, type Confirmation } from './confirm.svelte.ts';
 export { focusIfLost } from './focus.ts';
-export { form, invalid } from './form.svelte.ts';
+export { form, invalid, focusFirstWrong } from './form.svelte.ts';
 export { toast } from './toast.svelte.ts';

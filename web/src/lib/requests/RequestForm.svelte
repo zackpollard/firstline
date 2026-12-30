@@ -210,7 +210,7 @@
 	<p>
 		{draft.ask === 'policy'
 			? 'A rule or standing approval may let this run without asking.'
-			: 'Someone must approve each call, even when policy would allow it.'}
+			: "Someone must approve each call the responder makes, even when policy would allow it. An app report that sends it doesn't ask."}
 	</p>
 	<Button look="primary" onclick={submit}>Save request</Button>
 </div>

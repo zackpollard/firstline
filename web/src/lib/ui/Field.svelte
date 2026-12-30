@@ -65,7 +65,7 @@
 {/snippet}
 
 {#if group}
-	<fieldset class={['min-w-0', classes]} aria-describedby={describedBy}>
+	<fieldset class={['min-w-0', classes]} aria-describedby={describedBy} data-invalid={problem ? true : undefined}>
 		<legend class="mb-1.5 font-semibold">{@render labelText()}</legend>
 		{@render rest()}
 	</fieldset>

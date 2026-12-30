@@ -128,12 +128,12 @@
 			/>
 		{/if}
 		<div class="min-w-0">
-			<button type="button" class="link text-left font-semibold break-words" onclick={() => (opened = check.id)}>
+			<button type="button" class="link text-left font-semibold wrap-anywhere" onclick={() => (opened = check.id)}>
 				{visible(check.name)}
 			</button>
 			{#if check.managed}<Managed />{/if}
 			{#if check.summary && check.state === 'firing'}
-				<span class="block text-sm font-normal break-words text-ink-2">{visible(check.summary)}</span>
+				<span class="block text-sm font-normal wrap-anywhere text-ink-2">{visible(check.summary)}</span>
 			{/if}
 		</div>
 	</div>
@@ -271,14 +271,14 @@
 
 				{#if own.length}
 					<Section
-						title="Certificates and connections"
+						title="Certificates, connections and app reports"
 						count={own.length}
 						help="Firstline makes these for its monitors and runners. When one fires, only you hear about it."
 					>
 						<Table
 							rows={own.slice(0, limit)}
 							key={(c) => c.id}
-							label="Certificates and connections"
+							label="Certificates, connections and app reports"
 							dimmed={(c) => c.muted}
 							columns={[
 								{ label: 'Check', cell: name, sort: (c) => c.name },

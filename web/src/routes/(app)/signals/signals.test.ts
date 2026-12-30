@@ -213,4 +213,43 @@ describe('signals', () => {
 		screen.getByRole('button', { name: 'Save changes' }).click();
 		await waitFor(() => expect(demo.world.db.checks.find((c) => c.id === check.id)!.muted).toBe(true));
 	});
+
+	it("shows what to do about an app report's problem, and links to the report and to what the app says", async () => {
+		const check = demo.world.db.checks.find((c) => c.externalKey === 'mon_photos-library:problem:9f2c4a71e0b3d585')!;
+		render(CheckSheet, { check, sources: demo.world.db.sources, onclose: () => {}, onchange: async () => {} });
+		// What the owner wrote for it, in the same words as on the monitor's page.
+		expect(await screen.findByText('What to do about it')).toBeTruthy();
+		expect(screen.getByText(/Free space on atlas, or move the originals to the pool\./)).toBeTruthy();
+		// The app report behind it, worked out from the check's key.
+		expect(screen.getByRole('link', { name: 'The app report Photos library' }).getAttribute('href')).toBe(
+			'/app/signals/monitors/mon_photos-library'
+		);
+		// What the app itself says about this problem.
+		const more = screen.getByRole('link', { name: 'Read more' });
+		expect(more.getAttribute('href')).toBe('https://photos.harbourlane.example/admin/storage');
+		expect(more.getAttribute('target')).toBe('_blank');
+		expect(more.getAttribute('rel')).toBe('noopener noreferrer');
+	});
+
+	it('shows none of that on the own check of an app report', async () => {
+		const check = demo.world.db.checks.find((c) => c.externalKey === 'mon_photos-library')!;
+		render(CheckSheet, { check, sources: demo.world.db.sources, onclose: () => {}, onchange: async () => {} });
+		expect(await screen.findByRole('link', { name: 'Its runs and response times' })).toBeTruthy();
+		expect(screen.queryByText('What to do about it')).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Read more' })).toBeNull();
+		expect(screen.queryByRole('link', { name: /The app report/ })).toBeNull();
+	});
+
+	it('wraps a long word in a problem text instead of scrolling sideways', async () => {
+		// An app can put an unbroken word in a problem's text; the page wraps it anywhere, not at words only.
+		const check = demo.world.db.checks.find((c) => c.externalKey === 'mon_photos-library:problem:9f2c4a71e0b3d585')!;
+		Object.assign(check, { name: `Storage ${'x'.repeat(80)} is almost full`, summary: `sha256:${'a'.repeat(80)}` });
+		render(Checks);
+		const name = await screen.findByRole('button', { name: /Storage x{80}/ });
+		expect(name.className).toContain('wrap-anywhere');
+		expect(name.className).not.toContain('break-words');
+		const summary = screen.getByText(/sha256:a{80}/);
+		expect(summary.className).toContain('wrap-anywhere');
+		expect(summary.className).not.toContain('break-words');
+	});
 });

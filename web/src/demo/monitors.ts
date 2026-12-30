@@ -1,4 +1,4 @@
-import { target } from '../lib/config/monitors.ts';
+import { problemKeyPrefix, target } from '../lib/config/monitors.ts';
 import type * as Api from '../lib/api/schema.d.ts';
 import type { Check, Db, Monitor } from './db.ts';
 
@@ -247,6 +247,114 @@ export function addMonitors(db: Db, now: number, check: MakeCheck) {
 		{ enabled: false, lastRunAt: at(38 * DAY), lastOkAt: at(40 * DAY), lastError: 'no such host', lastLatencyMs: null }
 	);
 
+	// What the apps say about themselves ----------------------------------------
+
+	/** One problem an app reported, and the check it counts as once it does. */
+	const problem = (
+		of: Monitor,
+		key: string,
+		text: string,
+		seen: { first: number; last: number; over?: number },
+		extra: { link?: string; check?: Partial<Check> | null } = {}
+	) => {
+		let checkId: string | null = null;
+		if (extra.check !== null) {
+			// As the server names it since the en dash: the monitor's name and the text, joined with one.
+			checkId = check('builtin', `${of.name} – ${text}`, {
+				id: `chk_${of.id.slice(4)}-${key}`,
+				externalKey: problemKeyPrefix(of.id) + key,
+				configured: true,
+				reportedImpact: 'degraded',
+				labels: { monitor: of.name },
+				summary: text,
+				state: 'firing',
+				stateSince: at(seen.first),
+				lastSeenAt: at(seen.last),
+				createdAt: at(seen.first),
+				...extra.check
+			}).id;
+		}
+		(db.appProblems[of.id] ??= []).push({
+			key,
+			checkId,
+			text,
+			link: extra.link ?? '',
+			firstSeenAt: at(seen.first),
+			lastSeenAt: at(seen.last),
+			overSince: seen.over === undefined ? null : at(seen.over)
+		});
+	};
+
+	const library = monitor(
+		'photos-library',
+		'app',
+		'Photos library',
+		{ componentId: 'cmp_photos', impact: 'degraded' },
+		{
+			request: 'photos-status',
+			read: { list: 'issues', text: ['message'], only: { severity: ['warning', 'error'] }, id: ['id'], link: 'wiki' },
+			help: 'Free space on atlas, or move the originals to the pool.\n\nThe [storage page](https://photos.harbourlane.example/admin/storage) shows what is left.'
+		},
+		{
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			lastRunAt: at(4 * MIN),
+			lastOkAt: at(4 * MIN),
+			nextRunAt: soon(6 * MIN),
+			lastLatencyMs: 84
+		}
+	);
+	// Under an hour, a problem counts once two answers in a row have it.
+	problem(
+		library,
+		'9f2c4a71e0b3d585',
+		'Storage for originals is almost full',
+		{ first: 26 * HOUR, last: 4 * MIN },
+		{ link: 'https://photos.harbourlane.example/admin/storage', check: { stateSince: at(26 * HOUR) } }
+	);
+	problem(
+		library,
+		'b7e19c04d2a8f653',
+		"The map tiles can't be reached",
+		{ first: 3 * DAY, last: 4 * MIN },
+		{ check: { muted: true, stateSince: at(3 * DAY) } }
+	);
+	problem(library, 'e4a8d1f62b9c3057', 'One import is waiting for a worker', { first: 4 * MIN, last: 4 * MIN }, { check: null });
+	problem(
+		library,
+		'f6a2b8c4d0e19753',
+		'A duplicate was found in the library',
+		{ first: 6 * HOUR, last: 5 * HOUR, over: 5 * HOUR },
+		{ check: null }
+	);
+	problem(
+		library,
+		'c3d5e7f901a2b486',
+		'The faces database was rebuilding',
+		{ first: 3 * DAY, last: 2 * DAY, over: 2 * DAY },
+		{ check: { state: 'ok', summary: 'OK', stateSince: at(2 * DAY) } }
+	);
+
+	monitor(
+		'mail-sign-ins',
+		'app',
+		'Mail sign-ins',
+		{ componentId: 'cmp_mail', impact: 'degraded' },
+		{
+			request: 'mail-sign-ins',
+			read: { list: 'results', text: ['error'], only: { ok: ['false'] }, id: ['id'] },
+			help: "Sign in at the provider, make a new session and paste it into the app's settings."
+		},
+		{
+			intervalSeconds: 86_400,
+			timeoutSeconds: 300,
+			lastRunAt: at(2 * HOUR),
+			lastOkAt: at(2 * HOUR),
+			nextRunAt: soon(22 * HOUR),
+			lastLatencyMs: 1450
+		}
+	);
+
 	// Brought in yesterday and not used yet -----------------------------------------
 
 	const compared = (kind: string, checkId: string, placed: Partial<Check>): Partial<Check> => {
@@ -346,7 +454,7 @@ function chance(text: string): number {
 	return ((Math.imul(hash, 2246822519) >>> 0) % 10_000) / 10_000;
 }
 
-const usual: Partial<Record<Monitor['kind'], number>> = { http: 40, tcp: 12, dns: 9, ping: 2 };
+const usual: Partial<Record<Monitor['kind'], number>> = { http: 40, tcp: 12, dns: 9, ping: 2, app: 90 };
 
 /** What the probes of a monitor found. It's made up from its ID, so it's the same each time it's asked for. */
 function hoursOf(m: Monitor, days: number, now: number): Api.MonitorHour[] {
@@ -470,7 +578,8 @@ export function configText(db: Db, ids?: readonly string[]): string {
 
 interface Theirs {
 	name: string;
-	kind: Monitor['kind'];
+	// No other tool has an app report, so one never comes in from them.
+	kind: Exclude<Monitor['kind'], 'app'>;
 	config: Monitor['config'];
 	intervalSeconds?: number;
 	slug?: string;
@@ -714,3 +823,26 @@ export function proposalsFrom(db: Db, kind: string): Api.Proposal[] {
 		};
 	});
 }
+
+// What asking a request gives -----------------------------------------------------------
+
+/**
+ * What asking a request gives in the demo, by request name: a finished answer, whatever `read` says.
+ * The demo doesn't read answers itself; internal/appreport is the only reader, on the server.
+ */
+export const triedAnswers: Record<string, Api.TryMonitorAnswer> = {
+	'photos-status': {
+		latencyMs: 42,
+		report: {
+			entries: 4,
+			leftOut: 0,
+			unread: 0,
+			problems: [
+				{ text: 'Storage for originals is almost full', link: 'https://photos.harbourlane.example/admin/storage' },
+				{ text: "The map tiles can't be reached" },
+				{ text: 'One import is waiting for a worker' }
+			]
+		}
+	},
+	'mail-sign-ins': { latencyMs: 42, report: { entries: 4, leftOut: 0, unread: 0, problems: [] } }
+};

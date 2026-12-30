@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Incident, Waiting, MemoryDetail, ComponentDetail, Room } from './db.ts';
+import type { Incident, Waiting, MemoryDetail, ComponentDetail, Room, AppProblem, Check, Monitor } from './db.ts';
 import { PASSWORD, SETUP_TOKEN } from './operations.ts';
 import { createDemo, routes } from './server.ts';
 import openapi from '../../openapi.json' with { type: 'json' };
@@ -517,5 +517,217 @@ describe('the demo API', () => {
 		demo.world.publish('runner.changed');
 		expect(await read()).not.toContain('runner.changed');
 		expect(await read({ 'last-event-id': '0' })).toContain('runner.changed');
+	});
+
+	it('gives the problems of an app report, those that are there first, and none of another kind', async () => {
+		const list = await get<AppProblem[]>('/monitors/mon_photos-library/problems');
+		expect(list.map((p) => p.text)).toEqual([
+			'Storage for originals is almost full',
+			"The map tiles can't be reached",
+			'One import is waiting for a worker',
+			'A duplicate was found in the library',
+			'The faces database was rebuilding'
+		]);
+		expect(list.map((p) => p.overSince === null)).toEqual([true, true, true, false, false]);
+		expect(list[0]).toMatchObject({ link: 'https://photos.harbourlane.example/admin/storage' });
+		// Seen once, so it doesn't count as a check yet.
+		expect(list[2]!.checkId).toBeNull();
+		const checks = await get<Check[]>('/checks');
+		const byId = new Map(checks.map((c) => [c.id, c]));
+		expect(byId.get(list[0]!.checkId!)!).toMatchObject({ state: 'firing', muted: false, reportedImpact: 'degraded' });
+		expect(byId.get(list[1]!.checkId!)!).toMatchObject({ state: 'firing', muted: true });
+		expect(await get<AppProblem[]>('/monitors/mon_mail-sign-ins/problems')).toEqual([]);
+		expect(await get<AppProblem[]>('/monitors/mon_films/problems')).toEqual([]);
+		expect((await send('GET', '/monitors/mon_gone/problems')).status).toBe(404);
+	});
+
+	it('lets a viewer read the problems of an app report, but nobody below admin tries one', async () => {
+		demo.world.db.users[0] = { ...demo.world.db.users[0]!, role: 'viewer' };
+		expect((await send('GET', '/monitors/mon_photos-library/problems')).status).toBe(200);
+		expect((await send('POST', '/monitors/try', { kind: 'app', config: {} })).status).toBe(403);
+		demo.world.db.users[0] = { ...demo.world.db.users[0]!, role: 'responder' };
+		expect((await send('GET', '/monitors/mon_photos-library/problems')).status).toBe(200);
+		expect((await send('POST', '/monitors/try', { kind: 'app', config: {} })).status).toBe(403);
+	});
+
+	it('tries an app report with the settings the form would send', async () => {
+		const tried = await send('POST', '/monitors/try', {
+			kind: 'app',
+			name: '',
+			enabled: true,
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			failuresToFire: 2,
+			config: {
+				request: 'photos-status',
+				read: { list: 'issues', text: ['message'], only: { severity: ['warning', 'error'] }, id: ['id'], link: 'wiki' }
+			}
+		});
+		expect(tried.status).toBe(200);
+		const body = await tried.json();
+		expect(body).toEqual({
+			latencyMs: expect.any(Number),
+			report: {
+				entries: 4,
+				leftOut: 0,
+				unread: 0,
+				problems: [
+					{ text: 'Storage for originals is almost full', link: 'https://photos.harbourlane.example/admin/storage' },
+					{ text: "The map tiles can't be reached" },
+					{ text: 'One import is waiting for a worker' }
+				]
+			}
+		});
+		// Whatever the read says, the answer is the one recorded for the request.
+		const other = await send('POST', '/monitors/try', {
+			kind: 'app',
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'photos-status', read: { list: 'queues', text: ['message'] } }
+		});
+		expect(await other.json()).toEqual(body);
+	});
+
+	it('tries an app report under its own name, as the edit form does', async () => {
+		// The server looks at no names when trying, so the demo must not refuse one that's in use.
+		const tried = await send('POST', '/monitors/try', {
+			kind: 'app',
+			name: 'Photos library',
+			enabled: true,
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'photos-status', read: { list: 'issues', text: ['message'] } }
+		});
+		expect(tried.status).toBe(200);
+		expect(await tried.json()).toMatchObject({ report: { entries: 4 } });
+	});
+
+	it('tries an app report and says when nothing is wrong and when nobody could ask', async () => {
+		const none = await send('POST', '/monitors/try', {
+			kind: 'app',
+			intervalSeconds: 86_400,
+			timeoutSeconds: 300,
+			config: { request: 'mail-sign-ins', read: { list: 'results', text: ['error'], only: { ok: ['false'] }, id: ['id'] } }
+		});
+		expect(await none.json()).toMatchObject({ report: { entries: 4, problems: [], leftOut: 0, unread: 0 } });
+
+		// A request whose runner is away can't be asked.
+		demo.world.db.catalog.requests.find((r) => r.name === 'photos-status')!.runner = 'vega';
+		const away = await send('POST', '/monitors/try', {
+			kind: 'app',
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'photos-status', read: { text: ['message'] } }
+		});
+		expect(await away.json()).toMatchObject({ notAsked: expect.stringContaining('vega'), report: null });
+	});
+
+	it('tries a request the demo has no answer for and says so', async () => {
+		const refused = await send('POST', '/monitors/try', {
+			kind: 'app',
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'queue-length', read: { text: ['message'] } }
+		});
+		expect(await refused.json()).toMatchObject({ problem: 'it answered HTTP 404', report: null });
+	});
+
+	it('writes the try in the audit log, with the request it asked', async () => {
+		await send('POST', '/monitors/try', {
+			kind: 'app',
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'photos-status', read: { text: ['message'] } }
+		});
+		expect(demo.world.db.audit[0]).toMatchObject({
+			action: 'monitor.try',
+			objectKind: 'monitor',
+			objectName: '',
+			data: { request: 'photos-status' }
+		});
+	});
+
+	it('refuses to try an app report whose settings are wrong, on the field that is wrong', async () => {
+		const tryWith = (config: object, extra: object = {}) =>
+			send('POST', '/monitors/try', { kind: 'app', intervalSeconds: 600, timeoutSeconds: 30, config, ...extra });
+		const field = async (pending: Promise<Response>) => {
+			const response = await pending;
+			expect(response.status).toBe(422);
+			const body = (await response.json()) as { errors: { location: string; message: string }[] };
+			return body.errors.map((e) => [e.location, e.message]);
+		};
+		expect(await field(tryWith({ read: { text: ['message'] } }))).toEqual([['body.config.request', 'is required']]);
+		expect(await field(tryWith({ request: 'nope', read: { text: ['message'] } }))).toEqual([
+			['body.config.request', "there's no request called nope"]
+		]);
+		expect(await field(tryWith({ request: 'photos-rebuild', read: { text: ['message'] } }))).toEqual([
+			['body.config.request', 'the request photos-rebuild has the class write, and a monitor only reads']
+		]);
+		demo.world.db.catalog.requests.find((r) => r.name === 'queue-length')!.args = { days: { description: 'How far back' } };
+		expect(await field(tryWith({ request: 'queue-length', read: { text: ['message'] } }))).toEqual([
+			['body.config.request', "the request queue-length has arguments, and a monitor can't fill them in"]
+		]);
+		expect(await field(tryWith({ request: 'photos-status' }))).toEqual([['body.config.read.text', 'is required']]);
+		expect(await field(tryWith({ request: 'photos-status', read: {} }))).toEqual([['body.config.read.text', 'is required']]);
+		expect(await field(tryWith({ request: 'photos-status', read: { list: 'a..b', text: ['message'] } }))).toEqual([
+			['body.config.read.list', 'the path "a..b" has an empty name']
+		]);
+		expect(await field(tryWith({ request: 'photos-status', read: { text: ['message'], id: [''] } }))).toEqual([
+			['body.config.read.id', 'the id path is empty']
+		]);
+		expect(await field(tryWith({ request: 'photos-status', read: { text: ['message'] }, help: 'x'.repeat(2001) }))).toEqual([
+			['body.config.help', 'at most 2000 characters']
+		]);
+		expect(await field(tryWith({ request: 'photos-status', read: { text: ['message'] }, expectStatus: ['abc'] }))).toEqual([
+			['body.config.expectStatus', 'expected a status code or range such as 200-299']
+		]);
+		expect(await field(tryWith({ request: 'photos-status', read: { text: ['message'] } }, { intervalSeconds: 60 }))).toEqual([
+			['body.intervalSeconds', 'must be between 300 and 2678400']
+		]);
+		expect(await field(tryWith({ request: 'photos-status', read: { text: ['message'] } }, { kind: 'http' }))).toEqual([
+			['body.kind', "only an app report can be tried before it's saved"]
+		]);
+	});
+
+	it('saves an app report and sends the same settings back when it is edited unchanged', async () => {
+		const config = {
+			request: 'photos-status',
+			read: { list: 'issues', text: ['message'], only: { severity: ['warning', 'error'] }, id: ['id'], link: 'wiki' },
+			help: 'Free space on atlas.',
+			expectStatus: ['200-299', '400']
+		};
+		const created = await send('POST', '/monitors', {
+			kind: 'app',
+			name: 'Photos status tried',
+			enabled: true,
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			failuresToFire: 2,
+			config
+		});
+		expect(created.status).toBe(200);
+		const { monitor } = (await created.json()) as { monitor: Monitor };
+		expect(monitor).toMatchObject({ kind: 'app', config, intervalSeconds: 600, runnerId: null });
+		// Editing it unchanged sends the same settings back.
+		const saved = await send('PUT', `/monitors/${monitor.id}`, {
+			kind: 'app',
+			name: 'Photos status tried',
+			enabled: true,
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			failuresToFire: 2,
+			config
+		});
+		expect(saved.status).toBe(200);
+		expect(((await saved.json()) as Monitor).config).toEqual(config);
+		// A request that can't back a monitor is refused when saving too.
+		const refused = await send('POST', '/monitors', {
+			kind: 'app',
+			name: 'Rebuild tried',
+			intervalSeconds: 600,
+			timeoutSeconds: 30,
+			config: { request: 'photos-rebuild', read: { text: ['message'] } }
+		});
+		expect(refused.status).toBe(422);
 	});
 });
