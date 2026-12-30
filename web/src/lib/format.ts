@@ -159,6 +159,10 @@ export function visible(text: string): string {
 	});
 }
 
+/** `visible` for every text in some data, such as what a plugin says about itself. */
+export const allVisible = <T>(data: T): T =>
+	JSON.parse(JSON.stringify(data), (_, value: unknown) => (typeof value === 'string' ? visible(value) : value)) as T;
+
 /** A tool argument for a decision, as JSON: text has quotes, so "false" isn't false, and nothing is left invisible. */
 export function exactValue(value: unknown): string {
 	return visible(JSON.stringify(value) ?? 'nothing');

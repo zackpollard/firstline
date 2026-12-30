@@ -7,6 +7,7 @@ import Button from './Button.svelte';
 import { confirm } from './confirm.svelte.ts';
 import ConfirmHost from './ConfirmHost.svelte';
 import Sheet from './Sheet.svelte';
+import Switch from './Switch.svelte';
 import { toast } from './toast.svelte.ts';
 import UiTestForm from './UiTestForm.svelte';
 import UiTestTable from './UiTestTable.svelte';
@@ -106,6 +107,33 @@ describe('Form', () => {
 		screen.getByRole('button', { name: 'Add rota' }).click();
 		await waitFor(() => expect(ondone).toHaveBeenCalledOnce());
 		expect(send.mock.calls).toEqual([[{ name: '' }]]);
+	});
+});
+
+describe('Switch', () => {
+	// A browser takes the focus from it while it's disabled, which jsdom doesn't.
+	const drop = () => (document.activeElement as HTMLElement).blur();
+
+	it('has the focus again once it saved, so the next press is for it too', async () => {
+		const onchange = vi.fn(() => Promise.resolve(drop()));
+		render(Switch, { label: 'On', onchange });
+		const it = screen.getByRole('switch');
+		it.focus();
+		it.click();
+		await waitFor(() => expect(onchange).toHaveBeenCalledOnce());
+		await waitFor(() => expect(document.activeElement).toBe(it));
+	});
+
+	it('leaves the focus where somebody went meanwhile', async () => {
+		render(Button, { children: text('Next') });
+		const next = screen.getByRole('button', { name: 'Next' });
+		render(Switch, { label: 'On', onchange: () => Promise.resolve(next.focus()) });
+		const it = screen.getByRole<HTMLInputElement>('switch');
+		it.focus();
+		it.click();
+		await waitFor(() => expect(it.disabled).toBe(true));
+		await waitFor(() => expect(it.disabled).toBe(false));
+		expect(document.activeElement).toBe(next);
 	});
 });
 

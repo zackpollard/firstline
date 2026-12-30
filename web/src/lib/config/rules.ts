@@ -5,7 +5,7 @@ import { glob, isGlob } from '../glob.ts';
 /** What a rule says, saved or not. */
 export type RuleValues = Pick<
 	CheckRule,
-	'sourceId' | 'matchName' | 'matchLabels' | 'componentId' | 'impact' | 'graceSeconds' | 'muted'
+	'sourceId' | 'matchName' | 'matchLabels' | 'componentId' | 'impact' | 'graceSeconds' | 'muted' | 'paused'
 >;
 
 export const emptyRule: RuleValues = {
@@ -28,8 +28,12 @@ export const ruleValues = ({
 	componentId,
 	impact,
 	graceSeconds,
-	muted
-}: RuleValues): RuleValues => ({ sourceId, matchName, matchLabels, componentId, impact, graceSeconds, muted });
+	muted,
+	paused
+}: RuleValues): RuleValues => ({
+	...{ sourceId, matchName, matchLabels, componentId, impact, graceSeconds, muted },
+	...(paused && { paused })
+});
 
 /**
  * The list on the page once the server has saved what was sent. A rule that nobody touched since is as the
@@ -49,6 +53,7 @@ export function afterSaving(now: readonly Draft[], sent: readonly Draft[], saved
 export type Outcome = Pick<Check, 'componentId' | 'impact' | 'graceSeconds' | 'muted'>;
 
 export function ruleMatches(rule: RuleValues, check: Pick<Check, 'sourceId' | 'name' | 'labels'>): boolean {
+	if (rule.paused) return false; // the plugin it came from is off
 	if (rule.sourceId && rule.sourceId !== check.sourceId) return false;
 	if (rule.matchName && !glob(rule.matchName, check.name)) return false;
 	return Object.entries(rule.matchLabels).every(([name, pattern]) => {

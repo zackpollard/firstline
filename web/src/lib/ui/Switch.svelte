@@ -3,7 +3,9 @@
   `onchange` to save at once; if that fails the switch goes back and a toast says why.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { session, type Role } from '#lib/session.svelte.ts';
+	import { focusIfLost } from './focus.ts';
 	import { toast } from './toast.svelte.ts';
 
 	interface Props {
@@ -29,6 +31,7 @@
 	}: Props = $props();
 	const id = $props.id();
 	let saving = $state(false);
+	let element = $state<HTMLInputElement>();
 	const off = $derived(disabled || saving || (needs !== undefined && !session.can(needs)));
 
 	async function changed() {
@@ -41,6 +44,9 @@
 			toast.error(error);
 		} finally {
 			saving = false;
+			// It can't have the focus while it's disabled, and the next press belongs to it.
+			await tick();
+			focusIfLost(() => element);
 		}
 	}
 </script>
@@ -54,6 +60,7 @@
 	{/if}
 	<input
 		{id}
+		bind:this={element}
 		type="checkbox"
 		role="switch"
 		bind:checked

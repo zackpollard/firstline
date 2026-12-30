@@ -2,8 +2,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, call, type CreatedSource, type Source } from '#lib/api/index.ts';
-	import { can, providerOf } from '#lib/config/catalog.ts';
-	import { sourceKinds, usualName, type SourceKind } from '#lib/config/setup.ts';
+	import { can, choices, providerOf } from '#lib/config/catalog.ts';
+	import { usualName } from '#lib/config/setup.ts';
 	import { mappingConfig, mappingOf } from '#lib/config/webhook.ts';
 	import { Choice, Field, Form, form, Input, toast } from '#lib/ui/index.ts';
 	import MappingFields from './MappingFields.svelte';
@@ -16,7 +16,7 @@
 	}
 	let { source, oncreated, onsaved, oncancel }: Props = $props();
 
-	const kind = untrack(() => (source?.kind ?? sourceKinds[0]!.value) as SourceKind);
+	const kind = untrack(() => source?.kind ?? choices('sources')[0]!.value);
 	const start = untrack(() => ({ kind, name: source?.name ?? usualName(kind), mapping: mappingOf(source?.config) }));
 	let made: CreatedSource | undefined;
 
@@ -36,7 +36,7 @@
 		<Field name="kind" label="What sends the alerts?" group>
 			<Choice
 				bind:value={it.values.kind}
-				options={sourceKinds}
+				options={choices('sources')}
 				onchange={(next) => {
 					if (!ownName) it.values.name = usualName(next);
 				}}

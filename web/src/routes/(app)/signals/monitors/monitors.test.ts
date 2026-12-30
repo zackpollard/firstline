@@ -515,7 +515,8 @@ describe('monitors', () => {
 			'deployment-status',
 			'photos-jobs',
 			'photos-status',
-			'mail-sign-ins (operate)'
+			'mail-sign-ins (operate)',
+			'heating-status'
 		]);
 		type(within(dialog).getByLabelText('Name'), 'Photos status tried');
 		request.value = 'photos-status';

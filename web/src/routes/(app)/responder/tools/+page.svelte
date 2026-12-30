@@ -6,6 +6,7 @@
 	import { api, call, type McpServer } from '#lib/api/index.ts';
 	import { resource } from '#lib/data/index.ts';
 	import { visible } from '#lib/format.ts';
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -88,6 +89,7 @@
 									<span class="text-lg font-semibold">{server.name}</span>
 									{#if !server.enabled}<span class="rounded-sm bg-sunken px-1.5 py-0.5 text-sm text-ink-2">Off</span>{/if}
 									{#if server.managed}<Managed />{/if}
+									<FromPlugin from={server} />
 								</p>
 								<p class="font-mono text-sm break-all text-ink-2">{server.url}</p>
 								<p class="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-ink-2">
