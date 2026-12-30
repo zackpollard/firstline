@@ -7,16 +7,16 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
-const sessionCols = "id, token_hash, user_id, user_agent, created_at, last_seen_at, expires_at"
+const sessionCols = "id, token_hash, user_id, user_agent, created_at, last_seen_at, expires_at, warned_at"
 
 func scanSession(r scanner) (v domain.Session, err error) {
-	err = r.Scan(&v.ID, &v.TokenHash, &v.UserID, &v.UserAgent, timeCol{&v.CreatedAt}, timeCol{&v.LastSeenAt}, timeCol{&v.ExpiresAt})
+	err = r.Scan(&v.ID, &v.TokenHash, &v.UserID, &v.UserAgent, timeCol{&v.CreatedAt}, timeCol{&v.LastSeenAt}, timeCol{&v.ExpiresAt}, timePtrCol{&v.WarnedAt})
 	return v, err
 }
 
 func (s *Store) InsertSession(ctx context.Context, v domain.Session) error {
-	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?)`,
-		v.ID, v.TokenHash, v.UserID, v.UserAgent, ms(v.CreatedAt), ms(v.LastSeenAt), ms(v.ExpiresAt))
+	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?)`,
+		v.ID, v.TokenHash, v.UserID, v.UserAgent, ms(v.CreatedAt), ms(v.LastSeenAt), ms(v.ExpiresAt), msPtr(v.WarnedAt))
 	return err
 }
 

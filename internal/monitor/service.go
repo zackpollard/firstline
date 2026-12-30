@@ -14,6 +14,7 @@ import (
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/limit"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -41,7 +42,7 @@ type Service struct {
 	// that slow apps — also ones that only wait for a slot on their runner — stop no web check.
 	slots               chan struct{}
 	appSlots            chan struct{}
-	clients, heartbeats limiter
+	clients, heartbeats limit.Counter
 	bodyTime            time.Duration
 	fileLimit           int64
 	// TryWait is how long trying a monitor before it's saved may wait at most; empty means
@@ -62,7 +63,8 @@ type Service struct {
 var _ core.Ticker = (*Service)(nil)
 
 func New(d Deps) *Service {
-	return &Service{Deps: d, slots: make(chan struct{}, 32), appSlots: make(chan struct{}, 16), bodyTime: 10 * time.Second, fileLimit: fileLimit}
+	return &Service{Deps: d, slots: make(chan struct{}, 32), appSlots: make(chan struct{}, 16), bodyTime: 10 * time.Second, fileLimit: fileLimit,
+		clients: limit.Counter{Every: time.Minute}, heartbeats: limit.Counter{Every: time.Minute}}
 }
 
 func (s *Service) List(ctx context.Context) ([]domain.Monitor, error) { return s.Store.Monitors(ctx) }

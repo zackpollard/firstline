@@ -39,6 +39,7 @@ type Surface struct {
 	Heartbeat http.Handler
 	Ack       http.Handler
 	Hooks     http.Handler
+	Device    http.Handler
 	Runner    http.Handler
 	MCP       http.Handler
 
@@ -73,6 +74,7 @@ func (s *Surface) Mount(mux *http.ServeMux) http.Handler {
 	mux.Handle("/ping/", s.Heartbeat)
 	mux.Handle("/ack/", s.Ack)
 	mux.Handle("/hooks/", s.Hooks)
+	mux.Handle("/device/", s.Device)
 	mux.Handle("/runner/", s.Runner)
 	mux.Handle("/mcp", s.MCP)
 	mux.HandleFunc("GET /healthz", s.alive)

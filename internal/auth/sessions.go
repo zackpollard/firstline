@@ -13,7 +13,6 @@ import (
 
 const (
 	sessionLife = 30 * 24 * time.Hour
-	sessionMax  = 90 * 24 * time.Hour
 	sessionName = "firstline_session"
 )
 
@@ -67,7 +66,7 @@ func (s *Service) session(ctx context.Context, token string) (*Principal, *domai
 		return nil, nil, err
 	}
 	now := s.deps.Clock.Now()
-	hard := v.CreatedAt.Add(sessionMax)
+	hard := v.CreatedAt.Add(domain.SessionMax)
 	if !now.Before(v.ExpiresAt) || !now.Before(hard) {
 		return nil, nil, nil
 	}
@@ -75,7 +74,7 @@ func (s *Service) session(ctx context.Context, token string) (*Principal, *domai
 	if err != nil || u.Disabled {
 		return nil, nil, err
 	}
-	return &Principal{User: publicUser(u), SessionID: v.ID}, &v, nil
+	return &Principal{User: publicUser(u), SessionID: v.ID, SignInEnds: &hard}, &v, nil
 }
 
 func (s *Service) renew(w http.ResponseWriter, r *http.Request, v domain.Session) {
@@ -83,7 +82,7 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request, v domain.Session
 	if now.Sub(v.LastSeenAt) < 5*time.Minute {
 		return
 	}
-	ttl := min(sessionLife, v.CreatedAt.Add(sessionMax).Sub(now))
+	ttl := min(sessionLife, v.CreatedAt.Add(domain.SessionMax).Sub(now))
 	if err := s.store.TouchSession(r.Context(), v, now, now.Add(ttl)); err != nil {
 		s.logError(r.Context(), "couldn't extend a session", err)
 		return

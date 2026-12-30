@@ -157,6 +157,7 @@ func (h *housekeeping) Tick(ctx context.Context) (time.Time, error) {
 		func() (int64, error) { return h.store.PruneRunnerCalls(ctx, now.Add(-day)) },
 		func() (int64, error) { return h.store.PruneReplicas(ctx, now.Add(-day)) },
 		func() (int64, error) { return h.store.PruneChat(ctx, now) },
+		func() (int64, error) { return h.store.PrunePairings(ctx, now) },
 	} {
 		if _, err := prune(); err != nil {
 			return time.Time{}, err

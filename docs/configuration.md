@@ -12,7 +12,7 @@ Any server variable can be given as `NAME_FILE` instead, naming a file that hold
 | `FIRSTLINE_LISTEN` | `:8080` | Address and port to listen on. |
 | `FIRSTLINE_STATUS_HOST` | | Serve the public status page on this host name, and the console on every other one. Without it, the status page is at `/` and the console at `/app/`. |
 | `FIRSTLINE_STATUS_URL` | | The address of the status page people use, when that's a [published copy](../deploy/cloudflare/README.md), such as `https://status.example.com`. It can have a path. Links to pages in emails, webhooks, feeds, `status.json` and the console then lead there. Links to confirm a subscription or unsubscribe still lead to Firstline, so it needs an address of its own that subscribers can reach. |
-| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which the limits on sign-in, on status page sign-ups and on job reports to unknown addresses use. |
+| `FIRSTLINE_TRUSTED_PROXIES` | | Addresses or ranges of reverse proxies, separated by commas. Only they are believed about a visitor's address, which the limits on sign-in, on status page sign-ups, on codes for the app and on job reports to unknown addresses use. |
 | `FIRSTLINE_DATA_DIR` | `/data` | Holds the SQLite database, the generated key, Claude Code and its sign-in. |
 | `FIRSTLINE_DATABASE_URL` | `sqlite://<data>/firstline.db` | `sqlite:///path/file.db` or `postgres://user:password@host/db`. |
 | `FIRSTLINE_SECRET_KEY` | generated in the data directory | Seals stored credentials. At least 32 characters. Required with Postgres. If you lose it, stored credentials have to be entered again. |
@@ -21,7 +21,7 @@ Any server variable can be given as `NAME_FILE` instead, naming a file that hold
 | `FIRSTLINE_WATCH_TOKEN` | | Lets the watchdog read `/watch`. Without it, that's off. |
 | `FIRSTLINE_METRICS_TOKEN` | | Bearer token for Prometheus at `/metrics`. |
 | `FIRSTLINE_METRICS_PUBLIC` | `false` | Serve `/metrics` without a token. |
-| `FIRSTLINE_OUTBOUND_ALLOW` | | Private hosts that people who aren't admins may point their own paging channels at, such as a home ntfy server. |
+| `FIRSTLINE_OUTBOUND_ALLOW` | | Private hosts that people who aren't admins may point their own paging channels at, such as a home ntfy server. A phone with the [Android app](android.md) needs its push service listed here too if that's on a private network, even an admin's phone. |
 | `FIRSTLINE_REPLICA_ID` | host name | Names the machine an agent's session files are on. Keep it stable across restarts. |
 | `FIRSTLINE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `FIRSTLINE_LOG_FORMAT` | `text` | `text` or `json`. |
@@ -31,6 +31,8 @@ Any server variable can be given as `NAME_FILE` instead, naming a file that hold
 With a proxy on the Docker host, publish `127.0.0.1:8080:8080` and forward requests to that port. Set `FIRSTLINE_TRUSTED_PROXIES` to the proxy's address as Firstline sees it. In Docker that may be the bridge gateway. Have the public-facing proxy overwrite `X-Forwarded-For` with the visitor's address. For a chain of proxies, trust each proxy in the chain and restrict direct access to Firstline.
 
 Without that trust, visitors behind a proxy share one address and can lock each other out. Trusting an entire private network lets any client on it that can reach the port forge a visitor's address. A client can then evade sign-in and subscription limits or exhaust someone else's allowance.
+
+A proxy that asks people to sign in before Firstline has to let these through without that, because no person is there to do it: `/ack/` and `/device/` for phones, `/hooks/` for Twilio, `/ingest/`, `/hb/` and `/ping/` for what reports, `/runner/`, `/mcp` and `/watch`. Each checks who's asking by itself.
 
 ### Certificates from your own authority
 

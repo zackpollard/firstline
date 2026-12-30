@@ -87,18 +87,24 @@ type fixture struct {
 func each(t *testing.T, fn func(*fixture)) {
 	t.Helper()
 	storetest.EachExec(t, func(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) {
-		box, err := secretbox.New(strings.Repeat("k", 32))
-		must(t, err)
-		v := vault.New(db, box, nil)
-		u, err := url.Parse("https://firstline.example")
-		must(t, err)
-		f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, out: &inbox{}, room: &room{db: db}, exec: exec}
-		f.s = New(Deps{Store: db, Publisher: bus.New(db, slog.Default()), Incidents: f.room, Conversation: f.room, Settings: v, Secrets: v, Box: box, Clock: clk, Mailer: f.out, PublicURL: u, ResponderReady: func(context.Context) bool { return true }})
+		f := open(t, db, clk, exec)
 		f.u = f.user("Ada", domain.RoleAdmin)
 		f.i = domain.Incident{Title: "Photos is down", Status: domain.IncidentInvestigating, Severity: domain.SeverityMinor}
 		must(t, db.CreateIncident(f.ctx, &f.i))
 		fn(f)
 	})
+}
+
+func open(t *testing.T, db *store.Store, clk *clock.Fake, exec storetest.Exec) *fixture {
+	t.Helper()
+	box, err := secretbox.New(strings.Repeat("k", 32))
+	must(t, err)
+	v := vault.New(db, box, nil)
+	u, err := url.Parse("https://firstline.example")
+	must(t, err)
+	f := &fixture{t: t, ctx: t.Context(), db: db, clk: clk, out: &inbox{}, room: &room{db: db}, exec: exec}
+	f.s = New(Deps{Store: db, Publisher: bus.New(db, slog.Default()), Incidents: f.room, Conversation: f.room, Settings: v, Secrets: v, Box: box, Clock: clk, Mailer: f.out, PublicURL: u, ResponderReady: func(context.Context) bool { return true }})
+	return f
 }
 
 func must(t *testing.T, err error) {

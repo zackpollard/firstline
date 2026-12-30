@@ -721,6 +721,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "device": {
+            "$ref": "#/components/schemas/Device",
+            "description": "What the browser or app behind a \"This device\" channel says about itself"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -753,6 +757,11 @@
             "type": "boolean"
           },
           "name": {
+            "type": "string"
+          },
+          "nightTestAt": {
+            "description": "When a test goes out that was asked for ahead, for a phone that sleeps by then",
+            "format": "date-time",
             "type": "string"
           },
           "position": {
@@ -1983,6 +1992,37 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "Device": {
+        "additionalProperties": false,
+        "properties": {
+          "arrivedAt": {
+            "description": "When it last said that a page or a test arrived. Null if it never has.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "description": "Empty for a browser",
+            "enum": [
+              "",
+              "android"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "The app's version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "version",
+          "arrivedAt"
+        ],
         "type": "object"
       },
       "EngineStatus": {
@@ -3468,6 +3508,11 @@
       "Me": {
         "additionalProperties": false,
         "properties": {
+          "signInEnds": {
+            "description": "When this sign-in ends, however often it's used",
+            "format": "date-time",
+            "type": "string"
+          },
           "statusTitle": {
             "type": "string"
           },
@@ -5064,6 +5109,14 @@
               "null"
             ]
           },
+          "arrivedAt": {
+            "description": "When the phone or browser said that it showed the page",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "attempts": {
             "format": "int64",
             "type": "integer"
@@ -5153,6 +5206,7 @@
           "error",
           "createdAt",
           "sentAt",
+          "arrivedAt",
           "ackedAt"
         ],
         "type": "object"
@@ -5255,6 +5309,24 @@
           "alwaysSeverity",
           "unresolvedMinutes",
           "remindMinutes"
+        ],
+        "type": "object"
+      },
+      "Pairing": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "link": {
+            "description": "For the app, as a QR code or opened on the phone itself. Treat it like a password until it's used.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -9975,6 +10047,77 @@
         ]
       }
     },
+    "/api/v1/channels/pairing": {
+      "delete": {
+        "description": "Needs the viewer role.",
+        "operationId": "cancelPairing",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Take the code for the app back",
+        "tags": [
+          "Paging"
+        ]
+      },
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "startPairing",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Pair the app on your phone",
+        "tags": [
+          "Paging"
+        ]
+      }
+    },
     "/api/v1/channels/rooms": {
       "post": {
         "description": "Needs the viewer role.",
@@ -10163,6 +10306,99 @@
           }
         ],
         "summary": "Change a channel",
+        "tags": [
+          "Paging"
+        ]
+      }
+    },
+    "/api/v1/channels/{id}/night-test": {
+      "delete": {
+        "description": "Needs the viewer role.",
+        "operationId": "cancelNightTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Call that test off",
+        "tags": [
+          "Paging"
+        ]
+      },
+      "post": {
+        "description": "Needs the viewer role.",
+        "operationId": "planNightTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Send the test in two hours, when the phone sleeps",
         "tags": [
           "Paging"
         ]

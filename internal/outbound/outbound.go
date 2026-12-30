@@ -18,7 +18,7 @@ import (
 )
 
 // ErrPrivate means the address isn't one this caller may reach.
-var ErrPrivate = errors.New("that address is on a private network, which only admins can point Firstline at")
+var ErrPrivate = errors.New("that address is on a private network, and FIRSTLINE_OUTBOUND_ALLOW doesn't list its host")
 
 // ErrLocal means that a name leads back to this host, or to something only its network has.
 var ErrLocal = errors.New("the name leads to a loopback, link-local or cloud metadata address")

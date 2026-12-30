@@ -40,11 +40,14 @@ Firstline isn't made or endorsed by Anthropic.
 - [Getting started](docs/getting-started.md)
 - [Monitoring](docs/monitoring.md): what it checks, jobs that report, and moving from another tool
 - [The responder](docs/responder.md): modes, policy, suggested rules, approvals, runbooks
+- [A phone that wakes you](docs/phone.md): the settings that a page needs at night, and a test for them
+- [The Android app](docs/android.md): a pager that sounds in silent mode, how to install it and how to pair your phone
 - On call with [Telegram](docs/telegram.md), [Slack](docs/slack.md) or [Discord](docs/discord.md): pages, questions and approvals in a chat
 - [Runners](docs/runners.md): letting it reach your hosts, and what it may do there
 - [Configuration](docs/configuration.md) and [config files](docs/config-files.md)
 - [Plugins](docs/plugins.md): requests, runbooks and check rules that somebody has written for an app already
 - [Security](docs/security.md): what's trusted, what isn't, and how to report a problem
+- [What an app says to Firstline](docs/apps.md), for whoever builds one
 - [Design](docs/design.md) and [architecture](docs/architecture.md), for working on it
 
 ## Working on it
