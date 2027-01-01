@@ -105,7 +105,11 @@ func (p *Problems) fillable(place string, in where, s string, c Content, used ma
 		case secret && in == inURL:
 			p.add(place, "a secret can't be part of an address. Put it in a header")
 		case secret && in == inText:
-			p.add(place, "a secret can't be part of a runbook")
+			what := "runbook"
+			if strings.HasPrefix(place, "content.monitors") {
+				what = "monitor"
+			}
+			p.add(place, "a secret can't be part of a %s", what)
 		case in == inURL && isFirst && field.Type != FieldURL:
 			p.add(place, "%s isn't a url field, so an address can't start with it", name)
 		case in == inURL && !isFirst && field.Type == FieldURL:
@@ -264,6 +268,12 @@ func (f Filling) Runbook(r Runbook) Runbook {
 	return r
 }
 
+func (f Filling) Monitor(m Monitor) Monitor {
+	m.Name, _ = f.in(inText, m.Name)
+	m.Help, _ = f.in(inText, m.Help)
+	return m
+}
+
 func (f Filling) ToolServer(s ToolServer) (ToolServer, error) {
 	var err error
 	s.URL, err = f.in(inURL, s.URL)
@@ -315,5 +325,6 @@ func Host(address string) (host, field string) {
 	return rest, ""
 }
 
+func (c Content) MonitorFields(m Monitor) []string       { return c.uses(m.Name, m.Help) }
 func (c Content) RunbookFields(r Runbook) []string       { return c.uses(r.Body) }
 func (c Content) ToolServerFields(s ToolServer) []string { return c.uses(s.URL) }

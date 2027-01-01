@@ -235,9 +235,7 @@ describe('a request that a monitor sends', () => {
 		await screen.findByRole('heading', { name: 'Heating 1.1.0' });
 		await fromMenu('Go back to 1.0.0');
 		await waitFor(() =>
-			expect(said()).toContain(
-				'The monitor Boiler health sends heating-status without asking, and it sends the one from before then.'
-			)
+			expect(said()).toContain('After that, the monitor Boiler health sends heating-status as it was before, without asking.')
 		);
 		await fireEvent.click(await button('Go back to 1.0.0'));
 		await screen.findByRole('heading', { name: 'Heating 1.0.0' });
@@ -246,6 +244,7 @@ describe('a request that a monitor sends', () => {
 		await fireEvent.click(await button('Remove plugin'));
 		await waitFor(() => expect(heating()).toBeUndefined());
 		expect(request('heating-status')).toBeTruthy();
+		await waitFor(() => expect(goto).toHaveBeenLastCalledWith('/app/settings/plugins'));
 	});
 
 	it("isn't ticked in an update", async () => {
@@ -414,6 +413,11 @@ describe('the page of a plugin', () => {
 	});
 
 	it('offers to replace what stayed when it went back, where there is nothing to add', async () => {
+		// In the first file everything was picked.
+		const plugin = heating()!;
+		const first = JSON.parse(plugin.file);
+		delete first.content.monitors;
+		plugin.file = JSON.stringify(first, null, 2);
 		await lookAt('https://heating.example/heating-1.1.0.json');
 		await fireEvent.click(await button('Update to 1.1.0'));
 		await waitFor(() => expect(goto).toHaveBeenCalled());
@@ -480,4 +484,130 @@ it("a draft is only counted in once somebody takes over what they've read", asyn
 	await waitFor(() => expect(demo.world.find(demo.world.db.runbooks, book.id).draft).toBe(false));
 	await waitFor(() => expect(document.activeElement?.textContent).toBe('The heating stays cold'));
 	expect(demo.world.db.audit.some((entry) => entry.action === 'runbook.adopt')).toBe(true);
+});
+
+describe('app reports from a plugin', () => {
+	it('shows the schedule and rules, and needs the request', async () => {
+		await lookAt('https://tools.example/library-2.0.0.json');
+		const monitor = await box('Paused photo queues');
+		expect(monitor.checked).toBe(true);
+		expect(said()).toContain('Sends library-queues every 30 minutes without asking, once you turn it on.');
+		expect(said()).toContain('"isPaused" is "true"');
+		expect(said()).toContain('Look for a failed job');
+		await fireEvent.click(await box('library-queues'));
+		expect(monitor.disabled).toBe(true);
+		expect(monitor.checked).toBe(false);
+		expect(said()).toContain('Pick the request library-queues');
+	});
+
+	it('keeps long values and spaces in the reading rules', async () => {
+		const prefix = 'x'.repeat(180);
+		await lookAtEdited((text) => text.replace('"true"', `"${prefix}  production", "${prefix}  staging"`));
+		const preview = await screen.findByText(/Counts each entry/);
+		expect(preview.classList.contains('whitespace-pre-wrap')).toBe(true);
+		expect(preview.textContent).toContain(`"active" is one of "${prefix}  production" and "${prefix}  staging"`);
+		expect(preview.textContent).toContain('Recognises the same problem by "code".');
+	});
+
+	async function addReport() {
+		open('heating');
+		await fireEvent.click(await box('Heating faults'));
+		await fireEvent.click(await button('Add it'));
+		const link = await screen.findByRole('link', { name: 'Heating faults' });
+		const m = demo.world.db.monitors.find((m) => m.name === 'Heating faults')!;
+		expect(m.enabled).toBe(false);
+		expect(m.config.request).toBe('heating-status');
+		expect(link.getAttribute('href')).toBe('/app/signals/monitors/' + m.id);
+		return m;
+	}
+
+	it('warns before deleting the checks and removes the report before the request', async () => {
+		const m = await addReport();
+		m.enabled = true;
+		await fromMenu('Remove');
+		const dialog = await screen.findByRole('dialog');
+		expect(dialog.textContent).toContain('all their problem checks');
+		expect(dialog.textContent).toContain('One that was part of an incident stays, turned off, and so does its request.');
+		expect(dialog.textContent).not.toContain('heating-status stays');
+		await fireEvent.click(await button('Remove plugin'));
+		await waitFor(() => expect(heating()).toBeUndefined());
+		expect(request('heating-status')).toBeUndefined();
+		expect(demo.world.db.monitors.some((r) => r.id === m.id)).toBe(false);
+		expect(demo.world.db.checks.some((c) => c.id === m.checkId)).toBe(false);
+		await waitFor(() => expect(goto).toHaveBeenLastCalledWith('/app/settings/plugins'));
+	});
+
+	it('keeps a request that a changed report sends after both leave the file', async () => {
+		const m = await addReport();
+		m.enabled = true;
+		m.config.help = 'My instructions.';
+		cleanup();
+		await lookAtEdited((text) => {
+			const next = JSON.parse(text);
+			delete next.content.monitors;
+			delete next.content.requests;
+			return JSON.stringify(next, null, 2);
+		});
+		await fireEvent.click(await button('Update to 1.1.0'));
+		await waitFor(() => expect(goto).toHaveBeenCalled());
+		cleanup();
+		open('heating');
+		await fromMenu('Remove');
+		const dialog = await screen.findByRole('dialog');
+		expect(dialog.textContent).toContain('heating-status stays, because the monitor Heating faults sends it.');
+		expect(dialog.textContent).not.toMatch(/This deletes [^.]*heating-status/);
+		await fireEvent.click(await button('Remove plugin'));
+		await waitFor(() => expect(heating()).toBeUndefined());
+		expect(request('heating-status')).toBeTruthy();
+		await waitFor(() => expect(goto).toHaveBeenLastCalledWith('/app/settings/plugins'));
+	});
+
+	it('names the request that a report sends after going back', async () => {
+		const plugin = heating()!;
+		const first = JSON.parse(plugin.file);
+		first.content.requests.push({ ...first.content.requests[0], name: 'heating-extra' });
+		plugin.file = JSON.stringify(first);
+		open('heating');
+		for (const name of ['heating-extra', 'Heating faults']) await fireEvent.click(await box(name));
+		await fireEvent.click(await button(/^Add/));
+		await screen.findByRole('link', { name: 'Heating faults' });
+		cleanup();
+		await lookAtEdited((text) => {
+			const next = { ...JSON.parse(text), content: structuredClone(first.content) };
+			next.content.monitors[0].request = 'heating-extra';
+			for (const r of next.content.requests) r.description = 'Newer.';
+			return JSON.stringify(next);
+		});
+		await button('Update to 1.1.0');
+		for (const r of screen.queryAllByRole('radio', { name: /Replace it/ })) await fireEvent.click(r);
+		await fireEvent.click(await button('Update to 1.1.0'));
+		await waitFor(() => expect(goto).toHaveBeenCalled());
+		expect(demo.world.db.monitors.find((m) => m.name === 'Heating faults')!.config.request).toBe('heating-extra');
+		cleanup();
+		open('heating');
+		await fromMenu('Go back to 1.0.0');
+		const dialog = await screen.findByRole('alertdialog');
+		expect(dialog.textContent).toContain('the monitor Heating faults sends heating-status as it was before');
+		expect(dialog.textContent).not.toContain('sends heating-extra');
+	});
+
+	it('leaves a running report unticked and explains what replacing it would do', async () => {
+		const m = await addReport();
+		m.enabled = true;
+		const local = request('heating-status')!;
+		local.url = 'https://boiler.example/status';
+		cleanup();
+		await lookAt('https://heating.example/heating-1.1.0.json');
+		const group = await screen.findByRole('group', { name: /Heating faults/ });
+		expect(within(group).getByRole<HTMLInputElement>('radio', { name: /Keep the one/ }).checked).toBe(true);
+		expect(said()).toContain('by the new rules at once');
+		expect(group.closest('li')!.textContent).toContain('GET https://boiler.example/status');
+		await fireEvent.click(within(group).getByRole('radio', { name: /Replace it/ }));
+		local.url = 'https://boiler.example/changed';
+		await fireEvent.click(await button('Update to 1.1.0'));
+		await waitFor(() => expect(said()).toContain('GET https://boiler.example/changed'));
+		expect(toast.list.map((t) => t.text)).toContain('The request heating-status changed meanwhile. Look at the plugin again.');
+		expect(goto).not.toHaveBeenCalled();
+		expect(m.intervalSeconds).toBe(1800);
+	});
 });

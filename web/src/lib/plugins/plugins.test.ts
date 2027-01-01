@@ -250,3 +250,32 @@ it('installs the same file again when the installed one is of no use any more, a
 	expect(ticked(again)).toEqual([]);
 	expect(stepOf({ ...again, installedProblem: '' })).toBe('more');
 });
+
+describe('an app report', () => {
+	it('needs the request from this plugin, even if somebody unticks it later', () => {
+		const next = look([item('request', 'status'), item('monitor', 'Health', { request: 'status', fields: ['room'] })]);
+		const wanted = startWith(next);
+		expect(countOf(next, wanted)).toBe(2);
+		wanted.choices['request/status']!.add = false;
+		expect(countOf(next, wanted)).toBe(0);
+		expect(fieldsFor(next, wanted)).toEqual([]);
+		expect(orderFor(next, '', wanted).picks).toEqual([]);
+	});
+
+	it('can use a renamed request and only replaces a running monitor by choice', () => {
+		const next = look(
+			[
+				item('request', 'status', { itemId: 'ours', state: 'same' }),
+				item('monitor', 'Health', { state: 'newer', itemId: 'mon_health', request: 'status', running: true, requestSum: 'abc' })
+			],
+			installed
+		);
+		const wanted = startWith(next);
+		expect(wanted.choices['monitor/Health']!.replace).toBe(false);
+		expect(orderFor(next, '', wanted).picks).toEqual([{ kind: 'monitor', name: 'Health', do: 'keep' }]);
+		wanted.choices['monitor/Health']!.replace = true;
+		expect(orderFor(next, '', wanted).picks).toEqual([
+			{ kind: 'monitor', name: 'Health', do: 'replace', running: true, requestSum: 'abc', overwrite: false }
+		]);
+	});
+});

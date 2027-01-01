@@ -62,6 +62,21 @@ describe('monitors', () => {
 		return render(MonitorPage);
 	};
 
+	it('links to the plugin from the list and the monitor page', async () => {
+		const m = demo.world.db.monitors.find((m) => m.kind === 'app')!;
+		m.plugin = 'heating';
+		m.paused = true;
+		const checkLink = async () => {
+			const link = await screen.findByRole('link', { name: 'heating' });
+			expect(link.getAttribute('href')).toBe('/app/settings/plugins/heating');
+			expect(said(link.parentElement!)).toBe('From heating, which is off');
+		};
+		render(Monitors);
+		await checkLink();
+		cleanup();
+		open(m.name);
+		await checkLink();
+	});
 	it('are listed under their component, and found by the filter in the address', async () => {
 		render(Monitors);
 		await waitFor(() => {

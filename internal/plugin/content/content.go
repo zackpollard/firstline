@@ -1,5 +1,5 @@
-// Package content turns what a plugin's file offers into requests, runbooks, check rules and tool
-// servers, and says what somebody agrees to when they add them.
+// Package content turns what a plugin's file offers into requests, runbooks, check rules,
+// tool servers and monitors, and says what somebody agrees to when they add them.
 package content
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/id"
+	"github.com/zackpollard/firstline/internal/monitor"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/version"
@@ -22,17 +23,19 @@ const (
 	Runbook    = "runbook"
 	CheckRule  = "checkRule"
 	ToolServer = "toolServer"
+	Monitor    = "monitor"
 )
 
 // Key names an item of a file.
 type Key struct {
-	Kind string `json:"kind" enum:"request,runbook,checkRule,toolServer"`
+	Kind string `json:"kind" enum:"request,runbook,checkRule,toolServer,monitor"`
 	Name string `json:"name"`
 }
 
 // Item is something that somebody can pick, written out for them.
 type Item struct {
 	Key
+	Request string   `json:"request,omitempty" doc:"The request in this file that the monitor needs"`
 	Title   string   `json:"title"`
 	Preview string   `json:"preview" doc:"What's in it, as plain text"`
 	Notes   []string `json:"notes" doc:"What to look at before adding it"`
@@ -86,6 +89,10 @@ func check(c file.Content) file.Problems {
 			_, err = Alone(ToRequest(filled)).Spec(ToRequest(filled))
 		}
 		add("requests", i, err)
+	}
+	for i, m := range c.Monitors {
+		v := ToMonitor(try.Monitor(m))
+		add("monitors", i, monitor.Validate(&v))
 	}
 	for i, s := range c.ToolServers {
 		filled, err := try.ToolServer(s)
@@ -186,6 +193,8 @@ func Sum(item any) string {
 			labels = nil
 		}
 		item = []any{v.MatchName, labels, v.Impact, v.GraceSeconds, v.Muted}
+	case domain.Monitor:
+		item = fromMonitor(v)
 	case domain.MCPServer:
 		item = []any{v.Slug, v.Name, v.URL}
 	}
@@ -211,6 +220,9 @@ func Items(f *file.File) []Item {
 	}
 	for _, s := range c.ToolServers {
 		items = append(items, Item{Key: Key{ToolServer, s.Slug}, Title: s.Name, Preview: previewServer(s), Notes: []string{}, Fields: c.ToolServerFields(s), Goes: goes(s.URL), Sum: Sum(s)})
+	}
+	for _, m := range c.Monitors {
+		items = append(items, Item{Key: Key{Monitor, m.Name}, Title: m.Name, Request: m.Request, Preview: previewMonitor(m), Notes: []string{}, Fields: c.MonitorFields(m), Sum: Sum(m)})
 	}
 	return items
 }
@@ -252,6 +264,8 @@ func Now(item any) string {
 			what = strings.TrimSpace(what + "\nIt's muted, so nobody hears of a failure")
 		}
 		return Matching(v.MatchName, v.MatchLabels) + "\n" + what
+	case domain.Monitor:
+		return v.Name + "\n" + previewMonitor(fromMonitor(v))
 	case domain.MCPServer:
 		return v.Name + "\n" + v.URL
 	}

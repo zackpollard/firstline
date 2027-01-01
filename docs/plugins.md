@@ -3,6 +3,7 @@
 A plugin is one JSON file that teaches Firstline about an app. Somebody who knows the app writes it once, and everybody else picks what they need from it:
 
 - **Named requests**: questions that the responder can ask the app, and actions it can ask for.
+- **[App reports](#app-reports)** ask the app on a schedule and make a check for each problem it names.
 - **Runbooks**: what to do when something about the app fails.
 - **Check rules**: what a failing check of the app means.
 - **Tool servers**: where the app's own MCP server is.
@@ -15,8 +16,9 @@ A plugin can also bring code that adds a **secret store**: a place where you kee
 
 From whoever made it: a file such as `acme-1.0.0.json`, or its address. Firstline has no list of plugins and doesn't look for any.
 
-Two come from Firstline itself. Download one from the folder [plugins](../plugins), or enter its address:
+Three come from Firstline itself. Download one from the folder [plugins](../plugins), or enter its address:
 
+- [Scrutiny](../plugins/examples/scrutiny) watches drives. Download [scrutiny-1.0.0.json](../plugins/scrutiny-1.0.0.json) or use `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/scrutiny-1.0.0.json`.
 - [Immich](../plugins/examples/immich): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/immich-1.0.0.json`
 - [Home Assistant](../plugins/examples/home-assistant): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/home-assistant-1.0.0.json`
 
@@ -37,6 +39,7 @@ What you pick starts weaker than what you'd write yourself:
 |               | How it starts                                                                                          | Until                                                                                                                                                                                                                                                                                                                              |
 | ------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Named request | asks for approval every time                                                                           | an admin changes that at the request                                                                                                                                                                                                                                                                                               |
+| App report    | turned off. Pick its request too unless you already have it from this plugin                           | an admin opens it under **Signals > Monitors**, tries it under **Edit** and turns it on. It then sends the request without asking                                                                                                                                                                                                  |
 | Runbook       | a draft that the responder can't see                                                                   | somebody has read it and chooses **Take it over**                                                                                                                                                                                                                                                                                  |
 | Check rule    | counts at once, after all the rules you have. The page says for which checks. It isn't ticked at first |                                                                                                                                                                                                                                                                                                                                    |
 | Tool server   | switched off, without a login, and each of its tools counts as dangerous                               | an admin switches it on. If you tick **Let its tools do what the plugin suggests**, they start with that class instead. Your [policy](responder.md#policy) decides about dangerous tools, and the usual one refuses them. A rule goes by a tool's name, so the page says if you have one that already lets this server's tools run |
@@ -49,13 +52,15 @@ A key you enter is kept like any other stored secret, sealed and with the hosts 
 
 **Updating.** Choose the newer file on the same page. Nothing updates by itself, and Firstline doesn't look for newer ones. You see what's new since your version and what differs for each thing: what it was, what it is now, and what you have if you changed it. For each one you choose to keep yours or to replace it. One you changed stays unless you say otherwise. So does a check rule, because it counts at once, and the page says for which checks. So does a request that an [app report](monitoring.md#what-an-app-says-about-itself) sends, because the monitor would send the new one without asking. The page names the monitor, and one that the monitor couldn't send isn't offered. One that's replaced starts weak again: a request asks, a runbook is a draft, and a tool server is off. If the server has moved to another address, also to another path on the same host, its login is gone and each of its tools counts as dangerous.
 
+An app report that's on stays unticked. If you replace it, it asks by the new rules at once. The name in the file tells Firstline which report to update. A change here to its name, request, interval, timeout, status codes, reading rules or help counts as a change to your copy. Whether it's on, how many failures count and what you've set on each check stay as you chose them, even when you replace it.
+
 An update goes by the ID in the file, and anybody can write that one. So the page says who made the one you have and where you got it. If the new file says something else about its name, author or page, is older, or is another file with the same version, you get a warning, nothing is ticked, and no login is chosen for what you tick. A [secret store](security.md#the-code-of-plugins) that's set up with the plugin's code is something else: if the name, author and page are the same, it goes on with the new file and the login it has. The page names each store that does.
 
-**Going back.** The menu on its page goes back to the version before, once. What the update replaced is as it was, and what it added is gone. A monitor that sends a replaced request sends the earlier one again, and Firstline names that monitor before you go back. What somebody changed or added since the update stays. So does what the update added and somebody has set up by now: a request that may run without asking or goes through a runner, a request that an app report sends, a runbook that was taken over, a tool server that's on or has a login. A request whose secret is gone, or may not go there any more, stays as well. Whether a replaced request asks and what a tool server's tools may do go back to how they were. Firstline names what stayed.
+**Going back.** The menu on its page goes back to the version before, once. What the update replaced is as it was, and what it added is gone. A monitor that sends a replaced request sends the earlier one again, and Firstline names that monitor before you go back. What somebody changed or added since the update stays. So does what the update added and somebody has set up by now: a request that may run without asking or goes through a runner, a request that an app report sends, a runbook that was taken over, a tool server that's on or has a login. If the update brought an app report that's on or has run before, both it and its request stay. A request whose secret is gone, or may not go there any more, stays as well. Whether a replaced request asks and what a tool server's tools may do go back to how they were. Firstline names what stayed.
 
-**Switching off.** Its requests can't run, its runbooks and rules don't count, and its tool servers aren't asked. An app report that sends one of its requests becomes unknown, and its page says why. Nothing is deleted, and switching it on again brings all of it back.
+**Switching off.** Its requests can't run, its runbooks and rules don't count, and its tool servers aren't asked. An app report that sends one of its requests becomes unknown, and its page says why. The report's own switch stays as you left it. Nothing is deleted, and switching it on again brings all of it back.
 
-**Removing.** You choose whether what came from it goes too. What you changed always stays, and so does a request that an app report sends. Things that stay are ordinary ones from then on, so they count again even if the plugin was off. Only a draft stays one until somebody takes it over. Policy rules that name a tool server's tools stay too, and would count for another server with the same short name. A key that you entered for it goes too, unless something else still uses it, such as a monitor.
+**Removing.** You choose whether what came from it goes too. If you delete the copies, an unchanged app report goes with all its problem checks, even when it's on. One that was part of an incident stays, turned off, and so does its request. What you changed stays, and so does any request that a remaining report sends. Things that stay are ordinary ones from then on, so they count again even if the plugin was off. Only a draft stays one until somebody takes it over. Policy rules that name a tool server's tools stay too, and would count for another server with the same short name. A key that you entered for it goes too, unless something else still uses it, such as a monitor.
 
 Installing, updating, switching and removing need an admin who's signed in. An API token can't do it. Each one is in the audit log with the file's SHA-256.
 
@@ -88,7 +93,7 @@ This only pins the file. What you want from it is either picked on its page, or 
 firstline plugin show --content plugins/acme-1.0.0.json
 ```
 
-That prints its requests, runbooks and rules in the form of the [config files](config-files.md). Replace `${…}` and `{{secret.…}}` yourself, and read the runbooks first, because there they aren't drafts. Tool servers have no section in the files.
+That prints its requests, app reports, runbooks and rules in the form of the [config files](config-files.md). Replace `${…}` and `{{secret.…}}` yourself, and read the runbooks first, because there they aren't drafts. App reports have `enabled: false`. When the files take over a monitor by name, it stops belonging to the plugin. Tool servers have no section in the files.
 
 ## Writing one
 
@@ -103,7 +108,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/plugin" -w /plugin \
 
 ```
 my-app/
-  plugin.yaml              what it is, what it asks for, requests, check rules and tool servers
+  plugin.yaml              what it is, what it asks for, requests, app reports, check rules and tool servers
   runbooks/my-app-down.md  one file for each runbook
   tests/status.yaml        one recorded answer for each test
   README.md
@@ -111,7 +116,7 @@ my-app/
 
 **2. Change it.** Write down a question that you'd ask the app when it's in trouble, and find out how its API answers it. Choose the few parts of the answer that matter. Then write what you'd tell somebody who has never seen the app fail.
 
-**3. Test it.** `firstline plugin test my-app` checks everything that Firstline would check, and then tries each request on the answer that you recorded. Nothing is sent. A mistake is named with its place:
+**3. Test it.** `firstline plugin test my-app` checks everything that Firstline would check, and then tries each request or app report on the answer that you recorded. Nothing is sent. A mistake is named with its place:
 
 ```
 firstline: this can't be installed yet
@@ -124,7 +129,7 @@ content.requests[0].url: a secret can't be part of an address. Put it in a heade
 
 For one with code, see [Writing a plugin with code](plugins-code.md).
 
-Two whole ones without any are in [plugins/examples](../plugins/examples): [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
+You can read the full examples in [plugins/examples](../plugins/examples) for [Scrutiny](../plugins/examples/scrutiny), [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
 
 ### What makes a good one
 
@@ -147,7 +152,7 @@ Two whole ones without any are in [plugins/examples](../plugins/examples): [Immi
 | `by`, `home` | who made it, and an `https://` address where people find out more. Required with code, optional without it                                                                         |
 | `needs`      | the oldest Firstline that it works with, in quotes, such as `"1.2"`. Optional                                                                                                      |
 | `provides`   | what its code adds. See [Writing a plugin with code](plugins-code.md)                                                                                                              |
-| `content`    | `fields`, `requests`, `runbooks`, `checkRules` and `toolServers`. Optional with code. Otherwise at least one thing to pick                                                         |
+| `content`    | `fields`, `requests`, `monitors`, `runbooks`, `checkRules` and `toolServers`. Optional with code. Otherwise at least one thing to pick                                             |
 
 A file can have up to 256 KB without code and 2 MB with code. It can be 32 levels deep, with 20 content fields and 50 of each other kind of content. An address and a header's value have up to 2,000 characters. Text has to be UTF-8 without characters that nobody can see. YAML anchors aren't read, and a text that looks like a number needs quotes.
 
@@ -170,8 +175,8 @@ fields:
 
 | Type     | Used as            | Where                                                                                                            |
 | -------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `url`    | `${url}`           | at the start of an address, in headers, bodies and runbooks                                                      |
-| `text`   | `${room}`          | in the path or query of an address, in headers, bodies and runbooks                                              |
+| `url`    | `${url}`           | at the start of an address, in headers, bodies, runbooks and the name and help of an app report                  |
+| `text`   | `${room}`          | in the path or query of an address, in headers, bodies, runbooks and the name and help of an app report          |
 | `secret` | `{{secret.token}}` | in headers and bodies only. Its value never gets into a request's settings, a runbook or what the responder sees |
 
 An address and a secret need `required: true`, and so does a text that's part of a path. A field called `password`, `token` or `key` has to be a secret, because the others end up in what's added, for people and the responder to read. Each field has to be used. A value is filled in once and as plain text, so nothing in it can change the rest of a request.
@@ -197,6 +202,33 @@ requests:
 `url` starts with a `url` field, or with a public address such as `https://api.example.com/`. A field can't be a part of the host. A `body` is written as YAML, not as JSON inside a text.
 
 A request has up to 20 headers and 10 `args`, and an `arg` has up to 100 `values`. Its name has up to 64 characters. Each `arg` has to be used in the address or in the body. A `pattern` has to fit the whole value. A very large one is refused, such as `[a-z]{1,1000}` a few times over. `answer` has up to 50 `fields`, and `limit` is how many items come back of a list: 20 without it, and 100 at most.
+
+### App reports
+
+Under `content.monitors`, give each report a different name of up to 100 characters. The name can have a field in it, as can `help`. Use `kind: app` and name a request from this file of class `read` or `operate` with no arguments. If somebody renamed that request here, the report uses its new name. If the name is taken, Firstline says so before you add it.
+
+```yaml
+monitors:
+  - name: Drives in Scrutiny
+    kind: app
+    request: scrutiny-drives
+    intervalSeconds: 1800
+    timeoutSeconds: 20
+    expectStatus: ["200-299"]
+    read:
+      list: data.summary
+      only:
+        device.device_status: ["1", "2", "3"]
+        device.archived: ["false"]
+      id: [device.serial_number]
+      text: [device.device_name, device.model_name, device.serial_number]
+    help: |
+      Check the pool or array first. Find the drive by its serial number in ${url}.
+```
+
+The [reading rules](monitoring.md#what-an-app-says-about-itself) apply to the whole answer, before the request picks fields for the responder. Here each drive with a failure gets a check, unless it's archived. The serial number keeps it the same check when the drive letters move. Scrutiny sends a message when a drive fails and none when it's fine again. With Scrutiny 0.9.3 or later, Firstline clears the check when the next full report shows the drive is fine again.
+
+Give the interval in seconds, from 300 to 2678400. The timeout defaults to 10 seconds and can be up to 300. Leave out `expectStatus` to accept any 2xx answer. The optional help can have up to 2000 characters. A file can offer up to 50 monitors. It needs Firstline 0.24 or later. Leave out `needs` in the folder and `firstline plugin pack` writes it for you.
 
 ### Runbooks
 
@@ -242,7 +274,7 @@ toolServers:
 
 ### Tests
 
-Each file in `tests/` tries one request.
+Each file in `tests/` tries one request or one monitor.
 
 ```yaml
 request: acme-queue
@@ -256,6 +288,26 @@ returns: { Waiting: 412 }
 ```
 
 It fails if the request would go somewhere else, if a field isn't in the answer, or if the responder would see something other than `returns`. Take the answer from the real app and replace everything private in it. Leave out secrets: a test sends nothing, so it needs none.
+
+For an app report, name the monitor as it's written in the file. Give it one `answer` and the problem texts you expect, in order. Use `problems: []` when all is well. A monitor compares and shows a number as the app wrote it. If the answer has one like `1.0`, give the whole answer as it came under `text`, because `json` would make it `1`. Without a test for a monitor, `firstline plugin test` leaves a note.
+
+```yaml
+monitor: Drives in Scrutiny
+answer:
+  status: 200
+  json:
+    data:
+      summary:
+        a:
+          device:
+            device_name: sdb
+            model_name: Finch
+            serial_number: FIN42
+            device_status: 1
+            archived: false
+problems:
+  - "sdb: Finch: FIN42"
+```
 
 ## What stays the same
 

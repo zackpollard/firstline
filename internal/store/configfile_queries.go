@@ -84,6 +84,9 @@ func (s *Store) ConfigPutMonitor(ctx context.Context, m domain.Monitor, c domain
 		m.CheckID = c.ID
 		return s.CreateMonitor(ctx, m, hash)
 	}
+	if err := s.ForgetPluginItem(ctx, "monitor", m.ID); err != nil {
+		return err
+	}
 	if err := s.ConfigureCheck(ctx, &c); err != nil {
 		return err
 	}

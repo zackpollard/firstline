@@ -226,6 +226,7 @@ func TestOldFilesStayGood(t *testing.T) {
 			keys = append(keys, item.Kind+" "+item.Name)
 		}
 		want := map[string]string{
+			"scrutiny-1.0.0.json":       "request scrutiny-drives, runbook scrutiny-drive, monitor Drives in Scrutiny",
 			"whole.json":                "request lockers, request open, runbook locker-stuck, checkRule lockers, toolServer acme",
 			"immich-1.0.0.json":         "request immich-queues, request immich-storage, request immich-version, request immich-resume-queue, runbook immich-disk-full, runbook immich-down, runbook immich-photos-not-processed, checkRule machine-learning",
 			"home-assistant-1.0.0.json": "request home-assistant-status, request home-assistant-entity, request home-assistant-check-config, request home-assistant-reload-integration, request home-assistant-restart, runbook home-assistant-devices-unavailable, runbook home-assistant-down, checkRule restarts, toolServer home_assistant",
@@ -257,6 +258,23 @@ func lockers(t testing.TB, provides, content string) *file.File {
 		t.Fatal(err)
 	}
 	return open(t, string(raw))
+}
+
+// An app report that's on asks by itself, so a file with one can't promise that it doesn't.
+func TestLinesOfAppReport(t *testing.T) {
+	raw, err := os.ReadFile("../../../plugins/scrutiny-1.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, string(raw))
+	code := lockers(t, "", "")
+	code.Content = f.Content
+	for _, f := range []*file.File{f, code} {
+		got := written(Lines(f))
+		if !strings.Contains(got, "App reports: They start turned off. Once you turn one on, it sends its request on a schedule without asking.\n") || strings.Contains(got, "by itself") {
+			t.Error(got)
+		}
+	}
 }
 
 func TestLinesOfCode(t *testing.T) {
@@ -312,5 +330,23 @@ func TestWarningLines(t *testing.T) {
 	}
 	if got := strings.Join(Allows(f), ", "); got != "store.{region}.example.com, *.example.net, read acme.vault.seed, api.example.org, read acme.cloud.seed, *.example.org" {
 		t.Error(got)
+	}
+}
+
+func TestAppReportSettings(t *testing.T) {
+	raw, err := os.ReadFile("../file/testdata/1/scrutiny-1.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ old, next, why string }{
+		{"1800", "299", "intervalSeconds"},
+		{`"timeoutSeconds": 20`, `"timeoutSeconds": 301`, "timeoutSeconds"},
+		{"200-299", "invalid", "expectStatus"},
+		{`"list": "data.summary"`, `"list": "data..summary"`, "read.list"},
+		{"device.model_name", "", "read.text"},
+	} {
+		if _, err := Read([]byte(strings.Replace(string(raw), tc.old, tc.next, 1))); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: %v", tc.old, err)
+		}
 	}
 }

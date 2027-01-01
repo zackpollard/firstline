@@ -1,0 +1,16 @@
+monitor: Drives in Scrutiny
+answer:
+  status: 200
+  json:
+    success: true
+    data:
+      summary:
+        a: { device: { device_name: sda, model_name: Wren, serial_number: WR11, device_status: 0, archived: false } }
+        b: { device: { device_name: sdb, model_name: Finch, serial_number: FIN42, device_status: 1, archived: false } }
+        c: { device: { device_name: sdc, model_name: Swift, serial_number: SW77, device_status: 2, archived: false } }
+        d: { device: { device_name: sdd, model_name: Rook, serial_number: RK24, device_status: 3, archived: false } }
+        e: { device: { device_name: sde, model_name: Wren, serial_number: WR12, device_status: 3, archived: true } }
+problems:
+  - "sdb: Finch: FIN42"
+  - "sdc: Swift: SW77"
+  - "sdd: Rook: RK24"

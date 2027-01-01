@@ -286,3 +286,29 @@ func TestFieldValue(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitor(t *testing.T) {
+	raw, err := os.ReadFile("testdata/1/scrutiny-1.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(raw, "0.23.9"); err == nil || !strings.Contains(err.Error(), "needs Firstline 0.24") {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ old, next, why string }{
+		{`"needs": "0.24",`, "", "needs Firstline 0.24"},
+		{`"0.24"`, `"0.23.5"`, "needs Firstline 0.24"},
+		{`"kind": "app",`, "", "kind: use app"},
+		{`"kind": "app"`, `"kind":"http"`, "kind: use app"},
+		{`"request": "scrutiny-drives"`, `"request":"other"`, "name a request in this file"},
+		{`"class": "read"`, `"class":"write"`, "without arguments"},
+		{`"class": "read"`, `"args":{"room":{"description":"Room","values":["a"]}},"class":"read"`, "without arguments"},
+		{`"device.model_name"`, `"${url}"`, "a field can't be filled in here"},
+		{`"kind": "app"`, `"enabled":true,"kind":"app"`, "doesn't know this key"},
+	} {
+		s := strings.Replace(string(raw), tc.old, tc.next, 1)
+		if _, err := Read([]byte(s), "0.24.0"); err == nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: %v", tc.old, err)
+		}
+	}
+}

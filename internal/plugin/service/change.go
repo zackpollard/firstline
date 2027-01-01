@@ -32,6 +32,9 @@ type Pick struct {
 	ComponentID *string `json:"componentId,omitempty" doc:"The component that a check rule's checks belong to"`
 	// For a request.
 	Monitors []string `json:"monitors,omitempty" maxItems:"500" doc:"The app reports that send it, as they were shown"`
+	// For a monitor.
+	Running    bool   `json:"running,omitempty" doc:"The monitor was on when shown"`
+	RequestSum string `json:"requestSum,omitempty" doc:"The digest of the request as shown for the monitor"`
 	// For a tool server.
 	Suggested bool `json:"suggested,omitempty" doc:"Let its tools do what the plugin suggests. Otherwise each one counts as dangerous, and the policy decides about those"`
 }
@@ -82,7 +85,7 @@ func (h *installed) kept(row domain.PluginItem) string {
 }
 
 // setUp reports whether somebody uses a copy that came with an update: a request that they let run or
-// gave a runner, a runbook that they took over, a server that they switched on or gave a login. That
+// gave a runner, a runbook they took over, a monitor they turned on or a server they set up. That
 // isn't a change of the copy, but going back mustn't take it from them.
 func (h *installed) setUp(kind, id string) bool {
 	switch kind {
@@ -92,6 +95,9 @@ func (h *installed) setUp(kind, id string) bool {
 	case content.Runbook:
 		r := h.runbooks[id]
 		return r.ID != "" && (!r.Draft || len(r.Components) > 0)
+	case content.Monitor:
+		m, _ := h.monitor(id)
+		return m.Enabled || m.LastRunAt != nil
 	case content.ToolServer:
 		m := h.servers[id]
 		return m.Enabled || m.HeadersEnc != ""
@@ -373,17 +379,36 @@ func (s *Service) Remove(ctx context.Context, by domain.Actor, id, installed str
 			return err
 		}
 		out.Kept = []Kept{}
+		// A request may go only after the last monitor that sends it.
+		slices.SortStableFunc(remove, monitorsFirst)
 		for _, key := range remove {
 			row, ok := c.rows[key]
 			if !ok || key.Kind == secretItem {
 				return domain.Invalid("delete", "names %s, which didn't come from %s", file.Quote(key.Name), id)
 			}
-			if _, here := c.have.copy(row.Kind, row.ItemID); !here {
+			item, here := c.have.copy(row.Kind, row.ItemID)
+			if !here {
 				continue
 			}
 			if why := cmp.Or(c.have.kept(row), c.have.sentBy(row.Kind, row.ItemID)); why != "" {
 				out.Kept = append(out.Kept, c.stays(row, why))
 				continue
+			}
+			if m, ok := item.(domain.Monitor); ok {
+				history, err := s.Store.MonitorTreeInIncidents(ctx, m.ID)
+				if err != nil {
+					return err
+				}
+				if history {
+					if m.Enabled {
+						m.Enabled = false
+						if _, err := c.monitors().Update(ctx, by, m, nil, nil); err != nil {
+							return err
+						}
+					}
+					out.Kept = append(out.Kept, c.stays(row, "it's part of past incidents, and is turned off now"))
+					continue
+				}
 			}
 			if err := c.delete(ctx, row); err != nil {
 				return err

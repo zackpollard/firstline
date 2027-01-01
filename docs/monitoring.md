@@ -102,6 +102,8 @@ The answer is 200, or 201 when the report made the heartbeat. It's 404 for an ad
 
 An app report asks an app what is wrong with itself, and turns every problem it names into a check of its own. A web check sees that a page answers. An app report hears that the app can't sign in to a service it needs, or that its storage is almost full. Two uses, one mechanism: **listing**, ask every few minutes what's wrong, and **testing**, ask once a day whether the app's own connections work.
 
+A [plugin can bring the report and its request together](plugins.md#app-reports), ready to try before you turn it on.
+
 First make a [named request](config-files.md#named-requests) for the app, class `read` or `operate`, without arguments. Then choose **App report** under **Signals > Monitors**, pick it under **Request to send**, and say what to read out of the answer. **Try it** sends the request once and shows the problems that would come out; it saves nothing. The app's address, any key, the runner and the limits stay in the named request, so a monitor never holds a credential.
 
 | Field | What it says |

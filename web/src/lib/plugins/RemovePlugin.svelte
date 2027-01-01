@@ -13,9 +13,9 @@
 	let { plugin, onremoved, onclose }: Props = $props();
 
 	const came = $derived([...plugin.items.filter((item) => item.itemId), ...plugin.left]);
-	/** The monitors that send an untouched request, which stays then. */
-	const sentBy = (item: Pick<(typeof came)[number], 'kind' | 'name'>) =>
-		plugin.items.find((it) => keyOf(it) === keyOf(item) && !it.changed)?.monitors ?? [];
+	/** Only reports that stay need their requests afterwards. */
+	const going = $derived(came.filter((item) => item.kind === 'monitor' && !item.changed).map((item) => item.title));
+	const sentBy = (item: (typeof came)[number]) => (item.changed ? [] : item.monitors.filter((name) => !going.includes(name)));
 	const untouched = $derived(came.filter((item) => !item.changed && !sentBy(item).length));
 	const sent = $derived(came.filter((item) => sentBy(item).length));
 	const changed = $derived(came.filter((item) => item.changed));
@@ -46,7 +46,15 @@
 			<Choice
 				bind:value={removal.values.remove}
 				options={[
-					{ value: true, label: 'Delete it too', help: `This deletes ${names(untouched)}.` },
+					{
+						value: true,
+						label: 'Delete it too',
+						help:
+							`This deletes ${names(untouched)}.` +
+							(going.length
+								? " App reports go with all their problem checks, even if they're on. One that was part of an incident stays, turned off, and so does its request."
+								: '')
+					},
 					{
 						value: false,
 						label: 'Keep it',

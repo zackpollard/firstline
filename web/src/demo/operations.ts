@@ -113,13 +113,18 @@ export function handlers(world: World, story: Story): Handlers {
 		return repo;
 	}
 	const paging = people(world);
+	const config = configOperations(world);
 	const nothing = { path: undefined as never, query: undefined as never, body: undefined, origin: '' };
 
 	return {
 		// Components, signals, maintenance and runbooks
-		...configOperations(world),
+		...config,
 		...memoryOperations(world),
-		...pluginOperations(world),
+		...pluginOperations(world, {
+			create: async (body, user) => (await config.createMonitor({ ...nothing, body, user })).monitor,
+			update: (id, body, user) => config.updateMonitor({ ...nothing, path: { id }, body, user }),
+			remove: (id, user) => config.deleteMonitor({ ...nothing, path: { id }, user })
+		}),
 
 		...paging,
 

@@ -44,7 +44,7 @@
 	const plugin = resource(
 		(signal) =>
 			admin ? call(api.GET('/api/v1/plugins/{id}', { params: { path: { id } }, signal })) : new Promise<never>(() => {}),
-		{ on: ['settings.changed'] }
+		{ on: ['settings.changed', 'check.changed'] }
 	);
 	const back = { href: resolve('settings/plugins'), label: 'Plugins' };
 
@@ -66,6 +66,7 @@
 			key: keyOf(left),
 			title: titleOf(left),
 			gone: !plugin.data!.problem, // without its file, nobody can tell
+			running: undefined,
 			draft: false
 		}));
 		return [...now, ...before];
@@ -83,11 +84,12 @@
 				'What the update replaced goes back to how it was.',
 				...(brought.length ? [`This deletes what the update added: ${visible(listed(brought, 20))}.`] : []),
 				...it.items
-					.filter((item) => item.replaced && item.monitors.length && !item.changed)
+					.filter((item) => item.kind === 'monitor' && item.replaced && item.running && !item.changed)
+					.map((item) => visible(`The monitor ${item.title} stays on and follows the earlier rules at once.`)),
+				...it.items
+					.filter((item) => item.replaced && item.back?.length && !item.changed)
 					.map((item) =>
-						visible(
-							`The monitor ${listed(item.monitors, 20)} sends ${item.name} without asking, and it sends the one from before then.`
-						)
+						visible(`After that, the monitor ${listed(item.back!, 20)} sends ${item.name} as it was before, without asking.`)
 					),
 				'What somebody changed, added or set up since then stays as it is.',
 				...(it.items.some((item) => item.itemId && ['request', 'toolServer'].includes(item.kind))
@@ -161,7 +163,8 @@
 					{#if !it.enabled}
 						<Notice tone="idle" title="It's switched off">
 							Its requests can't run, its runbooks and check rules don't count, its tool servers aren't asked{#if it.provides.length},
-								and its code doesn't run{/if}. Nothing is deleted.
+								and its code doesn't run{/if}. An app report that uses one of its requests turns unknown. It stays on or off as
+							you left it. Nothing is deleted.
 						</Notice>
 					{/if}
 				</div>
@@ -179,7 +182,10 @@
 											<a class="link font-semibold wrap-anywhere" href={kinds[item.kind].href(item)}>{visible(item.title)}</a>
 											<p class="text-sm text-ink-2">
 												{kinds[item.kind].one}{#if item.draft}. A draft, so the responder can't see it until somebody takes it
-													over{/if}{#if item.changed}. Changed here{/if}{#if item.gone}. No longer in the plugin{/if}
+													over{/if}{#if item.kind === 'monitor' && !item.gone}{item.running
+														? '. Turned on'
+														: '. Turned off. Open it to try it under Edit and turn it on'}{/if}{#if item.changed}. Changed here{/if}{#if item.gone}.
+													No longer in the plugin{/if}
 											</p>
 										</li>
 									{/each}

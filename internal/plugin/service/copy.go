@@ -1,8 +1,10 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -353,9 +355,25 @@ func (c *copier) take(ctx context.Context, it content.Item, pick Pick) error {
 	return c.row(ctx, row, before)
 }
 
-// told refuses a request that an app report sends by now, if the page didn't say so. The monitor would
-// send the new one without asking.
+// told stops an edit if a monitor would send a request without asking and the page didn't say so.
 func (c *copier) told(it content.Item, name string, pick Pick) error {
+	if it.Kind == content.Monitor && pick.Do == Replace {
+		m, _ := c.have.monitor(name)
+		if !m.Enabled {
+			return nil
+		}
+		if !pick.Running {
+			return domain.Conflict("The monitor %s is on now. Look at the plugin again.", file.Quote(m.Name))
+		}
+		// Requests are picked first. A new or replaced one had its own check.
+		key := content.Key{Kind: content.Request, Name: it.Request}
+		if slices.Contains(c.did, key) {
+			return nil
+		}
+		if sum, here := c.have.sum(key.Kind, c.rows[key].ItemID); !here || sum != pick.RequestSum {
+			return domain.Conflict("The request %s changed meanwhile. Look at the plugin again.", it.Request)
+		}
+	}
 	if it.Kind != content.Request {
 		return nil
 	}
@@ -388,6 +406,8 @@ func (c *copier) write(ctx context.Context, it content.Item, id string, pick Pic
 			r.Name, r.Runner = old.Name, old.Runner
 		}
 		return written{r.Name, r}, c.putRequest(r)
+	case content.Monitor:
+		return c.writeMonitor(ctx, monitorOf(c.file, it.Name), id)
 	case content.Runbook:
 		i := slices.IndexFunc(c.file.Content.Runbooks, func(r file.Runbook) bool { return r.Slug == it.Name })
 		r := content.ToRunbook(c.fill.Runbook(c.file.Content.Runbooks[i]))
@@ -475,6 +495,8 @@ func (c *copier) delete(ctx context.Context, row domain.PluginItem) error {
 	case content.Request:
 		c.requestsChanged = true
 		c.catalog.Requests = slices.DeleteFunc(c.catalog.Requests, func(r requests.Request) bool { return r.Name == row.ItemID })
+	case content.Monitor:
+		return c.deleteMonitor(ctx, row.ItemID)
 	case content.Runbook:
 		return c.Store.DeleteRunbook(ctx, row.ItemID)
 	case content.CheckRule:
@@ -536,7 +558,7 @@ func (c *copier) usedElsewhere(ctx context.Context) (map[string]bool, error) {
 func (c *copier) back(ctx context.Context) ([]Kept, error) {
 	kept := []Kept{}
 	var brought []domain.PluginItem // secrets
-	for _, key := range c.order() {
+	for _, key := range inOrder(c.rows) {
 		row := c.rows[key]
 		if row.Previous == "" {
 			continue
@@ -603,10 +625,13 @@ func (c *copier) back(ctx context.Context) ([]Kept, error) {
 	return kept, nil
 }
 
-// unfit says why a request from before the update can't be saved again, or nothing. The secret that
+// unfit says why a monitor or request from before the update can't be saved again, or nothing. The secret that
 // it needs may be gone since, or not allowed there any more. A monitor may have started to use the
 // new one, and can't use the old one.
 func (c *copier) unfit(v previous) string {
+	if v.Monitor != nil {
+		return c.have.cannotRestore(*v.Monitor, c.rows)
+	}
 	if v.Request == nil {
 		return ""
 	}
@@ -624,19 +649,28 @@ func (c *copier) unfit(v previous) string {
 	return ""
 }
 
-func (c *copier) order() []content.Key {
-	var keys []content.Key
-	for key := range c.rows {
-		keys = append(keys, key)
+// inOrder puts the monitors first, because the requests they send can only go or change after them. One that
+// an update added goes before the others get their names back.
+func inOrder(rows map[content.Key]domain.PluginItem) []content.Key {
+	rank := func(key content.Key) int {
+		switch {
+		case key.Kind != content.Monitor:
+			return 2
+		case rows[key].Previous != added:
+			return 1
+		}
+		return 0
 	}
-	slices.SortFunc(keys, content.Compare)
-	return keys
+	return slices.SortedFunc(maps.Keys(rows), func(a, b content.Key) int { return cmp.Or(rank(a)-rank(b), content.Compare(a, b)) })
 }
 
 func (c *copier) restore(ctx context.Context, v previous) error {
 	switch {
 	case v.Request != nil:
 		return c.putRequest(*v.Request)
+	case v.Monitor != nil:
+		_, err := c.putMonitor(ctx, *v.Monitor)
+		return err
 	case v.Runbook != nil:
 		return c.Store.PutRunbook(ctx, v.Runbook)
 	case v.Rule != nil:

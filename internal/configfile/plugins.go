@@ -292,8 +292,13 @@ func PluginContent(c file.Content) (string, error) {
 	var out struct {
 		Requests   []file.Request `json:"requests,omitempty"`
 		CheckRules []rule         `json:"checkRules,omitempty"`
+		Monitors   []monitor      `json:"monitors,omitempty"`
 	}
 	out.Requests = c.Requests
+	for _, r := range c.Monitors {
+		m := content.ToMonitor(r)
+		out.Monitors = append(out.Monitors, monitor{Name: m.Name, Kind: m.Kind, Interval: m.IntervalSeconds, Timeout: m.TimeoutSeconds, Config: m.Config, Enabled: new(false)})
+	}
 	for _, r := range c.CheckRules {
 		out.CheckRules = append(out.CheckRules, rule{r.MatchName, r.MatchLabels, r.Impact, r.GraceSeconds})
 	}
@@ -308,7 +313,7 @@ func PluginContent(c file.Content) (string, error) {
 			fmt.Fprintf(&b, "#   ${%s}: %s\n", f.Name, f.Label)
 		}
 	}
-	if len(out.Requests)+len(out.CheckRules) > 0 {
+	if len(out.Requests)+len(out.CheckRules)+len(out.Monitors) > 0 {
 		text, err := asYAML(out, nil)
 		if err != nil {
 			return "", err

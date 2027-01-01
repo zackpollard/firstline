@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { session } from '#lib/session.svelte.ts';
 
-	let { from }: { from: { plugin?: string; paused?: boolean } } = $props();
+	let { from, monitor = false }: { from: { plugin?: string; paused?: boolean }; monitor?: boolean } = $props();
 </script>
 
 {#if from.plugin}
@@ -13,7 +13,7 @@
 		<span>
 			From
 			{#if session.can('admin')}<a class="link" href={resolve(`settings/plugins/${from.plugin}`)}>{from.plugin}</a>
-			{:else}the plugin {from.plugin}{/if}{#if from.paused}, which is off, so this doesn't count{/if}
+			{:else}the plugin {from.plugin}{/if}{#if from.paused}, which is off{#if !monitor}, so this doesn't count{/if}{/if}
 		</span>
 	</span>
 {/if}

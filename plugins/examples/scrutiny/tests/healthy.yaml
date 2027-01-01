@@ -1,0 +1,9 @@
+monitor: Drives in Scrutiny
+answer:
+  status: 200
+  json:
+    success: true
+    data:
+      summary:
+        b: { device: { device_name: sdf, model_name: Finch, serial_number: FIN42, device_status: 0, archived: false } }
+problems: []

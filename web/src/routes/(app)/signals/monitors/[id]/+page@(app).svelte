@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Play from '@lucide/svelte/icons/play';
@@ -165,6 +166,7 @@
 			</PageHeader>
 
 			<div class="mb-9 space-y-3 empty:hidden">
+				<FromPlugin from={monitor} monitor />
 				{#if monitor.managed}<Managed look="notice" />{/if}
 				{#if monitor.enabled && monitor.lastError}
 					<Notice
