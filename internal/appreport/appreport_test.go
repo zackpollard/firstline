@@ -147,11 +147,45 @@ func TestAnyValue(t *testing.T) {
 		"plain":        {Rules{Only: map[string][]string{"a": {"b"}}, ID: []string{"c"}, Text: []string{"d"}, Link: "e"}, false},
 		"any":          {Rules{Only: map[string][]string{"a": {"b", Any}}, Text: []string{"d"}}, true},
 		"name in id":   {Rules{ID: []string{"c", NameOf}, Text: []string{"d"}}, true},
+		"except":       {Rules{Except: map[string][]string{"a": {"b"}}, Text: []string{"d"}}, true},
 		"name in only": {Rules{Only: map[string][]string{NameOf: {"b"}}, Text: []string{"d"}}, true},
 	} {
 		if tc.rules.Newer() != tc.newer {
 			t.Error(name)
 		}
+	}
+}
+
+func TestExceptTheseEntries(t *testing.T) {
+	const cameras = `[
+		{"name":"gate","site":"home","disks":[]},
+		{"name":"yard","site":"home","disks":[{"id":1,"failed":true},{"id":2,"failed":true}]},
+		{"name":"shed","site":"home","disks":[{"id":3,"failed":true},{"id":4,"failed":false}]},
+		{"name":"lake","site":"away","disks":[]},
+		{"name":"barn","site":"home"},
+		{"name":"door","site":"home","disks":null}
+	]`
+	type rules = map[string][]string
+	for _, tc := range []struct {
+		name         string
+		only, except rules
+		want         []string
+	}{
+		{"nothing there", nil, rules{"disks.id": {Any}}, []string{"gate", "lake", "barn", "door"}},
+		{"one of the fields is enough", nil, rules{"disks.id": {Any}, "site": {"away"}}, []string{"gate", "barn", "door"}},
+		{"one of the values is enough", nil, rules{"name": {"gate", "yard", "shed"}, "site": {"abroad", "away"}}, []string{"barn", "door"}},
+		{"every one of them", rules{"disks.failed": {"true"}}, rules{"disks.failed": {"false"}}, []string{"yard"}},
+		{"a field that none has", nil, rules{"colour": {Any, "red"}}, []string{"gate", "yard", "shed", "lake", "barn", "door"}},
+		{"what Only counts is passed over too", rules{"site": {"home"}}, rules{"site": {"home"}}, nil},
+	} {
+		got := textsOf(problems(t, cameras, Rules{Only: tc.only, Except: tc.except, Text: []string{"name"}}))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+	got := problems(t, `{"a":{"up":false},"b":{"up":false},"c":"plain"}`, Rules{Except: rules{NameOf: {"b"}}, Text: []string{NameOf}})
+	if !slices.Equal(textsOf(got), []string{"a", "c"}) {
+		t.Error(textsOf(got))
 	}
 }
 
@@ -724,6 +758,9 @@ func TestValidate(t *testing.T) {
 		{"empty only path", Rules{Text: []string{"m"}, Only: map[string][]string{"": {"x"}}}, "only"},
 		{"only without values", Rules{Text: []string{"m"}, Only: map[string][]string{"state": {}}}, "only"},
 		{"empty name in only path", Rules{Text: []string{"m"}, Only: map[string][]string{"a.": {"x"}}}, "only"},
+		{"empty except path", Rules{Text: []string{"m"}, Except: map[string][]string{"": {"x"}}}, "except"},
+		{"except without values", Rules{Text: []string{"m"}, Except: map[string][]string{"state": {}}}, "except"},
+		{"empty name in except path", Rules{Text: []string{"m"}, Except: map[string][]string{"a.": {"x"}}}, "except"},
 		{"empty name in link", Rules{Text: []string{"m"}, Link: "a..b"}, "link"},
 	} {
 		err := tc.rules.Validate()

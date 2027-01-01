@@ -257,6 +257,15 @@
       "AppRead": {
         "additionalProperties": false,
         "properties": {
+          "except": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
           "id": {
             "items": {
               "type": "string"

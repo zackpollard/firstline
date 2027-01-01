@@ -84,6 +84,9 @@ func (v monitor) monitor() domain.Monitor {
 		if len(r.Only) == 0 {
 			r.Only = nil
 		}
+		if len(r.Except) == 0 {
+			r.Except = nil
+		}
 		if len(r.ID) == 0 {
 			r.ID = nil
 		}

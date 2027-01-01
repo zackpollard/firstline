@@ -249,7 +249,8 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 				['link', [read.link ?? '']],
 				['id', read.id ?? []],
 				['text', read.text],
-				['only', Object.keys(read.only ?? {})]
+				['only', Object.keys(read.only ?? {})],
+				['except', Object.keys(read.except ?? {})]
 			] as [string, string[]][]) {
 				for (const path of paths) {
 					if (path.length > 200) throw refuse(`config.read.${field}`, 'a path is at most 200 characters');
@@ -258,12 +259,15 @@ export function configOperations(world: World): Pick<Handlers, Mine> {
 						throw refuse(`config.read.${field}`, `the path "${path}" has an empty name`);
 				}
 			}
-			for (const [field, values] of Object.entries(read.only ?? {})) {
-				if (!values.length) throw refuse('config.read.only', `the only field "${field}" has no values`);
-				if (values.length > 50) throw refuse('config.read.only', 'at most 50 values for one only field');
-				if (values.some((value) => value.length > 200)) throw refuse('config.read.only', 'a value is at most 200 characters');
+			for (const filter of ['only', 'except'] as const) {
+				const at = `config.read.${filter}`;
+				for (const [field, values] of Object.entries(read[filter] ?? {})) {
+					if (!values.length) throw refuse(at, `the ${filter} field "${field}" has no values`);
+					if (values.length > 50) throw refuse(at, `at most 50 values for one ${filter} field`);
+					if (values.some((value) => value.length > 200)) throw refuse(at, 'a value is at most 200 characters');
+				}
+				if (Object.keys(read[filter] ?? {}).length > 20) throw refuse(at, `at most 20 fields in ${filter}`);
 			}
-			if (Object.keys(read.only ?? {}).length > 20) throw refuse('config.read.only', 'at most 20 fields in only');
 			if ((read.id?.length ?? 0) > 20) throw refuse('config.read.id', 'at most 20 fields in id');
 			if (read.text.length > 20) throw refuse('config.read.text', 'at most 20 fields in text');
 			if ((config.help ?? '').length > 2000) throw refuse('config.help', 'at most 2000 characters');

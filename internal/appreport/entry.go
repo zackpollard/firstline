@@ -93,24 +93,28 @@ func textOf(value any) (string, bool) {
 }
 
 // counts says whether the entry is one of the problems: every field Only names must have at
-// least one of its values, compared exactly as the text the answer wrote. Any is every value.
-func (e entry) counts(only map[string][]string) bool {
+// least one of its values, and no field Except names may have one of its own.
+func (e entry) counts(only, except map[string][]string) bool {
 	for path, want := range only {
-		if slices.Contains(want, Any) && e.has(path) {
-			continue
+		if !e.matches(path, want) {
+			return false
 		}
-		matched := false
-		for _, v := range e.values(strings.Split(path, "."), false) {
-			if slices.Contains(want, v) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+	}
+	for path, want := range except {
+		if e.matches(path, want) {
 			return false
 		}
 	}
 	return true
+}
+
+// matches says whether a field has one of the values, compared exactly as the text the answer
+// wrote. Any is every value.
+func (e entry) matches(path string, want []string) bool {
+	if slices.Contains(want, Any) && e.has(path) {
+		return true
+	}
+	return slices.ContainsFunc(e.values(strings.Split(path, "."), false), func(v string) bool { return slices.Contains(want, v) })
 }
 
 // has says whether a path leads to anything but null and what's empty.
@@ -144,7 +148,7 @@ func (e entry) text(fields []string, mask func(string) string) string {
 	var parts []string
 	for _, path := range fields {
 		// A blank value gives nothing for Text, so that it leaves no separator behind. ID,
-		// Only and Link keep their values as they are.
+		// Only, Except and Link keep their values as they are.
 		values := slices.DeleteFunc(e.values(strings.Split(path, "."), true), blank)
 		if mask != nil {
 			for i, v := range values {

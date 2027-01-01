@@ -4,11 +4,12 @@ import { problemKeySeparator } from './checks.ts';
 
 export type Kind = Monitor['kind'];
 
-/** How the form holds what an app report reads out of an answer. `only` keeps one text per field, as `PairsInput` does. */
+/** How the form holds what an app report reads out of an answer. `only` and `except` keep one text per field, as `PairsInput` does. */
 export interface ReadValues {
 	list: string;
 	text: string[];
 	only: Record<string, string>;
+	except: Record<string, string>;
 	id: string[];
 	link: string;
 }
@@ -94,10 +95,13 @@ export function monitorValues(monitor?: Monitor): MonitorValues {
 
 /** The form's shape of what an app report reads, from what the API keeps. */
 function readValues(read: AppRead | undefined): ReadValues {
+	const texts = (fields: AppRead['only']) =>
+		Object.fromEntries(Object.entries(fields ?? {}).map(([field, values]) => [field, values.join(', ')]));
 	return {
 		list: read?.list ?? '',
 		text: read?.text ?? [],
-		only: Object.fromEntries(Object.entries(read?.only ?? {}).map(([field, values]) => [field, values.join(', ')])),
+		only: texts(read?.only),
+		except: texts(read?.except),
 		id: read?.id ?? [],
 		link: read?.link ?? ''
 	};
@@ -105,26 +109,30 @@ function readValues(read: AppRead | undefined): ReadValues {
 
 /**
  * What the API keeps of what an app report reads, without the parts that are empty. A field of `only`
- * whose text is still what the original's values join to sends them as they were: the server counts
+ * or `except` whose text is still what the original's values join to sends them as they were: the server counts
  * values exactly, so a comma inside one, or one of only spaces, must survive an untouched save.
  */
 function readBody(read: ReadValues, original?: AppRead): AppRead {
-	const only = Object.fromEntries(
-		Object.entries(read.only).flatMap(([field, text]) => {
-			const name = field.trim();
-			const before = original?.only?.[name];
-			if (before && text === before.join(', ')) return [[name, before] as [string, string[]]];
-			const values = text
-				.split(',')
-				.map((value) => value.trim())
-				.filter(Boolean);
-			return values.length ? [[name, values] as [string, string[]]] : [];
-		})
-	);
+	const fields = (filter: 'only' | 'except') =>
+		Object.fromEntries(
+			Object.entries(read[filter]).flatMap(([field, text]) => {
+				const name = field.trim();
+				const before = original?.[filter]?.[name];
+				if (before && text === before.join(', ')) return [[name, before] as [string, string[]]];
+				const values = text
+					.split(',')
+					.map((value) => value.trim())
+					.filter(Boolean);
+				return values.length ? [[name, values] as [string, string[]]] : [];
+			})
+		);
+	const only = fields('only');
+	const except = fields('except');
 	return {
 		...(read.list.trim() && { list: read.list.trim() }),
 		...(read.text.length && { text: read.text }),
 		...(Object.keys(only).length && { only }),
+		...(Object.keys(except).length && { except }),
 		...(read.id.length && { id: read.id }),
 		...(read.link.trim() && { link: read.link.trim() })
 	};

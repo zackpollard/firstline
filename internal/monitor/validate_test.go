@@ -65,6 +65,24 @@ func TestAppReportMistakes(t *testing.T) {
 				m.Config.Read.Only[f] = []string{"x"}
 			}
 		}, "config.read.only: at most 20 fields in only"},
+		{"too many except fields", func(m *domain.Monitor) {
+			m.Config.Read.Except = map[string][]string{}
+			for _, f := range fields(21, "f") {
+				m.Config.Read.Except[f] = []string{"x"}
+			}
+		}, "config.read.except: at most 20 fields in except"},
+		{"too many except values", func(m *domain.Monitor) {
+			m.Config.Read.Except = map[string][]string{"isValid": fields(51, "v")}
+		}, "config.read.except: at most 50 values for one except field"},
+		{"except name too long", func(m *domain.Monitor) {
+			m.Config.Read.Except = map[string][]string{strings.Repeat("a", 201): {"x"}}
+		}, "config.read.except: a path is at most 200 characters"},
+		{"except value too long", func(m *domain.Monitor) {
+			m.Config.Read.Except = map[string][]string{"isValid": {strings.Repeat("a", 201)}}
+		}, "config.read.except: a value is at most 200 characters"},
+		{"except without values", func(m *domain.Monitor) {
+			m.Config.Read.Except = map[string][]string{"isValid": {}}
+		}, "config.read.except: the except field"},
 		{"too many id fields", func(m *domain.Monitor) { m.Config.Read.ID = fields(21, "id") }, "config.read.id: at most 20 fields in id"},
 		{"too many text fields", func(m *domain.Monitor) { m.Config.Read.Text = fields(21, "t") }, "config.read.text: at most 20 fields in text"},
 		{"too many only values", func(m *domain.Monitor) {

@@ -3383,6 +3383,9 @@ export interface components {
             text: string;
         };
         AppRead: {
+            except?: {
+                [key: string]: string[];
+            };
             id?: string[];
             link?: string;
             list?: string;

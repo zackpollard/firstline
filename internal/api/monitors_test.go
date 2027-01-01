@@ -197,12 +197,12 @@ func TestAnAppReportThroughTheAPI(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.Store, clk *clock.Fake) {
 		must(t, db.EnsureBuiltinSource(t.Context()))
 		c := newConsole(db, clk)
-		body := `{"kind":"app","name":"Library sign-ins","intervalSeconds":86400,"config":{"request":"library-test-connections","read":{"only":{"isValid":["false"]},"id":["id"],"text":["validationFailures.errorMessage"],"link":"wikiUrl"},"help":"  Sign in at the provider.\n"}}`
+		body := `{"kind":"app","name":"Library sign-ins","intervalSeconds":86400,"config":{"request":"library-test-connections","read":{"only":{"isValid":["false"]},"except":{"off":["@any"]},"id":["id"],"text":["validationFailures.errorMessage"],"link":"wikiUrl"},"help":"  Sign in at the provider.\n"}}`
 		var made CreatedMonitor
 		c.request(t, domain.RoleAdmin, http.MethodPost, "/monitors", body, 200, &made)
 		m := made.Monitor
 		if m.Kind != domain.MonitorApp || m.Config.Request != "library-test-connections" || m.Config.Read == nil ||
-			m.Config.Read.Only["isValid"][0] != "false" || m.Config.Read.Text[0] != "validationFailures.errorMessage" ||
+			m.Config.Read.Only["isValid"][0] != "false" || m.Config.Read.Except["off"][0] != "@any" || m.Config.Read.Text[0] != "validationFailures.errorMessage" ||
 			m.Config.Help != "Sign in at the provider." || m.FailuresToFire != 2 || m.TimeoutSeconds != 10 {
 			t.Errorf("%+v", m)
 		}

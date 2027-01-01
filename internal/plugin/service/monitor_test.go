@@ -547,15 +547,18 @@ func TestMonitorShowsTheWholeFilter(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		prefix := strings.Repeat("x", 180)
 		raw := with(t, withReport(t, acme(t), "lockers"), func(f *file.File) {
+			f.Needs = file.NewerSince
 			r := &f.Content.Monitors[0].Read
 			r.Link = "details"
 			r.Only = map[string][]string{"channel": {prefix + "-production"}, prefix: {prefix + "-staging", "two  spaces"}}
+			r.Except = map[string][]string{"parts.id": {"@any"}, "@name": {"spare"}}
 		})
 		got := e.item(e.look(raw), content.Monitor, health).Preview
 		for _, want := range []string{
 			`"faults"`, `"number"`, `"reason"`, `"details"`,
 			`"channel" is "` + prefix + `-production"`,
 			`"` + prefix + `" is one of "` + prefix + `-staging" and "two  spaces"`,
+			"\nPasses over an entry if its name in the list is \"spare\".\nPasses over an entry if \"parts.id\" is there.\n",
 		} {
 			if !strings.Contains(got, want) {
 				t.Fatal(got)

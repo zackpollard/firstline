@@ -180,14 +180,15 @@ function previewOf(offered: Offered): string {
 			const quote = (parts: string[]) => listed(parts.map(exactValue), Infinity);
 			const field = (path: string) => (path === '@name' ? 'its name in the list' : exactValue(path));
 			const fields = (paths: string[]) => listed(paths.map(field), Infinity);
+			const has = ([name, values]: [string, string[]]) =>
+				values.includes('@any')
+					? `${field(name)} is there`
+					: `${field(name)} is ${values.length > 1 ? 'one of ' : ''}${quote(values)}`;
 			return [
 				`Sends ${request} every ${plural(intervalSeconds / 60, 'minute')} without asking, once you turn it on.`,
 				`Counts each entry in ${read.list ? exactValue(read.list) : 'the answer'}`,
-				...Object.entries(read.only ?? {}).map(([name, values]) =>
-					values.includes('@any')
-						? `where ${field(name)} is there`
-						: `where ${field(name)} is ${values.length > 1 ? 'one of ' : ''}${quote(values)}`
-				),
+				...Object.entries(read.only ?? {}).map((rule) => `where ${has(rule)}`),
+				...Object.entries(read.except ?? {}).map((rule) => `Passes over an entry if ${has(rule)}.`),
 				`Shows ${fields(read.text ?? [])}.`,
 				read.id?.length && `Recognises the same problem by ${fields(read.id)}.`,
 				read.link && `Links to ${field(read.link)}.`,
