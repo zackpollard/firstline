@@ -1,0 +1,11 @@
+Firstline is a pager for people on call. You need a Firstline server of your own and an account on it. The app and the server are free and open source.
+
+Scan a code in your Firstline console or type it in. Send a test page and check which settings might keep your phone quiet at night.
+
+Loud pages use your alarm volume, even in silent mode. You can let them through Do Not Disturb. Pages that can wait come as ordinary notifications.
+
+Acknowledge a page from the lock screen. See recent pages in the app, or open the incident in your browser. You can pair the same phone with more than one server.
+
+Your server encrypts each page for your phone. Google Play services can deliver the pages, or you can choose a UnifiedPush app.
+
+Keep another way to reach you in case the phone is offline or out of power.

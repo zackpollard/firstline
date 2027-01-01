@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- A code can be typed in too, so a tablet without a camera is fine. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:name=".App"
