@@ -62,19 +62,24 @@
 	if (!start.config.schedule) start.config.timezone = localTimezone;
 	/** How many saves have started. A try sent before one ignores its answer, whenever it comes. */
 	let saves = 0;
-	/** Names on two rows under "Only these entries": the last row would win silently, so they're refused. */
-	let onlyTwice = $state<string[]>([]);
+	/** Names on two rows under "Only these entries" and under "Except these entries": the last row would win
+	 *  silently, so they're refused. */
+	const twice = $state<Record<'only' | 'except', string[]>>({ only: [], except: [] });
 	/** Whether a row there has values and no field. */
-	let onlyNameless = $state(false);
+	const nameless = $state({ only: false, except: false });
 	/** Refuses the rows that wouldn't be sent as they look, at the field: the server can't see them, and
 	 *  more entries would count than the form says. What was saved like that already stays. */
 	function refuseRows() {
-		const wrong = (why: string) => invalid('config.read.only', why);
-		if (onlyTwice.length) throw wrong(`${onlyTwice[0]} is there twice. Put its values in one row, with commas.`);
-		if (onlyNameless) throw wrong('One row has values and no field. Name the field, or remove the row.');
-		for (const [field, text] of Object.entries(it.values.config.read.only))
-			if (!text.replaceAll(',', '').trim() && text !== start.config.read.only[field])
-				throw wrong(`${field} has no values. Say which ones count, or remove the row.`);
+		for (const filter of ['only', 'except'] as const) {
+			const wrong = (why: string) => invalid(`config.read.${filter}`, why);
+			if (twice[filter].length) throw wrong(`${twice[filter][0]} is there twice. Put its values in one row, with commas.`);
+			if (nameless[filter]) throw wrong('One row has values and no field. Name the field, or remove the row.');
+			for (const [field, text] of Object.entries(it.values.config.read[filter]))
+				if (!text.replaceAll(',', '').trim() && text !== start.config.read[filter][field])
+					throw wrong(
+						`${field} has no values. Say which ones ${filter === 'only' ? 'count' : "don't count"}, or remove the row.`
+					);
+		}
 	}
 	const it = form(start, async ({ componentId, impact, ...values }) => {
 		saves++;
@@ -183,7 +188,7 @@
 		'config.resolver',
 		'config.expectRecord',
 		// An app report keeps its own fields behind the fold too.
-		...(app ? ['config.read.id', 'config.read.link', 'failuresToFire'] : [])
+		...(app ? ['config.read.except', 'config.read.id', 'config.read.link', 'failuresToFire'] : [])
 	]);
 	/** A runner has to be told which DNS server to ask, so that isn't among the options then. */
 	const needsResolver = $derived(it.values.kind === 'dns' && !!it.values.runnerId);
@@ -192,7 +197,7 @@
 		!!(config.expectBody || config.expectStatus.length || Object.keys(config.headers).length || config.method !== 'GET') ||
 			!!(config.noRedirects || config.skipTlsVerify || config.resolver || config.expectRecord || config.ignoreUnfinished) ||
 			!!(start.slug || config.certDaysLeft || config.certWarnDays !== null) ||
-			!!(start.kind === 'app' && (config.read.id.length || config.read.link))
+			!!(start.kind === 'app' && (Object.keys(config.read.except).length || config.read.id.length || config.read.link))
 	);
 	// An error must not hide behind a closed fold.
 	$effect(() => {
@@ -314,8 +319,8 @@
 		>
 			<PairsInput
 				bind:value={it.values.config.read.only}
-				bind:twice={onlyTwice}
-				bind:nameless={onlyNameless}
+				bind:twice={twice.only}
+				bind:nameless={nameless.only}
 				names={['Field', 'Values']}
 			/>
 		</Field>
@@ -519,6 +524,20 @@
 				</Field>
 				{#if !needsResolver}{@render resolver()}{/if}
 			{:else if app}
+				<Field
+					name="config.read.except"
+					label="Except these entries"
+					group
+					optional
+					help="An entry doesn't count if one of these fields has one of its values, or anything at all with @any."
+				>
+					<PairsInput
+						bind:value={it.values.config.read.except}
+						bind:twice={twice.except}
+						bind:nameless={nameless.except}
+						names={['Field', 'Values']}
+					/>
+				</Field>
 				<Field
 					name="config.read.id"
 					label="What makes it the same problem"

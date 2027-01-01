@@ -239,6 +239,8 @@ func validateApp(c *domain.MonitorConfig) error {
 	switch {
 	case len(read.Only) > 20:
 		return domain.Invalid("config.read.only", "at most 20 fields in only")
+	case len(read.Except) > 20:
+		return domain.Invalid("config.read.except", "at most 20 fields in except")
 	case len(read.ID) > 20:
 		return domain.Invalid("config.read.id", "at most 20 fields in id")
 	case len(read.Text) > 20:
@@ -254,14 +256,16 @@ func validateApp(c *domain.MonitorConfig) error {
 	for _, p := range read.Text {
 		paths = append(paths, namedPath{"config.read.text", p})
 	}
-	for name, values := range read.Only {
-		if len(values) > 50 {
-			return domain.Invalid("config.read.only", "at most 50 values for one only field")
-		}
-		paths = append(paths, namedPath{"config.read.only", name})
-		for _, v := range values {
-			if tooLong(v) {
-				return domain.Invalid("config.read.only", "a value is at most 200 characters")
+	for field, rules := range map[string]map[string][]string{"only": read.Only, "except": read.Except} {
+		for name, values := range rules {
+			if len(values) > 50 {
+				return domain.Invalid("config.read."+field, "at most 50 values for one %s field", field)
+			}
+			paths = append(paths, namedPath{"config.read." + field, name})
+			for _, v := range values {
+				if tooLong(v) {
+					return domain.Invalid("config.read."+field, "a value is at most 200 characters")
+				}
 			}
 		}
 	}

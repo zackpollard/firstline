@@ -401,6 +401,7 @@ describe('monitors', () => {
 			list: ' data.issues ',
 			text: ['message'],
 			only: { type: ' warning, error ', severity: ' , ', blank: '' },
+			except: { 'disks.id': ' @any ', blank: '' },
 			id: ['id'],
 			link: ' wikiUrl '
 		});
@@ -410,7 +411,14 @@ describe('monitors', () => {
 			request: 'status',
 			help: 'Restart it',
 			expectStatus: ['200-299', '400'],
-			read: { list: 'data.issues', text: ['message'], only: { type: ['warning', 'error'] }, id: ['id'], link: 'wikiUrl' }
+			read: {
+				list: 'data.issues',
+				text: ['message'],
+				only: { type: ['warning', 'error'] },
+				except: { 'disks.id': ['@any'] },
+				id: ['id'],
+				link: 'wikiUrl'
+			}
 		});
 		expect(body).not.toHaveProperty('runnerId');
 		expect(body).not.toHaveProperty('slug');
@@ -423,11 +431,18 @@ describe('monitors', () => {
 		const config: Monitor['config'] = {
 			request: 'status',
 			expectStatus: ['400'],
-			read: { list: 'data.issues', only: { type: ['warning', 'error'] }, id: ['id'], text: ['message'], link: 'wikiUrl' },
+			read: {
+				list: 'data.issues',
+				only: { type: ['warning', 'error'] },
+				except: { site: ['attic, left', 'shed'] },
+				id: ['id'],
+				text: ['message'],
+				link: 'wikiUrl'
+			},
 			help: 'What to do'
 		};
 		const monitor = { kind: 'app', name: 'x', config, intervalSeconds: 600, timeoutSeconds: 300 } as Monitor;
-		const body = monitorBody(monitorValues(monitor));
+		const body = monitorBody(monitorValues(monitor), undefined, monitor);
 		expect(body).toMatchObject({ config, intervalSeconds: 600, timeoutSeconds: 300 });
 		expect(body).not.toHaveProperty('runnerId');
 	});

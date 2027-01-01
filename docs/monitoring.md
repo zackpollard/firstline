@@ -110,11 +110,14 @@ First make a [named request](config-files.md#named-requests) for the app, class 
 | --- | --- |
 | Where the list is | Where the problems are in the answer. Empty when the answer itself is the list, or a path such as `data.issues`. If there's a list on the way, it looks in each of its entries and passes over those that don't have the next name |
 | Only these entries | An entry counts only when every field named here has one of the values listed. `@any` is any value, so the field only has to be there and not be empty. Empty counts every entry |
+| Except these entries | An entry doesn't count when one of the fields named here has one of the values listed, or is there at all with `@any`. It comes after **Only these entries** and is under **More options** |
 | Text to show | The fields that say what's wrong, such as `message`. At least one is needed |
 | What makes it the same problem | The fields that tell problems apart in the next answer, such as `id`. Empty goes by the text |
 | Link | A field with an address to read more. Kept only when it's http or https |
 
-**A table instead of a list** works too: `{"cellar": {"up": false}, "attic": {"up": true}}`. Each row is an entry, and `@name` stands for its name, here `cellar`. Use it under **Only these entries**, **Text to show** or **What makes it the same problem**, like a field. If the answer has several such tables, rows with the same name count as one problem when nothing else tells them apart.
+**A table instead of a list** works too: `{"cellar": {"up": false}, "attic": {"up": true}}`. Each row is an entry, and `@name` stands for its name, here `cellar`. Use it under **Only these entries**, **Except these entries**, **Text to show** or **What makes it the same problem**, like a field. If the answer has several such tables, rows with the same name count as one problem when nothing else tells them apart.
+
+**When something is missing** there's often no field that says so. Take a list of cameras in which each has the disks it records to: `{"name": "Gate", "disks": []}`. With `disks.id` and `@any` under **Except these entries**, every camera with a disk is passed over, and the ones without are left. A field that goes through a list has the values of all its entries. So if a disk says `"failed": true` or `false`, then `disks.failed` with `true` under **Only these entries** and with `false` under **Except these entries** leaves the cameras whose disks have all failed.
 
 **When a problem counts.** With an interval under an hour, a problem has to be in two answers in a row before it counts. With an hour or more, one answer is enough. It's over when one good answer no longer has it. An answer that left entries out says nothing about the problems it didn't return, so they keep what they had.
 

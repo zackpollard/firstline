@@ -18,18 +18,19 @@ import (
 // answer with such a table, where only the name says which line, drive or site it's about.
 const NameOf = "@name"
 
-// Any stands for every value in Only, so the field only has to be there and not be empty. Some apps
+// Any stands for every value in Only and Except, so the field only has to be there and not be empty. Some apps
 // say that something is down by giving it a field that it doesn't have otherwise.
 const Any = "@any"
 
 // Rules say where the problems are in an answer. A path is names joined by dots, such as "data.issues".
 // The JSON names are those of domain.AppRead, so a monitor's settings convert without copying.
 type Rules struct {
-	List string              `json:"list,omitempty"` // where the list is. Empty is the whole answer
-	Only map[string][]string `json:"only,omitempty"` // which entries count: each named field has to have one of the values. Empty is all
-	ID   []string            `json:"id,omitempty"`   // the fields that make it the same problem next time. Empty is the text
-	Text []string            `json:"text,omitempty"` // the fields people read. At least one
-	Link string              `json:"link,omitempty"` // a field with an address, or empty
+	List   string              `json:"list,omitempty"`   // where the list is. Empty is the whole answer
+	Only   map[string][]string `json:"only,omitempty"`   // which entries count: each named field has to have one of the values. Empty is all
+	Except map[string][]string `json:"except,omitempty"` // which of those don't: one named field with one of the values is enough. Empty is none
+	ID     []string            `json:"id,omitempty"`     // the fields that make it the same problem next time. Empty is the text
+	Text   []string            `json:"text,omitempty"`   // the fields people read. At least one
+	Link   string              `json:"link,omitempty"`   // a field with an address, or empty
 }
 
 // Problem is one problem an app reported. The JSON names are chosen to survive
@@ -71,9 +72,12 @@ func refused(field, format string, args ...any) error {
 	return &FieldError{Field: field, Err: fmt.Errorf(format, args...)}
 }
 
-// Newer says whether the rules have NameOf or Any in them, which came later than the rest. Whoever doesn't know
-// those takes them for a field and a value that no entry has, and finds no problems.
+// Newer says whether the rules have NameOf, Any or Except in them, which came later than the rest. Whoever doesn't
+// know the first two takes them for a field and a value that no entry has, and finds no problems.
 func (r Rules) Newer() bool {
+	if len(r.Except) > 0 {
+		return true
+	}
 	for path, values := range r.Only {
 		if path == NameOf || slices.Contains(values, Any) {
 			return true
@@ -116,12 +120,17 @@ func (r Rules) Validate() error {
 		}
 	}
 	// Sorted, so that the same broken rules always give the same error.
-	for _, path := range slices.Sorted(maps.Keys(r.Only)) {
-		if err := check(path, "only", false); err != nil {
-			return err
-		}
-		if len(r.Only[path]) == 0 {
-			return refused("only", "the only field %q has no values", path)
+	for _, c := range []struct {
+		field string
+		rules map[string][]string
+	}{{"only", r.Only}, {"except", r.Except}} {
+		for _, path := range slices.Sorted(maps.Keys(c.rules)) {
+			if err := check(path, c.field, false); err != nil {
+				return err
+			}
+			if len(c.rules[path]) == 0 {
+				return refused(c.field, "the %s field %q has no values", c.field, path)
+			}
 		}
 	}
 	return check(r.Link, "link", true)
@@ -131,7 +140,7 @@ func (r Rules) Validate() error {
 // is decoded as it came; mask, when it is not nil, is applied to each string and number
 // that ends up in a text or a link, before redact.StoredText and before cutting, so that
 // masking can neither break the JSON nor hide a field's name. The names of fields and the
-// values that Only compares stay as they are. The key is computed over the text and the
+// values that Only and Except compare stay as they are. The key is computed over the text and the
 // IDs after mask, so that a secret isn't in the hash either and the key is the same from
 // the server and from a runner.
 func Read(answer []byte, r Rules, mask func(string) string) (Report, error) {
@@ -156,7 +165,7 @@ func Read(answer []byte, r Rules, mask func(string) string) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		if !e.counts(r.Only) {
+		if !e.counts(r.Only, r.Except) {
 			continue
 		}
 		text := e.text(r.Text, mask)

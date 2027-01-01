@@ -401,10 +401,15 @@ func (c Content) check(p *Problems) {
 		for _, path := range slices.Concat([]string{m.Read.List, m.Read.Link}, m.Read.ID, m.Read.Text) {
 			p.fixed(at+".read", path)
 		}
-		for _, key := range slices.Sorted(maps.Keys(m.Read.Only)) {
-			p.fixed(at+".read.only", key)
-			for _, value := range m.Read.Only[key] {
-				p.fixed(at+".read.only", value)
+		for _, rules := range []struct {
+			name   string
+			fields map[string][]string
+		}{{"only", m.Read.Only}, {"except", m.Read.Except}} {
+			for _, key := range slices.Sorted(maps.Keys(rules.fields)) {
+				p.fixed(at+".read."+rules.name, key)
+				for _, value := range rules.fields[key] {
+					p.fixed(at+".read."+rules.name, value)
+				}
 			}
 		}
 	}

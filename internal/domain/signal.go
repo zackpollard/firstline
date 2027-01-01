@@ -152,11 +152,12 @@ type MonitorConfig struct {
 // appreport.Rules, in the same order, so that the monitor package can turn one into the
 // other without copying; domain itself doesn't import appreport.
 type AppRead struct {
-	List string              `json:"list,omitempty"`
-	Only map[string][]string `json:"only,omitempty"`
-	ID   []string            `json:"id,omitempty"`
-	Text []string            `json:"text,omitempty"`
-	Link string              `json:"link,omitempty"`
+	List   string              `json:"list,omitempty"`
+	Only   map[string][]string `json:"only,omitempty"`
+	Except map[string][]string `json:"except,omitempty"`
+	ID     []string            `json:"id,omitempty"`
+	Text   []string            `json:"text,omitempty"`
+	Link   string              `json:"link,omitempty"`
 }
 
 // SecretRef is how a header of a monitor names a stored secret.

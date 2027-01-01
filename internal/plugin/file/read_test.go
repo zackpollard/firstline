@@ -315,7 +315,8 @@ func TestMonitor(t *testing.T) {
 	}
 }
 
-// An older Firstline takes @name for a field and @any for a value that nothing has, so the file has to say that it's too old.
+// An older Firstline takes @name for a field and @any for a value that nothing has, and doesn't know except, so the file
+// has to say that it's too old.
 func TestMonitorWithNewerRules(t *testing.T) {
 	raw, err := os.ReadFile("testdata/1/scrutiny-1.0.0.json")
 	if err != nil {
@@ -327,11 +328,12 @@ func TestMonitorWithNewerRules(t *testing.T) {
 	}
 	usual := f.Content.Monitors[0].Read
 	for name, change := range map[string]func(*domain.AppRead){
-		"only": func(r *domain.AppRead) { r.Only = map[string][]string{"@name": {"a"}} },
-		"any":  func(r *domain.AppRead) { r.Only = map[string][]string{"device.device_status": {"@any"}} },
-		"id":   func(r *domain.AppRead) { r.ID = []string{"device.serial_number", "@name"} },
-		"text": func(r *domain.AppRead) { r.Text = []string{"@name"} },
-		"link": func(r *domain.AppRead) { r.Link = "@name" },
+		"only":   func(r *domain.AppRead) { r.Only = map[string][]string{"@name": {"a"}} },
+		"any":    func(r *domain.AppRead) { r.Only = map[string][]string{"device.device_status": {"@any"}} },
+		"except": func(r *domain.AppRead) { r.Except = map[string][]string{"device.archived": {"true"}} },
+		"id":     func(r *domain.AppRead) { r.ID = []string{"device.serial_number", "@name"} },
+		"text":   func(r *domain.AppRead) { r.Text = []string{"@name"} },
+		"link":   func(r *domain.AppRead) { r.Link = "@name" },
 	} {
 		read := usual
 		change(&read)

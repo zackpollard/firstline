@@ -251,6 +251,7 @@ func TestAnAppReportFromAFile(t *testing.T) {
       read:
         list: ""
         only: {isValid: ["false"]}
+        except: {retired: ["@any"]}
         id: [id]
         text: [validationFailures.errorMessage]
         link: wikiUrl
@@ -263,10 +264,11 @@ func TestAnAppReportFromAFile(t *testing.T) {
 		want := domain.MonitorConfig{
 			Request: "library-test-connections",
 			Read: &domain.AppRead{
-				Only: map[string][]string{"isValid": {"false"}},
-				ID:   []string{"id"},
-				Text: []string{"validationFailures.errorMessage"},
-				Link: "wikiUrl",
+				Only:   map[string][]string{"isValid": {"false"}},
+				Except: map[string][]string{"retired": {"@any"}},
+				ID:     []string{"id"},
+				Text:   []string{"validationFailures.errorMessage"},
+				Link:   "wikiUrl",
 			},
 			Help: "Sign in at the provider, make a new session and paste it into the app's settings.",
 		}
@@ -301,12 +303,13 @@ func TestAnAppReportFromAFile(t *testing.T) {
       request: library-test-connections
       read:
         only: {}
+        except: {}
         id: []
         text: [validationFailures.errorMessage]
         link: wikiUrl
       help: Sign in at the provider, make a new session and paste it into the app's settings.
 `)
-		if m := stored(); m.Config.Read.Only != nil || m.Config.Read.ID != nil || m.Config.Read.List != "" {
+		if m := stored(); m.Config.Read.Only != nil || m.Config.Read.Except != nil || m.Config.Read.ID != nil || m.Config.Read.List != "" {
 			t.Errorf("empty collections were stored: %+v", m.Config.Read)
 		}
 		again(`monitors:
@@ -319,6 +322,7 @@ func TestAnAppReportFromAFile(t *testing.T) {
       read:
         list: ""
         only: {isValid: ["false"]}
+        except: {retired: ["@any"]}
         id: [id]
         text: [validationFailures.errorMessage]
         link: wikiUrl

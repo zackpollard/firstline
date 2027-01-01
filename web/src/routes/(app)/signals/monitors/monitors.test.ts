@@ -540,7 +540,9 @@ describe('monitors', () => {
 		const text = within(dialog).getByLabelText(/^Text to show/);
 		await fireEvent.input(text, { target: { value: 'message' } });
 		await fireEvent.keyDown(text, { key: 'Enter' });
-		within(dialog).getByRole('button', { name: 'Add field' }).click();
+		within(within(dialog).getByText('Only these entries').closest('fieldset')!)
+			.getByRole('button', { name: 'Add field' })
+			.click();
 		type(await within(dialog).findByLabelText('Field 1'), 'severity');
 		type(within(dialog).getByLabelText('Values 1'), 'warning, error');
 		// Try it answers with what the app said, in a status of its own.
@@ -1052,10 +1054,14 @@ describe('monitors', () => {
 		await fireEvent.keyDown(text, { key: 'Enter' });
 		type(within(dialog).getByLabelText('Name'), 'Photos status tried');
 		// Two rows with the same field: the last one would win silently.
-		within(dialog).getByRole('button', { name: 'Add field' }).click();
+		within(within(dialog).getByText('Only these entries').closest('fieldset')!)
+			.getByRole('button', { name: 'Add field' })
+			.click();
 		type(await within(dialog).findByLabelText('Field 1'), 'type');
 		type(within(dialog).getByLabelText('Values 1'), 'warning');
-		within(dialog).getByRole('button', { name: 'Add field' }).click();
+		within(within(dialog).getByText('Only these entries').closest('fieldset')!)
+			.getByRole('button', { name: 'Add field' })
+			.click();
 		type(await within(dialog).findByLabelText('Field 2'), 'type');
 		type(within(dialog).getByLabelText('Values 2'), 'error');
 		// The save is refused at the field, and says how to put it right. Nothing is saved.
@@ -1071,6 +1077,23 @@ describe('monitors', () => {
 			const made = demo.world.db.monitors.find((m) => m.name === 'Photos status tried')!;
 			expect(made.config.read?.only).toEqual({ type: ['warning'], severity: ['error'] });
 		});
+	});
+
+	it('keeps Except these entries with the other options, and refuses a row there that would silently not count', async () => {
+		render(Monitors);
+		await fromMenu('More for Photos library', 'Edit');
+		const dialog = await screen.findByRole('dialog', { name: 'Edit Photos library' });
+		await within(dialog).findByLabelText(/^Request to send/);
+		const group = within(dialog).getByText('Except these entries').closest('fieldset')!;
+		within(group).getByRole('button', { name: 'Add field' }).click();
+		type(await within(group).findByLabelText('Field 1'), 'disks.id');
+		within(dialog).getByRole('button', { name: 'Save changes' }).click();
+		await within(group).findByText("disks.id has no values. Say which ones don't count, or remove the row.");
+		expect(monitor('Photos library').config.read).not.toHaveProperty('except');
+		type(within(group).getByLabelText('Values 1'), '@any');
+		within(dialog).getByRole('button', { name: 'Save changes' }).click();
+		await waitFor(() => expect(monitor('Photos library').config.read?.except).toEqual({ 'disks.id': ['@any'] }));
+		expect(monitor('Photos library').config.read?.only).toEqual({ severity: ['warning', 'error'] });
 	});
 
 	it('refuses a row under Only these entries that would silently not count', async () => {
@@ -1090,7 +1113,9 @@ describe('monitors', () => {
 		type(within(dialog).getByLabelText('Name'), 'Photos filtered');
 		const group = within(dialog).getByText('Only these entries').closest('fieldset')!;
 		// A field without values: every entry would count, although a restriction is on the screen.
-		within(dialog).getByRole('button', { name: 'Add field' }).click();
+		within(within(dialog).getByText('Only these entries').closest('fieldset')!)
+			.getByRole('button', { name: 'Add field' })
+			.click();
 		type(await within(dialog).findByLabelText('Field 1'), 'severity');
 		type(within(dialog).getByLabelText('Values 1'), ' , ');
 		within(dialog).getByRole('button', { name: 'Try it' }).click();
@@ -1146,7 +1171,9 @@ describe('monitors', () => {
 		await fireEvent.input(text, { target: { value: 'message' } });
 		await fireEvent.keyDown(text, { key: 'Enter' });
 		// A field name that isn't a path: the try is refused on Only these entries.
-		within(dialog).getByRole('button', { name: 'Add field' }).click();
+		within(within(dialog).getByText('Only these entries').closest('fieldset')!)
+			.getByRole('button', { name: 'Add field' })
+			.click();
 		type(await within(dialog).findByLabelText('Field 1'), 'a..b');
 		type(within(dialog).getByLabelText('Values 1'), 'x');
 		within(dialog).getByRole('button', { name: 'Try it' }).click();

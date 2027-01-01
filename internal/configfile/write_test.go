@@ -76,10 +76,11 @@ func TestMonitorsAsTheFilesHaveThem(t *testing.T) {
 		add(domain.Monitor{Name: "Library sign-ins", Kind: domain.MonitorApp, Enabled: true, IntervalSeconds: 86400, Config: domain.MonitorConfig{
 			Request: "library-test-connections",
 			Read: &domain.AppRead{
-				Only: map[string][]string{"isValid": {"false"}, "a: b": {"1.0"}},
-				ID:   []string{"id"},
-				Text: []string{"validationFailures.errorMessage"},
-				Link: "wikiUrl",
+				Only:   map[string][]string{"isValid": {"false"}, "a: b": {"1.0"}},
+				Except: map[string][]string{"retired": {"@any"}},
+				ID:     []string{"id"},
+				Text:   []string{"validationFailures.errorMessage"},
+				Link:   "wikiUrl",
 			},
 			Help: "Sign in at the provider.\nMake a new session and paste it into the app's settings.",
 		}}, core.CheckSettings{})
