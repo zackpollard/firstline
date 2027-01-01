@@ -20,9 +20,9 @@ Then note your **team ID** from the [membership page](https://developer.apple.co
 
 | What | Example | Where it goes |
 | --- | --- | --- |
-| The app's ID | `io.github.zackpollard.firstline` | `APP_ID`, and `FIRSTLINE_RELAY_APP` at the relay |
-| The extension's ID | `io.github.zackpollard.firstline.page` | Follows from it. Always `.page` behind the app's ID. |
-| The group that both share | `group.io.github.zackpollard.firstline` | Follows from it. Always `group.` in front. |
+| The app's ID | `com.ungodlyhoursoftware.firstline` | `APP_ID`, and `FIRSTLINE_RELAY_APP` at the relay |
+| The extension's ID | `com.ungodlyhoursoftware.firstline.page` | Follows from it. Always `.page` behind the app's ID. |
+| The group that both share | `group.com.ungodlyhoursoftware.firstline` | Follows from it. Always `group.` in front. |
 | The relay's address | `push.example.com` | `RELAY`, and `FIRSTLINE_RELAY_URL` with `https://` |
 
 If you publish your own build, choose your own ID and set `APP_ID` in `Local.xcconfig`. The app's ID can't change once a build is at Apple, and the relay's address is in every phone's push address. Choose both to last.
@@ -51,11 +51,11 @@ Only the account holder can ask. Open the app's ID, then **Capability Requests**
 >
 > People connect the app to their own Firstline server by scanning a code that the server shows them. Only then does the app ask for the permission, and it says what it's for. They decide on the server which hours and which kinds of page reach this phone, and can switch the phone off there. The app also works without critical alerts, and tells people what they'd miss.
 >
-> The contents of a page are encrypted end to end. A notification service extension decrypts them on the phone. It has to keep the alert critical while it puts in the text, so I'm asking for both bundle IDs: `io.github.zackpollard.firstline` and `io.github.zackpollard.firstline.page`.
+> The contents of a page are encrypted end to end. A notification service extension decrypts them on the phone. It has to keep the alert critical while it puts in the text, so I'm asking for both bundle IDs: `com.ungodlyhoursoftware.firstline` and `com.ungodlyhoursoftware.firstline.page`.
 
 **For the extension:**
 
-> This is the notification service extension of `io.github.zackpollard.firstline`, an on-call pager. I asked for critical alerts for the app on the same day.
+> This is the notification service extension of `com.ungodlyhoursoftware.firstline`, an on-call pager. I asked for critical alerts for the app on the same day.
 >
 > The contents of a page are encrypted end to end, so the push from Apple only carries a fixed text. This extension decrypts the page on the phone and puts its title and text into the notification. It never makes a notification critical by itself: it keeps what the push already says, and makes pages that can wait quieter. Without the entitlement for the extension too, iOS delivers an urgent page as an ordinary notification, and the person on call sleeps on.
 

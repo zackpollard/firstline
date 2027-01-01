@@ -17,7 +17,7 @@ Put these settings in `.env` next to [relay.yaml](../deploy/compose/relay.yaml).
 
 ```
 FIRSTLINE_RELAY_URL=https://push.example.com
-FIRSTLINE_RELAY_APP=io.github.zackpollard.firstline
+FIRSTLINE_RELAY_APP=com.ungodlyhoursoftware.firstline
 FIRSTLINE_RELAY_APPLE_TEAM=ABCDE12345
 FIRSTLINE_RELAY_APPLE_KEY_ID=ABC1234567
 ```
