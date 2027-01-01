@@ -64,6 +64,9 @@ type Order struct {
 	// Version is empty then: a replica from before app reports would send the request as an
 	// ordinary one, and it refuses an order without a version.
 	ReportVersion string `json:"reportVersion,omitempty"`
+	// NewerVersion is there instead of both when Read has newer rules, so that a replica from before those
+	// refuses it too. It wouldn't tell the runner about them.
+	NewerVersion string `json:"newerVersion,omitempty"`
 	// AuditSecrets, when set, records the use of the request's secrets in the audit log as
 	// By: a try before the monitor is saved, where no saved monitor allows the call.
 	AuditSecrets bool `json:"auditSecrets,omitempty"`

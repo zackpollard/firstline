@@ -106,6 +106,41 @@ func TestAskThroughRunner(t *testing.T) {
 			URL: app.URL, Class: domain.ClassRead, Runner: "web-1",
 		})
 
+		// A report with newer rules says so, because an older runner has to refuse it: it reads calls as here,
+		// without the field, and would find nothing wrong.
+		named := runnerAppMonitor("Lines", "status")
+		named.Config.Read.Only = map[string][]string{"downtime": {"@any"}}
+		refused := make(chan askResult, 1)
+		go func() {
+			answer, err := caller.d.Requests.Ask(ctx, named)
+			refused <- askResult{answer, err}
+		}()
+		first, err := runnerproto.Read(ctx, peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var known map[string]json.RawMessage
+		if err := json.Unmarshal(first.Call.Args, &known); err != nil || string(known["newer"]) != "true" {
+			t.Fatalf("%v %s", err, first.Call.Args)
+		}
+		// Neither does a replica from before those rules take it from the queue.
+		waiting, err := s.RunnerDispatch(ctx, first.Call.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var newer requests.Order
+		if err := json.Unmarshal(waiting.Args, &newer); err != nil || newer.Version+newer.ReportVersion != "" || newer.NewerVersion == "" {
+			t.Fatalf("queued: %v %s", err, waiting.Args)
+		}
+		if err := owner.acceptResult(ctx, connOf(owner, identity.RunnerID), runnerproto.Result{
+			ID: first.Call.ID, Output: runnerproto.NotRun("this runner doesn't know that kind of request. It may be too old"), IsError: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-refused; got.answer.Report != nil || !strings.Contains(got.answer.NotAsked, "too old") {
+			t.Fatalf("%+v %v", got.answer, got.err)
+		}
+
 		answerCh := make(chan askResult, 1)
 		go func() {
 			answer, err := caller.d.Requests.Ask(ctx, runnerAppMonitor("Library", "status"))
@@ -140,8 +175,8 @@ func TestAskThroughRunner(t *testing.T) {
 		if err := json.Unmarshal(msg.Call.Args, &req); err != nil {
 			t.Fatal(err)
 		}
-		if req.Read == nil {
-			t.Fatal("the request has no read rules")
+		if req.Read == nil || req.Newer {
+			t.Fatalf("the request has no read rules, or an older runner would refuse it for nothing: %+v", req)
 		}
 		if req.URL != app.URL {
 			t.Errorf("url %q, want %q", req.URL, app.URL)

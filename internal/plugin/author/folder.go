@@ -135,7 +135,7 @@ func folder(dir string) (*Plugin, error) {
 	}
 	// A packed file must already say this when it's read for the first time.
 	if monitors, _ := offers["monitors"].([]any); len(monitors) > 0 && manifest["needs"] == nil {
-		manifest["needs"] = file.MonitorsSince
+		manifest["needs"] = monitorsNeed(monitors)
 	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
@@ -189,6 +189,20 @@ func needs(f *file.File) error {
 		}
 	}
 	return nil
+}
+
+// monitorsNeed is file.Content.MonitorsNeed for what's written in the folder. Whatever can't be read is left for the
+// reader of the file, which says what's wrong with it.
+func monitorsNeed(written []any) string {
+	var c file.Content
+	for _, one := range written {
+		var m file.Monitor
+		if raw, err := json.Marshal(one); err == nil {
+			_ = json.Unmarshal(raw, &m)
+		}
+		c.Monitors = append(c.Monitors, m)
+	}
+	return c.MonitorsNeed()
 }
 
 func write(f *file.File) ([]byte, error) {

@@ -2,8 +2,10 @@ package content
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/plugin/file"
 )
@@ -30,10 +32,12 @@ func previewMonitor(m file.Monitor) string {
 	var conditions []string
 	for _, name := range sorted(m.Read.Only) {
 		values := m.Read.Only[name]
-		if len(values) == 1 {
-			conditions = append(conditions, domain.Quote(name)+" is "+domain.Quote(values[0]))
+		if slices.Contains(values, appreport.Any) {
+			conditions = append(conditions, read(name)+" is there")
+		} else if len(values) == 1 {
+			conditions = append(conditions, read(name)+" is "+domain.Quote(values[0]))
 		} else {
-			conditions = append(conditions, domain.Quote(name)+" is one of "+fields(values))
+			conditions = append(conditions, read(name)+" is one of "+fields(values))
 		}
 	}
 	list := "the answer"
@@ -44,15 +48,31 @@ func previewMonitor(m file.Monitor) string {
 	if len(conditions) > 0 {
 		entries += " where " + and(conditions)
 	}
-	lines = append(lines, entries+".", "Shows "+fields(m.Read.Text)+".")
+	lines = append(lines, entries+".", "Shows "+reads(m.Read.Text)+".")
 	if len(m.Read.ID) > 0 {
-		lines = append(lines, "Recognises the same problem by "+fields(m.Read.ID)+".")
+		lines = append(lines, "Recognises the same problem by "+reads(m.Read.ID)+".")
 	}
 	if m.Read.Link != "" {
-		lines = append(lines, "Links to "+domain.Quote(m.Read.Link)+".")
+		lines = append(lines, "Links to "+read(m.Read.Link)+".")
 	}
 	if m.Help != "" {
 		lines = append(lines, "", m.Help)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// read says what a rule for reading goes by, in words where it isn't a field.
+func read(path string) string {
+	if path == appreport.NameOf {
+		return "its name in the list"
+	}
+	return domain.Quote(path)
+}
+
+func reads(paths []string) string {
+	said := make([]string, len(paths))
+	for i, path := range paths {
+		said[i] = read(path)
+	}
+	return and(said)
 }

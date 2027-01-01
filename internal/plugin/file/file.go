@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/zackpollard/firstline/internal/appreport"
 	"github.com/zackpollard/firstline/internal/domain"
 )
 
@@ -129,7 +130,30 @@ type ToolServer struct {
 	ReadTools []string         `json:"readTools,omitempty"`
 }
 
-const MonitorsSince = "0.24"
+// The oldest Firstline that reads a report at all, and one that knows what makes appreport.Rules newer.
+const (
+	MonitorsSince = "0.24"
+	NewerSince    = "0.27"
+)
+
+// Since says which Firstline a monitor needs. An older one would misread newer rules and find no problems.
+func (m Monitor) Since() string {
+	if appreport.Rules(m.Read).Newer() {
+		return NewerSince
+	}
+	return MonitorsSince
+}
+
+// MonitorsNeed says which Firstline all of the monitors need, or nothing if there are none.
+func (c Content) MonitorsNeed() string {
+	need := ""
+	for _, m := range c.Monitors {
+		if since := m.Since(); need == "" || Older(need+".0", since) {
+			need = since
+		}
+	}
+	return need
+}
 
 // Monitor names a request in the same file. Only the installer can turn it on.
 type Monitor struct {

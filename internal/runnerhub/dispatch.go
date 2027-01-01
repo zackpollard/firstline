@@ -1,6 +1,7 @@
 package runnerhub
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -427,7 +428,7 @@ func (h *Hub) sendRequest(parent context.Context, c *connection, key ed25519.Pri
 	if order.Read != nil {
 		// A monitor's ask for an app report: the rules and the limits go into the
 		// request, and no secret use is recorded for a scheduled call.
-		order.Version = order.ReportVersion
+		order.Version = cmp.Or(order.NewerVersion, order.ReportVersion)
 		if call.Args, call.Values, err = h.d.Requests.ForRunnerReport(ctx, order, row.ID, c.runner.Name); err != nil {
 			refuse(err)
 			return

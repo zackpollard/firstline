@@ -14,6 +14,14 @@ import (
 	"github.com/zackpollard/firstline/internal/redact"
 )
 
+// NameOf stands for the name an entry has in its list, when the list is an object. Many apps
+// answer with such a table, where only the name says which line, drive or site it's about.
+const NameOf = "@name"
+
+// Any stands for every value in Only, so the field only has to be there and not be empty. Some apps
+// say that something is down by giving it a field that it doesn't have otherwise.
+const Any = "@any"
+
 // Rules say where the problems are in an answer. A path is names joined by dots, such as "data.issues".
 // The JSON names are those of domain.AppRead, so a monitor's settings convert without copying.
 type Rules struct {
@@ -61,6 +69,17 @@ func (e *FieldError) Unwrap() error { return e.Err }
 // refused puts a mistake on the field of Rules that caused it.
 func refused(field, format string, args ...any) error {
 	return &FieldError{Field: field, Err: fmt.Errorf(format, args...)}
+}
+
+// Newer says whether the rules have NameOf or Any in them, which came later than the rest. Whoever doesn't know
+// those takes them for a field and a value that no entry has, and finds no problems.
+func (r Rules) Newer() bool {
+	for path, values := range r.Only {
+		if path == NameOf || slices.Contains(values, Any) {
+			return true
+		}
+	}
+	return r.Link == NameOf || slices.Contains(r.ID, NameOf) || slices.Contains(r.Text, NameOf)
 }
 
 // Validate refuses rules that cannot be followed, so a mistake is caught before an answer is read with them.
@@ -176,40 +195,80 @@ func decode(answer []byte) (any, error) {
 	return root, nil
 }
 
-// listAt returns the entries the List path leads to: an array, or an object whose values are the
-// entries. The path goes through objects by name, and null where it ends means no problems.
-func listAt(root any, list string) ([]any, error) {
-	value := root
+// item is one entry of the list as the answer has it, with its name when the list is an object.
+type item struct {
+	name  string
+	value any
+}
+
+// listAt returns the entries the List path leads to: those of an array, or the values of an object
+// with their names. The path goes through objects by name and into every element of an array it
+// meets. An element that's an object without the name is passed over, as long as another one has
+// it: in a list of devices, only some have lines. Null where the path ends means no problems.
+func listAt(root any, list string) ([]item, error) {
+	var path []string
 	if list != "" {
-		for _, name := range strings.Split(list, ".") {
-			obj, ok := value.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("the path %q isn't in the answer", list)
-			}
-			next, ok := obj[name]
-			if !ok {
-				return nil, fmt.Errorf("the path %q isn't in the answer", list)
-			}
-			value = next
-		}
+		path = strings.Split(list, ".")
 	}
-	if value == nil {
-		return nil, nil
+	var items []item
+	found, err := gather(root, path, &items)
+	switch {
+	case errors.Is(err, errUnclear):
+		return nil, fmt.Errorf("the path %q isn't in every part of the answer", list)
+	case err != nil && list == "":
+		return nil, errors.New("the answer isn't an array or an object")
+	case err != nil:
+		return nil, fmt.Errorf("the path %q isn't an array or an object", list)
+	case !found:
+		return nil, fmt.Errorf("the path %q isn't in the answer", list)
+	}
+	return items, nil
+}
+
+var (
+	errNoList  = errors.New("not an array or an object")
+	errUnclear = errors.New("an element that can't have what the path names")
+)
+
+// gather adds the entries a path leads to, and says whether it led anywhere.
+func gather(value any, path []string, items *[]item) (bool, error) {
+	if len(path) == 0 {
+		switch v := value.(type) {
+		case nil:
+		case []any:
+			for _, entry := range v {
+				*items = append(*items, item{value: entry})
+			}
+		case map[string]any:
+			// The names are sorted, because the order an object was written in means nothing.
+			for _, name := range slices.Sorted(maps.Keys(v)) {
+				*items = append(*items, item{name: name, value: v[name]})
+			}
+		default:
+			return true, errNoList
+		}
+		return true, nil
 	}
 	switch v := value.(type) {
 	case []any:
-		return v, nil
-	case map[string]any:
-		// The names are sorted, because the order an object was written in means nothing.
-		names := slices.Sorted(maps.Keys(v))
-		entries := make([]any, 0, len(names))
-		for _, name := range names {
-			entries = append(entries, v[name])
+		found := false
+		for _, element := range v {
+			switch element.(type) {
+			case []any, map[string]any:
+			default:
+				return false, errUnclear // it may be what's left of one that had problems
+			}
+			led, err := gather(element, path, items)
+			if err != nil {
+				return true, err
+			}
+			found = found || led
 		}
-		return entries, nil
+		return found, nil
+	case map[string]any:
+		if next, ok := v[path[0]]; ok {
+			return gather(next, path[1:], items)
+		}
 	}
-	if list == "" {
-		return nil, errors.New("the answer isn't an array or an object")
-	}
-	return nil, fmt.Errorf("the path %q isn't an array or an object", list)
+	return false, nil
 }
