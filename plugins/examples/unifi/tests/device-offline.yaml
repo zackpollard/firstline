@@ -1,0 +1,12 @@
+monitor: Devices in UniFi
+answer:
+  status: 200
+  json:
+    data:
+      - { mac: "02:00:00:00:00:01", name: Hall, model: U7PRO, state: 1, adopted: true }
+      - { mac: "02:00:00:00:00:02", name: Attic, model: U7PRO, state: 0, adopted: true }
+      - { mac: "02:00:00:00:00:03", model: USL8, state: 6, adopted: true }
+      - { mac: "02:00:00:00:00:04", name: Garage, model: U7PRO, state: 11, adopted: true }
+      - { mac: "02:00:00:00:00:05", name: Cellar, model: USL8, state: 4, adopted: true }
+      - { mac: "02:00:00:00:00:06", name: A neighbour's, model: U7PRO, state: 0, adopted: false }
+problems: ["Attic: U7PRO", "USL8", "Garage: U7PRO"]

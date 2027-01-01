@@ -16,11 +16,12 @@ A plugin can also bring code that adds a **secret store**: a place where you kee
 
 From whoever made it: a file such as `acme-1.0.0.json`, or its address. Firstline has no list of plugins and doesn't look for any.
 
-Three come from Firstline itself. Download one from the folder [plugins](../plugins), or enter its address:
+Four come from Firstline itself. Download one from the folder [plugins](../plugins), or enter its address:
 
 - [Scrutiny](../plugins/examples/scrutiny) watches drives. Download [scrutiny-1.0.0.json](../plugins/scrutiny-1.0.0.json) or use `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/scrutiny-1.0.0.json`.
 - [Immich](../plugins/examples/immich): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/immich-1.0.0.json`
 - [Home Assistant](../plugins/examples/home-assistant): `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/home-assistant-1.0.0.json`
+- [UniFi](../plugins/examples/unifi) watches the internet lines, switches and access points: `https://raw.githubusercontent.com/zackpollard/firstline/main/plugins/unifi-1.0.0.json`
 
 ## Adding one
 
@@ -129,7 +130,7 @@ content.requests[0].url: a secret can't be part of an address. Put it in a heade
 
 For one with code, see [Writing a plugin with code](plugins-code.md).
 
-You can read the full examples in [plugins/examples](../plugins/examples) for [Scrutiny](../plugins/examples/scrutiny), [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
+You can read the full examples in [plugins/examples](../plugins/examples) for [Scrutiny](../plugins/examples/scrutiny), [Immich](../plugins/examples/immich), [Home Assistant](../plugins/examples/home-assistant) and [UniFi](../plugins/examples/unifi).
 
 ### What makes a good one
 
@@ -228,7 +229,7 @@ monitors:
 
 The [reading rules](monitoring.md#what-an-app-says-about-itself) apply to the whole answer, before the request picks fields for the responder. Here each drive with a failure gets a check, unless it's archived. The serial number keeps it the same check when the drive letters move. Scrutiny sends a message when a drive fails and none when it's fine again. With Scrutiny 0.9.3 or later, Firstline clears the check when the next full report shows the drive is fine again.
 
-Give the interval in seconds, from 300 to 2678400. The timeout defaults to 10 seconds and can be up to 300. Leave out `expectStatus` to accept any 2xx answer. The optional help can have up to 2000 characters. A file can offer up to 50 monitors. It needs Firstline 0.24 or later. Leave out `needs` in the folder and `firstline plugin pack` writes it for you.
+Give the interval in seconds, from 300 to 2678400. The timeout defaults to 10 seconds and can be up to 300. Leave out `expectStatus` to accept any 2xx answer. The optional help can have up to 2000 characters. A file can offer up to 50 monitors. It needs Firstline 0.24 or later, and 0.27 if it uses `@name` or `@any`. Leave out `needs` in the folder and `firstline plugin pack` writes it for you. Write `needs: "0.27"` yourself if the path in `list` goes through another list and none of those two is in it, because an older Firstline can't follow it.
 
 ### Runbooks
 

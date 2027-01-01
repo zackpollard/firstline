@@ -227,6 +227,7 @@ func TestOldFilesStayGood(t *testing.T) {
 		}
 		want := map[string]string{
 			"scrutiny-1.0.0.json":       "request scrutiny-drives, runbook scrutiny-drive, monitor Drives in Scrutiny",
+			"unifi-1.0.0.json":          "request unifi-lines, request unifi-line-log, request unifi-outages, request unifi-devices, request unifi-device-log, runbook unifi-device-offline, runbook unifi-line-down, monitor Internet lines in UniFi, monitor Devices in UniFi",
 			"whole.json":                "request lockers, request open, runbook locker-stuck, checkRule lockers, toolServer acme",
 			"immich-1.0.0.json":         "request immich-queues, request immich-storage, request immich-version, request immich-resume-queue, runbook immich-disk-full, runbook immich-down, runbook immich-photos-not-processed, checkRule machine-learning",
 			"home-assistant-1.0.0.json": "request home-assistant-status, request home-assistant-entity, request home-assistant-check-config, request home-assistant-reload-integration, request home-assistant-restart, runbook home-assistant-devices-unavailable, runbook home-assistant-down, checkRule restarts, toolServer home_assistant",

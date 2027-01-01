@@ -3,11 +3,14 @@ package configfile
 import (
 	"bytes"
 	"encoding/pem"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,7 +290,7 @@ func TestPluginContentLoads(t *testing.T) {
 			offered = append(offered, p.Content)
 			out, err := PluginContent(p.Content)
 			must(t, err)
-			out = strings.NewReplacer("${url}", "https://app.example.com", "${room}", "north", "{{secret.token}}", "{{secret.login}}", "{{secret.key}}", "{{secret.login}}").Replace(out)
+			out = strings.NewReplacer("${url}", "https://app.example.com", "${room}", "north", "${site}", "default", "{{secret.token}}", "{{secret.login}}", "{{secret.key}}", "{{secret.login}}").Replace(out)
 			parts := strings.Split(out, "\n# The rest goes into runbooks/")
 			for _, list := range []string{"requests", "checkRules", "monitors"} {
 				_, items, found := strings.Cut(parts[0], "\n"+list+":\n")
@@ -318,11 +321,23 @@ func TestPluginContentLoads(t *testing.T) {
 		must(t, err)
 		monitors, err := db.Monitors(ctx)
 		must(t, err)
-		if len(monitors) != 1 || monitors[0].Enabled || monitors[0].Config.Request != "scrutiny-drives" || monitors[0].Config.Read.List != "data.summary" {
-			t.Fatal(monitors)
+		var reports []string
+		for _, m := range monitors {
+			reports = append(reports, fmt.Sprint(m.Config.Request, " ", m.Config.Read.List, " ", m.Enabled))
+		}
+		if !slices.Equal(reports, []string{"unifi-devices data false", "scrutiny-drives data.summary false", "unifi-lines data.uptime_stats false"}) {
+			t.Fatal(reports)
+		}
+		for _, c := range offered {
+			for _, want := range c.Monitors {
+				i := slices.IndexFunc(monitors, func(m domain.Monitor) bool { return m.Config.Request == want.Request })
+				if i < 0 || !reflect.DeepEqual(*monitors[i].Config.Read, want.Read) {
+					t.Errorf("%+v isn't read as written", want)
+				}
+			}
 		}
 		n, r := 0, 0
-		fill := file.Filling{Values: map[string]string{"url": "https://app.example.com", "room": "north"}, Secrets: map[string]string{"token": "login", "key": "login"}}
+		fill := file.Filling{Values: map[string]string{"url": "https://app.example.com", "room": "north", "site": "default"}, Secrets: map[string]string{"token": "login", "key": "login"}}
 		for _, c := range offered {
 			for _, want := range c.Requests {
 				filled, err := fill.Request(want)

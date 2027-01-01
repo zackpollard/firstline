@@ -1,0 +1,12 @@
+request: unifi-device-log
+settings: { url: https://gateway.example.invalid, site: default }
+args: { page: "0" }
+answers:
+  - request: POST https://gateway.example.invalid/proxy/network/v2/api/site/default/system-log/all
+    status: 200
+    json:
+      data:
+        - { timestamp: 1767700293365, category: UNIFI_DEVICES, event: DEVICE_UNREACHABLE, parameters: { DEVICE: { id: "02:00:00:00:00:02", name: Attic } } }
+returns:
+  When: [1767700293365]
+  Device: [Attic]

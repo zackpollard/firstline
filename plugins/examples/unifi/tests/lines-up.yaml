@@ -1,0 +1,14 @@
+monitor: Internet lines in UniFi
+answer:
+  status: 200
+  json:
+    data:
+      - { subsystem: wlan, status: ok, num_ap: 4 }
+      - subsystem: wan
+        status: ok
+        gw_name: Gateway
+        uptime_stats:
+          WAN: { alerting_monitors: [{ availability: 100, health: good, id: eth8-0, latency_average: 9, target: ping.example.com, type: icmp }], availability: 100, latency_average: 9, time_period: 86400, uptime: 148098 }
+          WAN2: { alerting_monitors: [{ availability: 100, health: good, id: eth8-0, latency_average: 9, target: ping.example.com, type: icmp }], availability: 100, latency_average: 9, time_period: 86400, uptime: 148098 }
+      - { subsystem: www, status: ok }
+problems: []

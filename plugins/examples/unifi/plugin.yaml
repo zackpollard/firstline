@@ -1,0 +1,161 @@
+format: 1
+id: unifi
+name: UniFi
+version: 1.0.0
+by: Firstline
+home: https://github.com/zackpollard/firstline/tree/main/plugins/examples/unifi
+
+content:
+  fields:
+    - name: url
+      label: Address
+      type: url
+      required: true
+      help: The address of your UniFi gateway or console, with https:// and without /network. Its certificate has to be one that Firstline trusts.
+    - name: key
+      label: API key
+      type: secret
+      required: true
+      help: Make one in UniFi Network under Settings, Control Plane, Integrations. Nothing in this plugin changes anything.
+    - name: site
+      label: Site
+      type: text
+      required: true
+      help: What stands after /network/ in the address of your site. It's "default" unless you added sites.
+
+  requests:
+    - name: unifi-lines
+      description: >-
+        Says for each internet line of the gateway whether it works, as the gateway measures it. A line with "uptime" has
+        worked for so many seconds, and one with "downtime" hasn't for so many. WAN is the first line, WAN2 the second
+        and so on. The targets are what the gateway asks over that line, and "bad" means no answer.
+      class: read
+      method: GET
+      url: "${url}/proxy/network/api/s/${site}/stat/health"
+      headers: { X-API-KEY: "{{secret.key}}" }
+      answer:
+        fields:
+          - { name: Lines, path: "data.*.uptime_stats" }
+
+    # The log also says who was at home and who signed in. These ask for a few kinds of events only. All of them have
+    # each field that's asked for, which keeps the lists in line with each other.
+    - name: unifi-line-log
+      description: >-
+        Reads what the gateway wrote in its log about its internet lines: down, back, slow, and when it moved to a
+        backup. Newest first, 50 to a page, in lists that belong together. The times are in milliseconds since 1970. It
+        can write that a line is down two minutes late.
+      class: read
+      method: POST
+      url: "${url}/proxy/network/v2/api/site/${site}/system-log/all"
+      headers: { X-API-KEY: "{{secret.key}}" }
+      args:
+        page: { description: 0 is the newest 50 and 1 the 50 before, pattern: "[0-9]{1,3}" }
+      body:
+        pageNumber: "{page}"
+        pageSize: 50
+        categories: [INTERNET_AND_WAN]
+        events:
+          - NETWORK_WAN_FAILED
+          - NETWORK_WAN_FAILED_MULTIPLE_TIMES
+          - NETWORK_WAN_FAILED_TEMPORARY
+          - NETWORK_WAN_RESTORED
+          - NETWORK_FAILED_OVER_TO_BACKUP_WAN
+          - NETWORK_FAILED_OVER_TO_BACKUP_WAN_TEMPORARY
+          - ISP_HIGH_LATENCY
+          - ISP_PACKET_LOSS
+          - WAN_PUBLIC_IP_CHANGED
+      answer:
+        fields:
+          - { name: When, path: "data.*.timestamp" }
+          - { name: What, path: "data.*.event" }
+          - { name: Line, path: "data.*.parameters.WAN_ID.id" }
+          - { name: Name of the line, path: "data.*.parameters.WAN_NAME.name" }
+        limit: 50
+
+    - name: unifi-outages
+      description: >-
+        Lists when an internet line was down and for how many seconds. Newest first, 50 to a page. "Back at" is when it
+        worked again, in milliseconds since 1970. One that isn't over isn't here, so ask for unifi-lines too.
+      class: read
+      method: POST
+      url: "${url}/proxy/network/v2/api/site/${site}/system-log/all"
+      headers: { X-API-KEY: "{{secret.key}}" }
+      args:
+        page: { description: 0 is the newest 50 and 1 the 50 before, pattern: "[0-9]{1,3}" }
+      body:
+        pageNumber: "{page}"
+        pageSize: 50
+        categories: [INTERNET_AND_WAN]
+        events: [NETWORK_WAN_RESTORED, NETWORK_WAN_FAILED_TEMPORARY]
+      answer:
+        fields:
+          - { name: Back at, path: "data.*.timestamp" }
+          - { name: Seconds down, path: "data.*.parameters.DURATION.id" }
+          - { name: Line, path: "data.*.parameters.WAN_ID.id" }
+          - { name: Name of the line, path: "data.*.parameters.WAN_NAME.name" }
+        limit: 50
+
+    - name: unifi-devices
+      description: >-
+        Lists the first 100 of the gateway, switches and access points with their state. 1 is connected, 0 is offline,
+        4 updates, 5 gets its settings, 6 has missed reports, and 11 is cut off from the network.
+      class: read
+      method: GET
+      url: "${url}/proxy/network/api/s/${site}/stat/device-basic"
+      headers: { X-API-KEY: "{{secret.key}}" }
+      answer:
+        fields:
+          - { name: Devices, path: data }
+        limit: 100
+
+    - name: unifi-device-log
+      description: >-
+        Lists when a switch or an access point went offline. Newest first, 50 to a page, in lists that belong together.
+        The times are in milliseconds since 1970. Several at the same time usually hang on the same thing.
+      class: read
+      method: POST
+      url: "${url}/proxy/network/v2/api/site/${site}/system-log/all"
+      headers: { X-API-KEY: "{{secret.key}}" }
+      args:
+        page: { description: 0 is the newest 50 and 1 the 50 before, pattern: "[0-9]{1,3}" }
+      body: { pageNumber: "{page}", pageSize: 50, categories: [UNIFI_DEVICES], events: [DEVICE_UNREACHABLE] }
+      answer:
+        fields:
+          - { name: When, path: "data.*.timestamp" }
+          - { name: Device, path: "data.*.parameters.DEVICE.name" }
+        limit: 50
+
+  monitors:
+    - name: Internet lines in UniFi
+      kind: app
+      request: unifi-lines
+      intervalSeconds: 300
+      timeoutSeconds: 20
+      expectStatus: ["200-299"]
+      read:
+        # Not by "alive" in stat/device, which stays true for minutes after a line has died.
+        list: data.uptime_stats
+        only:
+          downtime: ["@any"]
+        id: ["@name"]
+        text: ["@name"]
+      help: |
+        One of the internet lines is down. WAN is the first, WAN2 the second and so on. If another one is up, most things
+        should go on over that one. See the runbook "An internet line is down".
+
+    - name: Devices in UniFi
+      kind: app
+      request: unifi-devices
+      intervalSeconds: 300
+      timeoutSeconds: 20
+      expectStatus: ["200-299"]
+      read:
+        list: data
+        only:
+          adopted: ["true"]
+          state: ["0", "6", "11"]
+        id: [mac]
+        text: [name, model]
+      help: |
+        A switch or an access point doesn't report to UniFi any more. If several went at once, look at the switch they hang
+        on first. See the runbook "A UniFi device is offline".
