@@ -12,8 +12,8 @@
 		type SecretStore,
 		type Versioned
 	} from '#lib/api/index.ts';
-	import { byline, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
-	import { resource } from '#lib/data/index.ts';
+	import { byline, isCurrent, missing, nameOf, providerOf } from '#lib/config/catalog.ts';
+	import { resource, shared } from '#lib/data/index.ts';
 	import { dotted } from '#lib/format.ts';
 	import FromPlugin from '#lib/parts/FromPlugin.svelte';
 	import { Button, Dialog, Section, Loadable, confirm, toast } from '#lib/ui/index.ts';
@@ -117,7 +117,13 @@
 				{#snippet actions()}<Button icon={Plus} onclick={() => edit('secretStores')}>Connect a store</Button>{/snippet}
 				{#each list.secretStores as s, i}
 					{const gone = $derived(missing('stores', s.kind))}
-					{const loading = $derived(providerOf('stores', s.kind) ? undefined : 'Still loading what it asks for')}
+					{const loading = $derived(
+						providerOf('stores', s.kind) && isCurrent(providerOf('stores', s.kind)!, list.installed)
+							? undefined
+							: shared.integrations.error
+								? "What it asks for couldn't be loaded. Reload the page to try again"
+								: 'Still loading what it asks for'
+					)}
 					<div class="row">
 						<div class="min-w-0 grow basis-64 break-words">
 							<strong>{s.name}</strong>
@@ -242,7 +248,7 @@
 				</Button>
 			</div>
 		{:else}
-			<StoreForm row={base.list.secretStores[index]} save={(s) => save(base!, kind, index, s)} />
+			<StoreForm row={base.list.secretStores[index]} installed={base.list.installed} save={(s) => save(base!, kind, index, s)} />
 		{/if}
 	{/if}
 </Dialog>

@@ -18,18 +18,27 @@ import (
 	"github.com/goccy/go-yaml/parser"
 
 	"github.com/zackpollard/firstline/internal/domain"
+	"github.com/zackpollard/firstline/internal/plugin/api"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
+	"github.com/zackpollard/firstline/internal/plugin/script"
+	"github.com/zackpollard/firstline/internal/version"
 )
 
-// Manifest is what a folder has to have to be a plugin.
-const Manifest = "plugin.yaml"
+const (
+	// Manifest is what a folder has to have to be a plugin.
+	Manifest = "plugin.yaml"
+	// Code is what the plugin's code is in, if it has any. A crash names its lines like that too.
+	Code = script.File
+)
 
 // Plugin is a file that Firstline would take, and the tests from its folder.
 type Plugin struct {
 	*file.File
 	Raw   []byte
-	Tests []Test
+	Tests []Recorded
+	// folder says that it's somebody's own, and not a file that anybody may have made.
+	folder bool
 }
 
 // Packed is what the file is called.
@@ -48,11 +57,25 @@ func Open(path string) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := content.Read(raw)
+	return Read(raw)
+}
+
+// Read reads a packed file.
+func Read(raw []byte) (*Plugin, error) {
+	f, err := parse(raw)
 	if err != nil {
 		return nil, err
 	}
 	return &Plugin{File: f, Raw: raw}, nil
+}
+
+// parse reads a file the way that Firstline does before it installs one.
+func parse(raw []byte) (*file.File, error) {
+	f, err := file.Read(raw, version.Version)
+	if err != nil {
+		return nil, err
+	}
+	return f, content.Check(f)
 }
 
 func read(path string) ([]byte, error) {
@@ -100,6 +123,16 @@ func folder(dir string) (*Plugin, error) {
 	if merge && len(names) > 0 {
 		offers["runbooks"], manifest["content"] = books, offers
 	}
+	if _, there := manifest["code"]; there {
+		note(Manifest, errors.New("code: put it into "+Code+" beside this file"))
+	}
+	code, err := textOf(dir, Code, file.MaxCode)
+	switch {
+	case err == nil:
+		manifest["code"] = code
+	case !errors.Is(err, errNone):
+		note(Code, err)
+	}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		note(Manifest, errors.New("there's a value in it that JSON doesn't have"))
@@ -107,19 +140,22 @@ func folder(dir string) (*Plugin, error) {
 	if len(problems) > 0 {
 		return nil, problems
 	}
-	f, err := content.Read(raw)
+	f, err := parse(raw)
 	if err != nil {
 		return nil, placed(err, written, names)
+	}
+	if err := needs(f); err != nil {
+		return nil, err
 	}
 	// Written from what was read, so the same folder makes the same bytes everywhere.
 	raw, err = write(f)
 	if err == nil {
-		f, err = content.Read(raw)
+		f, err = parse(raw)
 	}
 	if err != nil {
 		return nil, err
 	}
-	p := &Plugin{File: f, Raw: raw}
+	p := &Plugin{File: f, Raw: raw, folder: true}
 	names, err = inside(dir, "tests", ".yaml", ".yml")
 	if err != nil {
 		return nil, err
@@ -137,6 +173,20 @@ func folder(dir string) (*Plugin, error) {
 	return p, nil
 }
 
+// needs writes down the oldest Firstline that takes what the plugin has, so that an older one can say so. Once
+// something in plugin/api is newer than its family, this has to look whether the code uses it.
+func needs(f *file.File) error {
+	for _, v := range f.Provides {
+		since := api.FamilyOf(v.Family).Since
+		if f.Needs == "" {
+			f.Needs = since
+		} else if file.Older(f.Needs+".0", since) {
+			return file.Problems{fmt.Sprintf("needs: a plugin with a %s needs Firstline %s. Leave this out, and it's written for you", v.Family, since)}
+		}
+	}
+	return nil
+}
+
 func write(f *file.File) ([]byte, error) {
 	var out bytes.Buffer
 	e := json.NewEncoder(&out)
@@ -146,13 +196,17 @@ func write(f *file.File) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// placed names the runbook's own file instead of its number in the list.
+// placed names the file that a part of the plugin is in: a runbook's own instead of its number in the list, and
+// the one with the code.
 func placed(err error, written int, names []string) error {
 	problems, ok := errors.AsType[file.Problems](err)
 	if !ok {
 		return err
 	}
 	for i, problem := range problems {
+		if rest, ok := strings.CutPrefix(problem, "code: "); ok {
+			problems[i] = Code + ": " + rest
+		}
 		for n, name := range names {
 			place := fmt.Sprintf("content.runbooks[%d]", written+n)
 			if rest, ok := strings.CutPrefix(problem, place); ok {
@@ -183,7 +237,7 @@ func inside(dir, sub string, endings ...string) ([]string, error) {
 
 // runbook reads the form that config files have as well.
 func runbook(dir, name string) (map[string]any, error) {
-	text, err := textOf(dir, name)
+	text, err := textOf(dir, name, file.MaxContent)
 	if err != nil {
 		return nil, err
 	}
@@ -206,20 +260,29 @@ func runbook(dir, name string) (map[string]any, error) {
 	return book, nil
 }
 
-func textOf(dir, name string) (string, error) {
-	raw, err := read(filepath.Join(dir, filepath.FromSlash(name)))
+var errNone = errors.New("it isn't there")
+
+func textOf(dir, name string, most int) (string, error) {
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", errNone
+	}
+	raw, err := read(path)
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > file.MaxContent {
-		return "", errors.New("this is larger than a whole plugin can be, which is 256 KB")
+	if len(raw) > most {
+		if most >= 1<<20 {
+			return "", fmt.Errorf("this can have up to %d MB", most>>20)
+		}
+		return "", fmt.Errorf("this can have up to %d KB", most>>10)
 	}
 	// Some editors on Windows put a mark before the text, and end lines in their own way.
 	return strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n"), nil
 }
 
 func mapping(dir, name string) (map[string]any, error) {
-	text, err := textOf(dir, name)
+	text, err := textOf(dir, name, file.MaxContent)
 	if err != nil {
 		return nil, err
 	}

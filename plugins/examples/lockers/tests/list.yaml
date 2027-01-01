@@ -1,0 +1,6 @@
+call: lockers.list
+answers:
+  - request: GET https://lockers.example.invalid/lockers
+    status: 200
+    json: [{ number: "12", label: Database }, { number: "13", label: Mail }]
+returns: [{ key: "12", name: Database }, { key: "13", name: Mail }]

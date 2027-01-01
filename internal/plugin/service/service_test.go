@@ -19,12 +19,21 @@ import (
 	"github.com/zackpollard/firstline/internal/mcp"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
+	"github.com/zackpollard/firstline/internal/plugin/run"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 	"github.com/zackpollard/firstline/internal/store/storetest"
 	"github.com/zackpollard/firstline/internal/vault"
 )
+
+func TestMain(m *testing.M) {
+	// A host starts this binary again, as Firstline does with itself.
+	if len(os.Args) > 1 && os.Args[1] == run.Command {
+		os.Exit(run.Child(os.Args[2:]))
+	}
+	os.Exit(m.Run())
+}
 
 func must(t testing.TB, err error) {
 	t.Helper()

@@ -144,7 +144,9 @@ func TestPluginsThatCannotBePinned(t *testing.T) {
 	db, clk := storetest.New(t)
 	f := newFolder(t, fixture(db, clk))
 	first, second := acme(t)
-	code := strings.Replace(first, `"format": 1`, `"format": 1, "code": "x"`, 1)
+	lockers, err := os.ReadFile("../plugin/file/testdata/1/code/lockers-1.0.0.json")
+	must(t, err)
+	code := string(lockers)
 	for name, text := range map[string]string{"acme.json": first, "acme2.json": second, "code.json": code, "big.json": strings.Repeat("x", file.MaxSize+10)} {
 		must(t, os.WriteFile(filepath.Join(f.dir, name), []byte(text), 0600))
 	}
@@ -160,8 +162,8 @@ func TestPluginsThatCannotBePinned(t *testing.T) {
 		pin(outside, first):                                       "Name a file inside this folder",
 		pin("http://example.com/acme.json", first):                "must start with https://",
 		pin("https://nothing.invalid/acme.json?key=quiet", first): "didn't answer",
-		pin("code.json", code):                                    "brings code",
-		pin("acme.json", first) + "    allow: [example.com]\n":    "Unknown key allow",
+		pin("code.json", code):                                    "Plugins with code don't run here",
+		pin("acme.json", first) + "    allow: [example.com]\n":    "doesn't ask for \"example.com\", so take that out of allow",
 		pin("acme.json", first) + pin("acme2.json", second)[9:]:   "The plugin acme is there twice",
 	} {
 		f.refuse(text, want)

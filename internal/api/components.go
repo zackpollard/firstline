@@ -305,17 +305,20 @@ func (a *API) publicName(ctx context.Context, field, text string) error {
 // generated IDs. The audit, events and projection all belong to that attempt.
 // Config files take turns with edits, or they could take over what one is about to change.
 func handleEdit[I, O any](a *API, role domain.Role, tag, method, path, id, summary string, edit func(context.Context, *I) (O, error)) {
-	handle(a, role, tag, method, path, id, summary, func(ctx context.Context, in *I) (O, error) {
-		var out O
-		err := a.Store.RetryTx(ctx, func(ctx context.Context) (err error) {
-			if err := a.Store.LockConfigApply(ctx); err != nil {
-				return err
-			}
-			out, err = edit(ctx, in)
+	handle(a, role, tag, method, path, id, summary, func(ctx context.Context, in *I) (O, error) { return inTurn(ctx, a, in, edit) })
+}
+
+// inTurn is the edit of handleEdit, for an operation that has something to do before it.
+func inTurn[I, O any](ctx context.Context, a *API, in *I, edit func(context.Context, *I) (O, error)) (O, error) {
+	var out O
+	err := a.Store.RetryTx(ctx, func(ctx context.Context) (err error) {
+		if err := a.Store.LockConfigApply(ctx); err != nil {
 			return err
-		})
-		return out, err
+		}
+		out, err = edit(ctx, in)
+		return err
 	})
+	return out, err
 }
 
 // save runs a plain settings write with its audit entry and change event, all in

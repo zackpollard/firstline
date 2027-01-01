@@ -125,3 +125,38 @@ func TestProblems(t *testing.T) {
 		})
 	}
 }
+
+type interrupted struct {
+	secretstores.Store
+	check func(context.Context) error
+}
+
+func (s interrupted) Check(ctx context.Context) error { return s.check(ctx) }
+
+func TestInterruptServiceChecks(t *testing.T) {
+	for _, service := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		d := definition("")
+		opened := 0
+		d.Build = func(integration.Runtime, map[string]string) (secretstores.Store, error) {
+			opened++
+			return interrupted{check: func(got context.Context) error {
+				cancel()
+				if got.Err() == nil {
+					t.Error("the call didn't hear the interrupt")
+				}
+				return got.Err()
+			}}, nil
+		}
+		if service {
+			ServiceProblemsContext(ctx, d, Service{New: func() http.Handler { return http.NotFoundHandler() }})
+		} else {
+			ProblemsContext(ctx, d)
+			opened-- // the first open checks the settings alone
+		}
+		cancel()
+		if opened != 1 {
+			t.Errorf("it opened the store %d times", opened)
+		}
+	}
+}

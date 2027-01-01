@@ -4,10 +4,15 @@
 	import { api, call } from '#lib/api/index.ts';
 	import { resource } from '#lib/data/index.ts';
 	import { dotted, plural, visible } from '#lib/format.ts';
+	import Lock from '#lib/plugins/Lock.svelte';
 	import { ownPlugins } from '#lib/plugins/plugins.ts';
-	import { Button, Empty, Glyph, Loadable, Managed, PageTitle, Section } from '#lib/ui/index.ts';
+	import { session } from '#lib/session.svelte.ts';
+	import { Button, Empty, Glyph, Loadable, Managed, PageTitle, Section, Time } from '#lib/ui/index.ts';
 
-	const plugins = resource((signal) => call(api.GET('/api/v1/plugins', { signal })), { on: ['settings.changed'] });
+	const plugins = resource((signal) => call(api.GET('/api/v1/plugins', { signal })), {
+		on: ['settings.changed'],
+		maxAge: 30_000 // no event says that one's code failed
+	});
 </script>
 
 {#snippet add(primary: boolean)}
@@ -17,9 +22,10 @@
 <PageTitle title="Plugins · Settings" />
 <Section
 	title="Plugins"
-	help="A plugin is one file that somebody shares, with requests, runbooks, check rules and tool servers for an app. You see what's in it first, and pick what you want."
+	help="A plugin is one file that somebody shares, with requests, runbooks, check rules and tool servers for an app, or with code that adds a secret store. You see what's in it first, and pick what you want."
 >
 	{#snippet actions()}{#if plugins.data?.length}{@render add(false)}{/if}{/snippet}
+	{#if session.can('admin')}<div class="mb-6 max-w-2xl empty:hidden"><Lock /></div>{/if}
 	<Loadable from={plugins} rows={3}>
 		{#snippet children(list)}
 			{#if list.length}
@@ -35,8 +41,10 @@
 							<p class="text-sm text-ink-2">
 								{dotted([
 									plugin.by && `Plugin by ${visible(plugin.by)}`,
-									plugin.items ? `${plural(plugin.items, 'thing')} came from it` : 'Nothing came from it yet'
+									plugin.items ? `${plural(plugin.items, 'thing')} came from it` : plugin.uses ? '' : 'Nothing came from it yet',
+									plugin.uses ? `${plural(plugin.uses, 'thing')} ${plugin.uses > 1 ? 'use' : 'uses'} its code` : ''
 								])}
+								{#if plugin.crashedAt}<br />Its code last stopped with a mistake <Time at={plugin.crashedAt} />{/if}
 							</p>
 							{#if plugin.problem}
 								<p class="mt-1.5 flex max-w-prose gap-1.5 text-sm font-medium text-bad-text">

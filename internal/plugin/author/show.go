@@ -3,6 +3,7 @@ package author
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -38,6 +39,8 @@ func (p Plugin) Show(before *Plugin) string {
 		say("  %s%s: %s", mark, line.About, line.Text)
 	}
 
+	p.showCode(before, say)
+
 	if len(p.Content.Fields) > 0 {
 		say("\nWhat they enter")
 	}
@@ -52,7 +55,9 @@ func (p Plugin) Show(before *Plugin) string {
 		}
 	}
 
-	say("\nWhat they can add")
+	if len(p.Content.Requests)+len(p.Content.Runbooks)+len(p.Content.CheckRules)+len(p.Content.ToolServers) > 0 || before != nil && p.Code == "" {
+		say("\nWhat they can add")
+	}
 	earlier := map[content.Key]content.Item{}
 	if before != nil {
 		for _, item := range content.Items(before.File) {
@@ -84,3 +89,62 @@ func (p Plugin) Show(before *Plugin) string {
 	}
 	return b.String()
 }
+
+// showCode is about what the code provides, and what somebody enters for that.
+func (p Plugin) showCode(before *Plugin, say func(string, ...any)) {
+	if p.Code == "" && (before == nil || before.Code == "") {
+		return
+	}
+	mark := func(there, same bool) string {
+		switch {
+		case before == nil || there && same:
+			return ""
+		case !there:
+			return "NEW "
+		}
+		return "CHANGED "
+	}
+	earlier := map[string]file.Provider{}
+	if before != nil {
+		for _, v := range before.Provides {
+			earlier[v.Kind] = v
+		}
+	}
+	say("\nWhat its code adds")
+	for _, v := range p.Provides {
+		old, there := earlier[v.Kind]
+		delete(earlier, v.Kind)
+		say("  %s%s %s: %s", mark(there, reflect.DeepEqual(old, v)), families[v.Family], v.Name, v.Description)
+		for _, f := range v.Fields {
+			more := ""
+			if !f.Required {
+				more += ", can be left out"
+			}
+			if f.Default != "" {
+				more += ", starts as " + f.Default
+			}
+			if f.Read {
+				more += ", and the code sees it"
+			}
+			say("    %s (%s, %s%s)", f.Label, f.Name, f.Type, more)
+			if f.Help != "" {
+				say("      %s", f.Help)
+			}
+		}
+		if v.Key != nil {
+			say("    A secret goes by its %s, which fits %s", v.Key.Label, v.Key.Pattern)
+			if v.Key.Help != "" {
+				say("      %s", v.Key.Help)
+			}
+		}
+	}
+	for _, kind := range slices.Sorted(maps.Keys(earlier)) {
+		say("  GONE %s. What uses it stops working.", earlier[kind].Name)
+	}
+	if p.Code != "" {
+		there := before != nil && before.Code != ""
+		say("  %sThe code itself, %d KB", mark(there, there && before.Code == p.Code), (len(p.Code)+1023)>>10)
+	}
+}
+
+var families = map[string]string{file.SecretStore: "Secret store"}

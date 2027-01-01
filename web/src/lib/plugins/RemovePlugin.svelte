@@ -3,7 +3,7 @@
 	import { api, ApiError, call, type PluginChanged, type PluginDetail } from '#lib/api/index.ts';
 	import { listed, visible } from '#lib/format.ts';
 	import { Choice, Field, Form, form } from '#lib/ui/index.ts';
-	import { keyOf, spoken } from './plugins.ts';
+	import { capital, keyOf, spoken, spokenUses } from './plugins.ts';
 
 	interface Props {
 		plugin: PluginDetail;
@@ -21,7 +21,6 @@
 	const changed = $derived(came.filter((item) => item.changed));
 	const drafts = $derived(plugin.items.some((item) => item.draft && !item.changed));
 	const names = (items: typeof came) => visible(listed(items.map(spoken), 20));
-	const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 	let result: PluginChanged;
 	const removal = form({ remove: true }, async ({ remove }) => {
@@ -75,6 +74,13 @@
 	{#each sent as item (item.name)}
 		<p>{visible(`${spoken(item)} stays, because the monitor ${listed(sentBy(item), 20)} sends it.`)}</p>
 	{/each}
+	{#if plugin.uses.length}
+		<p>
+			{visible(capital(listed(spokenUses(plugin.uses), 20)))}
+			{plugin.uses.length > 1 ? 'stop' : 'stops'} working. What you entered for {plugin.uses.length > 1 ? 'them' : 'it'} stays, and
+			only the very same file gets it again.
+		</p>
+	{/if}
 	{#if came.some((item) => item.kind === 'toolServer')}
 		<p class="text-ink-2">
 			Policy rules that name its tools stay. They'd count for another tool server with the same short name, so delete them if
@@ -82,6 +88,7 @@
 		</p>
 	{/if}
 	<p class="text-ink-2">
-		A login that you entered for it is deleted, unless something else still uses it. To have the plugin again, you need its file.
+		{#if plugin.fields.length}A login that you entered for it is deleted, unless something else still uses it.{/if}
+		To have the plugin again, you need its file.
 	</p>
 </Form>

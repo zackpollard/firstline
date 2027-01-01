@@ -38,6 +38,9 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 			lines = append(lines, fmt.Sprintf("%s: %v", name, err))
 		}
 	}
+	if err := a.followPlugins(ctx); err != nil {
+		return "", err
+	}
 	connected, err := a.Store.Sources(ctx)
 	if err != nil {
 		return "", err
@@ -102,9 +105,17 @@ func (a *API) providerProblem(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, v := range named.Stores {
-		if !secretstores.Providers.Known(v.Kind) {
-			add(named.Managed["store/"+v.Name], fmt.Sprintf("Secret store %q", v.Name), &domain.UnknownKindError{What: "secret store", Kind: v.Kind})
+		if secretstores.Providers.Known(v.Kind) {
+			continue
 		}
+		var why error
+		if plugin, _, dot := strings.Cut(v.Kind, "."); dot && a.Plugins != nil {
+			why = a.Plugins.Running(ctx, plugin) // it's here, but off or broken
+		}
+		if why == nil {
+			why = &domain.UnknownKindError{What: "secret store", Kind: v.Kind}
+		}
+		add(named.Managed["store/"+v.Name], fmt.Sprintf("Secret store %q", v.Name), why)
 	}
 	return strings.Join(lines, "\n"), nil
 }

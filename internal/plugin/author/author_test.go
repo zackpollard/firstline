@@ -9,7 +9,16 @@ import (
 
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
+	"github.com/zackpollard/firstline/internal/plugin/run"
 )
+
+// A plugin's process is this program, started once more.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == run.Command {
+		os.Exit(run.Child(os.Args[2:]))
+	}
+	os.Exit(m.Run())
+}
 
 func must(t testing.TB, err error) {
 	t.Helper()
@@ -29,19 +38,23 @@ func open(t *testing.T, dir string) *Plugin {
 func TestExamples(t *testing.T) {
 	dirs, err := filepath.Glob("../../../plugins/examples/*")
 	must(t, err)
-	if len(dirs) < 2 {
+	if len(dirs) < 3 {
 		t.Fatal(dirs)
 	}
 	for _, dir := range dirs {
 		p := open(t, dir)
-		if lines, ok := p.Try(); !ok || len(p.Tests) == 0 || strings.Contains(strings.Join(lines, "\n"), "note") {
+		if lines, ok := p.Test(t.Context()); !ok || len(p.Tests) == 0 || strings.Contains(strings.Join(lines, "\n"), "note") {
 			t.Errorf("%s:\n%s", dir, strings.Join(lines, "\n"))
 		}
 		// Nobody can use an update of a file with the same version. The first folder is what every later
 		// release has to read, and the second is where people get it.
-		for _, to := range []string{"../file/testdata/1", "../../../plugins"} {
-			if packed, err := os.ReadFile(filepath.Join(to, p.Packed())); err != nil || !bytes.Equal(packed, p.Raw) {
-				t.Errorf("%s changed. Give it a new version, pack it, and add the file to internal/plugin/file/testdata/1 and to plugins", dir)
+		kept := []string{filepath.Join("../file/testdata/1", p.Packed()), filepath.Join("../../../plugins", p.Packed())}
+		if p.Code != "" { // Acme doesn't exist, so nobody gets that one
+			kept = []string{filepath.Join("../file/testdata/1/code", filepath.Base(dir)+"-"+p.Version+".json")}
+		}
+		for _, name := range kept {
+			if packed, err := os.ReadFile(name); err != nil || !bytes.Equal(packed, p.Raw) {
+				t.Errorf("%s changed. Give it a new version, pack it, and keep the file as %s", dir, strings.Join(kept, " and "))
 			}
 		}
 	}
@@ -50,14 +63,14 @@ func TestExamples(t *testing.T) {
 func TestNew(t *testing.T) {
 	dir := t.TempDir()
 	for _, id := range []string{"firstline-x", "add", "x", "My-app", "my--app"} {
-		if _, err := New(dir, id); err == nil {
+		if _, err := New(dir, id, WithContent); err == nil {
 			t.Errorf("%s can't be installed", id)
 		}
 	}
-	files, err := New(dir, "my-app")
+	files, err := New(dir, "my-app", WithContent)
 	must(t, err)
 	p := open(t, filepath.Join(dir, "my-app"))
-	lines, ok := p.Try()
+	lines, ok := p.Test(t.Context())
 	if !ok || len(lines) != 1 || p.ID != "my-app" || p.Name != "My app" || p.Packed() != "my-app-0.1.0.json" {
 		t.Fatal(lines, p.File)
 	}
@@ -69,23 +82,27 @@ func TestNew(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"my-app", "My-app", "a", "../up", "x--y", "x-", ""} {
-		if _, err := New(dir, name); err == nil {
+		if _, err := New(dir, name, WithContent); err == nil {
 			t.Errorf("%q was taken", name)
 		}
 	}
 }
 
 // starter is a folder that New made, with some of its files changed.
-func starter(t *testing.T, change map[string]func(string) string) string {
+func starter(t *testing.T, with string, change map[string]func(string) string) string {
 	t.Helper()
 	dir := t.TempDir()
-	_, err := New(dir, "acme")
+	_, err := New(dir, "acme", with)
 	must(t, err)
 	dir = filepath.Join(dir, "acme")
 	for name, edit := range change {
 		path := filepath.Join(dir, name)
 		raw, _ := os.ReadFile(path)
 		text := edit(string(raw))
+		if text == "" {
+			must(t, os.Remove(path))
+			continue
+		}
 		if text == string(raw) {
 			t.Fatalf("nothing changed in %s", name)
 		}
@@ -102,9 +119,9 @@ func whole(s string) func(string) string { return func(string) string { return s
 
 // The digest is what people pin, so the same plugin has to come out the same on every machine.
 func TestSameFolderSameBytes(t *testing.T) {
-	first := open(t, starter(t, nil))
+	first := open(t, starter(t, WithContent, nil))
 	windows := func(s string) string { return "\ufeff" + strings.ReplaceAll(s, "\n", "\r\n") }
-	second := open(t, starter(t, map[string]func(string) string{
+	second := open(t, starter(t, WithContent, map[string]func(string) string{
 		"plugin.yaml": func(s string) string {
 			return windows(swap("class: read\n      method: GET", "method: GET\n      class: read")(s))
 		},
@@ -135,9 +152,10 @@ func TestProblemsHaveAPlace(t *testing.T) {
 		"unknown key":         {"plugin.yaml", swap("class: read", "kind: read"), "content.requests[0].kind: Firstline doesn't know this key"},
 		"key twice":           {"plugin.yaml", swap("format: 1", "format: 1\nformat: 1"), "plugin.yaml: line 5: "},
 		"a number as version": {"plugin.yaml", swap("version: 0.1.0", "version: 0.1"), "version: this has to be text, so put it in quotes"},
+		"a path of an answer": {"plugin.yaml", swap("path: version", "path: version..x"), "content.requests[0]: "},
 		"a class":             {"plugin.yaml", swap("class: read", "class: reads"), "content.requests[0].class: choose read, operate or write"},
-		"anchors":             {"plugin.yaml", swap("name: Acme", "name: &a Acme"), "plugin.yaml: line 6: write this out"},
-		"code":                {"plugin.yaml", swap("format: 1", "format: 1\ncode: x"), "brings code"},
+		"anchors":             {"plugin.yaml", swap(`name: "Acme"`, "name: &a Acme"), "plugin.yaml: line 6: write this out"},
+		"code":                {"plugin.yaml", swap("format: 1", "format: 1\ncode: x"), "code: put it into main.js beside this file"},
 		"not YAML":            {"plugin.yaml", whole("a: ["), "plugin.yaml: "},
 		"a list":              {"plugin.yaml", whole("- a"), "plugin.yaml: this has to be a list of keys"},
 		"infinity":            {"plugin.yaml", swap("format: 1", "format: .inf"), "JSON doesn't have"},
@@ -148,9 +166,12 @@ func TestProblemsHaveAPlace(t *testing.T) {
 		"runbook's variable":  {"runbooks/acme-down.md", swap("Look at", "Run ls ${HOME}. Look at"), "runbooks/acme-down.md: body: there's no field called \"HOME\""},
 		"a test's key":        {"tests/status.yaml", swap("returns:", "return:"), "tests/status.yaml: there's no key called"},
 		"a test's answer":     {"tests/status.yaml", swap("answers:\n  -", "answers: []\nx:\n  -"), "tests/status.yaml: "},
+		"a test's status":     {"tests/status.yaml", swap("status: 200", "status: 2"), "tests/status.yaml: give the answer a status"},
+		"a test of nothing":   {"tests/status.yaml", swap("request: acme-status", ""), "tests/status.yaml: name either a request"},
+		"code's in a request": {"tests/status.yaml", swap("answers:", "problem: no\nanswers:"), "problem, headers, body and answerHeaders are for a test of the code"},
 		"a test's number":     {"tests/status.yaml", swap("url: https://app.example.invalid", "url: 5"), "Put a text into quotes"},
 	} {
-		_, err := Open(starter(t, map[string]func(string) string{test.file: test.edit}))
+		_, err := Open(starter(t, WithContent, map[string]func(string) string{test.file: test.edit}))
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -161,7 +182,7 @@ func TestProblemsHaveAPlace(t *testing.T) {
 }
 
 // A failing test says what the responder would have got.
-func TestTry(t *testing.T) {
+func TestRequests(t *testing.T) {
 	for name, test := range map[string]struct {
 		file string
 		edit func(string) string
@@ -176,24 +197,23 @@ func TestTry(t *testing.T) {
 		"unknown setting":  {"tests/status.yaml", swap("url:", "address:"), `settings: there's no field called "address"`},
 		"a real login":     {"tests/status.yaml", swap("{ url:", "{ token: abc, url:"), "settings: leave out token"},
 		"an argument":      {"tests/status.yaml", swap("answers:", "args: { queue: mail }\nanswers:"), "args: give exactly the listed arguments"},
-		"no status":        {"tests/status.yaml", swap("status: 200", "status: 2"), "give the answer a status"},
 		"not JSON":         {"tests/status.yaml", swap("json: {", "text: '{'\n    # {"), "wasn't valid JSON"},
 	} {
-		p := open(t, starter(t, map[string]func(string) string{test.file: test.edit}))
-		if lines, ok := p.Try(); ok || !strings.HasPrefix(lines[0], "FAILED tests/status.yaml: ") || !strings.Contains(lines[0], test.want) {
+		p := open(t, starter(t, WithContent, map[string]func(string) string{test.file: test.edit}))
+		if lines, ok := p.Test(t.Context()); ok || !strings.HasPrefix(lines[0], "FAILED tests/status.yaml: ") || !strings.Contains(lines[0], test.want) {
 			t.Errorf("%s: %q", name, lines)
 		}
 	}
-	dir := starter(t, nil)
+	dir := starter(t, WithContent, nil)
 	must(t, os.Remove(filepath.Join(dir, "tests", "status.yaml")))
-	if lines, ok := open(t, dir).Try(); !ok || len(lines) != 1 || !strings.Contains(lines[0], "no test shows") {
+	if lines, ok := open(t, dir).Test(t.Context()); !ok || len(lines) != 1 || !strings.Contains(lines[0], "no test shows") {
 		t.Error(lines)
 	}
 }
 
 func TestShowSaysWhatIsNew(t *testing.T) {
-	before := open(t, starter(t, nil))
-	after := open(t, starter(t, map[string]func(string) string{
+	before := open(t, starter(t, WithContent, nil))
+	after := open(t, starter(t, WithContent, map[string]func(string) string{
 		"plugin.yaml": func(s string) string {
 			s = strings.Replace(s, "path: version", "path: release", 1)
 			return strings.Replace(s, "# Each file", `  checkRules:
@@ -213,5 +233,37 @@ func TestShowSaysWhatIsNew(t *testing.T) {
 	}
 	if same := before.Show(before); strings.Contains(same, "NEW") || strings.Contains(same, "CHANGED") || strings.Contains(same, "GONE") {
 		t.Error(same)
+	}
+}
+
+func TestNamesThatLookLikeYAML(t *testing.T) {
+	for _, what := range []string{WithContent, WithSecretStore} {
+		dir := t.TempDir()
+		for _, id := range []string{"true", "false", "null", "yes", "1e3", "007"} {
+			t.Run(what+"/"+id, func(t *testing.T) {
+				_, err := New(dir, id, what)
+				if id == "1e3" || id == "007" {
+					if err == nil || !strings.Contains(err.Error(), "a letter first") {
+						t.Error(err)
+					}
+					return
+				}
+				must(t, err)
+				p := open(t, filepath.Join(dir, id))
+				if p.ID != id || !strings.EqualFold(p.Name, id) || what == WithSecretStore && p.Provides[0].Name != p.Name {
+					t.Error(p.File)
+				}
+			})
+		}
+	}
+}
+
+func TestCallWithoutCode(t *testing.T) {
+	p := open(t, starter(t, WithContent, map[string]func(string) string{
+		"tests/old.yaml": whole("call: secrets.check\n"),
+	}))
+	lines, ok := p.Test(t.Context())
+	if ok || !strings.Contains(strings.Join(lines, "\n"), "FAILED tests/old.yaml: this plugin has no code") {
+		t.Error(lines)
 	}
 }

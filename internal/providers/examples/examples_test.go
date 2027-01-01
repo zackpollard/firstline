@@ -146,8 +146,7 @@ func TestBookmarks(t *testing.T) {
 
 // A request gets its key out of a locker like out of any other store.
 func TestLocker(t *testing.T) {
-	none(t, secretstorestest.Problems(locker.Definition()))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hall := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/queue" {
 			fmt.Fprint(w, r.Header.Get("X-Key") == "long-enough")
 			return
@@ -157,7 +156,12 @@ func TestLocker(t *testing.T) {
 			return
 		}
 		fmt.Fprint(w, map[string]string{"/me": `{}`, "/lockers": `[{"number":"12","label":"Queue"}]`, "/lockers/12": `{"secret":"long-enough"}`}[r.URL.Path])
+	})
+	none(t, secretstorestest.Problems(locker.Definition()))
+	none(t, secretstorestest.ServiceProblems(locker.Definition(), secretstorestest.Service{
+		New: func() http.Handler { return hall }, Settings: map[string]string{"address": "https://lockers.example.invalid", "token": "letmein"}, Value: "long-enough",
 	}))
+	server := httptest.NewServer(hall)
 	defer server.Close()
 	db, _ := storetest.New(t)
 	box, err := secretbox.New("0123456789abcdef0123456789abcdef")

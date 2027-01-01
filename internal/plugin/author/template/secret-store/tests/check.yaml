@@ -1,0 +1,7 @@
+# Each file is one call of main.js, with the answers that it gets. Nothing is sent, and the settings are the
+# ones under example in plugin.yaml.
+call: secrets.check
+answers:
+  - request: GET https://app.example.invalid/api/me
+    status: 200
+    json: { name: Firstline }

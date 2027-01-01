@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": "acme",
+  "name": "Acme lockers",
+  "version": "1.0.0",
+  "by": "Acme",
+  "home": "https://example.com/acme",
+  "needs": "0.23",
+  "provides": [
+    {
+      "family": "secretStore",
+      "kind": "lockers",
+      "name": "Acme lockers",
+      "description": "Secrets in lockers with a number.",
+      "network": [
+        {
+          "setting": "address",
+          "headers": {
+            "Authorization": "Bearer {token}"
+          }
+        }
+      ],
+      "fields": [
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "url",
+          "required": true
+        },
+        {
+          "name": "token",
+          "label": "Token",
+          "type": "secret",
+          "required": true,
+          "help": "Under Settings > Access. Reading is enough."
+        }
+      ],
+      "example": {
+        "address": "https://lockers.example.invalid",
+        "token": "private-value"
+      },
+      "key": {
+        "label": "Number",
+        "help": "The one on the door.",
+        "pattern": "[1-9][0-9]*"
+      },
+      "exampleKey": "12",
+      "notKeys": [
+        "../12",
+        "012",
+        "queue"
+      ]
+    }
+  ],
+  "code": "// Secrets from Acme's lockers, which have a number and a label.\nconst ask = ({ address }, path) =>\n  fetch(address + path).expect({ 401: \"it refused. Check the token\", 404: \"it has no locker with this number\" }).json()\n\nexports.lockers = {\n  check({ settings }) { ask(settings, \"/me\") },\n  list({ settings }) { return ask(settings, \"/lockers\").map((l) => ({ key: l.number, name: l.label })) },\n  fetch({ settings }, number) { return ask(settings, \"/lockers/\" + number).secret },\n}\n"
+}

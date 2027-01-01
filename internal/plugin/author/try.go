@@ -2,183 +2,230 @@ package author
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
-	"reflect"
+	"io"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/plugin/content"
+	"github.com/zackpollard/firstline/internal/integration"
+	"github.com/zackpollard/firstline/internal/outbound"
+	"github.com/zackpollard/firstline/internal/plugin/api"
 	"github.com/zackpollard/firstline/internal/plugin/file"
-	"github.com/zackpollard/firstline/internal/redact"
-	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/plugin/fit"
+	"github.com/zackpollard/firstline/internal/plugin/run"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
 )
 
-// Test tries one named request on an answer that the author recorded. Nothing is sent.
-type Test struct {
-	Name string `json:"-"`
-	// Request is the name of the one to try, Settings what somebody would enter for the fields, and
-	// Args what the responder would fill in.
-	Request  string            `json:"request"`
-	Settings map[string]string `json:"settings"`
-	Args     map[string]string `json:"args"`
-	Answers  []Recorded        `json:"answers"`
-	// Returns is what the responder should see. For an answer of fields that's an object, and for
-	// one of text it's the text.
-	Returns json.RawMessage `json:"returns"`
+// Once is one call of the code with the real service.
+type Once struct {
+	Call  string // such as lockers.fetch
+	Input *string
+	// Settings are what was entered, and FromFile names those that came from a file. Ask gets the secrets that
+	// aren't in there, by the label of their field.
+	Settings map[string]string
+	FromFile []string
+	Ask      func(label string, required bool) (string, error)
+	// Show includes logins, successful answers and the value that comes of them.
+	Show bool
 }
 
-// Recorded is what the service answers, and to which request.
-type Recorded struct {
-	Request string          `json:"request"`
-	Status  int             `json:"status"`
-	JSON    json.RawMessage `json:"json"`
-	Text    string          `json:"text"`
-}
-
-func readTest(dir, name string) (Test, error) {
-	t := Test{Name: name}
-	tree, err := mapping(dir, name)
+// Try makes one call, and writes down what happens. Only Show includes the login.
+func (p Plugin) Try(ctx context.Context, o Once, out io.Writer) error {
+	call := o.Call
+	if strings.Count(call, ".") == 2 {
+		call = strings.TrimPrefix(call, p.ID+".")
+	}
+	kind, fn, _ := strings.Cut(call, ".")
+	v, err := p.function(kind, fn)
 	if err != nil {
-		return t, err
+		return err
 	}
-	raw, err := json.Marshal(tree)
+	for _, name := range slices.Sorted(maps.Keys(o.Settings)) {
+		f, ok := v.Field(name)
+		if !ok {
+			return fmt.Errorf("there's no field called %s in %s", file.Quote(name), Manifest)
+		}
+		if f.Type == "secret" && !slices.Contains(o.FromFile, name) {
+			return fmt.Errorf("leave out %s. You're asked for it, so that it stays out of what your shell remembers", name)
+		}
+	}
+	host := p.host()
+	defer host.Close()
+	w := &witness{out: out, logins: logins{show: o.Show}}
+	var h heard
+	code := fit.New(host, p.File, fit.Options{Ran: h.run, AuthorText: w.words, Hosts: func(integration.Runtime) http.RoundTripper { return w.between(run.Written()) }})
+	defer code.Close()
+	d := code.SecretStores()[p.nth(v)]
+	c, err := storeCall(d, fn, o.Input)
 	if err != nil {
-		return t, errors.New("there's a value in it that JSON doesn't have")
+		return err
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&t); err != nil {
-		if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && wrong.Field != "" {
-			return t, fmt.Errorf("%s can't be a %s. Put a text into quotes", wrong.Field, wrong.Value)
-		}
-		if key, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-			return t, fmt.Errorf("there's no key called %s here", domain.Visible(key))
-		}
-		return t, errors.New("this can't be read as a test")
+	settings := maps.Clone(o.Settings)
+	if settings == nil {
+		settings = map[string]string{}
 	}
-	if t.Request == "" || len(t.Answers) != 1 {
-		return t, errors.New("name a request, and give it one answer under answers")
-	}
-	return t, nil
-}
-
-// run returns what's wrong, or nil.
-func (t Test) run(f *file.File) error {
-	i := slices.IndexFunc(f.Content.Requests, func(r file.Request) bool { return r.Name == t.Request })
-	if i < 0 {
-		return fmt.Errorf("there's no request called %s", file.Quote(t.Request))
-	}
-	r := f.Content.Requests[i]
-	fill := file.Filling{Values: map[string]string{}, Secrets: map[string]string{}}
-	for name := range t.Settings {
-		if _, ok := f.Content.Field(name); !ok {
-			return fmt.Errorf("settings: there's no field called %s", file.Quote(name))
-		}
-	}
-	for _, name := range f.Content.RequestFields(r) {
-		field, _ := f.Content.Field(name)
-		if field.Type == file.FieldSecret {
-			// Its value never gets near an answer, so a test doesn't need one.
-			if _, ok := t.Settings[name]; ok {
-				return fmt.Errorf("settings: leave out %s, because a test sends nothing", name)
+	for _, f := range v.Fields {
+		if _, given := settings[f.Name]; f.Type == "secret" && !given {
+			if settings[f.Name], err = o.Ask(f.Label, f.Required); err != nil {
+				return err
 			}
-			fill.Secrets[name] = name
-			continue
 		}
-		value, err := field.Value(t.Settings[name])
-		if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
-			return fmt.Errorf("settings: %s %s", name, invalid.Message)
-		}
-		fill.Values[name] = value
 	}
-	filled, err := fill.Request(r)
+	w.add(d.Secrets(settings)...)
+	// The rules for what somebody enters are those of a server, whose admin may point it into their own network.
+	client := outbound.Client(outbound.Options{NoRedirects: true, Once: true, Timeout: api.RequestTime})
+	got, err := c(ctx, integration.NewRuntime(&http.Client{Transport: w.between(client.Transport)}, clock.System, nil), settings)
+	// A later request can tell us that something in an earlier answer was a session token.
+	for _, line := range w.trace {
+		w.say("%s%s", line.prefix, w.preview(line.text))
+	}
+	if h.said != "" {
+		w.say("\nconsole.log\n  %s", strings.ReplaceAll(strings.TrimRight(w.mask(h.said), "\n"), "\n", "\n  "))
+	}
 	if err != nil {
-		return err
+		return errors.New(w.mask(p.reason(err)))
 	}
-	args := t.Args
-	if args == nil {
-		args = map[string]string{}
-	}
-	request := content.ToRequest(filled)
-	sent, err := content.Alone(request).Preview(request, args)
-	if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
-		return fmt.Errorf("args: %s", invalid.Message)
-	} else if err != nil {
-		return err
-	}
-	answer := t.Answers[0]
-	if first, _, _ := strings.Cut(sent, "\n"); first != answer.Request {
-		return fmt.Errorf("it sends %s, and the answer is for %s", first, domain.Visible(answer.Request))
-	}
-	return t.answered(request.Answer, answer)
-}
-
-func (t Test) answered(pick requests.Answer, answer Recorded) error {
-	if answer.Status < 100 || answer.Status > 599 {
-		return errors.New("give the answer a status, such as 200")
-	}
-	body := answer.Text
-	if len(answer.JSON) > 0 {
-		body = string(answer.JSON)
-	}
-	seen, missing := pick.Read(body, nil)
-	if len(missing) > 0 {
-		return fmt.Errorf("the answer has nothing at the path of %s", strings.Join(missing, ", "))
-	}
-	seen = redact.StoredText(seen)
-	var got, want any
-	switch {
-	case pick.Text:
-		got = seen
-	case len(pick.Fields) > 0:
-		// A note for the responder comes after the fields.
-		if json.NewDecoder(strings.NewReader(seen)).Decode(&got) != nil {
-			return errors.New(seen)
+	w.say("")
+	switch got := got.(type) {
+	case nil:
+		w.say("It works.")
+	case []secretstores.StoreKey:
+		w.say("It lists %d.", len(got))
+		for _, k := range got {
+			w.say("  %s", strings.TrimSpace(domain.Visible(w.mask(k.Key))+"  "+w.mask(k.Name)))
 		}
-	default:
-		if len(t.Returns) > 0 {
-			return errors.New("it returns the status only, so take out returns, or give the request an answer")
+	case string:
+		switch {
+		case got == "":
+			w.say("It returns \"\", so Firstline says that the store has no value for this one or doesn't show it.")
+		case o.Show:
+			w.say("%s", got)
+		default:
+			w.say("It returns a value of %d characters. With --show you see it.", len([]rune(got)))
 		}
-		return nil
 	}
-	if len(t.Returns) == 0 {
-		return fmt.Errorf("write what it should return. Now it's %s", oneLine(got))
-	}
-	if json.Unmarshal(t.Returns, &want) != nil || !reflect.DeepEqual(got, want) {
-		return fmt.Errorf("it returns %s, and not %s", oneLine(got), oneLine(want))
-	}
-	return nil
+	return w.err
 }
 
-func oneLine(v any) string {
-	raw, _ := json.Marshal(v)
-	s := domain.Visible(string(raw))
-	if r := []rune(s); len(r) > 500 {
-		s = string(r[:500]) + "…"
-	}
-	return s
+// witness keeps each request and its answer until it knows which values to hide.
+type witness struct {
+	mu  sync.Mutex
+	out io.Writer
+	err error
+	logins
+	trace []line
 }
 
-// Try runs the tests. What it returns is for the author to read, one thing on each line. ok is
-// false if one of them failed.
-func (p Plugin) Try() (lines []string, ok bool) {
-	ok = true
-	tried := map[string]bool{}
-	for _, t := range p.Tests {
-		if err := t.run(p.File); err != nil {
-			lines, ok = append(lines, "FAILED "+t.Name+": "+err.Error()), false
+type line struct{ prefix, text string }
+
+func (w *witness) note(prefix, text string) {
+	w.trace = append(w.trace, line{prefix, text})
+}
+
+func (w *witness) headers(h http.Header, answer bool) {
+	for _, name := range slices.Sorted(maps.Keys(h)) {
+		for _, value := range h[name] {
+			if w.header(name, value) {
+				value = "[redacted]"
+			} else if answer && !w.show {
+				continue
+			}
+			w.note("  "+name+": ", value)
+		}
+	}
+}
+
+func (w *witness) say(format string, a ...any) {
+	if _, err := fmt.Fprintf(w.out, format+"\n", a...); w.err == nil {
+		w.err = err
+	}
+}
+
+// mostShown is how much of a body somebody sees.
+const mostShown = 4000
+
+func (w *witness) preview(text string) string {
+	text = w.mask(text)
+	cut := ""
+	if len(text) > mostShown {
+		text, cut = strings.ToValidUTF8(text[:mostShown], ""), " …"
+	}
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = domain.Visible(strings.TrimRight(lines[i], "\r"))
+	}
+	return strings.Join(lines, "\n    ") + cut
+}
+
+func (w *witness) between(next http.RoundTripper) http.RoundTripper { return watched{w, next} }
+
+type watched struct {
+	*witness
+	next http.RoundTripper
+}
+
+func (w watched) RoundTrip(req *http.Request) (*http.Response, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.note("\n"+req.Method+" ", req.URL.String())
+	w.headers(req.Header, false)
+	if req.Body != nil {
+		body, err := io.ReadAll(req.Body)
+		req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > 0 {
+			w.note("    ", string(body))
+			req.Body = io.NopCloser(bytes.NewReader(body))
 		} else {
-			lines = append(lines, "ok     "+t.Name)
-		}
-		tried[t.Request] = true
-	}
-	for _, r := range p.Content.Requests {
-		if !tried[r.Name] && len(r.Answer.Fields) > 0 {
-			lines = append(lines, "note   "+r.Name+" picks fields from an answer, and no test shows that its paths are right.")
+			req.Body = http.NoBody
 		}
 	}
-	return lines, ok
+	res, err := w.next.RoundTrip(req)
+	if err != nil {
+		w.note("  no answer: ", err.Error())
+		return nil, err
+	}
+	// Firstline reads no more than that of it.
+	body, broken := io.ReadAll(io.LimitReader(res.Body, api.AnswerSize+1))
+	w.note(fmt.Sprintf("  %d, ", res.StatusCode), sizeOf(body, res.Header.Get("Content-Type")))
+	w.headers(res.Header, true)
+	if len(body) > 0 && (w.show || res.StatusCode >= 300) {
+		w.note("    ", string(body))
+	}
+	rest := io.Reader(bytes.NewReader(body))
+	if broken != nil {
+		rest = io.MultiReader(rest, failing{broken})
+	}
+	res.Body = both{rest, res.Body}
+	return res, nil
+}
+
+func sizeOf(body []byte, kind string) string {
+	switch kind = domain.Visible(kind); {
+	case len(body) == 0:
+		return "with nothing in it"
+	case len(body) > api.AnswerSize:
+		return "too large for Firstline, which reads up to 2 MB"
+	case kind == "":
+		return fmt.Sprintf("%d bytes", len(body))
+	}
+	return fmt.Sprintf("%d bytes of %s", len(body), kind)
+}
+
+type failing struct{ error }
+
+func (f failing) Read([]byte) (int, error) { return 0, f.error }
+
+type both struct {
+	io.Reader
+	io.Closer
 }

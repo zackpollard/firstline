@@ -1,0 +1,6 @@
+call: lockers.fetch
+input: "99"
+answers:
+  - request: GET https://lockers.example.invalid/lockers/99
+    status: 404
+problem: it has no locker with this number

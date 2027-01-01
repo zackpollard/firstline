@@ -11,7 +11,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/codehost"
 	"github.com/zackpollard/firstline/internal/domain"
-	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests"
 )
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
@@ -83,7 +83,7 @@ func (f *files) runner(pos position, known map[string]string, name string) {
 	}
 }
 
-func (f *files) validate(d Deps, runners map[string]string) {
+func (f *files) validate(d Deps, named requests.Service, runners map[string]string) {
 	groups, components, sources := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	tokens := map[string]bool{}
 	token := func(pos position, raw string) string {
@@ -195,8 +195,8 @@ func (f *files) validate(d Deps, runners map[string]string) {
 	for i, x := range f.stores {
 		f.unique(x.field("name"), stores, "secret store name", x.v.Name)
 		problems := len(f.errors)
-		if kind, ok := secretstores.Providers.Lookup(x.v.Kind); ok {
-			for _, field := range kind.Provider.Fields {
+		if kind, err := named.Kind(x.v.Kind); err == nil {
+			for _, field := range kind.Fields {
 				if value := x.v.Config[field.Name]; field.Secret && value != "" {
 					x.v.Config[field.Name] = f.expand(x.field("config"), value, d.Lookup)
 				}
@@ -206,7 +206,7 @@ func (f *files) validate(d Deps, runners map[string]string) {
 			continue
 		}
 		what := "Secret store " + strconv.Quote(x.v.Name)
-		if err := d.requestService().CheckStore(x.v); x.v.Kind == "" {
+		if err := named.CheckStore(x.v); x.v.Kind == "" {
 			f.bad(x.pos, "%s needs a kind", what)
 		} else if unknown(err) {
 			f.lacks(x.field("kind"), what, err)

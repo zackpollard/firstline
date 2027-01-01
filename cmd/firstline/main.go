@@ -18,6 +18,7 @@ import (
 	"github.com/zackpollard/firstline/internal/app"
 	"github.com/zackpollard/firstline/internal/config"
 	"github.com/zackpollard/firstline/internal/core"
+	plugin "github.com/zackpollard/firstline/internal/plugin/run"
 	"github.com/zackpollard/firstline/internal/responder/engines/claudecode"
 	"github.com/zackpollard/firstline/internal/runner"
 	"github.com/zackpollard/firstline/internal/version"
@@ -33,7 +34,7 @@ Usage: firstline <command>
   responder        off, on or status for the command-line switch
   watchdog         watch a Firstline server from another machine
   apply            apply config files now; --dry-run shows what would change
-  plugin           write a plugin: new, test, show and pack
+  plugin           write a plugin: new, test, try, show and pack
   reset-password   set a new password for an account: reset-password <email>
   remove-passkeys  remove all passkeys of an account: remove-passkeys <email>
   claude           run the installed Claude Code; "claude login" signs it in
@@ -46,6 +47,11 @@ Settings come from FIRSTLINE_* environment variables; see docs/configuration.md.
 var errOff = errors.New("responder off")
 
 func main() {
+	// A plugin's process reads no settings and hears no signals. Its server starts it, and nobody
+	// else has a use for it, so the usage doesn't mention it.
+	if len(os.Args) > 1 && os.Args[1] == plugin.Command {
+		os.Exit(plugin.Child(os.Args[2:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {

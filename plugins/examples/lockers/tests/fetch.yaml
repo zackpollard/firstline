@@ -1,0 +1,7 @@
+call: lockers.fetch
+input: "12"
+answers:
+  - request: GET https://lockers.example.invalid/lockers/12
+    status: 200
+    json: { number: "12", label: Database, secret: open-sesame }
+returns: open-sesame

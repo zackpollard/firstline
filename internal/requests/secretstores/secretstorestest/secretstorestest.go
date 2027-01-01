@@ -3,6 +3,7 @@ package secretstorestest
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"strings"
 
@@ -12,12 +13,22 @@ import (
 
 // Problems says how a secret store breaks the contract. It's empty for a good one.
 func Problems(d secretstores.Definition) []string {
+	return ProblemsContext(context.Background(), d)
+}
+
+// ProblemsContext runs Problems until ctx ends.
+func ProblemsContext(ctx context.Context, d secretstores.Definition) []string {
+	if ctx.Err() != nil {
+		return nil
+	}
 	var out integrationtest.Findings
 	idle := &integrationtest.Server{Status: 200}
-	if _, err := d.Open(idle.Runtime(nil), d.Example); err != nil {
+	opened, err := d.Open(idle.Runtime(nil), d.Example)
+	if err != nil {
 		out.Add("it refuses its own example: %v", err)
 		return out
 	}
+	closing(opened)
 	if len(idle.Sent()) > 0 {
 		out.Add("opening it asks somebody, and that happens whenever the settings are saved")
 		return out
@@ -45,20 +56,13 @@ func Problems(d secretstores.Definition) []string {
 		}
 	}
 
-	for name, call := range map[string]func(context.Context, secretstores.Store) (string, error){
-		"checking": func(ctx context.Context, s secretstores.Store) (string, error) { return "", s.Check(ctx) },
-		"listing": func(ctx context.Context, s secretstores.Store) (string, error) {
-			found, err := s.List(ctx)
-			var said []string
-			for _, f := range found {
-				said = append(said, f.Key, f.Name)
-			}
-			return strings.Join(said, "\n"), err
-		},
-		"fetching": func(ctx context.Context, s secretstores.Store) (string, error) { return s.Fetch(ctx, d.ExampleKey) },
-	} {
+	for _, call := range calls(d.ExampleKey) {
+		name := call.name
 		remote := false
 		for _, status := range []int{0, 403, 429, 503} {
+			if ctx.Err() != nil {
+				return out
+			}
 			s := &integrationtest.Server{Status: status}
 			var got string
 			var err error
@@ -68,7 +72,8 @@ func Problems(d secretstores.Definition) []string {
 					err = openErr
 					return
 				}
-				got, err = call(context.Background(), store)
+				defer closing(store)
+				got, err = call.run(ctx, store)
 			})
 			if integrationtest.Holds(said) {
 				out.Add("%s logs a credential or an answer", name)
@@ -93,22 +98,30 @@ func Problems(d secretstores.Definition) []string {
 				}
 			}
 		}
+		if ctx.Err() != nil {
+			return out
+		}
 		var err error
-		if !integrationtest.Notices(func(ctx context.Context, s *integrationtest.Server) {
+		if !integrationtest.NoticesContext(ctx, func(ctx context.Context, s *integrationtest.Server) {
 			store, openErr := d.Open(s.Runtime(nil), d.Example)
 			if openErr != nil {
 				err = openErr
 				return
 			}
-			_, err = call(ctx, store)
+			defer closing(store)
+			_, err = call.run(ctx, store)
 		}) {
 			out.Add("%s goes on after its time is up", name)
 		} else if remote && err == nil {
 			out.Add("%s takes no answer for success", name)
 		}
+		if ctx.Err() != nil {
+			return out
+		}
 		large := &integrationtest.Server{Status: 200, Large: true}
 		if store, openErr := d.Open(large.Runtime(nil), d.Example); openErr == nil {
-			if _, err := call(context.Background(), store); err == nil && remote {
+			defer closing(store)
+			if _, err := call.run(ctx, store); err == nil && remote {
 				out.Add("%s takes an answer without an end for success", name)
 			}
 		}
@@ -117,4 +130,32 @@ func Problems(d secretstores.Definition) []string {
 		}
 	}
 	return out
+}
+
+// call is one of the three things that a store does. What it gave comes back as a text.
+type call struct {
+	fn, name string
+	run      func(context.Context, secretstores.Store) (string, error)
+}
+
+func calls(key string) []call {
+	return []call{
+		{"check", "checking", func(ctx context.Context, s secretstores.Store) (string, error) { return "", s.Check(ctx) }},
+		{"list", "listing", func(ctx context.Context, s secretstores.Store) (string, error) {
+			found, err := s.List(ctx)
+			var said []string
+			for _, f := range found {
+				said = append(said, f.Key, f.Name)
+			}
+			return strings.Join(said, "\n"), err
+		}},
+		{"fetch", "fetching", func(ctx context.Context, s secretstores.Store) (string, error) { return s.Fetch(ctx, key) }},
+	}
+}
+
+// closing lets go of what some stores hold on to, as whoever uses one does.
+func closing(s secretstores.Store) {
+	if c, ok := s.(io.Closer); ok {
+		_ = c.Close()
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zackpollard/firstline/internal/clock"
+	plugin "github.com/zackpollard/firstline/internal/plugin/run"
 	"github.com/zackpollard/firstline/internal/store"
 )
 
@@ -17,7 +18,8 @@ import (
 const asFirstline = "FIRSTLINE_TEST_MAIN"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(asFirstline) != "" {
+	// A plugin's process gets no environment.
+	if os.Getenv(asFirstline) != "" || len(os.Args) > 1 && os.Args[1] == plugin.Command {
 		main()
 		return
 	}

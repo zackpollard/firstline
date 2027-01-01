@@ -261,7 +261,10 @@ func (p *Problems) visible(place, s string, manyLines bool) {
 		if len(lines) > 1 {
 			where = fmt.Sprintf(" in line %d", i+1)
 		}
-		p.add(place, "there's a character%s that nobody can see, in %s", where, Quote(line))
+		// Code can be one line of a megabyte.
+		at := strings.IndexFunc(line, func(r rune) bool { return domain.Visible(string(r)) != string(r) })
+		before := []rune(line[:at])
+		p.add(place, "there's a character%s that nobody can see, in %s", where, Quote(string(before[max(0, len(before)-20):])+line[at:]))
 		return
 	}
 }

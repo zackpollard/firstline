@@ -517,6 +517,14 @@
       "Catalog": {
         "additionalProperties": false,
         "properties": {
+          "installed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The revision of each plugin that's installed, by its ID. A store's login belongs to its plugin, so whoever enters one compares this with what the plugin's provider says",
+            "readOnly": true,
+            "type": "object"
+          },
           "managed": {
             "additionalProperties": {
               "type": "boolean"
@@ -5710,12 +5718,20 @@
           "by": {
             "type": "string"
           },
+          "cannotRun": {
+            "description": "Why its code doesn't run on this computer",
+            "type": "string"
+          },
           "doubts": {
             "description": "Why this file may not be the installed one's next version",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "earlier": {
+            "$ref": "#/components/schemas/PluginEarlier",
+            "description": "The one with the same ID that was removed last, if something here still uses it"
           },
           "enabled": {
             "type": "boolean"
@@ -5775,6 +5791,13 @@
           "problem": {
             "type": "string"
           },
+          "provides": {
+            "description": "What its code adds",
+            "items": {
+              "$ref": "#/components/schemas/PluginProvided"
+            },
+            "type": "array"
+          },
           "replaces": {
             "$ref": "#/components/schemas/PluginMade",
             "description": "What the installed one says about itself, if this file would take its place"
@@ -5785,6 +5808,13 @@
           "updatedAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "uses": {
+            "description": "What's set up here with a kind of this plugin's, also from before it was removed",
+            "items": {
+              "$ref": "#/components/schemas/PluginUse"
+            },
+            "type": "array"
           },
           "version": {
             "type": "string"
@@ -5809,11 +5839,36 @@
           "fields",
           "items",
           "left",
+          "provides",
+          "uses",
+          "cannotRun",
           "installed",
           "installedProblem",
           "installedSha256",
           "managed",
           "doubts"
+        ],
+        "type": "object"
+      },
+      "PluginEarlier": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "same": {
+            "description": "It's this very file, and everything that's set up with it can go on",
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "at",
+          "same"
         ],
         "type": "object"
       },
@@ -6059,12 +6114,62 @@
           },
           "text": {
             "type": "string"
+          },
+          "warn": {
+            "description": "Most plugins don't need this, so think about it",
+            "type": "boolean"
           }
         },
         "required": [
           "new",
           "about",
           "text"
+        ],
+        "type": "object"
+      },
+      "PluginLock": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "description": "Code runs on those too",
+            "type": "boolean"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "replicas": {
+            "description": "How many servers there are",
+            "format": "int64",
+            "type": "integer"
+          },
+          "without": {
+            "description": "How many of them can't lock a plugin's process",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "replicas",
+          "without",
+          "allowed",
+          "by"
+        ],
+        "type": "object"
+      },
+      "PluginLockChange": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "description": "Run plugins' code on servers that can't lock its process too",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed"
         ],
         "type": "object"
       },
@@ -6078,12 +6183,20 @@
           "by": {
             "type": "string"
           },
+          "cannotRun": {
+            "description": "Why its code doesn't run on this computer",
+            "type": "string"
+          },
           "doubts": {
             "description": "Why this file may not be the installed one's next version",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "earlier": {
+            "$ref": "#/components/schemas/PluginEarlier",
+            "description": "The one with the same ID that was removed last, if something here still uses it"
           },
           "fields": {
             "items": {
@@ -6141,12 +6254,26 @@
           "origin": {
             "type": "string"
           },
+          "provides": {
+            "description": "What its code adds",
+            "items": {
+              "$ref": "#/components/schemas/PluginProvided"
+            },
+            "type": "array"
+          },
           "replaces": {
             "$ref": "#/components/schemas/PluginMade",
             "description": "What the installed one says about itself, if this file would take its place"
           },
           "sha256": {
             "type": "string"
+          },
+          "uses": {
+            "description": "What's set up here with a kind of this plugin's, also from before it was removed",
+            "items": {
+              "$ref": "#/components/schemas/PluginUse"
+            },
+            "type": "array"
           },
           "version": {
             "type": "string"
@@ -6166,6 +6293,9 @@
           "fields",
           "items",
           "left",
+          "provides",
+          "uses",
+          "cannotRun",
           "installed",
           "installedProblem",
           "installedSha256",
@@ -6315,6 +6445,31 @@
         ],
         "type": "object"
       },
+      "PluginProvided": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "family": {
+            "description": "What it is, such as secretStore",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "kind",
+          "name",
+          "description"
+        ],
+        "type": "object"
+      },
       "PluginRef": {
         "additionalProperties": false,
         "properties": {
@@ -6327,6 +6482,10 @@
           "name": {
             "type": "string"
           },
+          "revision": {
+            "description": "Changes when the plugin is updated, or removed and installed again. The catalog of requests has the same under installed",
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }
@@ -6336,6 +6495,47 @@
           "name",
           "by",
           "version"
+        ],
+        "type": "object"
+      },
+      "PluginRun": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "crash": {
+            "description": "How its code failed, or empty. The text is the plugin's own",
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "Which of the things that the plugin adds",
+            "type": "string"
+          },
+          "other": {
+            "description": "It was another file than the one that's installed now",
+            "type": "boolean"
+          },
+          "said": {
+            "description": "What its code wrote with console.log",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "version",
+          "other",
+          "kind",
+          "function",
+          "crash",
+          "said"
         ],
         "type": "object"
       },
@@ -6369,6 +6569,11 @@
         "additionalProperties": false,
         "properties": {
           "by": {
+            "type": "string"
+          },
+          "crashedAt": {
+            "description": "When its code last stopped with a mistake",
+            "format": "date-time",
             "type": "string"
           },
           "enabled": {
@@ -6406,6 +6611,11 @@
             "format": "date-time",
             "type": "string"
           },
+          "uses": {
+            "description": "How many things here use what its code adds",
+            "format": "int64",
+            "type": "integer"
+          },
           "version": {
             "type": "string"
           }
@@ -6421,6 +6631,7 @@
           "problem",
           "items",
           "requests",
+          "uses",
           "updatedAt"
         ],
         "type": "object"
@@ -6485,6 +6696,36 @@
           "file",
           "sha256",
           "agreement"
+        ],
+        "type": "object"
+      },
+      "PluginUse": {
+        "additionalProperties": false,
+        "properties": {
+          "again": {
+            "description": "Its login has to be entered again, because it was entered for another file",
+            "type": "boolean"
+          },
+          "family": {
+            "type": "string"
+          },
+          "gone": {
+            "description": "This file doesn't provide its kind",
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "family",
+          "kind",
+          "name",
+          "gone",
+          "again"
         ],
         "type": "object"
       },
@@ -16403,6 +16644,91 @@
         ]
       }
     },
+    "/api/v1/plugin-lock": {
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getPluginLock",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLock"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Whether every server can lock a plugin's process, and what an admin decided about those that can't",
+        "tags": [
+          "Knowledge"
+        ]
+      },
+      "put": {
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
+        "operationId": "putPluginLock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginLockChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLock"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Let plugins' code run on servers that can't lock its process, or take that back",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
     "/api/v1/plugins": {
       "get": {
         "description": "Needs the viewer role.",
@@ -16483,9 +16809,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "Install a plugin that you looked at",
@@ -16496,7 +16819,7 @@
     },
     "/api/v1/plugins/look": {
       "post": {
-        "description": "Needs the admin role.",
+        "description": "Needs the admin role. May ask for the passkey of somebody who turned that on.",
         "operationId": "lookAtPlugin",
         "requestBody": {
           "content": {
@@ -16533,9 +16856,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "See what a plugin's file would bring, without changing anything",
@@ -16621,9 +16941,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "Remove a plugin",
@@ -16729,9 +17046,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "Update a plugin, or pick more from it",
@@ -16790,9 +17104,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "Go back to the version before the last update",
@@ -16844,12 +17155,60 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "token": []
           }
         ],
         "summary": "Switch a plugin and everything that came from it on or off",
+        "tags": [
+          "Knowledge"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/runs": {
+      "get": {
+        "description": "Needs the admin role.",
+        "operationId": "getPluginRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginRun"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "What a plugin's code did when it failed or wrote something down",
         "tags": [
           "Knowledge"
         ]

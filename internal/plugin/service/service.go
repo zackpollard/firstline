@@ -16,6 +16,7 @@ import (
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/plugin/content"
 	"github.com/zackpollard/firstline/internal/plugin/file"
+	"github.com/zackpollard/firstline/internal/plugin/run"
 	"github.com/zackpollard/firstline/internal/requests"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
@@ -38,6 +39,8 @@ type Service struct {
 	Clock     clock.Clock
 	// ApplyRules gives the checks what the check rules say now.
 	ApplyRules func(context.Context) error
+	// Code runs what the plugins bring. Without it, none with code can be installed.
+	Code *Code
 }
 
 // Summary is one line of the list. Everybody who's signed in may see it.
@@ -52,7 +55,10 @@ type Summary struct {
 	Problem   string    `json:"problem" doc:"Why its file can't be used any more"`
 	Items     int       `json:"items" doc:"How many things came from it"`
 	Requests  []string  `json:"requests" doc:"The named requests among them"`
+	Uses      int       `json:"uses" doc:"How many things here use what its code adds"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// CrashedAt is of the installed version.
+	CrashedAt *time.Time `json:"crashedAt,omitempty" doc:"When its code last stopped with a mistake"`
 }
 
 // Line is something to agree to. New ones weren't there the last time somebody agreed.
@@ -126,6 +132,11 @@ type Looked struct {
 	Fields    []Field `json:"fields"`
 	Items     []Item  `json:"items"`
 	Left      []Left  `json:"left" doc:"What came from an earlier file, and isn't in this one"`
+	// What follows is about its code.
+	Provides  []Provided `json:"provides" doc:"What its code adds"`
+	Uses      []Use      `json:"uses" doc:"What's set up here with a kind of this plugin's, also from before it was removed"`
+	Earlier   *Earlier   `json:"earlier,omitempty" doc:"The one with the same ID that was removed last, if something here still uses it"`
+	CannotRun string     `json:"cannotRun" doc:"Why its code doesn't run on this computer"`
 	// Installed is the version that's here now.
 	Installed        string `json:"installed" doc:"The version that's installed, or empty"`
 	InstalledProblem string `json:"installedProblem" doc:"Why the installed file can't be used any more. Installing the same one again helps"`
@@ -163,6 +174,8 @@ type grant struct {
 	At      time.Time         `json:"at"`
 	Values  map[string]string `json:"values,omitempty"`
 	Secrets map[string]string `json:"secrets,omitempty"`
+	// Lineage is in the seal of each login that was entered for the plugin.
+	Lineage string `json:"lineage,omitempty"`
 }
 
 // grantFor is for a file that's agreed to now.
@@ -229,14 +242,25 @@ func (s *Service) List(ctx context.Context) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	crashes, err := s.Store.PluginCrashes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Sync(ctx); err != nil {
+		return nil, err
+	}
 	out := []Summary{}
 	for _, p := range plugins {
-		v := Summary{ID: p.ID, Name: p.ID, Enabled: p.Enabled, Managed: p.Managed, UpdatedAt: p.UpdatedAt, Requests: []string{}}
+		v := Summary{ID: p.ID, Name: p.ID, Enabled: p.Enabled, Managed: p.Managed, UpdatedAt: p.UpdatedAt, Requests: []string{}, Problem: s.Code.problem(p.ID)}
 		var g grant
 		if err := s.Box.OpenJSON(sealContext(p.ID), p.GrantEnc, &g); err != nil || g.SHA256 != p.SHA256 {
 			v.Problem = tampered
 		} else {
 			v.Name, v.Version, v.By, v.Home = g.Name, g.Version, g.By, g.Home
+		}
+		v.Uses = len(s.uses(have, p.ID, g.Lineage))
+		if at, crashed := crashes[p.ID]; crashed {
+			v.CrashedAt = &at
 		}
 		for _, it := range items {
 			if _, here := have.sum(it.Kind, it.ItemID); here && it.PluginID == p.ID && it.Kind != secretItem {
@@ -265,9 +289,26 @@ func (s *Service) Look(ctx context.Context, raw []byte, origin string) (*Looked,
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
 	}
+	cannot := ""
+	if before == nil || before.SHA256 != file.Digest(raw) {
+		if err := s.fits(ctx, f); errors.Is(err, run.ErrUnlocked) {
+			cannot = cannotRun
+		} else if err != nil {
+			return nil, err
+		}
+		if before != nil {
+			have, err := s.installed(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.suits(have, f, before.grant.Lineage); err != nil {
+				return nil, err
+			}
+		}
+	}
 	v, err := s.look(ctx, f, raw, before)
 	if v != nil {
-		v.Origin = origin
+		v.Origin, v.CannotRun = origin, cannot
 	}
 	return v, err
 }
@@ -285,23 +326,33 @@ func (s *Service) Get(ctx context.Context, id string) (*Detail, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.Sync(ctx); err != nil {
+		return nil, err
+	}
 	o := s.open(p)
-	d := &Detail{Enabled: p.Enabled, Problem: o.problem, AgreedBy: o.grant.Who, UpdatedAt: p.UpdatedAt}
+	d := &Detail{Enabled: p.Enabled, Problem: cmp.Or(o.problem, s.Code.problem(id)), AgreedBy: o.grant.Who, UpdatedAt: p.UpdatedAt}
 	if !o.grant.At.IsZero() {
 		d.AgreedAt = &o.grant.At
 	}
 	if before, _, problem := s.check(id, p.BeforeFile, p.BeforeGrantEnc); p.BeforeFile != "" && problem == "" && !p.Managed {
 		d.Before, d.BeforeSHA256 = before.Version, file.Digest([]byte(p.BeforeFile))
 	}
-	d.Looked = Looked{ID: p.ID, Name: p.ID, Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{}, Version: p.Version, Installed: p.Version, InstalledSHA256: p.SHA256, SHA256: p.SHA256, Managed: p.Managed}
+	d.Looked = Looked{ID: p.ID, Name: p.ID, Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{}, Provides: []Provided{}, Uses: []Use{}, Version: p.Version, Installed: p.Version, InstalledSHA256: p.SHA256, SHA256: p.SHA256, Managed: p.Managed}
 	if o.file != nil {
 		v, err := s.look(ctx, o.file, []byte(p.File), &o)
 		if err != nil {
 			return nil, err
 		}
 		d.Looked = *v
-	} else if d.Left, err = s.left(ctx, id); err != nil {
-		return nil, err
+	} else {
+		if d.Left, err = s.left(ctx, id); err != nil {
+			return nil, err
+		}
+		have, err := s.installed(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d.Uses = s.uses(have, id, o.grant.Lineage)
 	}
 	d.Origin = p.Origin
 	return d, nil
@@ -343,7 +394,7 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 	lines := content.Lines(f)
 	v := &Looked{
 		ID: f.ID, Name: f.Name, Version: f.Version, By: f.By, Home: f.Home, SHA256: file.Digest(raw), Agreement: content.Digest(lines),
-		Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{},
+		Lines: []Line{}, Fields: []Field{}, Items: []Item{}, Left: []Left{}, Doubts: []string{}, Provides: provided(f),
 	}
 	var agreed []content.Line
 	var g grant
@@ -364,6 +415,26 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 	have, err := s.installed(ctx)
 	if err != nil {
 		return nil, err
+	}
+	lineage, err := s.lineage(ctx, f, v.SHA256, before)
+	if err != nil {
+		return nil, err
+	}
+	v.Uses = s.uses(have, f.ID, lineage)
+	for i, use := range v.Uses {
+		v.Uses[i].Gone = !slices.ContainsFunc(v.Provides, func(p Provided) bool { return p.Kind == use.Kind })
+	}
+	if before == nil && len(v.Uses) > 0 {
+		removed, err := s.Store.RemovedPlugins(ctx, f.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(removed) > 0 {
+			// Only the very same file gets a number before it's installed.
+			i := max(0, slices.IndexFunc(removed, func(p domain.RemovedPlugin) bool { return lineage != "" && p.SHA256 == v.SHA256 }))
+			// Somebody may have changed what's set up since, for another file.
+			v.Earlier = &Earlier{removed[i].Version, removed[i].RemovedAt, lineage != "" && s.suits(have, f, lineage) == nil}
+		}
 	}
 	for _, field := range f.Content.Fields {
 		in := Field{Field: field, Value: g.Values[field.Name]}
@@ -479,7 +550,7 @@ func (s *Service) look(ctx context.Context, f *file.File, raw []byte, before *op
 // doubts compares a file with the installed one that it says it's the next version of.
 func doubts(f *file.File, before *opened) []string {
 	out := []string{}
-	if was := before.grant; was.Name != "" && (was.Name != f.Name || was.By != f.By || was.Home != f.Home) {
+	if was := before.grant; otherMaker(f, before) {
 		out = append(out, fmt.Sprintf("You have %s, and this file calls itself %s. Anybody can write a file with the ID %s, so make sure that it's from the same people.", called(was.Name, was.By, was.Home), called(f.Name, f.By, f.Home), f.ID))
 	}
 	switch {
@@ -489,6 +560,12 @@ func doubts(f *file.File, before *opened) []string {
 		out = append(out, fmt.Sprintf("You have %s already, and this is another file with the same version.", f.Version))
 	}
 	return out
+}
+
+// otherMaker says whether a file calls itself something else than the installed one.
+func otherMaker(f *file.File, before *opened) bool {
+	was := before.grant
+	return was.Name != "" && (was.Name != f.Name || was.By != f.By || was.Home != f.Home)
 }
 
 func called(name, by, home string) string {
@@ -839,5 +916,5 @@ func (s *Service) audit(ctx context.Context, by domain.Actor, action string, p d
 	if err := s.Store.AppendAudit(ctx, by, "plugin."+action, "plugin", p.ID, cmp.Or(p.ID, "plugin"), about); err != nil {
 		return err
 	}
-	return s.Publisher.Publish(ctx, core.EventSettingsChanged, "", p.ID, map[string]string{"kind": "plugin"})
+	return s.tell(ctx, p.ID)
 }

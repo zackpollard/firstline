@@ -1,0 +1,357 @@
+{
+  "export": "firstline",
+  "from": "firstline_1",
+  "imports": [
+    {
+      "Name": "call",
+      "Since": "0.23",
+      "In": [
+        "i32",
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "Out": [
+        "i64"
+      ],
+      "Doc": "Says something: where a head is and its length, and where a body is and its length. Returns the lengths of the answer's head and body, the head's in the upper half."
+    },
+    {
+      "Name": "take",
+      "Since": "0.23",
+      "In": [
+        "i32",
+        "i32"
+      ],
+      "Out": null,
+      "Doc": "Copies the head and the body that were announced last to these two places. The module has made room for them there."
+    }
+  ],
+  "limits": {
+    "memory": 67108864,
+    "module": 20971520
+  },
+  "objects": [
+    {
+      "Name": "ModuleTask",
+      "Keys": [
+        {
+          "Name": "kind",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What the plugin's file calls it."
+        },
+        {
+          "Name": "fn",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The function of its family, or tools. and the name of a tool."
+        },
+        {
+          "Name": "kinds",
+          "Type": "string[]",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "All kinds that the plugin's file has. If the module has others, that's a mistake at every call, so that Test finds it."
+        },
+        {
+          "Name": "tools",
+          "Type": "string[]",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The same for the tools of this kind."
+        },
+        {
+          "Name": "settings",
+          "Type": "Record\u003cstring, string | number | boolean | null\u003e",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What somebody entered, by the type of its field. An empty one is null."
+        },
+        {
+          "Name": "unread",
+          "Type": "string[]",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The secrets that the code isn't given. network says where Firstline adds them."
+        },
+        {
+          "Name": "state",
+          "Type": "Record\u003cstring, any\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What the code kept earlier. It can be old or missing at any call."
+        },
+        {
+          "Name": "in",
+          "Type": "any",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What the function is given, if it's given something."
+        }
+      ]
+    },
+    {
+      "Name": "ModuleRequest",
+      "Keys": [
+        {
+          "Name": "op",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "http"
+          ],
+          "Since": "0.23",
+          "Doc": ""
+        },
+        {
+          "Name": "method",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "Since": "0.23",
+          "Doc": ""
+        },
+        {
+          "Name": "url",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "An address that the plugin's file lists under network."
+        },
+        {
+          "Name": "headers",
+          "Type": "Record\u003cstring, string\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "Up to 100, each name once in any spelling. Firstline adds the ones from the plugin's file."
+        },
+        {
+          "Name": "delivers",
+          "Type": "\"status\" | { json: object }",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "This request hands the page over, and this is what a yes looks like: any 2xx, or a 2xx whose JSON holds these values."
+        }
+      ]
+    },
+    {
+      "Name": "ModuleAnswer",
+      "Keys": [
+        {
+          "Name": "status",
+          "Type": "number",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "Left out if there's a problem."
+        },
+        {
+          "Name": "headers",
+          "Type": "Record\u003cstring, string\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "With names in lower case. One that came more than once is joined."
+        },
+        {
+          "Name": "cookies",
+          "Type": "string[]",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The values of Set-Cookie one by one, because they can't be taken apart once they're joined."
+        },
+        {
+          "Name": "after",
+          "Type": "number",
+          "Unit": "seconds",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "How long the service wants to be left alone, if it said that."
+        },
+        {
+          "Name": "problem",
+          "Type": "ModuleProblem",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "Why there's no answer."
+        }
+      ]
+    },
+    {
+      "Name": "ModuleLine",
+      "Keys": [
+        {
+          "Name": "op",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "log"
+          ],
+          "Since": "0.23",
+          "Doc": ""
+        },
+        {
+          "Name": "text",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "Up to 64 KB for each call."
+        }
+      ]
+    },
+    {
+      "Name": "ModuleDone",
+      "Keys": [
+        {
+          "Name": "op",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": [
+            "done"
+          ],
+          "Since": "0.23",
+          "Doc": ""
+        },
+        {
+          "Name": "state",
+          "Type": "Record\u003cstring, any\u003e",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What the next call wants to find, up to 64 KB. Left out, it stays as it was."
+        },
+        {
+          "Name": "problem",
+          "Type": "ModuleProblem",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "Something to say, and then there's no answer."
+        },
+        {
+          "Name": "crash",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "What went wrong in the code. It's for the plugin's own page, and then there's neither an answer nor a state."
+        }
+      ]
+    },
+    {
+      "Name": "ModuleProblem",
+      "Keys": [
+        {
+          "Name": "kind",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": [
+            "invalid",
+            "refused",
+            "expired",
+            "uncertain",
+            "status",
+            "no_thread",
+            "other"
+          ],
+          "Since": "0.23",
+          "Doc": "other, if it's left out. In what Firstline says it can be private, timeout, unreachable or too_large as well."
+        },
+        {
+          "Name": "field",
+          "Type": "string",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The setting that's wrong. The kind invalid needs it, and no other has one."
+        },
+        {
+          "Name": "text",
+          "Type": "string",
+          "Unit": "",
+          "Required": true,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The sentence that somebody reads."
+        },
+        {
+          "Name": "code",
+          "Type": "number",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "The status of the answer. The kind status needs it, and no other has one."
+        },
+        {
+          "Name": "after",
+          "Type": "number",
+          "Unit": "seconds",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "For the kind status: how long to wait, up to a day. A whole number."
+        },
+        {
+          "Name": "ours",
+          "Type": "boolean",
+          "Unit": "",
+          "Required": false,
+          "Values": null,
+          "Since": "0.23",
+          "Doc": "It's what Firstline said about a request or what a kit made of a status, and not the author's words."
+        }
+      ]
+    }
+  ]
+}

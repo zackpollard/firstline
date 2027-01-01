@@ -9,7 +9,7 @@ run = "go test -race ./..."
 
 [tasks.lint]
 description = "Formatting, vet and linters"
-run = ["test -z \"$(gofmt -l cmd internal)\" || { gofmt -l cmd internal; exit 1; }", "golangci-lint run"]
+run = ["test -z \"$(gofmt -l cmd internal kit)\" || { gofmt -l cmd internal kit; exit 1; }", "golangci-lint run", "cd kit/go && golangci-lint run"]
 
 [tasks.web]
 description = "Build the console into the binary's embed directory"

@@ -14,6 +14,7 @@ import (
 	"github.com/zackpollard/firstline/internal/integration"
 	"github.com/zackpollard/firstline/internal/outbound"
 	"github.com/zackpollard/firstline/internal/requests/secretstores"
+	"github.com/zackpollard/firstline/internal/requests/secretstores/secretstorestest"
 )
 
 const (
@@ -124,6 +125,16 @@ func serve(t *testing.T, h http.Handler) string {
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+// Whatever goes wrong after the first answer is noticed too.
+func TestContractWithAService(t *testing.T) {
+	for _, problem := range secretstorestest.ServiceProblems(Definition(), secretstorestest.Service{
+		New: func() http.Handler { return newConnect() }, Settings: map[string]string{"address": "https://connect.example.invalid", "token": "good"},
+		Key: "op://Firstline/Queue/Read only/API token", Value: "value-token",
+	}) {
+		t.Error(problem)
+	}
 }
 
 func TestFetch(t *testing.T) {

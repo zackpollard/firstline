@@ -18,6 +18,7 @@ import (
 type Line struct {
 	About string `json:"about"`
 	Text  string `json:"text"`
+	Warn  bool   `json:"warn,omitempty" doc:"Most plugins don't need this, so think about it"`
 }
 
 func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
@@ -45,9 +46,30 @@ func fields(names []string) string {
 	return and(quoted)
 }
 
-// Lines works out from the items alone what a file brings.
+// Lines works out what a file brings from what's in it, and never from what it says about itself.
 func Lines(f *file.File) []Line {
-	c := f.Content
+	if f.Code == "" {
+		return append(offers(f.Content), Line{About: "It can't", Text: "Run anything, read your settings, secrets or files, or act by itself. There's no code in it."})
+	}
+	lines := codeLines(f)
+	last := lines[len(lines)-1]
+	lines = lines[:len(lines)-1]
+	if !f.Content.Empty() {
+		for _, l := range offers(f.Content) {
+			// These are about what somebody picks, and not about the code.
+			if about, ok := beside[l.About]; ok {
+				l.About = about
+			}
+			lines = append(lines, l)
+		}
+	}
+	return append(lines, last)
+}
+
+var beside = map[string]string{"It offers": "It also offers", "It connects to": "Those connect to", "It uses": "Those use", "Your login": "Their login"}
+
+// offers is about the items.
+func offers(c file.Content) []Line {
 	var adds []string
 	for _, x := range []struct {
 		n         int
@@ -62,7 +84,7 @@ func Lines(f *file.File) []Line {
 			adds = append(adds, count(x.n, x.one, x.many))
 		}
 	}
-	lines := []Line{{"It offers", capital(and(adds)) + ". You pick what you want."}}
+	lines := []Line{{About: "It offers", Text: capital(and(adds)) + ". You pick what you want."}}
 
 	hosts, entered := map[string]bool{}, map[string]bool{}
 	reach := func(address string) {
@@ -90,9 +112,9 @@ func Lines(f *file.File) []Line {
 	}
 	places = append(places, sorted(hosts)...)
 	if len(places) == 0 {
-		lines = append(lines, Line{"It connects to", "Nothing."})
+		lines = append(lines, Line{About: "It connects to", Text: "Nothing."})
 	} else {
-		lines = append(lines, Line{"It connects to", capital(and(places)) + ", and nothing else."})
+		lines = append(lines, Line{About: "It connects to", Text: capital(and(places)) + ", and nothing else."})
 	}
 
 	texts, secrets := []string{}, []string{}
@@ -105,7 +127,7 @@ func Lines(f *file.File) []Line {
 		}
 	}
 	if len(texts) > 0 {
-		lines = append(lines, Line{"It uses", "What you enter for " + fields(texts) + ". It becomes a part of what you add, so it's no place for a password."})
+		lines = append(lines, Line{About: "It uses", Text: "What you enter for " + fields(texts) + ". It becomes a part of what you add, so it's no place for a password."})
 	}
 	if len(secrets) > 0 {
 		text := "What you enter or choose for " + fields(secrets) + " is kept as a secret. The requests send it only to their own address, and one that you choose keeps what it's allowed elsewhere. " +
@@ -113,7 +135,7 @@ func Lines(f *file.File) []Line {
 		if classes[domain.ClassOperate]+classes[domain.ClassWrite] == 0 {
 			text += ", so use one that can only read"
 		}
-		lines = append(lines, Line{"Your login", text + "."})
+		lines = append(lines, Line{About: "Your login", Text: text + "."})
 	}
 	if n := len(c.Requests); n > 0 {
 		var says []string
@@ -125,18 +147,18 @@ func Lines(f *file.File) []Line {
 				says = append(says, count(n, x.one, x.many))
 			}
 		}
-		lines = append(lines, Line{"Requests", "Each asks for approval every time, until you change that. According to the plugin, " + and(says) + "."})
+		lines = append(lines, Line{About: "Requests", Text: "Each asks for approval every time, until you change that. According to the plugin, " + and(says) + "."})
 	}
 	if len(c.Runbooks) > 0 {
-		lines = append(lines, Line{"Runbooks", "A runbook tells the responder what to do. These are drafts that it can't see, until somebody has read them and takes them over."})
+		lines = append(lines, Line{About: "Runbooks", Text: "A runbook tells the responder what to do. These are drafts that it can't see, until somebody has read them and takes them over."})
 	}
 	if len(c.CheckRules) > 0 {
-		lines = append(lines, Line{"Check rules", "They count at once, after the rules you have. You see which checks each one is for."})
+		lines = append(lines, Line{About: "Check rules", Text: "They count at once, after the rules you have. You see which checks each one is for."})
 	}
 	if len(c.ToolServers) > 0 {
-		lines = append(lines, Line{"Tool servers", "They're switched off and have no login. You decide what their tools may do."})
+		lines = append(lines, Line{About: "Tool servers", Text: "They're switched off and have no login. You decide what their tools may do."})
 	}
-	return append(lines, Line{"It can't", "Run anything, read your settings, secrets or files, or act by itself. There's no code in it."})
+	return lines
 }
 
 func capital(s string) string {

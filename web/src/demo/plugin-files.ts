@@ -123,7 +123,38 @@ const library = {
 	}
 };
 
+/** One with code, which adds a secret store. The demo runs none of it. */
+const lockers = {
+	format: 1,
+	id: 'lockers',
+	name: 'House lockers',
+	version: '1.2.0',
+	by: 'Marlow Controls',
+	home: 'https://lockers.example/firstline',
+	provides: [
+		{
+			family: 'secretStore',
+			kind: 'lockers',
+			name: 'House lockers',
+			description: 'Secrets in lockers with a number.',
+			fields: [
+				{ name: 'address', label: 'Address', type: 'url', required: true },
+				{ name: 'token', label: 'Token', type: 'secret', required: true, help: 'Under Settings > Access. Reading is enough.' }
+			]
+		}
+	],
+	code: 'exports.lockers = { … }'
+};
+
 const text = (file: object) => `${JSON.stringify(file, null, '  ')}\n`;
 export const installedFile = text(heating);
+export const installedCode = text(lockers);
 /** What's at any address in the demo. */
-export const fileAt = (address: string) => text(address.includes('heating') ? newer : library);
+export const fileAt = (address: string) =>
+	text(
+		address.includes('heating')
+			? newer
+			: address.includes('lockers')
+				? { ...lockers, version: '1.3.0', code: 'exports.lockers = { …, }' }
+				: library
+	);

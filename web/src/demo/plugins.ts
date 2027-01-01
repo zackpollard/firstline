@@ -12,12 +12,15 @@ import type {
 	PluginKept,
 	PluginLine,
 	PluginOrder,
+	PluginRun,
+	PluginUse,
+	Provider,
 	Runbook,
 	User
 } from './db.ts';
 import { refuse, sha256 } from './helpers.ts';
 import type { Handlers } from './operations.ts';
-import { fileAt } from './plugin-files.ts';
+import { fileAt, installedCode } from './plugin-files.ts';
 import { Refusal, type World } from './world.ts';
 
 type Mine =
@@ -29,7 +32,11 @@ type Mine =
 	| 'updatePlugin'
 	| 'revertPlugin'
 	| 'switchPlugin'
-	| 'removePlugin';
+	| 'removePlugin'
+	| 'getPluginRuns'
+	| 'getPluginLock'
+	| 'putPluginLock'
+	| 'listIntegrations';
 
 type PluginKey = Pick<PluginItem, 'kind' | 'name'>;
 type Request = Catalog['requests'][number];
@@ -60,6 +67,8 @@ interface File {
 	version: string;
 	by?: string;
 	home?: string;
+	/** What its code adds. Without code there's nothing. */
+	provides?: { family: string; kind: string; name: string; description: string; fields: Provider['fields'] }[];
 	content: {
 		fields?: Omit<PluginField, 'value' | 'choose'>[];
 		requests?: (Omit<Request, 'body'> & { body?: unknown })[];
@@ -83,7 +92,11 @@ export interface DemoPlugin {
 	/** `added` marks what an update brought, because going back takes that away again. */
 	copies: Record<string, { itemId: string; source: string; made: string; added?: boolean }>;
 	before?: DemoPlugin;
+	/** What its code did when that's worth reading. */
+	runs?: PluginRun[];
 }
+
+const cannotRun = "This computer can't lock a plugin's process, so no plugin's code runs here unless an admin allows that.";
 
 const read = (text: string): File => {
 	let file: Partial<File> | null = null;
@@ -92,9 +105,16 @@ const read = (text: string): File => {
 	} catch {
 		throw refuse('file', "The file isn't valid JSON, from character 1 on.");
 	}
-	if (typeof file !== 'object' || file?.format !== 1 || !file.id || !file.name || !file.version || !file.content)
+	if (
+		typeof file !== 'object' ||
+		file?.format !== 1 ||
+		!file.id ||
+		!file.name ||
+		!file.version ||
+		!(file.content ?? file.provides)
+	)
 		throw refuse('file', "The file isn't a plugin, because it doesn't say which format it has.");
-	return file as File;
+	return { content: {}, ...file } as File;
 };
 
 const itemsOf = ({ content }: File) => [
@@ -179,7 +199,48 @@ function doubtsOf(file: File, old: File): string[] {
 	];
 }
 
-function linesOf({ content }: File): Omit<PluginLine, 'new'>[] {
+const kindOf = (file: File, kind: string) => `${file.id}.${kind}`;
+
+/** The requests, the secrets and the stores, with the plugins that they were read with. */
+export const catalogOf = (world: World): Catalog => ({
+	...world.db.catalog,
+	installed: Object.fromEntries(world.db.plugins.map((plugin) => [read(plugin.file).id, plugin.at]))
+});
+
+/** What a store of a plugin's kind asks for. */
+export const fieldsOfPlugin = (world: World, kind: string) =>
+	world.db.plugins
+		.map((plugin) => read(plugin.file))
+		.flatMap((file) => file.provides?.filter((p) => kindOf(file, p.kind) === kind) ?? [])[0]?.fields ?? [];
+
+function linesOf({ id, content, provides }: File): Omit<PluginLine, 'new'>[] {
+	// The server works these out from any file. Here they're written down for the example alone.
+	const ours = [installedCode, fileAt('lockers')].map((text) => JSON.stringify(read(text).provides));
+	if (provides && !(id === 'lockers' && ours.includes(JSON.stringify(provides))))
+		return [
+			{
+				about: 'In this demo',
+				text: "Firstline would say here where this file's code connects to and what it gets. The demo can't tell."
+			}
+		];
+	if (provides)
+		return [
+			{ about: 'It adds', text: `A secret store, "${provides[0]!.name}".` },
+			{ about: 'It connects to', text: 'The address you enter, and nothing else.' },
+			{ about: "It's told", text: 'The key of each secret that\'s wanted and what you enter for "address".' },
+			{
+				about: 'It gives back',
+				text: "The names of the keys that your login sees, and the secrets that your requests and scripts ask for. Those are masked in answers, like any other. If it gives back the wrong one, Firstline can't tell."
+			},
+			{
+				about: 'It uses your login',
+				text: 'Firstline adds what you enter for "token" to its requests to the address you enter, and doesn\'t give it to the code.'
+			},
+			{
+				about: "It can't",
+				text: 'Read other settings, secrets or files, act by itself or approve anything. Its code only runs when somebody tests the login, or when a search, a request or a script needs it.'
+			}
+		];
 	const n = (list: unknown[] | undefined, one: string, many: string) =>
 		list?.length ? [list.length === 1 ? one : `${list.length} ${many}`] : [];
 	const offers = [
@@ -239,6 +300,14 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 		if (!plugin) throw new Refusal(404, 'not found');
 		return plugin;
 	};
+
+	const usesOf = (file: File): PluginUse[] =>
+		world.db.catalog.secretStores
+			.filter((s) => s.kind.startsWith(`${file.id}.`))
+			.map((s) => ({
+				...{ family: 'secretStore', kind: s.kind, name: s.name, again: false },
+				gone: !file.provides?.some((p) => kindOf(file, p.kind) === s.kind)
+			}));
 
 	/** A copy as it is now, or nothing once it's gone. */
 	const current = (db: Db, kind: string, id: string): object | undefined => {
@@ -330,6 +399,11 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 				choose: field.type === 'secret' && !!old?.secrets[field.name]
 			})),
 			items,
+			provides: (file.provides ?? []).map(({ family, kind, name, description }) => ({
+				...{ family, kind: kindOf(file, kind), name, description }
+			})),
+			uses: usesOf(file),
+			cannotRun: file.provides && world.db.pluginLock.without && !world.db.pluginLock.allowed ? cannotRun : '',
 			left: Object.entries(old?.copies ?? {}).flatMap(([key, copy]) => {
 				const [kind, name] = key.split('/') as [PluginKey['kind'], string];
 				const now = current(world.db, kind, copy.itemId);
@@ -518,14 +592,37 @@ export function pluginOperations(world: World): Pick<Handlers, Mine> {
 	return {
 		listPlugins: () =>
 			world.db.plugins.map((plugin) => {
-				const { id, name, version, by = '', home = '' } = read(plugin.file);
+				const file = read(plugin.file);
+				const { id, name, version, by = '', home = '' } = file;
+				const crash = plugin.runs?.find((run) => run.crash && run.version === version);
 				const copies = Object.entries(plugin.copies).filter(([key, copy]) => current(world.db, key.split('/')[0]!, copy.itemId));
 				return {
 					...{ id, name, version, by, home, enabled: plugin.enabled, managed: false, problem: '', items: copies.length },
 					requests: copies.filter(([key]) => key.startsWith('request/')).map(([, copy]) => copy.itemId),
-					updatedAt: plugin.at
+					updatedAt: plugin.at,
+					uses: usesOf(file).length,
+					...(crash && { crashedAt: crash.at })
 				};
 			}),
+		getPluginRuns: ({ path }) => find(path.id).runs ?? [],
+		getPluginLock: () => world.db.pluginLock,
+		putPluginLock: ({ body, user }) => {
+			world.db.pluginLock = { ...world.db.pluginLock, allowed: body.allowed, by: { kind: 'user', id: user.id }, at: world.now() };
+			world.publish('settings.changed');
+			return world.db.pluginLock;
+		},
+		listIntegrations: () => ({
+			...{ sources: [], channels: [], targets: [], importers: [] },
+			stores: world.db.plugins
+				.filter((plugin) => plugin.enabled)
+				.flatMap((plugin) => {
+					const file = read(plugin.file);
+					return (file.provides ?? []).map(({ kind, name, description, fields }) => ({
+						...{ kind: kindOf(file, kind), name, description, fields, capabilities: [], display: {} },
+						plugin: { id: file.id, name: file.name, by: file.by ?? '', version: file.version, revision: plugin.at }
+					}));
+				})
+		}),
 		lookAtPlugin: async ({ body }) => {
 			if (!body.file === !body.address) throw refuse('file', 'is needed, or an address, but not both');
 			if (body.address && !/^https:\/\/[^/]+\.[^/]+/.test(body.address)) throw refuse('address', 'has to start with https://');
@@ -645,3 +742,9 @@ export const seedPlugin = (file: string, runbook: Runbook, at: string): { plugin
 		}
 	};
 };
+
+/** One with code that's installed when the demo starts. A store of its kind is in use. */
+export const seedCode = (file: string, at: string, runs: PluginRun[]): DemoPlugin => ({
+	...{ file, enabled: true, origin: 'lockers-1.2.0.json', agreedBy: 'usr_priya', at },
+	...{ values: {}, secrets: {}, copies: {}, runs }
+});

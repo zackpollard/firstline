@@ -11,6 +11,7 @@
 	import { resource } from '#lib/data/index.ts';
 	import { listed, visible } from '#lib/format.ts';
 	import NeedsRole from '#lib/parts/NeedsRole.svelte';
+	import Code from '#lib/plugins/Code.svelte';
 	import Lines from '#lib/plugins/Lines.svelte';
 	import Origin from '#lib/plugins/Origin.svelte';
 	import { canAdd, canReplace, keyOf, kinds, spoken, stayed, titleOf } from '#lib/plugins/plugins.ts';
@@ -159,8 +160,8 @@
 					{/if}
 					{#if !it.enabled}
 						<Notice tone="idle" title="It's switched off">
-							Its requests can't run, its runbooks and check rules don't count, and its tool servers aren't asked. Nothing is
-							deleted.
+							Its requests can't run, its runbooks and check rules don't count, its tool servers aren't asked{#if it.provides.length},
+								and its code doesn't run{/if}. Nothing is deleted.
 						</Notice>
 					{/if}
 				</div>
@@ -168,23 +169,26 @@
 
 			<div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem]">
 				<div class="min-w-0 space-y-10">
-					<Section title="What came from it" count={came.length}>
-						{#if came.length}
-							<ul class="divide-y divide-line border-y border-line">
-								{#each came as item (item.key)}
-									<li class="py-3">
-										<a class="link font-semibold wrap-anywhere" href={kinds[item.kind].href(item)}>{visible(item.title)}</a>
-										<p class="text-sm text-ink-2">
-											{kinds[item.kind].one}{#if item.draft}. A draft, so the responder can't see it until somebody takes it over{/if}{#if item.changed}.
-												Changed here{/if}{#if item.gone}. No longer in the plugin{/if}
-										</p>
-									</li>
-								{/each}
-							</ul>
-						{:else}
-							<Empty title="Nothing yet">{it.problem ? 'Nothing came from it.' : 'Pick below what you want from it.'}</Empty>
-						{/if}
-					</Section>
+					{#if it.provides.length || it.uses.length}<Code plugin={it} />{/if}
+					{#if it.items.length || came.length || !it.provides.length}
+						<Section title="What came from it" count={came.length}>
+							{#if came.length}
+								<ul class="divide-y divide-line border-y border-line">
+									{#each came as item (item.key)}
+										<li class="py-3">
+											<a class="link font-semibold wrap-anywhere" href={kinds[item.kind].href(item)}>{visible(item.title)}</a>
+											<p class="text-sm text-ink-2">
+												{kinds[item.kind].one}{#if item.draft}. A draft, so the responder can't see it until somebody takes it
+													over{/if}{#if item.changed}. Changed here{/if}{#if item.gone}. No longer in the plugin{/if}
+											</p>
+										</li>
+									{/each}
+								</ul>
+							{:else}
+								<Empty title="Nothing yet">{it.problem ? 'Nothing came from it.' : 'Pick below what you want from it.'}</Empty>
+							{/if}
+						</Section>
+					{/if}
 					{#if it.items.some((item) => !item.itemId || canReplace(item))}
 						{#key `${it.sha256} ${added}`}
 							<Review

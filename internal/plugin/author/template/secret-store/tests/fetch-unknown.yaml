@@ -1,0 +1,6 @@
+call: secrets.fetch
+input: nothing-like-that
+answers:
+  - request: GET https://app.example.invalid/api/secrets/nothing-like-that
+    status: 404
+problem: it has no secret with this name

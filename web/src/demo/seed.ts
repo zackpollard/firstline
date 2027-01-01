@@ -3,8 +3,8 @@ import { approvalAction, argumentLines } from './approval.ts';
 import { addConfig } from './configSeed.ts';
 import type { Check, Component, Db, Incident, Page, Run, TimelineEntry, ToolCall, Update } from './db.ts';
 import { ranOf } from './helpers.ts';
-import { heatingBook, installedFile } from './plugin-files.ts';
-import { seedPlugin } from './plugins.ts';
+import { heatingBook, installedCode, installedFile } from './plugin-files.ts';
+import { seedCode, seedPlugin } from './plugins.ts';
 import { asksForTheRest, proposalTool, runbackup, runnerTools, sendsTo, tool } from './tools.ts';
 
 const MIN = 60_000;
@@ -1705,7 +1705,8 @@ export function seed(now: number): Db {
 						folder: '/'
 					},
 					askForKeys: true
-				}
+				},
+				{ name: 'front-door', kind: 'lockers.lockers', config: { address: 'https://lockers.harbourlane.example' } }
 			],
 			secrets: [
 				{
@@ -1798,7 +1799,27 @@ export function seed(now: number): Db {
 		],
 		mcpServers,
 		runbooks,
-		plugins: [heating.plugin],
+		plugins: [
+			heating.plugin,
+			seedCode(installedCode, at(3 * DAY), [
+				{
+					...{
+						at: at(26 * HOUR),
+						version: '1.2.0',
+						other: false,
+						kind: 'lockers.lockers',
+						function: 'list',
+						said: 'page 3 of the lockers'
+					},
+					crash: "TypeError: Cannot read property 'number' of undefined\n\tat list (main.js:14:31)"
+				},
+				{
+					...{ at: at(3 * DAY), version: '1.2.0', other: false, kind: 'lockers.lockers', function: 'check', crash: '' },
+					said: 'the service says that it runs 4.2'
+				}
+			])
+		],
+		pluginLock: { replicas: 1, without: 0, allowed: false, by: { kind: 'system', id: '' } },
 		experience: [2, 1].map((version) => ({
 			version,
 			at: at(2 * DAY - (45 + version) * MIN),

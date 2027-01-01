@@ -42,6 +42,7 @@ const field = (name: string, type: PluginField['type'], more: Partial<PluginFiel
 const look = (items: PluginItem[], more: Partial<Looked> = {}): Looked => ({
 	...{ id: 'acme', name: 'Acme', version: '1.1.0', by: '', home: '', origin: 'acme.json', sha256: 'new', agreement: 'agreed' },
 	...{ installed: '', installedProblem: '', installedSha256: '', managed: false, left: [], lines: [], items, doubts: [] },
+	...{ provides: [], uses: [], cannotRun: '' },
 	fields: [field('url', 'url', { value: 'https://acme.example' }), field('token', 'secret'), field('room', 'text')],
 	...more
 });
@@ -193,7 +194,9 @@ describe('reading a file', () => {
 	it("refuses what's empty, what isn't text, and what's too large", async () => {
 		await expect(textOf(new Blob([]))).rejects.toThrow(/is empty/);
 		await expect(textOf(new Blob([new Uint8Array([0xff, 0xfe, 0x00])]))).rejects.toThrow(/isn’t text/);
-		await expect(textOf(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)]))).rejects.toThrow(/more than 2 MB.*up to 256 KB/);
+		await expect(textOf(new Blob([new Uint8Array(2 * 1024 * 1024 + 1)]))).rejects.toThrow(
+			/more than 2 MB, and no plugin is that large/
+		);
 	});
 });
 

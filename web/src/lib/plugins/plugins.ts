@@ -5,7 +5,8 @@ import {
 	type PluginField,
 	type PluginItem,
 	type PluginLook,
-	type PluginOrder
+	type PluginOrder,
+	type PluginUse
 } from '#lib/api/index.ts';
 import { listed, plural } from '#lib/format.ts';
 
@@ -27,6 +28,15 @@ export const kinds: Record<ItemKind, { one: string; many: string; href: (item: {
 };
 export const order = Object.keys(kinds) as ItemKind[];
 
+/** What a plugin's code can add, by the families that the file's format has. */
+export const families: Record<string, { one: string; start: string; at: 'settings/secrets' }> = {
+	secretStore: { one: 'Secret store', start: 'Connect a store of this kind', at: 'settings/secrets' }
+};
+
+/** What somebody set up with a plugin's kind, in a sentence. */
+export const spokenUses = (uses: readonly PluginUse[]) =>
+	uses.map((use) => `the ${families[use.family]?.one.toLowerCase() ?? use.family} ${use.name}`);
+
 export const keyOf = (item: PluginKey) => `${item.kind}/${item.name}`;
 
 type Named = PluginKey & { title: string; itemId?: string };
@@ -40,6 +50,9 @@ export const titleOf = (item: Named) => (item.kind === 'request' ? item.itemId |
 /** An item in a sentence, where a title with a comma would fall apart. */
 export const spoken = (item: Named) =>
 	item.kind === 'request' ? titleOf(item) : `the ${kinds[item.kind].one.toLowerCase()} “${item.title}”`;
+
+/** For one of those at the start of a sentence. */
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** What a removal or going back left alone, and why. */
 export const stayed = ({ kept }: PluginChanged) =>
@@ -220,7 +233,7 @@ const MAX = 2 * 1024 * 1024;
 /** The file as it is, to the byte, because its digest is what somebody agrees to. */
 export async function textOf(file: Blob): Promise<string> {
 	if (!file.size) throw new ApiError(422, 'This file is empty. Maybe a download broke off, so get it again.');
-	if (file.size > MAX) throw new ApiError(422, 'This file has more than 2 MB. A plugin can have up to 256 KB.');
+	if (file.size > MAX) throw new ApiError(422, 'This file has more than 2 MB, and no plugin is that large.');
 	try {
 		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
 	} catch {

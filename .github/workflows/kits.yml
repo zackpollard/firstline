@@ -1,0 +1,27 @@
+name: Kits
+
+# The kits for plugins have to work with a Go, TinyGo and Rust that came out after them. The oldest
+# versions are here too, because they're downloaded, and one day they may be gone.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { versions: [oldest, newest] }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: .github/scripts/kits.sh "$VERSIONS"
+        env:
+          VERSIONS: ${{ matrix.versions }}
+          GITHUB_TOKEN: ${{ github.token }}

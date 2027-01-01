@@ -21,7 +21,7 @@ func whole(t *testing.T) string {
 	return string(raw)
 }
 
-func open(t *testing.T, raw string) *file.File {
+func open(t testing.TB, raw string) *file.File {
 	t.Helper()
 	f, err := Read([]byte(raw))
 	if err != nil {
@@ -33,6 +33,9 @@ func open(t *testing.T, raw string) *file.File {
 func written(lines []Line) string {
 	var b strings.Builder
 	for _, l := range lines {
+		if l.Warn {
+			b.WriteString("! ")
+		}
 		b.WriteString(l.About + ": " + l.Text + "\n")
 	}
 	return b.String()
@@ -230,5 +233,84 @@ func TestOldFilesStayGood(t *testing.T) {
 		if got := strings.Join(keys, ", "); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// lockers is the example with code, with its provides and content replaced if they're given.
+func lockers(t testing.TB, provides, content string) *file.File {
+	t.Helper()
+	raw, err := os.ReadFile("../file/testdata/1/code/lockers-1.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &all); err != nil {
+		t.Fatal(err)
+	}
+	if provides != "" {
+		all["provides"] = json.RawMessage(provides)
+	}
+	if content != "" {
+		all["content"] = json.RawMessage(content)
+	}
+	if raw, err = json.Marshal(all); err != nil {
+		t.Fatal(err)
+	}
+	return open(t, string(raw))
+}
+
+func TestLinesOfCode(t *testing.T) {
+	want := `It adds: A secret store, "Acme lockers".
+It connects to: The address you enter, and nothing else.
+It's told: The key of each secret that's wanted and what you enter for "address".
+It gives back: The names of the keys that your login sees, and the secrets that your requests and scripts ask for. Those are masked in answers, like any other. If it gives back the wrong one, Firstline can't tell.
+It uses your login: Firstline adds what you enter for "token" to its requests to the address you enter, and doesn't give it to the code.
+Your login: It can use that for whatever the login allows, so use one that can only read what's needed.
+It can't: Read other settings, secrets or files, act by itself or approve anything. Its code only runs when somebody tests the login, or when a search, a request or a script needs it.
+`
+	f := lockers(t, "", "")
+	if got := written(Lines(f)); got != want {
+		t.Error(got)
+	}
+	if got := Allows(f); len(got) != 0 {
+		t.Error(got)
+	}
+
+	// The same with a request to pick. What's said about that isn't about the code.
+	got := written(Lines(lockers(t, "", `{"requests": [{"name": "count", "description": "Counts", "method": "GET", "url": "https://api.example.com/count", "class": "read"}]}`)))
+	if !strings.Contains(got, "\nIt also offers: A named request. You pick what you want.\nThose connect to: Api.example.com, and nothing else.\n") ||
+		strings.Contains(got, "no code in it") || !strings.HasSuffix(got, "needs it.\n") {
+		t.Error(got)
+	}
+}
+
+// Whatever lets a plugin's code pass something on to another server is said, and has to be written down by whoever pins it.
+func TestWarningLines(t *testing.T) {
+	const example = `"key": {"label": "Key", "pattern": "[a-z]+"}, "exampleKey": "a", "description": "Secrets.", "family": "secretStore"`
+	f := lockers(t, `[
+		{"kind": "vault", "name": "Vault", `+example+`, "example": {"address": "https://a.example.invalid", "backup": "https://b.example.invalid", "region": "eu", "token": "private-value", "seed": "private-value"},
+		 "fields": [{"name": "address", "label": "A", "type": "url", "required": true}, {"name": "backup", "label": "B", "type": "url", "required": true}, {"name": "region", "label": "R", "type": "text", "required": true},
+		            {"name": "token", "label": "T", "type": "secret", "required": true}, {"name": "seed", "label": "S", "type": "secret", "read": true}],
+		 "network": [{"setting": "address", "headers": {"Authorization": "Bearer {token}"}}, {"setting": "backup"}, {"host": "store.{region}.example.com", "basic": "{region}:{token}"}, {"host": "*.example.net"}]},
+		{"kind": "cloud", "name": "Cloud", `+example+`, "example": {"seed": "private-value"}, "fields": [{"name": "seed", "label": "S", "type": "secret", "required": true, "read": true}], "network": [{"host": "api.example.org"}]},
+		{"kind": "open", "name": "Open", `+example+`, "network": [{"host": "*.example.org"}]}]`, "")
+	want := `It adds: 3 secret stores, "Vault", "Cloud" and "Open".
+"Vault" connects to: The address you enter for "address", the address you enter for "backup", store.{region}.example.com and any address under example.net, and nothing else.
+"Vault" is told: The key of each secret that's wanted and what you enter for "address", "backup" and "region". It could send all of that, and the secrets it gets, to any address that it connects to.
+! "Vault" reads your login: Its code gets what you enter for "seed", and could show it in a message or send it to any address that it connects to.
+"Vault" uses your login: Firstline adds what you enter for "token" to its requests to the address you enter for "address" and store.{region}.example.com, and doesn't give it to the code.
+"Cloud" connects to: api.example.org, and nothing else.
+"Cloud" is told: The key of each secret that's wanted.
+! "Cloud" reads your login: Its code gets what you enter for "seed", and could show it in a message or send it to api.example.org.
+"Open" is told: The key of each secret that's wanted. It could send all of that, and the secrets it gets, to any address that it connects to.
+`
+	got := written(Lines(f))
+	for line := range strings.Lines(want) {
+		if !strings.Contains("\n"+got, "\n"+line) {
+			t.Errorf("no %s in\n%s", line, got)
+		}
+	}
+	if got := strings.Join(Allows(f), ", "); got != "store.{region}.example.com, *.example.net, read acme.vault.seed, api.example.org, read acme.cloud.seed, *.example.org" {
+		t.Error(got)
 	}
 }

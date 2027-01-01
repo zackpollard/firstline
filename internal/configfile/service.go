@@ -15,6 +15,8 @@ import (
 	"github.com/zackpollard/firstline/internal/clock"
 	"github.com/zackpollard/firstline/internal/core"
 	"github.com/zackpollard/firstline/internal/domain"
+	plugins "github.com/zackpollard/firstline/internal/plugin/service"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
 	"github.com/zackpollard/firstline/internal/secretbox"
 	"github.com/zackpollard/firstline/internal/store"
 )
@@ -29,6 +31,8 @@ type Deps struct {
 	Clock     clock.Clock
 	Log       *slog.Logger
 	PublicURL *url.URL
+	// Plugins installs the plugins that the files name. Without it they can't have code.
+	Plugins *plugins.Service
 	// Lookup reads the environment, for ${VAR}.
 	Lookup func(string) (string, bool)
 	// OIDCIssuer is who signs people in, or empty when that's off.
@@ -181,6 +185,9 @@ type apply struct {
 	// A monitor that's on and not in the files fails the apply only when this apply takes its
 	// usable request away.
 	requestUsableBefore map[string]bool
+	changed             []pluginFile // the pinned ones that this apply installs or updates
+	// kinds are the secret stores of the pinned plugins. They come before those that run in this process.
+	kinds map[string]secretstores.Definition
 }
 
 const adoptionKey = "configfile.adopted"
@@ -229,7 +236,10 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 				a.runners[r.Name] = r.ID
 			}
 		}
-		f.validate(s.Deps, a.runners)
+		if a.kinds, err = storesOf(ctx, s.installs(), pinned); err != nil {
+			return err
+		}
+		f.validate(s.Deps, a.requestService(), a.runners)
 		if err := errors.Join(f.errors...); err != nil {
 			return err
 		}
@@ -250,7 +260,7 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 		if err != nil {
 			return err
 		}
-		for _, fn := range []func(context.Context) error{a.setPlugins, a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.checkAppReports, a.sectionsAndSettings} {
+		for _, fn := range []func(context.Context) error{a.setPlugins, a.infrastructure, a.setSources, a.setMonitors, a.setPingKey, a.setRules, a.setUsers, a.onCall, a.knowledge, a.repositories, a.namedRequests, a.pluginsSuit, a.checkAppReports, a.sectionsAndSettings} {
 			if err := fn(ctx); err != nil {
 				return err
 			}
@@ -296,6 +306,12 @@ func (s *Service) apply(ctx context.Context, dir string, data map[string]string,
 	})
 	if err != nil && !errors.Is(err, errDryRollback) {
 		return nil, "", err
+	}
+	if !dry && len(a.plan) > 0 {
+		// It's saved. Whatever looks at the plugins next makes up for a failure.
+		if err := s.installs().Sync(ctx); err != nil {
+			s.Log.Warn("Could not look which plugins are installed", "error", err)
+		}
 	}
 	slices.Sort(a.plan)
 	return a.plan, a.said(), nil

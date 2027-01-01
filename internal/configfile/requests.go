@@ -10,6 +10,7 @@ import (
 
 	"github.com/zackpollard/firstline/internal/domain"
 	"github.com/zackpollard/firstline/internal/requests"
+	"github.com/zackpollard/firstline/internal/requests/secretstores"
 )
 
 // mergeNamed leaves what's there for a skipped item, as long as that still works.
@@ -55,6 +56,13 @@ func mergeNamed[T any](a *apply, managed map[string]bool, kind string, rows []T,
 
 func (d Deps) requestService() requests.Service {
 	return requests.Service{DB: d.Store, Box: d.Box, Clock: d.Clock, Log: d.Log}
+}
+
+// requestService also knows the stores of the pinned plugins.
+func (a *apply) requestService() requests.Service {
+	s := a.Deps.requestService()
+	s.Kinds = func(name string) (secretstores.Definition, bool) { d, ok := a.kinds[name]; return d, ok }
+	return s
 }
 
 func (a *apply) namedRequests(ctx context.Context) error {

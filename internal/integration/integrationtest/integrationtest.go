@@ -28,6 +28,12 @@ const patience = 2 * time.Second
 
 // Server gives every request the same answer, and keeps it.
 type Server struct {
+	// Works answers the way the real service does, as many requests as Good says. What comes after those gets
+	// what the fields below say.
+	Works http.Handler
+	Good  int
+	// Breaks ends the answer that Works gives in the middle.
+	Breaks bool
 	// Status is what it answers with. 0 means that nobody can reach it.
 	Status int
 	// Hang leaves every request without an answer until its context ends.
@@ -39,9 +45,11 @@ type Server struct {
 	mu   sync.Mutex
 	sent []Sent
 	stop chan struct{}
+	bad  func() // hears of each request that Works doesn't get
 }
 
 type Sent struct {
+	Method string
 	Host   string
 	Header http.Header
 	Body   []byte
@@ -54,13 +62,17 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 		r.Body.Close()
 	}
 	s.mu.Lock()
-	s.sent = append(s.sent, Sent{r.URL.Host, r.Header.Clone(), body})
+	s.sent = append(s.sent, Sent{r.Method, r.URL.Host, r.Header.Clone(), body})
+	good := s.Works != nil && len(s.sent) <= s.Good
 	if s.stop == nil {
 		s.stop = make(chan struct{})
 	}
 	stop := s.stop
 	s.mu.Unlock()
-	if s.Hang {
+	if !good && s.bad != nil {
+		s.bad()
+	}
+	if s.Hang && !good {
 		select {
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
@@ -70,6 +82,9 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if err := r.Context().Err(); err != nil {
 		return nil, err
+	}
+	if good || s.Breaks {
+		return s.works(r, body, good), nil
 	}
 	if s.Status == 0 {
 		return nil, errors.New("can't reach " + r.URL.String() + ", which said " + Secret)
@@ -84,6 +99,38 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 		Body:   io.NopCloser(answer),
 	}, nil
 }
+
+// works lets the real service answer.
+func (s *Server) works(r *http.Request, body []byte, whole bool) *http.Response {
+	asked := r.Clone(r.Context())
+	asked.Body = io.NopCloser(bytes.NewReader(body))
+	w := &writer{header: http.Header{}, status: http.StatusOK}
+	s.Works.ServeHTTP(w, asked)
+	var answer io.Reader = &w.body
+	if !whole {
+		answer = io.MultiReader(bytes.NewReader(w.body.Bytes()[:w.body.Len()/2]), broken{})
+	}
+	return &http.Response{
+		Request: r, StatusCode: w.status, Status: fmt.Sprint(w.status), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: w.header, Body: io.NopCloser(answer),
+	}
+}
+
+// writer keeps what a handler answers.
+type writer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (w *writer) Header() http.Header         { return w.header }
+func (w *writer) WriteHeader(status int)      { w.status = status }
+func (w *writer) Write(p []byte) (int, error) { return w.body.Write(p) }
+
+// broken is where a connection ends too early.
+type broken struct{}
+
+func (broken) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 // tooMuch is what no provider reads of one answer.
 const tooMuch = 32 << 20
@@ -132,14 +179,32 @@ func (s *Server) Runtime(log *slog.Logger) integration.Runtime {
 // Notices reports whether do returns once its context has ended, with a server that never
 // answers.
 func Notices(do func(context.Context, *Server)) bool {
+	return NoticesContext(context.Background(), do)
+}
+
+// NoticesContext also stops the call when the author interrupts a test.
+func NoticesContext(ctx context.Context, do func(context.Context, *Server)) bool {
 	s := &Server{Hang: true}
 	defer s.end()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer cancel()
+	return ends(func() { do(ctx, s) })
+}
+
+// NoticesLater is Notices with a service that answers so many requests before it falls silent.
+func NoticesLater(ctx context.Context, works http.Handler, good int, do func(context.Context, *Server)) bool {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := &Server{Works: works, Good: good, Hang: true, bad: cancel}
+	defer s.end()
+	return ends(func() { do(ctx, s) })
+}
+
+func ends(do func()) bool {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		do(ctx, s)
+		do()
 	}()
 	select {
 	case <-done:

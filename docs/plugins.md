@@ -7,7 +7,9 @@ A plugin is one JSON file that teaches Firstline about an app. Somebody who know
 - **Check rules**: what a failing check of the app means.
 - **Tool servers**: where the app's own MCP server is.
 
-There's no code in a plugin. Firstline refuses a file that brings some, so a file can't do more than its contents say. Everything that comes out of one is a copy that you can read and change.
+Everything that comes out of one is a copy that you can read and change. Most have no code, so they can't do more than their contents say.
+
+A plugin can also bring code that adds a **secret store**: a place where you keep passwords and keys, which Firstline then reads like the ones that are built in. [What that code can and can't do](security.md#the-code-of-plugins) is on the security page.
 
 ## Where to get one
 
@@ -47,7 +49,7 @@ A key you enter is kept like any other stored secret, sealed and with the hosts 
 
 **Updating.** Choose the newer file on the same page. Nothing updates by itself, and Firstline doesn't look for newer ones. You see what's new since your version and what differs for each thing: what it was, what it is now, and what you have if you changed it. For each one you choose to keep yours or to replace it. One you changed stays unless you say otherwise. So does a check rule, because it counts at once, and the page says for which checks. So does a request that an [app report](monitoring.md#what-an-app-says-about-itself) sends, because the monitor would send the new one without asking. The page names the monitor, and one that the monitor couldn't send isn't offered. One that's replaced starts weak again: a request asks, a runbook is a draft, and a tool server is off. If the server has moved to another address, also to another path on the same host, its login is gone and each of its tools counts as dangerous.
 
-An update goes by the ID in the file, and anybody can write that one. So the page says who made the one you have and where you got it. If the new file says something else about its name, author or page, is older, or is another file with the same version, you get a warning, nothing is ticked, and your login isn't chosen for it.
+An update goes by the ID in the file, and anybody can write that one. So the page says who made the one you have and where you got it. If the new file says something else about its name, author or page, is older, or is another file with the same version, you get a warning, nothing is ticked, and no login is chosen for what you tick. A [secret store](security.md#the-code-of-plugins) that's set up with the plugin's code is something else: if the name, author and page are the same, it goes on with the new file and the login it has. The page names each store that does.
 
 **Going back.** The menu on its page goes back to the version before, once. What the update replaced is as it was, and what it added is gone. A monitor that sends a replaced request sends the earlier one again, and Firstline names that monitor before you go back. What somebody changed or added since the update stays. So does what the update added and somebody has set up by now: a request that may run without asking or goes through a runner, a request that an app report sends, a runbook that was taken over, a tool server that's on or has a login. A request whose secret is gone, or may not go there any more, stays as well. Whether a replaced request asks and what a tool server's tools may do go back to how they were. Firstline names what stayed.
 
@@ -58,6 +60,17 @@ An update goes by the ID in the file, and anybody can write that one. So the pag
 Installing, updating, switching and removing need an admin who's signed in. An API token can't do it. Each one is in the audit log with the file's SHA-256.
 
 If the file in the database is no longer the one that was installed, the plugin's page says so and nothing can be added from it. That also happens after a restore without the secret key. Choose the same file once more to go on. What came from it stays.
+
+## One with code
+
+You add it like any other. What you agree to says what its code is told, where it can send requests and what it gives back. There's nothing to pick. After that, its store is one more kind under **Settings > Secrets > Connect a store**, with "Plugin by" and its author beside it.
+
+- **Its page** says who uses it. If the code stops with a mistake, or writes something down, you find the text there. Tell the author, because you can't repair it.
+- **An update** is refused if it would take away something that you use. The page names it.
+- **Your login belongs to the plugin that you entered it for.** If you put somebody else's file in its place, enter the login again.
+- **Removing it** stops what uses it. What you entered stays, and only the very same file gets it again.
+- **Switching it off** stops its code. A request that needs one of its secrets fails until it's on again.
+- By default its code runs only if the server can lock it in, which takes Linux. If yours can't, read [what allowing it without the lock means](security.md#the-code-of-plugins) before you change that setting.
 
 ## From config files
 
@@ -109,7 +122,9 @@ content.requests[0].url: a secret can't be part of an address. Put it in a heade
 
 **5. Share it.** `firstline plugin pack my-app` runs the tests and writes `my-app-0.1.0.json` and its SHA-256. Put the file wherever people can download it, and the SHA-256 beside its description. The same folder always makes the same file. For a change, raise `version` first.
 
-Two whole ones are in [plugins/examples](../plugins/examples): [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
+For one with code, see [Writing a plugin with code](plugins-code.md).
+
+Two whole ones without any are in [plugins/examples](../plugins/examples): [Immich](../plugins/examples/immich) and [Home Assistant](../plugins/examples/home-assistant).
 
 ### What makes a good one
 
@@ -129,11 +144,12 @@ Two whole ones are in [plugins/examples](../plugins/examples): [Immich](../plugi
 | `id`         | 2 to 32 lowercase letters, digits and dashes, with a letter first. An update goes by it, so it never changes. It can't be `firstline`, `add` or `look`, or start with `firstline-` |
 | `name`       | up to 80 characters                                                                                                                                                                |
 | `version`    | three numbers, such as `1.0.0`, optionally with something such as `-beta.1` after them                                                                                             |
-| `by`, `home` | who made it, and an `https://` address where people find out more. Optional                                                                                                        |
+| `by`, `home` | who made it, and an `https://` address where people find out more. Required with code, optional without it                                                                         |
 | `needs`      | the oldest Firstline that it works with, in quotes, such as `"1.2"`. Optional                                                                                                      |
-| `content`    | `fields`, `requests`, `runbooks`, `checkRules` and `toolServers`. At least one thing to pick                                                                                       |
+| `provides`   | what its code adds. See [Writing a plugin with code](plugins-code.md)                                                                                                              |
+| `content`    | `fields`, `requests`, `runbooks`, `checkRules` and `toolServers`. Optional with code. Otherwise at least one thing to pick                                                         |
 
-Limits: 256 KB, 32 levels deep, 20 fields and 50 of each other thing. An address and a header's value have up to 2,000 characters. Text has to be UTF-8 without characters that nobody can see. YAML anchors aren't read, and a text that looks like a number needs quotes.
+A file can have up to 256 KB without code and 2 MB with code. It can be 32 levels deep, with 20 content fields and 50 of each other kind of content. An address and a header's value have up to 2,000 characters. Text has to be UTF-8 without characters that nobody can see. YAML anchors aren't read, and a text that looks like a number needs quotes.
 
 ### Fields
 
@@ -245,4 +261,4 @@ It fails if the request would go somewhere else, if a field isn't in the answer,
 
 `format: 1` is a promise. A file that installs today installs in every later release. Later releases can add keys and allow more, but don't change what a key means. If something ever has to change, that's `format: 2` beside this one.
 
-A file that needs a newer Firstline, because of its `format` or `needs`, is refused with that reason. So is one that brings code, which no Firstline takes yet.
+A file that needs a newer Firstline, because of its `format` or `needs`, is refused with that reason. Firstline takes JavaScript. You can't install a WebAssembly module yet.

@@ -1999,6 +1999,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugin-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether every server can lock a plugin's process, and what an admin decided about those that can't
+         * @description Needs the admin role.
+         */
+        get: operations["getPluginLock"];
+        /**
+         * Let plugins' code run on servers that can't lock its process, or take that back
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
+         */
+        put: operations["putPluginLock"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugins": {
         parameters: {
             query?: never;
@@ -2034,7 +2058,7 @@ export interface paths {
         put?: never;
         /**
          * See what a plugin's file would bring, without changing anything
-         * @description Needs the admin role.
+         * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["lookAtPlugin"];
         delete?: never;
@@ -2105,6 +2129,26 @@ export interface paths {
          * @description Needs the admin role. May ask for the passkey of somebody who turned that on.
          */
         post: operations["switchPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a plugin's code did when it failed or wrote something down
+         * @description Needs the admin role.
+         */
+        get: operations["getPluginRuns"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3416,6 +3460,10 @@ export interface components {
             seq: number;
         };
         Catalog: {
+            /** @description The revision of each plugin that's installed, by its ID. A store's login belongs to its plugin, so whoever enters one compares this with what the plugin's provider says */
+            readonly installed?: {
+                [key: string]: string;
+            };
             managed?: {
                 [key: string]: boolean;
             };
@@ -4997,8 +5045,12 @@ export interface components {
             /** @description The file that it can go back to. Going back has to name it */
             beforeSha256: string;
             by: string;
+            /** @description Why its code doesn't run on this computer */
+            cannotRun: string;
             /** @description Why this file may not be the installed one's next version */
             doubts: string[];
+            /** @description The one with the same ID that was removed last, if something here still uses it */
+            earlier?: components["schemas"]["PluginEarlier"];
             enabled: boolean;
             fields: components["schemas"]["PluginField"][];
             home: string;
@@ -5017,11 +5069,22 @@ export interface components {
             name: string;
             origin: string;
             problem: string;
+            /** @description What its code adds */
+            provides: components["schemas"]["PluginProvided"][];
             /** @description What the installed one says about itself, if this file would take its place */
             replaces?: components["schemas"]["PluginMade"];
             sha256: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description What's set up here with a kind of this plugin's, also from before it was removed */
+            uses: components["schemas"]["PluginUse"][];
+            version: string;
+        };
+        PluginEarlier: {
+            /** Format: date-time */
+            at: string;
+            /** @description It's this very file, and everything that's set up with it can go on */
+            same: boolean;
             version: string;
         };
         PluginField: {
@@ -5098,13 +5161,40 @@ export interface components {
             about: string;
             new: boolean;
             text: string;
+            /** @description Most plugins don't need this, so think about it */
+            warn?: boolean;
+        };
+        PluginLock: {
+            /** @description Code runs on those too */
+            allowed: boolean;
+            /** Format: date-time */
+            at?: string;
+            by: components["schemas"]["Actor"];
+            /**
+             * Format: int64
+             * @description How many servers there are
+             */
+            replicas: number;
+            /**
+             * Format: int64
+             * @description How many of them can't lock a plugin's process
+             */
+            without: number;
+        };
+        PluginLockChange: {
+            /** @description Run plugins' code on servers that can't lock its process too */
+            allowed: boolean;
         };
         PluginLook: {
             /** @description Stands for the lines. Send it back with the file to agree to them */
             agreement: string;
             by: string;
+            /** @description Why its code doesn't run on this computer */
+            cannotRun: string;
             /** @description Why this file may not be the installed one's next version */
             doubts: string[];
+            /** @description The one with the same ID that was removed last, if something here still uses it */
+            earlier?: components["schemas"]["PluginEarlier"];
             fields: components["schemas"]["PluginField"][];
             /** @description The file. Send it back unchanged to install it */
             file: string;
@@ -5123,9 +5213,13 @@ export interface components {
             managed: boolean;
             name: string;
             origin: string;
+            /** @description What its code adds */
+            provides: components["schemas"]["PluginProvided"][];
             /** @description What the installed one says about itself, if this file would take its place */
             replaces?: components["schemas"]["PluginMade"];
             sha256: string;
+            /** @description What's set up here with a kind of this plugin's, also from before it was removed */
+            uses: components["schemas"]["PluginUse"][];
             version: string;
         };
         PluginLookBody: {
@@ -5174,10 +5268,33 @@ export interface components {
             /** @description Let its tools do what the plugin suggests. Otherwise each one counts as dangerous, and the policy decides about those */
             suggested?: boolean;
         };
+        PluginProvided: {
+            description: string;
+            /** @description What it is, such as secretStore */
+            family: string;
+            kind: string;
+            name: string;
+        };
         PluginRef: {
             by: string;
             id: string;
             name: string;
+            /** @description Changes when the plugin is updated, or removed and installed again. The catalog of requests has the same under installed */
+            revision?: string;
+            version: string;
+        };
+        PluginRun: {
+            /** Format: date-time */
+            at: string;
+            /** @description How its code failed, or empty. The text is the plugin's own */
+            crash: string;
+            function: string;
+            /** @description Which of the things that the plugin adds */
+            kind: string;
+            /** @description It was another file than the one that's installed now */
+            other: boolean;
+            /** @description What its code wrote with console.log */
+            said: string;
             version: string;
         };
         PluginSecretAnswer: {
@@ -5191,6 +5308,11 @@ export interface components {
         };
         PluginSummary: {
             by: string;
+            /**
+             * Format: date-time
+             * @description When its code last stopped with a mistake
+             */
+            crashedAt?: string;
             enabled: boolean;
             home: string;
             id: string;
@@ -5207,6 +5329,11 @@ export interface components {
             requests: string[];
             /** Format: date-time */
             updatedAt: string;
+            /**
+             * Format: int64
+             * @description How many things here use what its code adds
+             */
+            uses: number;
             version: string;
         };
         PluginSwitch: {
@@ -5230,6 +5357,15 @@ export interface components {
             values?: {
                 [key: string]: string;
             };
+        };
+        PluginUse: {
+            /** @description Its login has to be entered again, because it was entered for another file */
+            again: boolean;
+            family: string;
+            /** @description This file doesn't provide its kind */
+            gone: boolean;
+            kind: string;
+            name: string;
         };
         PolicyAnswer: {
             effect: string;
@@ -6428,22 +6564,28 @@ export type PingKeyBody = components['schemas']['PingKeyBody'];
 export type PluginBack = components['schemas']['PluginBack'];
 export type PluginChanged = components['schemas']['PluginChanged'];
 export type PluginDetail = components['schemas']['PluginDetail'];
+export type PluginEarlier = components['schemas']['PluginEarlier'];
 export type PluginField = components['schemas']['PluginField'];
 export type PluginItem = components['schemas']['PluginItem'];
 export type PluginKept = components['schemas']['PluginKept'];
 export type PluginLeft = components['schemas']['PluginLeft'];
 export type PluginLine = components['schemas']['PluginLine'];
+export type PluginLock = components['schemas']['PluginLock'];
+export type PluginLockChange = components['schemas']['PluginLockChange'];
 export type PluginLook = components['schemas']['PluginLook'];
 export type PluginLookBody = components['schemas']['PluginLookBody'];
 export type PluginMade = components['schemas']['PluginMade'];
 export type PluginOrder = components['schemas']['PluginOrder'];
 export type PluginPick = components['schemas']['PluginPick'];
+export type PluginProvided = components['schemas']['PluginProvided'];
 export type PluginRef = components['schemas']['PluginRef'];
+export type PluginRun = components['schemas']['PluginRun'];
 export type PluginSecretAnswer = components['schemas']['PluginSecretAnswer'];
 export type PluginSource = components['schemas']['PluginSource'];
 export type PluginSummary = components['schemas']['PluginSummary'];
 export type PluginSwitch = components['schemas']['PluginSwitch'];
 export type PluginUpdate = components['schemas']['PluginUpdate'];
+export type PluginUse = components['schemas']['PluginUse'];
 export type PolicyAnswer = components['schemas']['PolicyAnswer'];
 export type PolicyRule = components['schemas']['PolicyRule'];
 export type PolicyTest = components['schemas']['PolicyTest'];
@@ -10507,6 +10649,68 @@ export interface operations {
             };
         };
     };
+    getPluginLock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginLock"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putPluginLock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginLockChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginLock"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     listPlugins: {
         parameters: {
             query?: never;
@@ -10762,6 +10966,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getPluginRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginRun"][];
+                };
             };
             /** @description Error */
             default: {

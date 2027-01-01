@@ -33,6 +33,7 @@ internal/
   tools/                  tool registry, invocation, approvals. platform tools live here
   codehost/               starts and follows approved changes. One package per code host
   repository/             Git reads, exact edits and each replica’s bare cache
+  plugin/                 other people's code. api/ is what it's given and returns, script/ runs JavaScript, module/ runs WebAssembly, cage/ locks its process, run/ starts that and answers it, fit/ makes providers out of a file with code
   mcp/                    MCP server over the registry, and the client for operator-connected servers
   responder/              orchestrator, brief, limits. engines/ holds one package per engine
   runnerproto/            wire messages and signing shared by both ends
@@ -49,6 +50,8 @@ internal/
   api/                    console REST API (huma), SSE, and the HTTP mux for everything
   app/                    wires packages together; owns loops and shutdown
   webui/                  embeds the built console
+  advisories/             not in the binary. What the workflow "Advisories" runs
+kit/                      what authors of plugins build with, in go/ and rust/. Neither is part of the binary
 plugins/                  plugins for people to install. examples/ has the folders that they're packed from, which CI tests
 web/                      SvelteKit console (static adapter), served at /app
 apps/                     the apps. contract/ holds the examples that they and the server test against
@@ -133,7 +136,7 @@ When a `recall` answer would exceed the tool's size limit, it sets `more` and le
 
 What's paused doesn't count anywhere: rules are passed over (`CheckRule.Matches`), runbooks and tool servers say so with `Counts`, and a request isn't offered and isn't sent, even if its call was approved before the plugin was switched off. A runbook with `draft` doesn't count either, and no line from the experience can go into it until somebody takes it over.
 
-`plugin/file` holds the types that authors write, apart from Firstline's own, because the file is a public format. `testdata/1` has files that every later release has to take. Add one for each new part of the format, and never change one.
+`plugin/file` holds the types that authors write, apart from Firstline's own, because the file is a public format. `testdata/1` has files that every later release has to take, and those with code are in `testdata/1/code`. Add one for each new part of the format, and never change one.
 
 **Previewing configuration.** `firstline apply --dry-run` writes nothing. It refuses a database whose schema is behind or ahead of this binary, and creates neither a database nor a key. All changes in the preview roll back. It doesn't try the login of a secret store, and says so when it would add or change one.
 
@@ -800,3 +803,94 @@ A script can also ask for a secret that isn't allowed on its runner. `requests.C
 - Each store and each entry under Secret access has its own version in the catalog, `store:<name>` and `secret:<name>`, renewed when its settings, its login, its switch or its reference change. A secret that Firstline holds itself also binds the sealed value. Dispatch compares all of it, and `CommandValues` looks up once more that an admin decided.
 - A rejected key is refused to runs and tokens for the rest of the incident, until a person writes to the responder or answers a question after that. Why somebody rejected something never counts, in the console or in chat. A key is the same one in another spelling that the store takes for it (`Definition.Plain`). An ID instead of a name isn't recognised, nor a section that could be left out, because only the store knows what they stand for.
 - The binding of such a call to its runner has one more element than that of other commands. A version from before 0.14 computes another one, so it withdraws the call instead of letting any responder approve it. It also drops `askForKeys` when it saves the catalog, which leaves the switch off.
+
+## Plugins
+
+Admins can install JavaScript plugins. `plugin/fit` makes secret stores out of them. A WebAssembly module can't be installed yet. The engine runs JavaScript and WebAssembly that Firstline didn't write, so the server treats a plugin's process like a stranger on the network. What's below is true for both, unless it names one.
+
+**The process.** Each plugin has one per replica. It's this same binary, started as `plugin-child <role>` before anything else is read. It ends after a minute without a call. It gets no environment and no open files besides the two pipes. First it locks itself (`plugin/cage`), then it says whether that worked, and only then it gets the code. The server calls `Host.AllowUnlocked` when an admin [allows code to run without the lock](security.md#the-code-of-plugins) in Settings. Turning that off stops any unlocked processes at once. The author's tools allow code to run without the lock in a folder of their own. After one that couldn't lock itself none starts for a minute. macOS, Windows, other processors and builds with cgo or `-race` have no lock and say so.
+
+**The lock** is for good and needs no rights: no files, sockets, programs or shared memory, 192 MB for data and not more than 64 MB in one go (the kernel's own limit lets a single large piece through), no `mprotect` (which gets around that limit), no memory that runs as code, and a seccomp filter with the calls that Go's runtime makes. Nothing limits the threads of a process whose code got out of the language. Each takes some 24 KB from the kernel, and if a container runs out of memory by that, the kernel ends this process, and on Kubernetes the whole container. A Go release can need another call. Then the job "plugins" in CI fails. It runs the attacks on real computers with either processor, in 512 MB. Scripts alone need about 170 of that, and compiling AWS's library while pages go out about 330.
+
+**The server's secrets.** The server isn't dumpable, so another process of its user can't read its memory or environment. In the image tini has that environment too. Its file can be run and not read, which closes it in the same way, and `env` starts it because Docker's own rights would undo that. The workflow "Image" checks it.
+
+**The pipe** (`plugin/run/frame.go`) changes with any release, because both ends are the same binary. After a call or an answer one frame of that call is due, and one more after the word to stop, which can cross a question on its way. Any other one ends the process, and sizes are checked before anything is read. The server reads what's due whether or not somebody waits for it. No write, start or call waits without a limit.
+
+**Two seconds of calculating** are seconds of a processor on Linux, so a busy computer isn't held against the code. Elsewhere they're by the clock. Either way the call's own time ends it. A script stops when it's told to and a module doesn't, so that ends the module's process, and the calls beside it with it. The seconds belong to the process, not to a call. So if a module's call had company, it's blamed only after it ran once more alone, or if it had changed something before.
+
+**The scope.** What a call may ask for is in a `run.Scope` that's made for that call alone: addresses, the logins that Firstline adds there, and the limits. Its transport has to come from `internal/outbound`, which limits an answer's headers while they arrive. Its `Report` says what the server saw itself, whatever the code claims. For a page that's one of four: nothing left, nobody knows, the service said no, or it said yes. Whoever sends pages goes by that, and sends the plain form only after "nothing left", with `Scope.Send`, which doesn't count what the code used up. If the code runs a second time in one attempt, both runs get the same `Call.Until`, or the second would take the time for the plain form. A call whose process ended runs once more by itself, unless it had sent a page or something other than a GET.
+
+**How many.** One process is awake at once below 1 GB of memory, two from 1 GB and four from 2 GB, and one more that only channels get. The one that has been idle longest makes room. Otherwise calls wait in order, channels first, on their own time. After five crashes in ten minutes a plugin starts at most every 5 seconds, except for channels. `Host.Close` ends all of it and comes back when nothing is left.
+
+**Words.** `api.Problem` and `api.Crash` hold what the code said. Their `Error()` doesn't, so nothing of it gets into a log by accident. The engine takes a login out of the answers that the code gets, and not out of what the code says: it doesn't know which settings are secret and may be read. So whoever shows a problem, a crash or `Session.Said` masks those first.
+
+**A host starts the program that it's in,** as `plugin-child <role>`, so that program has to call `run.Child` first. In a package whose tests have a host, `TestMain` does it, as in `plugin/kits`. With `-race` there's no lock, so those tests need `AllowUnlocked(true)`, and a module in Go takes ten times as long to compile.
+
+**From a file to a provider.** `plugin/file` reads `provides` and the code, and checks both against each other as far as it can without running anything. `plugin/fit` makes the `Definition` of the family out of that, so the rest of Firstline doesn't know who wrote a store. `fit.Plugin` is one version: `Check` before somebody installs it, `Provide` to put it into the registries, and `Close` once the next version is there. The comment of the package has the order. A few rules are its own:
+
+- What the code keeps in `state` is in the server's memory, for one version of a plugin and one set of settings, until an hour after the last call that worked. If a call fails and the last answer was a 401 or 403, that's dropped. If there was something, the call runs once more without it, unless it had changed something.
+- `check` counts only if Firstline saw a 2xx itself.
+- An `invalid` problem has to name a field from the file. Anything else is a mistake in the code.
+- Every error is in words that begin with the plugin's name, without the secrets that somebody entered or that this request got before. What it wraps has none either.
+- What the code says about a good answer that it doesn't take a secret from only goes to the plugin's page, because the secret can be in it.
+- `Options.Ran` hears of each run. `plugin/service` keeps the last 20 that crashed or wrote something down, until the plugin is removed. An update doesn't clear them, so each says whether it was another file.
+
+**What can't change.** `plugin/api` is what authors write against. `testdata/1/api.json` holds all of it, and a test fails when something in there changes. Limits can go up and never down. `since` in `api.go` names the release that first takes code, so look at it before that one.
+
+**The engines.** The one for JavaScript is pinned to a commit, because it has no releases. wazero, the one for WebAssembly, has some. `.github/scripts/plugins.sh` runs the attacks against the released binary in a small container.
+
+### When an engine has a hole
+
+No scanner reports the advisories of either engine, so the workflow "Advisories" asks both projects every day whether there's one that our version might not have the fix for. `go run ./internal/advisories check` asks the same by hand. If there is one, a pull request brings the update, and a person merges and releases it. Three jobs do that with `internal/advisories`, and none of them runs the updated engine:
+
+| Job | May | Does |
+| --- | --- | --- |
+| `look` | read | Finds the smallest update that has the fixes, and makes the new `go.mod` and `go.sum` |
+| `try` | push, start workflows, set a commit's status | Checks that the two files differ from ours in versions only, commits them and the next version to `fix/plugin-engines`, starts "CI" on that branch and waits for it |
+| `tell` | write issues and pull requests | Opens or changes the pull request |
+
+- **Which update.** The smallest version that the advisories name. If one names none, it's the newest commit, and the pull request says that somebody has to read whether the fix is in there. An update that needs a newer Go, or changes more than versions, is left to a person.
+- **The tests** are the whole workflow "CI", with a token that can only read. It builds and starts the image too when it's started like this. GitHub doesn't show the checks of a run that was started by a dispatch on a pull request, and holds back the runs for a pull request that a workflow opened until somebody approves them. So `try` puts the result on the commit as a status. It only counts for a run of that very commit.
+- **Said once.** There's one pull request at a time, and it's changed in place. If one is closed without merging, nobody asks again about its advisories. The comment `<!-- engines: … -->` at the end of its text remembers which those were. Once somebody else commits to its branch, the branch is left alone.
+- **An issue instead** if there's no update, or if `main` has the fix and the last release doesn't. It works in the same way.
+- **What an advisory says** is a stranger's text. `engines.go` lets the ID, one of four words for how bad it is and a title without special characters through, and nothing else.
+- An advisory that doesn't concern us goes into `seen` in `engines.go`, with the reason.
+
+The repository needs **Allow GitHub Actions to create and approve pull requests**, under Settings > Actions > General. Without it the job `tell` fails and says so. A job that fails, also because GitHub didn't answer, is a mail from GitHub to whoever last changed the schedule in the workflow.
+
+GitHub stops the schedule in a public repository after 60 days without activity, and nothing in the repository can notice that. For that there's the last job: if the secret `ADVISORIES_HEARTBEAT` has an address, it's called after each run in which everything worked. A [heartbeat](monitoring.md) in a Firstline that expects one each day then says when it stops. "Enable workflow" on the workflow's page starts it again.
+
+**Releasing** is a version in ten files, a tag and notes. `.github/scripts/version.sh 1.2.3` writes the version, and the pull request for an engine has that already. A tag `v1.2.3` starts the workflow "Image". It has to come from a person, because a tag that a workflow makes with GitHub's own token starts nothing. The form for a new release on GitHub makes one too.
+
+### WebAssembly
+
+`Host.Script` adds a script, and `Host.Module` a module. Only a module needs `Plugin.Compile` and `Plugin.Ready`, because it takes seconds until it can run. `Compile` also finds a mistake in a script. Everything after that, from `Plugin.Open` on, is the same for both. `testdata/1/module.json` in `plugin/api` holds how a module talks, for whoever writes a kit.
+
+**Compiling** has a process of its own, which makes machine code, runs none of it and ends. One module is compiled at a time, for all plugins together. That takes one of the ordinary places, never the one that only channels get, and whoever waits for a place gets a turn between two modules. The quick ones go first, and one that's new goes last. `Compile` says how long it took, which is what `Host.Module` wants to know after a restart. 0 stands for an install, which has the tighter limits.
+
+| Process | Data | In one go | Of a processor |
+| --- | --- | --- | --- |
+| Runs a script | 192 MB | 64 MB | 2 s between two requests |
+| Runs a module | 272 MB, and up to 64 MB for each call | 96 MB, and 64 MB after the second lock | 2 s between two requests |
+| Compiles a new one | 352 MB | 96 MB | 20 s |
+| Compiles one that was let in | 384 MB | 96 MB | 40 s |
+
+- AWS's library makes a module of 14 MB and takes 3 to 5 s and 240 MB. The limit counts more than what's in use, some 340 MB there. Just below what a module needs it sometimes gets through, so the limits have room above that.
+- **Modules need 1 GB for the container.** In 512 MB two of them that take all they may are more than there is, and so is one beside another that's compiled. The kernel then ends a plugin's process before the server, but on Kubernetes the whole container. Scripts are fine there.
+- Whoever has waited for a place for more than a second gets the next one: until then, no other plugin's process takes new calls, only pages. Otherwise a plugin whose calls overlap would keep its place for ever.
+- A refusal is remembered until the plugin is closed: it isn't a module, needs more than its limit, or doesn't start. If something else ended the process, usually a computer without memory or threads, it's tried again, each time after twice the wait. So is one that isn't done after 5 minutes by the clock. A call that waited in vain gets `ErrCompiling`.
+- **Machine code is in the server's memory and nowhere else**, so nobody who can write to a disk or to the database can plant any. Each replica makes its own, again after each restart. wazero wants a folder for that. `plugin/module/kept.go` fills a private field of it instead, and a test fails when an update moves that field. If a process can't load machine code that worked before, it's made again. If it never worked, the module is refused.
+
+**The lock has two steps.** Machine code has to get into memory that can run, which is what the lock is there to refuse. So a module's process may do that until `cage.Seal` puts the filter for scripts on top of its own, and it does so before the first instruction of the module. The server believes nothing before the process said that this worked too. A process that compiles never gets such memory. wazero asks for it when it's done, and the filter answers that it worked and does nothing.
+
+**What a module has.** Its memory is made for one call and gone after it, so two calls never see each other, and only `state` stays. It has WASI's clock, random numbers and output, and no files, arguments or environment. All the calls of a process share what its limit leaves, counted by `module.Program.Share`. So too much memory ends a call with a message, and not the process with the plugin's other calls. If others had the rest, the call runs once more alone. Two things aren't counted, because wazero has no limit for them: the stack of a function that calls itself without end, and a table with millions of entries. They end the process, and each call in it that hasn't sent anything runs again in the next one.
+
+**The digest** of a module comes from the process that unpacked it. The server only looks whether it can be one, because it never unpacks a module itself. What an admin agrees to is the digest of the whole file, which the server makes.
+
+**Why it crashed** is what the language printed, with the engine's reason below it. If the engine ended the module, for example at a place outside of its memory, that comes first and the author's own lines are below.
+
+**Collecting garbage** has to wait for a module that calculates, and everybody else waits for that. So a module's process does it only while nobody calculates, or once it runs out of memory. A call beside one that calculates without end can still wait for it, up to its 2 seconds.
+
+**Updating wazero** can move the field, name machine code in another way, or need another call of the kernel, more memory or more time. The tests of `plugin/module` and the job "plugins" show each of these. The job also prints what compiling AWS's library took.
+
+**The kits.** `kit/go` (Go and TinyGo) and `kit/rust` make WebAssembly modules, and authors take them from here. A module keeps the kit that it was built with for years, so a kit says only what every Firstline since the first with modules understands. A new field in `plugin/api` also belongs into both kits, and their tests fail until it's there. `.github/scripts/kits.sh oldest` runs all of it with the oldest versions that the kits name, as CI does, and `newest` with the newest there are, which the workflow "Kits" does every week. It builds modules in all three languages and runs them in the tests of `plugin/kits`, through `plugin/run` and in a locked process. By hand that's `CGO_ENABLED=0 FIRSTLINE_TEST_KITS=<folder> go test ./internal/plugin/kits`, and without the variable those tests are skipped.

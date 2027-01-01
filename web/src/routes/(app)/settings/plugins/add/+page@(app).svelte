@@ -10,6 +10,7 @@
 	import Origin from '#lib/plugins/Origin.svelte';
 	import { isAgain, ownPlugins, stepOf, textOf } from '#lib/plugins/plugins.ts';
 	import Review from '#lib/plugins/Review.svelte';
+	import Uses from '#lib/plugins/Uses.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		Button,
@@ -159,9 +160,10 @@
 				<ul class="space-y-1.5">
 					{#each looked.doubts as doubt (doubt)}<li class="wrap-anywhere">{visible(doubt)}</li>{/each}
 				</ul>
-				<p class="mt-1.5">So nothing is ticked, and your login isn't chosen for it.</p>
+				{#if looked.items.length}<p class="mt-1.5">So nothing is ticked, and no login is chosen for what you tick.</p>{/if}
 			</Notice>
 		{/if}
+		<div class="mb-8 max-w-2xl space-y-3 empty:hidden"><Uses look={looked} /></div>
 		<div class="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr]">
 			<Section
 				title={step === 'install' || isAgain(looked)
@@ -174,6 +176,11 @@
 					<Lines lines={looked.lines} />
 				{:else}
 					{#if news.length}<Lines lines={news} />{:else}<p>Nothing. It says the same here as the one you have.</p>{/if}
+					{#if looked.provides.length}
+						<p class="mt-3 max-w-prose text-ink-2">
+							What its code does within that may have changed, and Firstline can't tell you how. The author's page may.
+						</p>
+					{/if}
 					{#if news.length < looked.lines.length}
 						<details class="mt-3">
 							<summary class="inline-block cursor-pointer text-ink-2 underline underline-offset-4 hover:text-ink">

@@ -1,0 +1,82 @@
+name: Advisories
+
+# Asks every day whether the engines that run plugins have a security advisory that our version might not
+# have the fix for. If so, it opens a pull request with the update, or an issue if there's none. Nothing
+# merges or releases by itself. docs/architecture.md has more under "When an engine has a hole".
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Two at once would open two of everything.
+concurrency: { group: advisories }
+
+jobs:
+  # An update is a stranger's new code. Only the workflow "CI" runs it, with a token that can only read,
+  # and nothing comes back from there but whether it passed. What these jobs run is from main.
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read, issues: read, pull-requests: read }
+    outputs:
+      plan: ${{ steps.look.outputs.plan }}
+      try: ${{ steps.look.outputs.try }}
+      tell: ${{ steps.look.outputs.tell }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false } # with the branch of the pull request, and all tags
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod, cache: false }
+      - id: look
+        run: go run ./internal/advisories look
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+
+  try:
+    needs: look
+    if: needs.look.outputs.try == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions: { contents: write, actions: write, statuses: write }
+    outputs:
+      result: ${{ steps.try.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # what's on the branch can need another one
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod, cache: false }
+      - id: try
+        run: go run ./internal/advisories try
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.look.outputs.plan }}
+
+  tell:
+    needs: [look, try]
+    if: ${{ !failure() && !cancelled() && needs.look.outputs.tell == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, issues: write, pull-requests: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod, cache: false }
+      - run: go run ./internal/advisories tell
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.look.outputs.plan }}
+          RESULT: ${{ needs.try.outputs.result }}
+
+  # GitHub stops this workflow after 60 days without a commit, and says nothing here. A heartbeat in a
+  # Firstline, or anything else that expects a request each day, notices. Without the secret nobody does.
+  heartbeat:
+    needs: [look, try, tell]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: '[[ -z $HEARTBEAT ]] || curl --silent --show-error --fail --max-time 20 --retry 5 --output /dev/null "$HEARTBEAT"'
+        env: { HEARTBEAT: "${{ secrets.ADVISORIES_HEARTBEAT }}" }

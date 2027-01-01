@@ -131,8 +131,9 @@ With `search`, implement `Searcher`, which looks something up on the web. Return
 - If a store takes several spellings of one key, set `Plain`, which gives the one that they share, and use it in `Fetch` too. The responder can't ask again for a key that somebody rejected, and this is how Firstline knows that it's the same one.
 - `List` may return folders or items instead of single secrets. `StoreKey.Key` is then how a key begins, and has to be something that `Pattern` refuses. Set `StoreKey.Name` when the key alone says nothing to people. The responder's search for keys goes through `List` too, if an admin allowed it for the store, so its errors have to be in fixed words.
 - Return `""` when the store answers but doesn't show the value. A placeholder must never pass for one, because Firstline would send it.
-- The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. A store without a login has no such field.
+- The fields of the type `secret`, marked as `Secret`, are the login. It stays when other settings change, unless one of the type `url` does, because that could send it to somebody else. So give every setting that decides where the login goes that type. If it's only a part of an address, such as a region, name it in `Leads` instead. A store without a login has no such field.
 - Return `integration.Invalid` from `Build` for what the fields can't say, such as two ways to sign in at once.
+- `secretstorestest.Problems` holds every store to this, with a service that never says yes. `secretstorestest.ServiceProblems` goes on from there, with a copy of the service that has what it's asked for, and lets each later request go wrong in turn. Your package runs it with a fake that answers the way the service's documentation says. A test makes sure that each store does.
 - A store that holds on to something, such as a process or a connection, needs a `Close() error`. Firstline calls it once for each store that `Build` returned, as soon as it has the secrets.
 
 ## Importers
@@ -149,7 +150,7 @@ With `search`, implement `Searcher`, which looks something up on the web. Return
 
 ## Providers of a plugin
 
-A [plugin](plugins.md) is for what people know about their apps: requests, runbooks, check rules and tool servers. It can't bring code yet, so none adds a provider. The registries are ready for one that does. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program.
+A [plugin](plugins.md) is for what people know about their apps: requests, runbooks, check rules and tool servers. One with code can add a [secret store](plugins-code.md). `internal/plugin/fit` makes it out of the file, and its comment says how to add another family. `Registry.Replace` takes all providers that a plugin has in one family, while Firstline runs, and with none it takes the plugin out. It returns an error where `Register` would stop the program, and `Registry.Check` says the same beforehand. A family with rules of its own has both functions itself, as `secretstores` does, so that they count for a plugin too.
 
 - The kind starts with the plugin's ID and a dot, such as `acme.bell`. No kind that's built in has a dot.
 - The plugin needs a name, an author and a version, none of them with characters that nobody can see. A plugin without providers may leave the author out.
