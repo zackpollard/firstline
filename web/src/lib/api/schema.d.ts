@@ -3928,7 +3928,7 @@ export interface components {
              * @description Empty for a browser
              * @enum {string}
              */
-            platform: "" | "android";
+            platform: "" | "android" | "ios";
             /** @description The app's version */
             version: string;
         };

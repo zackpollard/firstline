@@ -1,0 +1,30 @@
+// Everything about the app that its publisher decides. A file Local.xcconfig next to this one can say it
+// differently without a change that git sees.
+
+// The app's ID. The extension's is this with .page behind it, and the group they share is this with group. in front.
+APP_ID = io.github.zackpollard.firstline
+
+// Where the relay is, without https:// in front.
+RELAY = push.example.com
+
+// The ID of the team at Apple. Empty is enough for the simulator.
+DEVELOPMENT_TEAM =
+
+// The names of their profiles at Apple, for a build that isn't signed by Xcode itself.
+APP_PROFILE =
+PAGE_PROFILE =
+
+// YES once Apple has granted critical alerts for the app and for its extension. Before that, a build with YES can't
+// be signed. It adds the entitlement and lets the app ask people for the permission, and nothing else has to change.
+CRITICAL_ALERTS = NO
+
+// Defaults for local builds. Pass both settings to xcodebuild for an upload.
+MARKETING_VERSION = 0.26.0
+// Every upload to Apple needs a higher one.
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"
+
+RIGHTS = $(RIGHTS_$(CRITICAL_ALERTS))
+RIGHTS_NO = Time-sensitive
+RIGHTS_YES = Critical

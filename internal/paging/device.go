@@ -67,7 +67,7 @@ func (a app) describe(d *domain.Device) {
 	if a.V > 0 {
 		d.Speaks = a.V
 	}
-	if a.Platform == "android" {
+	if a.Platform == "android" || a.Platform == "ios" {
 		d.Platform = a.Platform
 	}
 	if a.Version != "" {

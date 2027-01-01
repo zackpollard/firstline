@@ -145,7 +145,7 @@
 								{#if channel.name !== kind && !can(provider, 'subscription')}<span class="text-ink-2">{kind}</span>{/if}
 								{#if by}<span class="text-sm text-ink-2">{by}</span>{/if}
 								{#if channel.device?.platform}<span class="text-ink-2">
-										Android app
+										{channel.device.platform === 'ios' ? 'iPhone app' : 'Android app'}
 										{visible(channel.device.version)}
 									</span>{/if}
 								{#if channel.id === mine}<span class="ml-1 rounded-sm bg-sunken px-1.5 py-0.5 text-sm">This device</span>{/if}

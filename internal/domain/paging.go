@@ -38,7 +38,7 @@ type Channel struct {
 type Device struct {
 	ChannelID string  `json:"-"`
 	KeyHash   *string `json:"-"`
-	Platform  string  `json:"platform" enum:",android" doc:"Empty for a browser"`
+	Platform  string  `json:"platform" enum:",android,ios" doc:"Empty for a browser"`
 	Version   string  `json:"version" doc:"The app's version"`
 	Speaks    int     `json:"-"`
 	// Phone is whether its silence means something. A computer is off at night.

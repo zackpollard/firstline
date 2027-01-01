@@ -8,7 +8,7 @@ A page only helps if you hear it. Phones hold back what they don't think matters
 | ntfy                 | sounds, once set up   | sounds, once set up    | one press on the notification |
 | [Telegram](telegram.md), [Slack](slack.md), [Discord](discord.md) | stays quiet | stays quiet | in the chat |
 | Firstline by itself  | stays quiet           | stays quiet            | one press on the notification, on Android only |
-| [Firstline's Android app](android.md) | there's none | sounds | one press on the notification |
+| [Firstline's Android app](android.md) | unavailable | sounds | one press on the notification |
 
 Use two of them. Firstline sends a page to all your channels at once, and acknowledging one stops the rest. A good pair is Pushover, ntfy or the Android app to wake you, and Firstline itself on your home screen to look and decide.
 
@@ -52,7 +52,7 @@ A pager that's Firstline's own. A page sounds as an alarm: in silent mode too, a
 
 Pages come through Google, which can't read them, or through an app that supports [UnifiedPush](https://unifiedpush.org), such as ntfy.
 
-The iPhone app isn't available yet.
+The iPhone app is being tested. It isn't available yet. On an iPhone, use Pushover or ntfy with critical alerts to wake you, and Firstline itself on your home screen.
 
 ## Try it at night
 

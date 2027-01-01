@@ -4,6 +4,8 @@ A pager for your phone. It shows Firstline's pages loudly, in silent mode too, a
 
 It needs Android 12 or newer, and a Firstline that the phone reaches over HTTPS. Keep a second channel beside it, because a phone can be empty, offline or in another room.
 
+The iPhone app is being tested. It isn't available yet. [A phone that wakes you](phone.md) has what works there.
+
 ## Install it
 
 1. On your phone, open [Firstline releases on GitHub](https://github.com/zackpollard/firstline/releases). Under **Assets**, download the file called `firstline-android-<version>.apk`. Pick a release without **Pre-release** unless you want to try a test version.
@@ -14,15 +16,15 @@ To update, install the next APK over this one. You stay paired. For help keeping
 
 **If you built the app yourself**, Android treats the release as another app. Pair it again and test it before you [unpair the old copy](#take-a-phone-away). Scan the code in the new copy so the old one doesn't open the link.
 
-Google Play is being tested, not open yet. The iPhone app isn't available yet.
+Google Play is being tested, not open yet.
 
 ### Check the download
 
-You can check the file on a computer before you install it. Download the APK and its `.apk.sha256` file into the same folder. Open a terminal there. Use the version you downloaded in place of `0.24.0`.
+You can check the file on a computer before you install it. Download the APK and its `.apk.sha256` file into the same folder. Open a terminal there. Use the version you downloaded in place of `0.25.0`.
 
 ```sh
-sha256sum -c firstline-android-0.24.0.apk.sha256
-apksigner verify --print-certs firstline-android-0.24.0.apk
+sha256sum -c firstline-android-0.25.0.apk.sha256
+apksigner verify --print-certs firstline-android-0.25.0.apk
 ```
 
 The first check should say **OK**. That means the file matches the download on GitHub. On a Mac, use `shasum -a 256 -c` in place of `sha256sum -c`.

@@ -1,4 +1,4 @@
-<!-- Shows a code that makes the app on someone's phone a way to page them. There's one for Android only. -->
+<!-- Shows a code that makes the app on someone's phone a way to page them. -->
 <script lang="ts">
 	import Moon from '@lucide/svelte/icons/moon';
 	import Smartphone from '@lucide/svelte/icons/smartphone';

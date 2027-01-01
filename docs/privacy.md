@@ -1,6 +1,6 @@
 # Firstline app privacy
 
-Firstline is a pager for a server you or your organisation run. This page covers the [Android app](android.md). The iPhone app isn't available yet.
+Firstline is a pager for a server you or your organisation run. This page covers the [Android app](android.md). The iPhone app is being tested and isn't available yet. [Its relay](relay.md) keeps nothing.
 
 ## Pairing your phone
 

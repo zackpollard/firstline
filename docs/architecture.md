@@ -5,7 +5,7 @@ This file is the contract between packages. Code follows it; a change in behavio
 ## 1. Layout
 
 ```
-cmd/firstline/            one binary: serve (default), runner, watchdog, apply, plugin, healthcheck, reset-password, remove-passkeys, claude, version
+cmd/firstline/            one binary: serve (default), runner, watchdog, relay, apply, plugin, healthcheck, reset-password, remove-passkeys, claude, version
 internal/
   domain/                 types, enums and rules with no I/O. Imports nothing from this repo
   core/                   interfaces packages use to call each other (ports), and event names
@@ -46,6 +46,7 @@ internal/
   auth/                   passwords, passkeys, sessions, OIDC, API tokens, roles
   passkey/                checks what a browser answers when it's asked for a passkey
   configfile/             config as code: load, validate, plan, apply
+  relay/                  brings pages to iPhones through Apple. appletest/ stands in for Apple
   watchdog/               watches a core from another machine
   api/                    console REST API (huma), SSE, and the HTTP mux for everything
   app/                    wires packages together; owns loops and shutdown
@@ -343,7 +344,7 @@ When the incident's newest page with `created_at >= active_since` was acknowledg
 
 **It arrived.** A browser or an app says that it has shown a message, with `POST /ack/{token}/arrived`. That sets `arrived_at` on the delivery and on the channel's device. A page to a phone that has reported before gets `arrive_by`, a minute after it was sent. A computer doesn't get one: it's off at night, so its silence is no news. `devices.phone` says which it is, from pairing or from the browser's name in a report. When that has passed for every delivery of the current step that has one, none of the step's deliveries has a report and none is still being sent or tried again, the next step starts then instead of at the end of the wait. The timeline says who the page may not have reached. That only happens when a later step of the round has somebody to page. A repeat never comes early, because the rounds would be used up sooner: after a step that came early, the last one waits until the round would have ended without that. So reports can't make anything later than without them, and a property test compares the two. Only the first report of a delivery counts. It clears `next_at`, and the tick works it out again.
 
-**Apps.** [apps.md](apps.md) is the contract with an app and the service worker. An app is a channel of the kind `webpush` whose device has a key. The key only works for that channel. An app may give its channel a new address at any time, also while a page waits, unlike people in the console: the app can only be at one address, so the page would otherwise go nowhere.
+**Apps.** [apps.md](apps.md) is the contract with both apps, the service worker and [the relay](relay.md). An app is a channel of the kind `webpush` whose device has a key. The key only works for that channel. An app may give its channel a new address at any time, also while a page waits, unlike people in the console: the app can only be at one address, so the page would otherwise go nowhere.
 
 A message is cut to what its provider accepts, because a longer one is refused and nobody is told. Only the body is cut, so the links survive.
 
@@ -860,7 +861,7 @@ The repository needs **Allow GitHub Actions to create and approve pull requests*
 
 GitHub stops the schedule in a public repository after 60 days without activity, and nothing in the repository can notice that. For that there's the last job: if the secret `ADVISORIES_HEARTBEAT` has an address, it's called after each run in which everything worked. A [heartbeat](monitoring.md) in a Firstline that expects one each day then says when it stops. "Enable workflow" on the workflow's page starts it again.
 
-**Releasing** is a version in ten files, a tag and notes. `.github/scripts/version.sh 1.2.3` writes the version, and the pull request for an engine has that already. A tag `v1.2.3` starts the workflow "Image". It has to come from a person, because a tag that a workflow makes with GitHub's own token starts nothing. The form for a new release on GitHub makes one too.
+**Releasing** is a version in eleven files, a tag and notes. `.github/scripts/version.sh 1.2.3` writes the version, and the pull request for an engine has that already. A tag `v1.2.3` starts the workflow "Image". It has to come from a person, because a tag that a workflow makes with GitHub's own token starts nothing. The form for a new release on GitHub makes one too.
 
 ### WebAssembly
 

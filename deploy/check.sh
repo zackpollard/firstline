@@ -4,15 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT
 cp -r compose "$scratch/"; mkdir "$scratch/compose/secrets"
-touch "$scratch"/compose/secrets/{database_url,secret_key,postgres_password}
+touch "$scratch"/compose/secrets/{database_url,secret_key,postgres_password,relay_secret,apple_key.p8}
 compose() { docker compose --project-directory "$scratch/compose" "$@" config --quiet; }
 export DOCKER_GID=999 FIRSTLINE_RUNNER_URL=https://f.example FIRSTLINE_WATCHDOG_CORE=https://f.example FIRSTLINE_WATCH_TOKEN=x FIRSTLINE_WATCHDOG_NTFY=https://ntfy.example/x FIRSTLINE_PUBLIC_URL=https://f.example
+export FIRSTLINE_RELAY_URL=https://push.example FIRSTLINE_RELAY_APP=org.example.firstline FIRSTLINE_RELAY_APPLE_TEAM=x FIRSTLINE_RELAY_APPLE_KEY_ID=x
 # Docker quietly makes an empty directory of a mounted file that's missing.
 for f in $(grep -ohE '\./[A-Za-z0-9._-]+\.ya?ml' compose/*.yaml); do [ -f "compose/$f" ] || { echo "compose mounts $f, which isn't there" >&2; exit 1; }; done
 compose -f "$scratch/compose/compose.yaml"
 compose -f "$scratch/compose/compose.yaml" -f "$scratch/compose/postgres.yaml"
 compose -f "$scratch/compose/runner.yaml"
 compose -f "$scratch/compose/watchdog.yaml"
+compose -f "$scratch/compose/relay.yaml"
 docker stack config -c swarm/stack.yaml > /dev/null
 helm=${HELM:-helm}
 chart() { "$helm" template firstline helm/firstline --set publicUrl=https://f.example "$@"; }

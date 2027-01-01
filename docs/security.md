@@ -258,7 +258,7 @@ A [suggested rule](#suggested-rules) can be approved there too, by an admin who 
 
 A group can see incident details, questions, output and proposed actions. Use a private chat for sensitive incidents. A group's approval switch only applies to its privately linked owner. While nobody is linked to a group, anyone in it can acknowledge its pages, and that is recorded as the person who was paged. They can do nothing else. The channel's page says so until its owner links their account. Firstline sends repository diffs only to an opted-in admin in private. If the action does not fit or masking would change it, review it in the console. The name of a stored secret isn't masked, and the message says where its value goes. Masking recognises common credentials and cannot identify every arbitrary secret.
 
-## The app on a phone
+## The apps and the relay
 
 An app on a phone is a way to be paged and nothing more. It never sees a password, a session or an API token. What it has:
 
@@ -269,7 +269,11 @@ So whoever finds a phone can read its pages and acknowledge the ones that still 
 
 **The code** that the console shows makes the phone that scans it a channel of whoever is signed in there. It works once, for ten minutes, and the server only stores a hash. Somebody who photographs it can get those pages, and you'd see their phone among your channels, so don't share it. The app shows the server's name and asks before it pairs, because a link can come from anywhere.
 
-**Push services** carry the pages. Firstline seals each one for the phone it's for, and makes all of them the same size. Google, or whoever else carries them, sees which server sends to which phone and when, and whether it can wait until the phone is next used, but can't read it or change it. Whoever holds a phone's key says where its messages go, so that address never gets an admin's rights: it has to begin with `https://`, and it can't lead into a private network unless you listed the host in `FIRSTLINE_OUTBOUND_ALLOW`. A phone can have 20 new addresses an hour, each with an entry in the audit log.
+**Push services** carry the pages. Firstline seals each one for the phone it's for, and makes all of them the same size. Push services see when a message goes out and whether it can wait. The iPhone relay also sees which server sends to which phone. Neither can read the page or change it. Whoever holds a phone's key says where its messages go, so that address never gets an admin's rights: it has to begin with `https://`, and it can't lead into a private network unless you listed the host in `FIRSTLINE_OUTBOUND_ALLOW`. A phone can have 20 new addresses an hour, each with an entry in the audit log.
+
+**[The relay](relay.md)** carries pages to iPhones through Apple. Only the publisher of the app runs one. It keeps no list of phones and logs no address, token or message. Each address works only for the server it was made for. The relay checks the server's signature and when it expires.
+
+Whoever runs the relay or has its Apple key could send notifications to phones whose tokens they know. They still couldn't read or acknowledge a page. The app only follows links inside a page it could open with a paired server's keys. Keep another channel in case the relay goes down.
 
 ## Responder-written commands
 
