@@ -51,6 +51,10 @@ func TestListLeadsToTheEntries(t *testing.T) {
 		{`{"data":{"issues":null}}`, "data.issues", nil},
 		{`null`, "", nil},
 		{`{"data":{"issues":[]}}`, "data.issues", nil},
+		// It goes into every element of an array, and one that leads on is enough.
+		{`{"data":[{"issues":[{"message":"a"}]},{"other":1},{"issues":{"y":{"message":"c"},"x":{"message":"b"}}}]}`, "data.issues", []string{"a", "b", "c"}},
+		{`[[{"issues":[{"message":"a"}]}],[{"issues":null}]]`, "issues", []string{"a"}},
+		{`{"data":[{"issues":[]}]}`, "data.issues", nil},
 	} {
 		got := problems(t, tc.answer, Rules{List: tc.list, Text: []string{"message"}})
 		if !slices.Equal(textsOf(got), tc.want) {
@@ -67,7 +71,13 @@ func TestListErrorsNameThePath(t *testing.T) {
 		{`{"other":1}`, "data.issues", "data.issues"},
 		{`{"data":{"issues":"nope"}}`, "data.issues", "data.issues"},
 		{`{"data":{"issues":42}}`, "data.issues", "data.issues"},
-		{`{"data":[{"issues":[]}]}`, "data.issues", "data.issues"}, // an array is not walked through
+		{`{"data":[]}`, "data.issues", "data.issues"}, // no element, so none that leads on
+		{`{"data":[{"other":[]},7]}`, "data.issues", "data.issues"},
+		{`{"data":[{"issues":[]},{"issues":7}]}`, "data.issues", `"data.issues" isn't an array or an object`},
+		// Something else in the array may be what's left of an element, so the others don't speak for it.
+		{`{"data":[{"issues":[]},null]}`, "data.issues", `"data.issues" isn't in every part`},
+		{`{"data":[{"issues":[]},"gone"]}`, "data.issues", `"data.issues" isn't in every part`},
+		{`{"data":[[null,{"issues":[{"message":"a"}]}],{"issues":[]}]}`, "data.issues", `"data.issues" isn't in every part`},
 		{`null`, "data.issues", "data.issues"},
 		{`42`, "", ""},
 		{`"text"`, "", ""},
@@ -80,6 +90,67 @@ func TestListErrorsNameThePath(t *testing.T) {
 		}
 		if tc.path != "" && !strings.Contains(err.Error(), tc.path) {
 			t.Errorf("%s list %q: error %q does not name the path", tc.answer, tc.list, err.Error())
+		}
+	}
+}
+
+func TestNameOfAnEntry(t *testing.T) {
+	const answer = `{"data":[{"lines":{"b":{"up":false},"a":{"up":false},"c":{"up":true}}},{"kind":"other"}]}`
+	down := map[string][]string{"up": {"false"}}
+	got := problems(t, answer, Rules{List: "data.lines", Only: down, ID: []string{NameOf}, Text: []string{NameOf}})
+	if !slices.Equal(textsOf(got), []string{"a", "b"}) || got[0].Key == got[1].Key {
+		t.Fatal(got)
+	}
+	// It's the name that keeps it the same problem, whatever else changes.
+	again := problems(t, `{"data":[{"lines":{"b":{"up":false,"since":7}}}]}`, Rules{List: "data.lines", Only: down, ID: []string{NameOf}, Text: []string{"since", NameOf}})
+	if len(again) != 1 || again[0].Key != got[1].Key || again[0].Text != "7: b" {
+		t.Fatal(again)
+	}
+	for _, tc := range []struct {
+		name, answer string
+		rules        Rules
+		want         []string
+	}{
+		{"only some names", `{"a":{"up":false},"b":{"up":false}}`, Rules{Only: map[string][]string{NameOf: {"b"}}, Text: []string{NameOf}}, []string{"b"}},
+		{"beside a plain string", `{"disk":"full"}`, Rules{Text: []string{NameOf, "message"}}, []string{"disk: full"}},
+		{"none in an array", `[{"up":false}]`, Rules{Text: []string{NameOf}}, []string{"The app gave no details"}},
+		{"plain strings in an array", `["disk full","fan failed"]`, Rules{Text: []string{NameOf}}, []string{"disk full", "fan failed"}},
+		{"not further inside", `{"a":{"b":{"up":false}}}`, Rules{Text: []string{"b." + NameOf}}, []string{"The app gave no details"}},
+		{"a field that's called that", `{"a":{"@name":"own"}}`, Rules{Text: []string{NameOf}}, []string{"own"}},
+	} {
+		if got := textsOf(problems(t, tc.answer, tc.rules)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+	// A name is masked like any other value.
+	report, err := Read([]byte(`{"hunter2":{"up":false}}`), Rules{ID: []string{NameOf}, Text: []string{NameOf}}, func(s string) string { return strings.ReplaceAll(s, "hunter2", "***") })
+	masked := problems(t, `{"***":{"up":false}}`, Rules{ID: []string{NameOf}, Text: []string{NameOf}})
+	if err != nil || len(report.Problems) != 1 || report.Problems[0] != masked[0] {
+		t.Fatal(report, masked, err)
+	}
+}
+
+func TestAnyValue(t *testing.T) {
+	const answer = `{"a":{"down":0},"b":{"up":7},"c":{"down":null},"d":{"down":""},"e":{"down":[]},"f":{"down":false},"g":{"down":{}},"h":{"down":{"code":503}},"i":{"down":[{},{"code":1}]},"j":{"down":[null,""]},"k":"plain","l":{"down":"*"},"m":{"down":"@any"}}`
+	got := problems(t, answer, Rules{Only: map[string][]string{"down": {Any}}, Text: []string{NameOf}})
+	if !slices.Equal(textsOf(got), []string{"a", "f", "h", "i", "l", "m"}) {
+		t.Fatal(textsOf(got))
+	}
+	got = problems(t, `{"a":{"x":[{"y":1},{"z":2}]},"b":{"x":[{"y":1}]},"c":{"x":3}}`, Rules{Only: map[string][]string{"x.z": {Any}, NameOf: {Any}}, Text: []string{NameOf}})
+	if !slices.Equal(textsOf(got), []string{"a"}) {
+		t.Fatal(textsOf(got))
+	}
+	for name, tc := range map[string]struct {
+		rules Rules
+		newer bool
+	}{
+		"plain":        {Rules{Only: map[string][]string{"a": {"b"}}, ID: []string{"c"}, Text: []string{"d"}, Link: "e"}, false},
+		"any":          {Rules{Only: map[string][]string{"a": {"b", Any}}, Text: []string{"d"}}, true},
+		"name in id":   {Rules{ID: []string{"c", NameOf}, Text: []string{"d"}}, true},
+		"name in only": {Rules{Only: map[string][]string{NameOf: {"b"}}, Text: []string{"d"}}, true},
+	} {
+		if tc.rules.Newer() != tc.newer {
+			t.Error(name)
 		}
 	}
 }

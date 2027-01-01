@@ -330,3 +330,20 @@ func TestRecordedMonitor(t *testing.T) {
 		t.Fatal("missing problems counts as an empty list")
 	}
 }
+
+func TestMonitorOfATable(t *testing.T) {
+	p := open(t, "../../../plugins/examples/unifi")
+	said := p.Show(nil)
+	if p.Needs != "0.27" || !strings.Contains(said, "Shows its name in the list.") || !strings.Contains(said, "Recognises the same problem by its name in the list.") {
+		t.Fatal(p.Needs, said)
+	}
+	if lines, ok := p.Test(t.Context()); !ok {
+		t.Fatal(lines)
+	}
+	// Without these, the log says who was at home and who signed in.
+	for _, r := range p.Content.Requests {
+		if r.Method == "POST" && (!strings.Contains(string(r.Body), "events") || !strings.Contains(string(r.Body), "categories")) {
+			t.Error(r.Name, r.Body)
+		}
+	}
+}

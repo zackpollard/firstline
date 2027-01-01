@@ -237,8 +237,8 @@ func (f *File) check(p *Problems) {
 	} else if f.Content.Empty() {
 		p.add("content", "there's nothing in it that somebody could add")
 	}
-	if len(f.Content.Monitors) > 0 && (f.Needs == "" || Older(f.Needs+".0", MonitorsSince)) {
-		p.add("needs", "a plugin with a monitor needs Firstline %s", MonitorsSince)
+	if since := f.Content.MonitorsNeed(); since != "" && (f.Needs == "" || Older(f.Needs+".0", since)) {
+		p.add("needs", "a plugin with a monitor like this needs Firstline %s", since)
 	}
 	f.Content.check(p)
 }

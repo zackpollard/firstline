@@ -71,6 +71,9 @@ type Request struct {
 	// Read, when set, reads the answer as an app report instead of picking what Answer says.
 	// Answer plays no part then. An older runner refuses the field and says it didn't run.
 	Read *appreport.Rules `json:"read,omitempty"`
+	// Newer is that of Read. Nothing looks at it: it's there so that a runner from before those rules refuses the
+	// request instead of finding no problems.
+	Newer bool `json:"newer,omitempty"`
 	// ExpectStatus lists the status codes that count as an answer, such as "200-299" or "400".
 	// Empty is 200-299. It plays no part without Read.
 	ExpectStatus []string `json:"expectStatus,omitempty"`

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zackpollard/firstline/internal/domain"
 )
 
 func whole(t *testing.T) string {
@@ -309,6 +311,44 @@ func TestMonitor(t *testing.T) {
 		s := strings.Replace(string(raw), tc.old, tc.next, 1)
 		if _, err := Read([]byte(s), "0.24.0"); err == nil || !strings.Contains(err.Error(), tc.why) {
 			t.Errorf("%s: %v", tc.old, err)
+		}
+	}
+}
+
+// An older Firstline takes @name for a field and @any for a value that nothing has, so the file has to say that it's too old.
+func TestMonitorWithNewerRules(t *testing.T) {
+	raw, err := os.ReadFile("testdata/1/scrutiny-1.0.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Read(raw, "0.24.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usual := f.Content.Monitors[0].Read
+	for name, change := range map[string]func(*domain.AppRead){
+		"only": func(r *domain.AppRead) { r.Only = map[string][]string{"@name": {"a"}} },
+		"any":  func(r *domain.AppRead) { r.Only = map[string][]string{"device.device_status": {"@any"}} },
+		"id":   func(r *domain.AppRead) { r.ID = []string{"device.serial_number", "@name"} },
+		"text": func(r *domain.AppRead) { r.Text = []string{"@name"} },
+		"link": func(r *domain.AppRead) { r.Link = "@name" },
+	} {
+		read := usual
+		change(&read)
+		f.Content.Monitors[0].Read = read
+		for _, tc := range []struct{ needs, running, why string }{
+			{"0.24", "0.30.0", "needs Firstline 0.27"},
+			{"0.27", "0.26.9", "0.27"},
+			{"0.27", "0.27.0", ""},
+		} {
+			f.Needs = tc.needs
+			raw, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Read(raw, tc.running); (err == nil) != (tc.why == "") || err != nil && !strings.Contains(err.Error(), tc.why) {
+				t.Errorf("%s, needs %s, running %s: %v", name, tc.needs, tc.running, err)
+			}
 		}
 	}
 }

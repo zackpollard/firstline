@@ -298,14 +298,20 @@
 			name="config.read.list"
 			label="Where the list is"
 			optional
-			help="Empty if the answer itself is the list. For a list further inside, its path, such as data.issues."
+			help="Empty if the answer itself is the list. For a list further inside, its path, such as data.issues. If it's a table, @name stands for the name of a row."
 		>
 			<Input mono bind:value={it.values.config.read.list} />
 		</Field>
 		<Field name="config.read.text" label="Text to show" help="The fields that say what's wrong, such as message.">
 			<TagInput bind:value={it.values.config.read.text} />
 		</Field>
-		<Field name="config.read.only" label="Only these entries" group optional help="Empty counts every entry as a problem.">
+		<Field
+			name="config.read.only"
+			label="Only these entries"
+			group
+			optional
+			help="Empty counts every entry as a problem. The value @any means that the field is there, whatever it says."
+		>
 			<PairsInput
 				bind:value={it.values.config.read.only}
 				bind:twice={onlyTwice}

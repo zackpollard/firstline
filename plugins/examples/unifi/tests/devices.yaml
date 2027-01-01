@@ -1,0 +1,14 @@
+request: unifi-devices
+settings: { url: https://gateway.example.invalid, site: default }
+answers:
+  - request: GET https://gateway.example.invalid/proxy/network/api/s/default/stat/device-basic
+    status: 200
+    json:
+      meta: { rc: ok }
+      data:
+        - { mac: "02:00:00:00:00:01", name: Hall, model: U7PRO, type: uap, state: 1, adopted: true }
+        - { mac: "02:00:00:00:00:02", name: Attic, model: U7PRO, type: uap, state: 0, adopted: true }
+returns:
+  Devices:
+    - { mac: "02:00:00:00:00:01", name: Hall, model: U7PRO, type: uap, state: 1, adopted: true }
+    - { mac: "02:00:00:00:00:02", name: Attic, model: U7PRO, type: uap, state: 0, adopted: true }

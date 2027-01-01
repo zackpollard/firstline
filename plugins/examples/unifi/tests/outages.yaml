@@ -1,0 +1,15 @@
+request: unifi-outages
+settings: { url: https://gateway.example.invalid, site: default }
+args: { page: "0" }
+answers:
+  - request: POST https://gateway.example.invalid/proxy/network/v2/api/site/default/system-log/all
+    status: 200
+    json:
+      page_number: 0
+      data:
+        - { timestamp: 1767700293365, category: INTERNET_AND_WAN, event: NETWORK_WAN_RESTORED, parameters: { WAN_ID: { id: WAN2 }, WAN_NAME: { id: WAN2, name: Backup }, DEVICE: { name: Gateway }, DURATION: { id: "127", name: 2m 7s } } }
+returns:
+  Back at: [1767700293365]
+  Seconds down: ["127"]
+  Line: [WAN2]
+  Name of the line: [Backup]

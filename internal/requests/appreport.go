@@ -149,6 +149,7 @@ func (s Service) ask(ctx context.Context, m domain.Monitor, audit *askAudit) (co
 		return core.AppAnswer{}, err
 	}
 	out.Read = (*appreport.Rules)(m.Config.Read)
+	out.Newer = out.Read != nil && out.Read.Newer()
 	out.ExpectStatus = m.Config.ExpectStatus
 	out.TimeoutSeconds = m.TimeoutSeconds
 	o := Order{By: domain.System, Name: r.Name, Version: v.Version(r.Name)}
@@ -216,7 +217,11 @@ func (s Service) askThroughRunner(ctx context.Context, v Settings, r Request, ou
 	o.Read = out.Read
 	o.ExpectStatus = out.ExpectStatus
 	o.TimeoutSeconds = out.TimeoutSeconds
-	o.Version, o.ReportVersion = "", o.Version
+	if out.Newer {
+		o.Version, o.NewerVersion = "", o.Version
+	} else {
+		o.Version, o.ReportVersion = "", o.Version
+	}
 	raw, err := json.Marshal(o)
 	if err != nil {
 		return core.AppAnswer{}, err
@@ -517,6 +522,7 @@ func (s Service) ForRunnerReport(ctx context.Context, o Order, call, runner stri
 		return nil, nil, err
 	}
 	out.Read = o.Read
+	out.Newer = out.Read != nil && out.Read.Newer()
 	out.ExpectStatus = o.ExpectStatus
 	out.TimeoutSeconds = o.TimeoutSeconds
 	if _, err := s.Reach(ctx, v, r); err != nil {

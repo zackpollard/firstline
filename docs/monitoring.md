@@ -108,11 +108,13 @@ First make a [named request](config-files.md#named-requests) for the app, class 
 
 | Field | What it says |
 | --- | --- |
-| Where the list is | Where the problems are in the answer. Empty when the answer itself is the list, or a path such as `data.issues` |
-| Only these entries | An entry counts only when every field named here has one of the values listed. Empty counts every entry |
+| Where the list is | Where the problems are in the answer. Empty when the answer itself is the list, or a path such as `data.issues`. If there's a list on the way, it looks in each of its entries and passes over those that don't have the next name |
+| Only these entries | An entry counts only when every field named here has one of the values listed. `@any` is any value, so the field only has to be there and not be empty. Empty counts every entry |
 | Text to show | The fields that say what's wrong, such as `message`. At least one is needed |
 | What makes it the same problem | The fields that tell problems apart in the next answer, such as `id`. Empty goes by the text |
 | Link | A field with an address to read more. Kept only when it's http or https |
+
+**A table instead of a list** works too: `{"cellar": {"up": false}, "attic": {"up": true}}`. Each row is an entry, and `@name` stands for its name, here `cellar`. Use it under **Only these entries**, **Text to show** or **What makes it the same problem**, like a field. If the answer has several such tables, rows with the same name count as one problem when nothing else tells them apart.
 
 **When a problem counts.** With an interval under an hour, a problem has to be in two answers in a row before it counts. With an hour or more, one answer is enough. It's over when one good answer no longer has it. An answer that left entries out says nothing about the problems it didn't return, so they keep what they had.
 

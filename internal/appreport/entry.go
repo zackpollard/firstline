@@ -17,19 +17,20 @@ import (
 )
 
 // entry is one item of the list: an object, or a plain string that stands in every field the
-// text names and in no other field.
+// text names and in no other field. NameOf gives either its name in the list.
 type entry struct {
+	name   string
 	fields map[string]any
 	str    string
 	plain  bool
 }
 
-func entryOf(raw any) (entry, error) {
-	switch v := raw.(type) {
+func entryOf(raw item) (entry, error) {
+	switch v := raw.value.(type) {
 	case map[string]any:
-		return entry{fields: v}, nil
+		return entry{name: raw.name, fields: v}, nil
 	case string:
-		return entry{str: v, plain: true}, nil
+		return entry{name: raw.name, str: v, plain: true}, nil
 	}
 	return entry{}, errors.New("an entry in the list isn't an object or a string")
 }
@@ -37,6 +38,12 @@ func entryOf(raw any) (entry, error) {
 // values returns the text a path leads to in the entry. A plain string entry has its string in
 // every field the text names, and nothing in any other field.
 func (e entry) values(path []string, forText bool) []string {
+	if e.name != "" && len(path) == 1 && path[0] == NameOf {
+		// A field that's really called that wins, because the app wrote it.
+		if _, own := e.fields[NameOf]; !own {
+			return []string{e.name}
+		}
+	}
 	if e.plain {
 		if forText && e.str != "" {
 			return []string{e.str}
@@ -86,9 +93,12 @@ func textOf(value any) (string, bool) {
 }
 
 // counts says whether the entry is one of the problems: every field Only names must have at
-// least one of its values, compared exactly as the text the answer wrote.
+// least one of its values, compared exactly as the text the answer wrote. Any is every value.
 func (e entry) counts(only map[string][]string) bool {
 	for path, want := range only {
+		if slices.Contains(want, Any) && e.has(path) {
+			continue
+		}
 		matched := false
 		for _, v := range e.values(strings.Split(path, "."), false) {
 			if slices.Contains(want, v) {
@@ -101,6 +111,31 @@ func (e entry) counts(only map[string][]string) bool {
 		}
 	}
 	return true
+}
+
+// has says whether a path leads to anything but null and what's empty.
+func (e entry) has(path string) bool {
+	if e.plain || path == NameOf {
+		return len(e.values([]string{path}, false)) > 0
+	}
+	return holds(e.fields, strings.Split(path, "."))
+}
+
+func holds(value any, path []string) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return len(path) == 0 && v != ""
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return holds(item, path) })
+	case map[string]any:
+		if len(path) == 0 {
+			return len(v) > 0
+		}
+		return holds(v[path[0]], path[1:])
+	}
+	return len(path) == 0
 }
 
 // text joins what the Text fields say: the values of one field with "; " between them, the

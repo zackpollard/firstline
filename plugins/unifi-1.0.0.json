@@ -1,0 +1,291 @@
+{
+  "format": 1,
+  "id": "unifi",
+  "name": "UniFi",
+  "version": "1.0.0",
+  "by": "Firstline",
+  "home": "https://github.com/zackpollard/firstline/tree/main/plugins/examples/unifi",
+  "needs": "0.27",
+  "content": {
+    "fields": [
+      {
+        "name": "url",
+        "label": "Address",
+        "type": "url",
+        "required": true,
+        "help": "The address of your UniFi gateway or console, with https:// and without /network. Its certificate has to be one that Firstline trusts."
+      },
+      {
+        "name": "key",
+        "label": "API key",
+        "type": "secret",
+        "required": true,
+        "help": "Make one in UniFi Network under Settings, Control Plane, Integrations. Nothing in this plugin changes anything."
+      },
+      {
+        "name": "site",
+        "label": "Site",
+        "type": "text",
+        "required": true,
+        "help": "What stands after /network/ in the address of your site. It's \"default\" unless you added sites."
+      }
+    ],
+    "requests": [
+      {
+        "name": "unifi-lines",
+        "description": "Says for each internet line of the gateway whether it works, as the gateway measures it. A line with \"uptime\" has worked for so many seconds, and one with \"downtime\" hasn't for so many. WAN is the first line, WAN2 the second and so on. The targets are what the gateway asks over that line, and \"bad\" means no answer.",
+        "method": "GET",
+        "url": "${url}/proxy/network/api/s/${site}/stat/health",
+        "headers": {
+          "X-API-KEY": "{{secret.key}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Lines",
+              "path": "data.*.uptime_stats"
+            }
+          ]
+        },
+        "class": "read"
+      },
+      {
+        "name": "unifi-line-log",
+        "description": "Reads what the gateway wrote in its log about its internet lines: down, back, slow, and when it moved to a backup. Newest first, 50 to a page, in lists that belong together. The times are in milliseconds since 1970. It can write that a line is down two minutes late.",
+        "method": "POST",
+        "url": "${url}/proxy/network/v2/api/site/${site}/system-log/all",
+        "headers": {
+          "X-API-KEY": "{{secret.key}}"
+        },
+        "body": {
+          "categories": [
+            "INTERNET_AND_WAN"
+          ],
+          "events": [
+            "NETWORK_WAN_FAILED",
+            "NETWORK_WAN_FAILED_MULTIPLE_TIMES",
+            "NETWORK_WAN_FAILED_TEMPORARY",
+            "NETWORK_WAN_RESTORED",
+            "NETWORK_FAILED_OVER_TO_BACKUP_WAN",
+            "NETWORK_FAILED_OVER_TO_BACKUP_WAN_TEMPORARY",
+            "ISP_HIGH_LATENCY",
+            "ISP_PACKET_LOSS",
+            "WAN_PUBLIC_IP_CHANGED"
+          ],
+          "pageNumber": "{page}",
+          "pageSize": 50
+        },
+        "args": {
+          "page": {
+            "description": "0 is the newest 50 and 1 the 50 before",
+            "pattern": "[0-9]{1,3}"
+          }
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "When",
+              "path": "data.*.timestamp"
+            },
+            {
+              "name": "What",
+              "path": "data.*.event"
+            },
+            {
+              "name": "Line",
+              "path": "data.*.parameters.WAN_ID.id"
+            },
+            {
+              "name": "Name of the line",
+              "path": "data.*.parameters.WAN_NAME.name"
+            }
+          ],
+          "limit": 50
+        },
+        "class": "read"
+      },
+      {
+        "name": "unifi-outages",
+        "description": "Lists when an internet line was down and for how many seconds. Newest first, 50 to a page. \"Back at\" is when it worked again, in milliseconds since 1970. One that isn't over isn't here, so ask for unifi-lines too.",
+        "method": "POST",
+        "url": "${url}/proxy/network/v2/api/site/${site}/system-log/all",
+        "headers": {
+          "X-API-KEY": "{{secret.key}}"
+        },
+        "body": {
+          "categories": [
+            "INTERNET_AND_WAN"
+          ],
+          "events": [
+            "NETWORK_WAN_RESTORED",
+            "NETWORK_WAN_FAILED_TEMPORARY"
+          ],
+          "pageNumber": "{page}",
+          "pageSize": 50
+        },
+        "args": {
+          "page": {
+            "description": "0 is the newest 50 and 1 the 50 before",
+            "pattern": "[0-9]{1,3}"
+          }
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Back at",
+              "path": "data.*.timestamp"
+            },
+            {
+              "name": "Seconds down",
+              "path": "data.*.parameters.DURATION.id"
+            },
+            {
+              "name": "Line",
+              "path": "data.*.parameters.WAN_ID.id"
+            },
+            {
+              "name": "Name of the line",
+              "path": "data.*.parameters.WAN_NAME.name"
+            }
+          ],
+          "limit": 50
+        },
+        "class": "read"
+      },
+      {
+        "name": "unifi-devices",
+        "description": "Lists the first 100 of the gateway, switches and access points with their state. 1 is connected, 0 is offline, 4 updates, 5 gets its settings, 6 has missed reports, and 11 is cut off from the network.",
+        "method": "GET",
+        "url": "${url}/proxy/network/api/s/${site}/stat/device-basic",
+        "headers": {
+          "X-API-KEY": "{{secret.key}}"
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "Devices",
+              "path": "data"
+            }
+          ],
+          "limit": 100
+        },
+        "class": "read"
+      },
+      {
+        "name": "unifi-device-log",
+        "description": "Lists when a switch or an access point went offline. Newest first, 50 to a page, in lists that belong together. The times are in milliseconds since 1970. Several at the same time usually hang on the same thing.",
+        "method": "POST",
+        "url": "${url}/proxy/network/v2/api/site/${site}/system-log/all",
+        "headers": {
+          "X-API-KEY": "{{secret.key}}"
+        },
+        "body": {
+          "categories": [
+            "UNIFI_DEVICES"
+          ],
+          "events": [
+            "DEVICE_UNREACHABLE"
+          ],
+          "pageNumber": "{page}",
+          "pageSize": 50
+        },
+        "args": {
+          "page": {
+            "description": "0 is the newest 50 and 1 the 50 before",
+            "pattern": "[0-9]{1,3}"
+          }
+        },
+        "answer": {
+          "fields": [
+            {
+              "name": "When",
+              "path": "data.*.timestamp"
+            },
+            {
+              "name": "Device",
+              "path": "data.*.parameters.DEVICE.name"
+            }
+          ],
+          "limit": 50
+        },
+        "class": "read"
+      }
+    ],
+    "runbooks": [
+      {
+        "slug": "unifi-device-offline",
+        "title": "A UniFi device is offline",
+        "checks": [
+          "Devices in UniFi – *"
+        ],
+        "body": "1. Ask for `unifi-devices` and see how many are gone. It shows 100 devices at most, so on a larger site go by the checks that fail. Several at once usually hang on one switch or one power supply. Start there. `unifi-device-log` says when each went offline and whether it does that often.\n2. State 4 is an update and 5 new settings. Both should end by themselves within minutes, so wait. State 11 means that the device has power but has lost its way to the network.\n3. Find out what it means for people before you say that something is down. A device can lose UniFi and still pass on traffic. If an access point is really gone, phones and laptops move to the next one, and some rooms may have weak Wi-Fi. If a switch is really gone, so is all that hangs on it.\n4. Ask the person on call to look at its light, its cable and the port it gets its power from. Open ${url} to see which port that is. Don't cut the power of a port that other things hang on.\n5. If the device is gone for good, remove it in UniFi, and the next report leaves it out. If it's only switched off for a while, mute its check in Firstline, and unmute it when it's back.\n"
+      },
+      {
+        "slug": "unifi-line-down",
+        "title": "An internet line is down",
+        "checks": [
+          "Internet lines in UniFi – *"
+        ],
+        "body": "1. Ask for `unifi-lines`. If another line works, most things should go on over that one. What's reached from outside by the dead line's address doesn't, and what a rule in UniFi sends over that line may not. Say which line is down, since when, and what that means here.\n2. If every line is down, look at the gateway first and not at the providers. Was it restarted or updated just now? A line can take some minutes to come back.\n3. Ask for `unifi-outages` to see how often this line drops and how long it usually takes. Short ones that end by themselves are for the provider. If it has been down for much longer than usual, the modem may have stopped giving the gateway an address. Taking the power from it for a minute often helps then. Ask the person on call before anybody does that.\n4. Otherwise ask them to look at the lights of the modem, the cable to the gateway and the provider's page about faults.\n5. While the provider repairs it, just this line's check can be muted in Firstline. It stays muted for the next outage too, so unmute it when the line is back.\n"
+      }
+    ],
+    "monitors": [
+      {
+        "name": "Internet lines in UniFi",
+        "kind": "app",
+        "request": "unifi-lines",
+        "intervalSeconds": 300,
+        "timeoutSeconds": 20,
+        "expectStatus": [
+          "200-299"
+        ],
+        "read": {
+          "list": "data.uptime_stats",
+          "only": {
+            "downtime": [
+              "@any"
+            ]
+          },
+          "id": [
+            "@name"
+          ],
+          "text": [
+            "@name"
+          ]
+        },
+        "help": "One of the internet lines is down. WAN is the first, WAN2 the second and so on. If another one is up, most things\nshould go on over that one. See the runbook \"An internet line is down\".\n"
+      },
+      {
+        "name": "Devices in UniFi",
+        "kind": "app",
+        "request": "unifi-devices",
+        "intervalSeconds": 300,
+        "timeoutSeconds": 20,
+        "expectStatus": [
+          "200-299"
+        ],
+        "read": {
+          "list": "data",
+          "only": {
+            "adopted": [
+              "true"
+            ],
+            "state": [
+              "0",
+              "6",
+              "11"
+            ]
+          },
+          "id": [
+            "mac"
+          ],
+          "text": [
+            "name",
+            "model"
+          ]
+        },
+        "help": "A switch or an access point doesn't report to UniFi any more. If several went at once, look at the switch they hang\non first. See the runbook \"A UniFi device is offline\".\n"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+monitor: Devices in UniFi
+answer:
+  status: 200
+  json:
+    data:
+      - { mac: "02:00:00:00:00:01", name: Hall, model: U7PRO, state: 1, adopted: true }
+problems: []

@@ -178,15 +178,19 @@ function previewOf(offered: Offered): string {
 		case 'monitor': {
 			const { request, intervalSeconds, read, help } = offered.it;
 			const quote = (parts: string[]) => listed(parts.map(exactValue), Infinity);
+			const field = (path: string) => (path === '@name' ? 'its name in the list' : exactValue(path));
+			const fields = (paths: string[]) => listed(paths.map(field), Infinity);
 			return [
 				`Sends ${request} every ${plural(intervalSeconds / 60, 'minute')} without asking, once you turn it on.`,
 				`Counts each entry in ${read.list ? exactValue(read.list) : 'the answer'}`,
-				...Object.entries(read.only ?? {}).map(
-					([name, values]) => `where ${exactValue(name)} is ${values.length > 1 ? 'one of ' : ''}${quote(values)}`
+				...Object.entries(read.only ?? {}).map(([name, values]) =>
+					values.includes('@any')
+						? `where ${field(name)} is there`
+						: `where ${field(name)} is ${values.length > 1 ? 'one of ' : ''}${quote(values)}`
 				),
-				`Shows ${quote(read.text ?? [])}.`,
-				read.id?.length && `Recognises the same problem by ${quote(read.id)}.`,
-				read.link && `Links to ${exactValue(read.link)}.`,
+				`Shows ${fields(read.text ?? [])}.`,
+				read.id?.length && `Recognises the same problem by ${fields(read.id)}.`,
+				read.link && `Links to ${field(read.link)}.`,
 				help
 			]
 				.filter(Boolean)
