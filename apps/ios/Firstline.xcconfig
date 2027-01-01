@@ -2,7 +2,7 @@
 // differently without a change that git sees.
 
 // The app's ID. The extension's is this with .page behind it, and the group they share is this with group. in front.
-APP_ID = io.github.zackpollard.firstline
+APP_ID = com.ungodlyhoursoftware.firstline
 
 // Where the relay is, without https:// in front.
 RELAY = push.example.com
