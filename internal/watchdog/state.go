@@ -15,7 +15,10 @@ import (
 	"github.com/zackpollard/firstline/internal/paging/channels"
 )
 
-const pagingProblem = "Firstline cannot deliver pages"
+const (
+	pagingProblem = "Firstline cannot deliver pages"
+	unavailable   = "Firstline is not responding"
+)
 
 // state is everything a restart mustn't forget.
 type state struct {
@@ -33,6 +36,11 @@ type state struct {
 	// Known are the current problems that someone has acknowledged.
 	Known    []string             `json:"known,omitempty"`
 	Channels map[string]*delivery `json:"channels,omitempty"`
+	// Offered is set once a page offered the actions. Asked, Ran and Outcome are about those.
+	Offered bool     `json:"offered,omitempty"`
+	Asked   *asked   `json:"asked,omitempty"`
+	Ran     []ran    `json:"ran,omitempty"`
+	Outcome *outcome `json:"outcome,omitempty"`
 	// Obsolete are repeating pages still to be cancelled, whichever outage they were for.
 	Obsolete []receipt `json:"obsolete,omitempty"`
 }
@@ -44,10 +52,10 @@ type receipt struct {
 	Expires time.Time `json:"expires"`
 }
 
-// clear forgets the outage, but not what a provider is still repeating.
+// clear forgets the outage, but not what a provider is still repeating or somebody has yet to hear.
 func (st *state) clear() {
 	st.retire()
-	*st = state{Loops: st.Loops, LoopsAt: st.LoopsAt, Obsolete: st.Obsolete}
+	*st = state{Loops: st.Loops, LoopsAt: st.LoopsAt, Obsolete: st.Obsolete, Outcome: st.Outcome}
 }
 
 // retire marks every page a provider is repeating for cancellation.
@@ -129,6 +137,10 @@ func (w *watch) write() error {
 // pages, repeats or announces the end.
 func (w *watch) reconcile(ctx context.Context, issues map[string]time.Time) {
 	st := &w.state
+	if st.Outcome != nil && len(issues) == 0 {
+		st.Outcome.Again = "" // nobody reads its button any more
+	}
+	w.tell(ctx)
 	switch {
 	case len(issues) > 0:
 		w.outage(ctx, issues)
@@ -143,20 +155,20 @@ func (w *watch) reconcile(ctx context.Context, issues map[string]time.Time) {
 
 func (w *watch) outage(ctx context.Context, issues map[string]time.Time) {
 	st := &w.state
-	// A new outage needs an acknowledgement of its own, even if not everyone
-	// heard that the last one was over.
-	if st.Over {
-		st.clear()
-	}
 	due := w.due(issues)
 	if len(due) == 0 {
 		w.save()
 		return
 	}
-	if !st.Acked && w.acknowledge(ctx) {
-		st.Acked = true
-		st.retire()
+	// A new outage needs an acknowledgement of its own, even if not everyone
+	// heard that the last one was over.
+	if st.Over {
+		since, bad, before := st.Since, st.Bad, st.Ran
+		st.clear()
+		st.Since, st.Bad, st.Ran = since, bad, before
 	}
+	w.presses(ctx, false)
+	st.Offered = st.Offered || len(w.cfg.Actions) > 0 && slices.Contains(due, unavailable)
 	isNew := func(problem string) bool { return !slices.Contains(st.Known, problem) }
 	if st.Outage == "" || st.Acked && slices.ContainsFunc(w.lasting(), isNew) {
 		st.Outage, st.Acked, st.Channels = id.New("out"), false, map[string]*delivery{}
@@ -208,18 +220,6 @@ func (w *watch) lasting() []string {
 	return out
 }
 
-// acknowledge asks the providers whether someone acknowledged a page, and remembers
-// the problems it named.
-func (w *watch) acknowledge(ctx context.Context) bool {
-	for _, ch := range w.cfg.Channels {
-		if d := w.state.Channels[ch.key()]; d != nil && w.acknowledged(ctx, ch, d) {
-			w.state.Known = append(w.state.Known, d.Told...)
-			return true
-		}
-	}
-	return false
-}
-
 func (w *watch) page(ctx context.Context, ch channel, due []string) {
 	now := w.clk.Now()
 	d := w.state.Channels[ch.key()]
@@ -241,6 +241,7 @@ func (w *watch) page(ctx context.Context, ch channel, due []string) {
 // announceEnd tells everyone who was paged that it's over, then forgets the outage.
 func (w *watch) announceEnd(ctx context.Context) {
 	st := &w.state
+	st.Since, st.Bad = nil, time.Time{} // the next problem counts from its own beginning
 	if !st.Over {
 		st.Over = true
 		st.retire()
@@ -255,7 +256,7 @@ func (w *watch) announceEnd(ctx context.Context) {
 			continue
 		}
 		if !waiting(w.clk.Now(), d.Next, w.cfg.Repeat) {
-			_, err := w.deliver(ctx, ch, d, "Firstline is back to normal.", true)
+			_, err := w.deliver(ctx, ch, d, "Firstline is back to normal."+w.left(), true)
 			// The outage is over, so this isn't worth trying for ever.
 			d.Done = err == nil || d.Failures >= 8
 		}
@@ -299,6 +300,9 @@ func (w *watch) deliver(ctx context.Context, ch channel, d *delivery, message st
 }
 
 func (ch channel) key() string {
+	if ch.adapter().Acts != nil {
+		ch.User = "" // who may act can change during an outage
+	}
 	data, _ := json.Marshal(ch)
 	return id.Hash(string(data))
 }

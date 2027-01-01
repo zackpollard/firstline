@@ -12,7 +12,8 @@ services:
       FIRSTLINE_WATCH_TOKEN: ${FIRSTLINE_WATCH_TOKEN:?the same value as on the server}
       FIRSTLINE_WATCHDOG_STATE: /data/watchdog.json
       # At least one way to reach you. Use an account of its own, not the server's.
-      # Telegram, Pushover, email and webhooks work too: see internal/watchdog/README.md.
+      # Telegram, Pushover, email and webhooks work too: see internal/watchdog/README.md. With
+      # Telegram, a page can also have buttons that run commands of yours.
       FIRSTLINE_WATCHDOG_NTFY: ${FIRSTLINE_WATCHDOG_NTFY:?an ntfy topic, such as https://ntfy.sh/your-secret-topic}
       FIRSTLINE_WATCHDOG_NTFY_TOKEN: ${FIRSTLINE_WATCHDOG_NTFY_TOKEN:-}
     volumes:
