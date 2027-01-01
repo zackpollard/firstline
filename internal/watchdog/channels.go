@@ -52,6 +52,13 @@ func (w *watch) message(ch channel) channels.WatchMessage {
 func (w *watch) send(ctx context.Context, ch channel, d *delivery, message string, recovered bool) (string, error) {
 	m := w.message(ch)
 	m.Button, m.Text, m.Recovered = w.button(d), message, recovered
+	if !recovered && w.offers(ch) {
+		m.Actions = w.buttons()
+	}
+	return w.post(ctx, ch, m)
+}
+
+func (w *watch) post(ctx context.Context, ch channel, m channels.WatchMessage) (string, error) {
 	send := ch.adapter().Send
 	if send == nil {
 		return "", errors.New("unknown watchdog channel")
@@ -67,9 +74,16 @@ func (w *watch) acknowledged(ctx context.Context, ch channel, d *delivery) bool 
 	}
 	m := w.message(ch)
 	m.Button = w.button(d)
+	open := w.answers()
+	if w.offers(ch) {
+		m.Actions = append(w.buttons(), open...)
+	}
 	state := channels.WatchState{Receipt: d.Receipt, Offset: d.Offset, Next: d.Next}
 	ack := poll(ctx, m, &state)
 	d.Receipt, d.Offset, d.Next = state.Receipt, state.Offset, state.Next
+	if state.Pressed != nil {
+		w.pressed(ctx, ch, *state.Pressed, open)
+	}
 	return ack
 }
 

@@ -33,9 +33,10 @@ type settings struct {
 	PagingAfter time.Duration `yaml:"pagingAfter"`
 	Repeat      time.Duration `yaml:"repeat"`
 	Channels    []channel     `yaml:"channels"`
+	Actions     []action      `yaml:"actions"`
 	SMTP        config.SMTP   `yaml:"smtp"`
 
-	// skipped says which channels this version can't use.
+	// skipped says which channels this version can't use, and which actions can't start here.
 	skipped []error
 }
 
@@ -67,16 +68,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, error) {
 		return cfg, errors.New("use firstline watchdog with an optional --config file")
 	}
 	if *file != "" {
-		b, err := os.ReadFile(*file)
-		if err != nil {
+		if err := read(*file, &cfg); err != nil {
 			return cfg, err
-		}
-		if err := yaml.UnmarshalWithOptions(b, &cfg, yaml.Strict()); err != nil {
-			// The whole error quotes the file, which holds credentials.
-			if e, ok := errors.AsType[yaml.Error](err); ok && e.GetToken() != nil {
-				return cfg, fmt.Errorf("%s, line %d: %s", *file, e.GetToken().Position.Line, e.GetMessage())
-			}
-			return cfg, fmt.Errorf("a duration in %s isn't written like 90s or 5m", *file)
 		}
 	} else {
 		cfg.Core, cfg.Token, cfg.Ping = env("CORE"), env("TOKEN"), env("PING")
@@ -101,8 +94,28 @@ func load(args []string, lookup func(string) (string, bool)) (settings, error) {
 		if err := cfg.fromVariables(env, lookup); err != nil {
 			return cfg, err
 		}
+		if path := env("ACTIONS"); path != "" {
+			if err := read(path, &cfg.Actions); err != nil {
+				return cfg, err
+			}
+		}
 	}
 	return cfg, cfg.validate()
+}
+
+func read(path string, into any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := yaml.UnmarshalWithOptions(b, into, yaml.Strict()); err != nil {
+		// The whole error quotes the file, which holds credentials.
+		if e, ok := errors.AsType[yaml.Error](err); ok && e.GetToken() != nil {
+			return fmt.Errorf("%s, line %d: %s", path, e.GetToken().Position.Line, e.GetMessage())
+		}
+		return fmt.Errorf("a duration in %s isn't written like 90s or 5m", path)
+	}
+	return nil
 }
 
 // fromVariables adds a channel of each kind whose first variable is set.
@@ -186,5 +199,5 @@ func (c *settings) validate() error {
 		return errors.Join(c.skipped...)
 	}
 	c.Channels = known
-	return nil
+	return c.checkActions()
 }

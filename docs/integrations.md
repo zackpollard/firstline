@@ -61,7 +61,7 @@ The settings are stored encrypted as a whole. Leaving them out of an edit keeps 
 - `repeat` is for a provider that repeats a page by itself. Set how long, and `Cancel`. Firstline keeps what's needed to cancel until it worked, even when the channel is deleted. That doesn't take a `receipt`.
 - `title` is for a channel that only passes on the title, like a phone call. What can wait for the next message then waits for one that shows it. If an approval waits, `Message.Asks` says which, for such a channel to pass on too.
 - `subscription` is for Web Push. Such a message carries `ArrivedURL`, where the device says that it showed it, and `Reports` says whether this one has done so before.
-- `Watch` lets the watchdog use the channel too.
+- `Watch` lets the watchdog use the channel too. Set `Watch.Acts` only if the provider says who pressed a button. Then `Send` shows `Actions`, and `Poll` reports a press in `Pressed`, but only by somebody who may.
 
 ### Incident chats
 

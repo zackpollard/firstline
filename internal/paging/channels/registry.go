@@ -204,7 +204,10 @@ type Watchdog struct {
 	// Env are the variables that set the channel up without a file. The first one switches it on.
 	Env []WatchEnv
 	// Check says what's missing, as the end of "it needs …".
-	Check  func(WatchConfig) string
+	Check func(WatchConfig) string
+	// Acts is like Check, for a channel whose pages can have buttons that run something. It
+	// has to know who pressed one.
+	Acts   func(WatchConfig) string
 	Send   func(context.Context, WatchMessage) (string, error)
 	Poll   func(context.Context, WatchMessage, *WatchState) bool
 	Cancel func(context.Context, WatchMessage, string) bool
@@ -224,15 +227,29 @@ type WatchConfig struct {
 type WatchMessage struct {
 	Setup
 	WatchConfig
+	// Button acknowledges the page. It's empty in a message that isn't one.
 	Outage, Button, Text string
-	Recovered            bool
-	Repeat               time.Duration
+	// Actions are more buttons. In Poll, they're the ones that still count.
+	Actions   []WatchAction
+	Recovered bool
+	Repeat    time.Duration
 }
+
+// WatchAction is a button that runs something of the operator's.
+type WatchAction struct {
+	Name, Data string
+	Answer     string // for whoever presses it
+}
+
+// WatchPress is a press on one, by somebody who may.
+type WatchPress struct{ Data, By string }
 
 type WatchState struct {
 	Offset  int64
 	Receipt string
 	Next    time.Time
+	// Pressed is set by Poll, which then returns. The rest is read the next time.
+	Pressed *WatchPress
 }
 
 const WatchExpiry = 3 * time.Hour

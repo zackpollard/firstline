@@ -192,6 +192,8 @@ Tool server headers work differently. Enter the credential in the server's heade
 
 An incident tool that's down during an incident is worse than none. Run the [watchdog](../deploy/compose/watchdog.yaml) on another machine. It pages through its own channels when Firstline stops answering, stops working, or can't get its pages out.
 
+It can also offer [actions](../internal/watchdog/README.md#actions): commands you wrote that a button in its Telegram message runs while Firstline is down. That's off until you configure one. There's no Firstline to check a policy or ask for approval then, so the rules are simple. Only the person in the private chat or those you list can press, each run needs a second press within five minutes, and a button from an earlier outage does nothing. Whoever holds such a person's unlocked phone can do the same. Give an action one narrow job, and a credential that can't do anything else.
+
 ## Reporting a problem
 
 Report vulnerabilities through [GitHub's private reporting](https://github.com/zackpollard/firstline/security/advisories/new), not in a public issue.

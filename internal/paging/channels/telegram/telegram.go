@@ -34,6 +34,7 @@ type update struct {
 	ID       int64 `json:"update_id"`
 	Callback struct {
 		ID, Data string
+		From     struct{ ID int64 }
 		Message  struct {
 			ID   int64 `json:"message_id"`
 			Chat struct{ ID int64 }
@@ -225,6 +226,7 @@ func Definition() channels.Definition {
 			Env: []channels.WatchEnv{
 				{Name: "TELEGRAM_TOKEN", Into: func(c *channels.WatchConfig) *string { return &c.Token }},
 				{Name: "TELEGRAM_CHAT_ID", Into: func(c *channels.WatchConfig) *string { return &c.ChatID }},
+				{Name: "TELEGRAM_USER", Into: func(c *channels.WatchConfig) *string { return &c.User }},
 			},
 			Check: func(ch channels.WatchConfig) string {
 				if _, err := strconv.ParseInt(ch.ChatID, 10, 64); err != nil || ch.Token == "" || strings.ContainsAny(ch.Token, "/?#") {
@@ -232,7 +234,7 @@ func Definition() channels.Definition {
 				}
 				return ""
 			},
-			Send: watchSend, Poll: watchPoll,
+			Acts: watchActs, Send: watchSend, Poll: watchPoll,
 		},
 	}
 }
@@ -247,6 +249,31 @@ func (t Channel) Matches(u channels.Update) bool {
 
 const api = "https://api.telegram.org/bot"
 
+// watchActs says who may run an action. A private chat has one person in it. A group needs a list.
+func watchActs(ch channels.WatchConfig) string {
+	const needs = "user with the numeric IDs of the people who may run an action, separated by commas"
+	if ch.User == "" {
+		if strings.HasPrefix(ch.ChatID, "-") {
+			return needs + ", because its chat is a group"
+		}
+		return ""
+	}
+	for _, user := range watchUsers(ch) {
+		if n, err := strconv.ParseInt(user, 10, 64); err != nil || n <= 0 || strconv.FormatInt(n, 10) != user {
+			return needs
+		}
+	}
+	return ""
+}
+
+func watchUsers(ch channels.WatchConfig) []string {
+	users := strings.Split(ch.User, ",")
+	for i := range users {
+		users[i] = strings.TrimSpace(users[i])
+	}
+	return users
+}
+
 func watchPoll(ctx context.Context, ch channels.WatchMessage, d *channels.WatchState) bool {
 	var reply struct{ Result []update }
 	base := api + ch.Token + "/"
@@ -259,10 +286,16 @@ func watchPoll(ctx context.Context, ch channels.WatchMessage, d *channels.WatchS
 		if q.ID == "" || strconv.FormatInt(q.Message.Chat.ID, 10) != ch.ChatID {
 			continue
 		}
-		current := q.Data == ch.Button
-		text := "Acknowledged"
-		if !current {
-			text = "This page is out of date. If there's a newer one, acknowledge that."
+		by, current := strconv.FormatInt(q.From.ID, 10), q.Data == ch.Button
+		text, pressed := "This button is out of date. Use the newest message.", slices.IndexFunc(ch.Actions, func(a channels.WatchAction) bool { return a.Data == q.Data })
+		switch {
+		case current:
+			text = "Acknowledged"
+		case pressed < 0:
+		case by != ch.ChatID && !slices.Contains(watchUsers(ch.WatchConfig), by):
+			text, pressed = "You can't use this button. The watchdog's settings say who can.", -1
+		default:
+			text = ch.Actions[pressed].Answer
 		}
 		if err := channels.Post(ctx, ch.HTTP(), base+"answerCallbackQuery", map[string]string{"callback_query_id": q.ID, "text": channels.Clip(text, 200)}, nil); err != nil {
 			ch.Log(integration.Unreachable)
@@ -270,15 +303,28 @@ func watchPoll(ctx context.Context, ch channels.WatchMessage, d *channels.WatchS
 		if current {
 			return true
 		}
+		if pressed >= 0 {
+			// Telegram only forgets a press once it's asked for the next one. This one must never
+			// come again, also if the watchdog can't save how far it has read.
+			_ = channels.Post(ctx, ch.HTTP(), base+"getUpdates", map[string]any{"offset": d.Offset, "limit": 1, "allowed_updates": []string{"callback_query"}}, nil)
+			d.Pressed = &channels.WatchPress{Data: q.Data, By: by}
+			return false
+		}
 	}
 	return false
 }
 
 func watchSend(ctx context.Context, ch channels.WatchMessage) (string, error) {
 	body := map[string]any{"chat_id": ch.ChatID, "text": ch.Text}
-	if !ch.Recovered {
-		button := map[string]string{"text": "Acknowledge", "callback_data": ch.Button}
-		body["reply_markup"] = map[string]any{"inline_keyboard": [][]map[string]string{{button}}}
+	var rows [][]map[string]string
+	if !ch.Recovered && ch.Button != "" {
+		rows = append(rows, []map[string]string{{"text": "Acknowledge", "callback_data": ch.Button}})
+	}
+	for _, a := range ch.Actions {
+		rows = append(rows, []map[string]string{{"text": a.Name, "callback_data": a.Data}})
+	}
+	if rows != nil {
+		body["reply_markup"] = map[string]any{"inline_keyboard": rows}
 	}
 	var reply struct{ OK bool }
 	if err := channels.Post(ctx, ch.HTTP(), api+ch.Token+"/sendMessage", body, &reply); err != nil {

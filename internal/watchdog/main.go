@@ -35,7 +35,7 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}
 	w := open(cfg, clock.System, log)
 	for _, why := range cfg.skipped {
-		w.log.Warn("Skipped a watchdog channel. The others still work", "problem", why)
+		w.log.Warn("Skipped a part of the watchdog's settings. The rest still works", "problem", why)
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
@@ -47,14 +47,21 @@ func Main(ctx context.Context, args []string, lookup func(string) (string, bool)
 	defer func() { _ = server.Close() }()
 	timer := time.NewTicker(cfg.Interval)
 	defer timer.Stop()
+	quick := time.NewTicker(pressEvery)
+	defer quick.Stop()
+	w.tick(ctx)
 	for {
-		w.tick(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
 		case err := <-stopped:
 			return err
 		case <-timer.C:
+			w.tick(ctx)
+		case <-quick.C:
+			if len(cfg.Actions) > 0 {
+				w.presses(ctx, true)
+			}
 		}
 	}
 }
@@ -110,7 +117,6 @@ const stuckAfter = 3 * time.Minute
 func (w *watch) poll(ctx context.Context) map[string]time.Time {
 	now := w.clk.Now()
 	problem := func(text string) map[string]time.Time { return map[string]time.Time{text: now} }
-	const unavailable = "Firstline is not responding"
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(w.cfg.Core, "/")+"/watch", nil)
 	if err != nil {
 		return problem(unavailable)
