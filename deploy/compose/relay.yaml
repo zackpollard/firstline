@@ -2,7 +2,7 @@
 name: firstline-relay
 services:
   relay:
-    image: ghcr.io/zackpollard/firstline:0.21.0
+    image: ghcr.io/zackpollard/firstline:0.27.0
     command: [relay]
     restart: unless-stopped
     ports:
