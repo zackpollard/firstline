@@ -113,6 +113,8 @@ When a sign-in fails, the page says what to do and the server's log says why. Th
 | `recent` | Linking needs a sign-in from the last ten minutes. The page asks for one and goes back to your profile. |
 | `unasked` | Somebody had to sign in again, and the provider let them through without asking. It should ask when it gets `prompt=login`, and otherwise say in `auth_time` when it last did. |
 
+**If the provider itself shows an error when somebody has to sign in again,** such as before they add a passkey, its sign-in page may turn away people who are signed in already. In authentik that's "Not Found". Open the sign-in flow there and set **Authentication** to **No requirement**, which is what authentik's own flow has. Somebody who wasn't signed in to authentik yet may have to sign in twice in a row.
+
 ## Email
 
 Used for email paging and status page subscribers.
